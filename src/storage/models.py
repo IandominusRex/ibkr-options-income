@@ -1014,3 +1014,20 @@ class TradeAnnotationRow(Base):
     exclude_from_stats: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_by: Mapped[str] = mapped_column(String(64), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class RunBoundaryRow(Base):
+    """One run boundary (Mastermind spec §6A P9; Run 2 foundations Task 1): the moment run
+    ``run`` starts, in UTC, and the account's net liquidation then. Written only by
+    ``src/storage/run_boundary.py::mark_boundary`` (``python -m scripts.run_boundary mark``);
+    every Run 2 report reads it. Runs and times strictly increase together."""
+
+    __tablename__ = "run_boundaries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run: Mapped[int] = mapped_column(Integer, unique=True)
+    boundary_at: Mapped[datetime] = mapped_column(DateTime)  # naive UTC
+    boundary_date: Mapped[date] = mapped_column(Date)  # the ET session date of boundary_at
+    nlv_usd: Mapped[float] = mapped_column(Float)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
