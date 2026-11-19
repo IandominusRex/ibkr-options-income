@@ -88,3 +88,47 @@ def pnl_today(day: date) -> float | None:
         if last is not None:
             total += (float(credit) - float(last)) * 100.0 * int(contracts)
     return total
+
+
+def pnl_between(start: date, end: date) -> float | None:
+    """The spreads book's P&L in its real modes over the ET days *start* to *end* inclusive (the
+    scoreboard's by-book figure, Run 2 foundations Task 13): the realised P&L of every spread
+    closed in the range, plus, for a spread opened in the range and still open, the part already
+    closed and (entry credit - latest mid debit) x 100 x contracts open. None when the file is
+    unreadable; 0.0 when it does not exist or holds no spread (nothing ever traded)."""
+    try:
+        con = connect()
+    except sqlite3.Error:
+        log.warning("spreads_view: spreads.db could not be opened", exc_info=True)
+        return None
+    if con is None:
+        return 0.0
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(spread_positions)")}
+        if not cols:
+            return 0.0
+        mark = "last_mid_debit" if "last_mid_debit" in cols else "NULL"
+        rows = con.execute(
+            "SELECT status, opened_at, closed_at, realized_pnl_usd, entry_credit, contracts, "
+            f"{mark} FROM spread_positions WHERE mode IN (?, ?)",
+            REAL_MODES,
+        ).fetchall()
+    except sqlite3.Error:
+        log.warning("spreads_view: spreads.db could not be read", exc_info=True)
+        return None
+    finally:
+        con.close()
+    total = 0.0
+    for status, opened_at, closed_at, realized, credit, contracts, last in rows:
+        if status == "closed":
+            closed = _et_day(closed_at)
+            if closed is not None and start <= closed <= end:
+                total += float(realized or 0.0)
+            continue
+        opened = _et_day(opened_at)
+        if opened is None or not (start <= opened <= end):
+            continue
+        total += float(realized or 0.0)
+        if last is not None:
+            total += (float(credit) - float(last)) * 100.0 * int(contracts)
+    return total

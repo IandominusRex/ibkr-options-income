@@ -1048,3 +1048,20 @@ class RunBoundaryRow(Base):
     nlv_usd: Mapped[float] = mapped_column(Float)
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class MandateDayRow(Base):
+    """The R6 mandate state as the EOD run stored it for one session (Run 2 foundations Task
+    13): ``state`` is ``in`` / ``breach`` / ``unmeasured``, ``leg`` the breached leg, ``payload``
+    the whole ``MandateState``. One row per ET day (the EOD upserts); the P7 stabilisation gate
+    and the scoreboard's streak read it. A record for a human and an alert, never a gate input
+    except the P7 gate's own read (Task 18)."""
+
+    __tablename__ = "mandate_days"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    day: Mapped[date] = mapped_column(Date, unique=True)
+    state: Mapped[str] = mapped_column(String(12))
+    leg: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)

@@ -812,6 +812,21 @@ class WatchdogCfg(BaseModel):
     deadman_url: str = ""
 
 
+class ScoreboardCfg(BaseModel):
+    """The R6 scoreboard's tunables (Run 2 foundations Task 13, rulings R-C4, R-C5). Display and
+    one alert input only: nothing here reaches a gate, a weight or a size."""
+
+    beta_long_sessions: int = 60  # the account's beta to the 50/50 uses this many sessions
+    beta_short_sessions: int = 20  # ... else this many, once that many exist
+    beta_max: float = 1.0  # the beta leg breaches above this
+    dd_multiple: float = 1.1  # the drawdown leg breaches above dd_multiple x benchmark's ...
+    dd_abs_tolerance_pts: float = 1.0  # ... plus this many points (noise on a near-flat book)
+    leg_window_sessions: int = 20  # the benchmark's trailing return that names the market leg
+    leg_band_pct: float = 3.0  # up at or above +band, down at or below -band, else calm
+    put_write_dte: int = 35  # the put-write diagnostic's expiry (calendar days)
+    put_write_delta: float = 0.25  # ... and the put's absolute delta
+
+
 class LedgerCfg(BaseModel):
     """Trade ledger tunables (docs/superpowers/specs/2026-10-04-trade-ledger-design.md §8).
 
@@ -3148,6 +3163,7 @@ class Config(BaseModel):
     data: DataCfg = Field(default_factory=DataCfg)
     research: ResearchCfg = Field(default_factory=ResearchCfg)
     ledger: LedgerCfg = Field(default_factory=LedgerCfg)
+    scoreboard: ScoreboardCfg = Field(default_factory=ScoreboardCfg)
     spreads: SpreadsCfg = Field(default_factory=SpreadsCfg)
     news: NewsCfg = Field(default_factory=NewsCfg)
     web: WebCfg = Field(default_factory=WebCfg)

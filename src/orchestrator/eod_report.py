@@ -432,6 +432,21 @@ def _write_journal(summary: EODSummary, narrative: str | None, fill_ids: list[in
     logger.info("JournalRow upserted for %s", summary.date)
 
 
+def _store_mandate_state(today: date) -> None:
+    """Store today's R6 mandate state (Run 2 foundations Task 13): ``build_scoreboard`` is read-only,
+    the one row per session is written here, replacing an earlier run's the same day. With no run
+    boundary marked there is no mandate and nothing is stored; a failure logs and stores nothing."""
+    try:
+        from src.reporting.scoreboard import build_scoreboard
+        from src.storage.stabilisation import save_mandate_day
+
+        board = build_scoreboard(today)
+        if board.run is not None:
+            save_mandate_day(today, board.mandate)
+    except Exception:
+        logger.exception("EOD: the mandate state could not be stored — continuing")
+
+
 def _envelope_section() -> str:
     """The risk envelope's EOD lines (risk-envelope Task 14): the day's latest snapshot (the
     live-IV one when it is from the same ET day as the latest stored-IV one, else the stored one,
@@ -731,6 +746,9 @@ async def run() -> None:
 
     # 6. Persist to DB.
     _write_journal(summary, narrative, fill_ids)
+
+    # 6a'. The R6 mandate state for today, stored once (the scoreboard reads the journal above).
+    _store_mandate_state(today)
 
     # 6b. Reconcile the verdict outcome ledger (deterministic, DB-only). Attaches realized
     #     outcomes to closed trades so the enrichment layer accumulates labeled history.

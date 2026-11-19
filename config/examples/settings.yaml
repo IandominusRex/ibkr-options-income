@@ -559,6 +559,19 @@ ledger:
   # are never written; credit_spreads, when listed, takes the spreads book's legs out of options. Empty ({}) = legacy mode: create and own three "(auto)" tabs instead.
   sheets_tabs: {}
 
+# The R6 scoreboard (src/reporting/scoreboard.py), Run 2 foundations Task 13. Display and one alert
+# input only (the mandate state): nothing here gates, weights or sizes anything.
+scoreboard:
+  beta_long_sessions: 60        # the account's beta to the 50/50 SPY/QQQ uses this many sessions ...
+  beta_short_sessions: 20       # ... else this many once they exist, else the beta is not measured
+  beta_max: 1.0                 # the mandate's beta leg breaches above this
+  dd_multiple: 1.1              # the drawdown leg breaches above this x the benchmark's drawdown ...
+  dd_abs_tolerance_pts: 1.0     # ... plus this many points (measurement noise on a near-flat book)
+  leg_window_sessions: 20       # the benchmark's trailing return over this many sessions names the market leg
+  leg_band_pct: 3.0             # up at or above +3%, down at or below -3%, else calm
+  put_write_dte: 35             # the put-write diagnostic [M]: expiry in calendar days
+  put_write_delta: 0.25         # ... and the put's absolute delta
+
 # Research worker (src/research/). Run 2 foundations Task 12: the scoreboard's benchmark closes.
 research:
   benchmarks: [SPY, QQQ, JEPI, JEPQ, XYLD, QYLD]  # adjusted daily closes fetched nightly into benchmark_closes

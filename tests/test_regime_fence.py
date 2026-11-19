@@ -76,6 +76,10 @@ DETERMINISTIC = sorted(
         SRC / "storage" / "run_boundary.py",
         # Run 2 foundations Task 11: share origin (read by the reporting tier and the budget)
         SRC / "storage" / "share_origin.py",
+        # Task 13: the daily mandate state and its plain type (the scoreboard itself is the
+        # reporting tier, fenced by tests/test_web_fence.py)
+        SRC / "storage" / "stabilisation.py",
+        SRC / "common" / "scoreboard_types.py",
     }
 )
 

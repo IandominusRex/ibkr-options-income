@@ -317,6 +317,11 @@ The risk envelope added three more under the same rules (plan 2026-11-14-risk-en
   rolling R²) and the review record, read through `src/common/hedge_view.py`; it imports no `src.hedge`
   (`tests/test_hedge_fence.py::test_the_reporting_side_never_imports_the_hedge_package`).
 
+Run 2 foundations (Task 13) added `scoreboard.py` under the same rules: the R6 scoreboard (the account's USD
+series, its time-weighted return and drawdown against the 50/50 SPY/QQQ, the mandate state, the P&L by book with
+every "system" figure excluding `manual`, the `[M]` put-write diagnostic). The EOD run stores only its daily
+mandate state, through `src/storage/stabilisation.py`; the trading path never imports the scoreboard.
+
 The tier reads the whole book, including enrichment-side tables, which is why it stays on the
 read side of the tier line exactly as `src/api/` and `src/research/` do:
 
