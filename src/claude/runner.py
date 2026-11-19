@@ -10,7 +10,7 @@ import json
 import logging
 import subprocess
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -368,6 +368,11 @@ def review_roll(
     picture_block: str | None = None,
     dossier_block: str | None = None,
     value_block: str | None = None,
+    spot: float | None = None,
+    entry_credit: float | None = None,
+    unrealised: float | None = None,
+    basis: float | None = None,
+    next_earnings: date | None = None,
 ) -> RollReview | None:
     """Roll/hold/close recommendation via the configured `claude.backend`.
 
@@ -379,9 +384,19 @@ def review_roll(
     underlying is read the same way (an explicit empty string means none). *value_block* is the
     value book's note on the rolled underlying (``value_context``), read the same way and shown to
     either backend; context only.
+    *spot* / *entry_credit* / *unrealised* / *basis* / *next_earnings* are the position facts the
+    roll prompt shows (``n/a`` when None; the spot and P&L fall back to the quote's and the
+    snapshot's); the caller passes what it has. Prompt text only: they move no gate.
     """
     cfg = get_config().claude
     now = datetime.now(UTC)
+    facts: dict[str, Any] = {
+        "spot": spot,
+        "entry_credit": entry_credit,
+        "unrealised": unrealised,
+        "basis": basis,
+        "next_earnings": next_earnings,
+    }
     note_researched([alert.underlying or pos.underlying or pos.symbol])
     if picture_block is None:
         picture_block = load_picture_block(now)
@@ -401,6 +416,7 @@ def review_roll(
             picture_block=picture_block,
             dossier_block=dossier_block,
             value_block=value_block,
+            **facts,
         )
 
     review, error = _review_roll_cli(
@@ -411,6 +427,7 @@ def review_roll(
         picture_block=picture_block,
         dossier_block=dossier_block,
         value_block=value_block,
+        **facts,
     )
     if review is None and cfg.backend == "cli_then_ollama" and should_fall_back(error):
         log.warning("claude unavailable (%s) — using ollama for the roll review", error)
@@ -422,6 +439,7 @@ def review_roll(
             picture_block=picture_block,
             dossier_block=dossier_block,
             value_block=value_block,
+            **facts,
         )
     return review
 
@@ -435,6 +453,11 @@ def _review_roll_cli(
     picture_block: str | None = None,
     dossier_block: str | None = None,
     value_block: str | None = None,
+    spot: float | None = None,
+    entry_credit: float | None = None,
+    unrealised: float | None = None,
+    basis: float | None = None,
+    next_earnings: date | None = None,
 ) -> tuple[RollReview | None, str | None]:
     """Shell out to `claude -p` for a focused roll/hold/close recommendation.
 
@@ -453,6 +476,11 @@ def _review_roll_cli(
             picture_block=picture_block,
             dossier_block=dossier_block,
             value_block=value_block,
+            spot=spot,
+            entry_credit=entry_credit,
+            unrealised=unrealised,
+            basis=basis,
+            next_earnings=next_earnings,
         ),
         "claude roll",
         parse_roll_output,

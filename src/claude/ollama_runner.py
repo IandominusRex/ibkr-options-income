@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import date
 
 import httpx
 
@@ -424,6 +425,11 @@ def review_roll(
     picture_block: str | None = None,
     dossier_block: str | None = None,
     value_block: str | None = None,
+    spot: float | None = None,
+    entry_credit: float | None = None,
+    unrealised: float | None = None,
+    basis: float | None = None,
+    next_earnings: date | None = None,
 ) -> RollReview | None:
     """Local-model equivalent of `runner.review_roll`. Returns None on any failure."""
     cfg = get_config().claude
@@ -444,6 +450,11 @@ def review_roll(
         picture_block=picture_block,
         dossier_block=dossier_block,
         value_block=value_block,
+        spot=spot,
+        entry_credit=entry_credit,
+        unrealised=unrealised,
+        basis=basis,
+        next_earnings=next_earnings,
     )
 
     raw = _generate(prompt, cfg, schema="json")

@@ -105,8 +105,9 @@ async def test_the_decision_card_is_reviewed_with_the_proposal(db) -> None:
     )
     seen: dict = {}
 
-    def _review(alert, pos, quote, *, proposal=None):  # noqa: ANN001
+    def _review(alert, pos, quote, *, proposal=None, **context):  # noqa: ANN001
         seen["proposal"] = proposal
+        seen["context"] = context
         return review
 
     bot = AsyncMock()

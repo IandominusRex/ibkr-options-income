@@ -54,6 +54,7 @@ from src.storage.orders import entry_dte as _entry_dte
 from src.storage.orders import position_opened_at as _load_opened_at
 from src.storage.portfolio_snapshots import (
     latest_capture_time,
+    load_latest_portfolio_snapshot,
     save_portfolio_snapshot,
 )
 from src.storage.system_settings import (
@@ -121,6 +122,56 @@ def _load_entry_credit(pos: PositionSnapshot) -> float | None:
         return None
     with session_scope() as s:
         return chain_entry_credit_per_share(s, pos)
+
+
+def roll_review_context(
+    pos: PositionSnapshot, quote: OptionQuote, fund: FundamentalStats | None
+) -> dict[str, Any]:
+    """What the roll prompt shows beside the position (Run 2 foundations Task 27, R-F4), each
+    None when unknown (the prompt prints ``n/a``, never zero): the underlying's spot from the live
+    quote, the entry credit per share from the short's opening fills, the unrealised P&L from the
+    snapshot, the wheel-adjusted share basis (a covered call only) and the next earnings date.
+    Context for the reviewer's words only; never raises, so a storage hiccup never costs the review.
+    """
+    from src.execution.profit_take import net_entry_credit_per_share
+    from src.storage.campaigns import adjusted_cost_basis_for
+
+    underlying = pos.underlying or pos.symbol
+    credit: float | None = None
+    basis: float | None = None
+    try:
+        if pos.strike is not None and pos.expiry is not None and pos.right is not None:
+            with session_scope() as s:
+                credit = net_entry_credit_per_share(
+                    s, underlying, pos.strike, pos.expiry, pos.right.value
+                )
+        if pos.right is not None and pos.right.value == "C":
+            snap = load_latest_portfolio_snapshot()
+            stock = next(
+                (
+                    p
+                    for p in (snap.positions if snap else [])
+                    if p.sec_type == "STK" and (p.underlying or p.symbol) == underlying
+                ),
+                None,
+            )
+            if stock is not None and stock.position > 0:
+                basis = (
+                    adjusted_cost_basis_for(
+                        underlying, shares_held=stock.position, avg_cost=stock.avg_cost
+                    )
+                    or stock.avg_cost
+                    or None
+                )
+    except Exception:
+        log.warning("roll review context failed for %s", pos.symbol, exc_info=True)
+    return {
+        "spot": quote.underlying_price,
+        "entry_credit": credit,
+        "unrealised": pos.unrealized_pnl,
+        "basis": basis,
+        "next_earnings": getattr(fund, "next_earnings", None),
+    }
 
 
 def _mkt_data_req_id(ib: Any, ticker: Any) -> int | None:
@@ -319,7 +370,7 @@ async def fire_alerts(
     keys = {(a.position_symbol, a.trigger) for a in fresh}
     _IN_FLIGHT.update(keys)
     try:
-        await _review_send_persist(fresh, pos, quote, bot, chat_id, cfg, executor, ib)
+        await _review_send_persist(fresh, pos, quote, bot, chat_id, cfg, executor, ib, fund=fund)
     finally:
         _IN_FLIGHT.difference_update(keys)
 
@@ -333,6 +384,7 @@ async def _review_send_persist(
     cfg: Config,
     executor: ThreadPoolExecutor,
     ib: IB | None,
+    fund: FundamentalStats | None = None,
 ) -> None:
     """Review, send, and persist alerts already claimed in ``_IN_FLIGHT`` by fire_alerts."""
 
@@ -345,7 +397,7 @@ async def _review_send_persist(
         try:
             review = await loop.run_in_executor(
                 executor,
-                lambda: review_roll(fresh[0], pos, quote),
+                lambda: review_roll(fresh[0], pos, quote, **roll_review_context(pos, quote, fund)),
             )
         except Exception:
             log.exception("Claude roll review failed for %s", pos.symbol)
@@ -556,7 +608,14 @@ async def handle_roll_trigger(
             try:
                 loop = asyncio.get_running_loop()
                 review = await loop.run_in_executor(
-                    None, lambda: review_roll(alert, pos, quote, proposal=decision.detail)
+                    None,
+                    lambda: review_roll(
+                        alert,
+                        pos,
+                        quote,
+                        proposal=decision.detail,
+                        **roll_review_context(pos, quote, fund),
+                    ),
                 )
             except Exception:
                 log.exception("Claude review failed for roll decision %s", pos.symbol)

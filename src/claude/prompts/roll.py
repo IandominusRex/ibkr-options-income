@@ -2,11 +2,28 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from src.common.schemas import OptionQuote, PositionSnapshot, RollAlert
 
 # Prompt version, bumped by hand with any edit to the prompt below (a test pins the format:
 # ``YYYY-MM-DD.N``).
-PROMPT_VERSION = "2026-11-19.1"
+PROMPT_VERSION = "2026-11-19.2"
+
+
+def _num(value: float | None, fmt: str) -> str:
+    return "n/a" if value is None else fmt.format(value)
+
+
+def _money(value: float | None, *, suffix: str = "") -> str:
+    return "n/a" if value is None else f"${value:,.2f}{suffix}"
+
+
+def _signed_money(value: float | None) -> str:
+    """Whole dollars with the sign in front of the ``$`` (``-$340``, ``+$50``)."""
+    if value is None:
+        return "n/a"
+    return f"{'-' if value < 0 else '+'}${abs(value):,.0f}"
 
 
 def build_roll_prompt(
@@ -18,6 +35,11 @@ def build_roll_prompt(
     picture_block: str | None = None,
     dossier_block: str | None = None,
     value_block: str | None = None,
+    spot: float | None = None,
+    entry_credit: float | None = None,
+    unrealised: float | None = None,
+    basis: float | None = None,
+    next_earnings: date | None = None,
 ) -> str:
     """Return the prompt string for a single-position roll/hold/close decision.
 
@@ -28,6 +50,11 @@ def build_roll_prompt(
     judging the proposal in today's market, never a way to change it. *dossier_block* is the
     rolled name's full dossier note (``dossier_context``): its situation, the same way.
     *value_block* is the value book's note on the rolled name (``value_context``), context only.
+    The position block also shows what the reviewer needs to judge it (Run 2 foundations Task 27,
+    ruling R-F4), each ``n/a`` when unknown, never zero: *spot* (the underlying's price; the live
+    quote's when not given), *entry_credit* (per share, from the opening fill), *unrealised*
+    (dollars; the snapshot's when not given), *basis* (the wheel-adjusted per-share cost basis,
+    shown for a covered call only) and *next_earnings*. ``Delta now`` is the live delta.
     """
     right_label = pos.right.value if pos.right else "?"
     strategy = "Covered Call" if right_label == "C" else "Cash-Secured Put"
@@ -46,9 +73,17 @@ def build_roll_prompt(
         lines.append(f"Strike:     ${pos.strike:.2f}")
     if pos.expiry is not None:
         lines.append(f"Expiry:     {pos.expiry}")
-    if pos.delta is not None:
-        lines.append(f"Entry delta:{pos.delta:.3f}")
+    delta_now = quote.delta if quote.delta is not None else pos.delta
+    lines.append(f"Delta now:  {_num(delta_now, '{:.3f}')}")
     lines.append(f"Qty:        {pos.position:.0f} contracts")
+    shown_spot = spot if spot is not None else quote.underlying_price
+    shown_pnl = unrealised if unrealised is not None else pos.unrealized_pnl
+    lines.append(f"Spot:        {_money(shown_spot)}")
+    lines.append(f"Entry credit: {_money(entry_credit, suffix=' per share')}")
+    lines.append(f"Unrealised:   {_signed_money(shown_pnl)}")
+    if right_label == "C":
+        lines.append(f"Basis:       {_money(basis, suffix=' per share (wheel-adjusted)')}")
+    lines.append(f"Next earnings: {next_earnings.isoformat() if next_earnings else 'n/a'}")
 
     lines += [
         "",
