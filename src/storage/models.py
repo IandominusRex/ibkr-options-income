@@ -236,6 +236,8 @@ class RepairProposalRow(Base):
     result: Mapped[str | None] = mapped_column(Text, nullable=True)
     shadow_value: Mapped[float | None] = mapped_column(Float, nullable=True)
     shadow_marked_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # P5 (b) (Run 2 foundations Task 19): the typed reason of a ``held`` answer (``/hold <id> <reason>``).
+    hold_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class IVHistoryRow(Base):

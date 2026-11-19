@@ -52,6 +52,8 @@ REASON_STACKING_HALVE = "stacking_halve"
 # R11 (Run 2 foundations Task 9): the same rule across every book, for a name far under its basis.
 REASON_UNDERWATER_BLOCK = "stacking_underwater_block"
 REASON_UNDERWATER_HALVE = "stacking_underwater_halve"
+# P5 (b) (Run 2 foundations Task 19): no new put at a 15% drawdown unless S10_gross is under L(t).
+REASON_ESCALATION_CSP_STOP = "escalation_csp_stop"
 REASON_ROC = "roc_below_minimum"
 REASON_YIELD = "yield_below_minimum"
 REASON_PHASE_DOWNTREND = "phase_downtrend"

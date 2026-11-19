@@ -522,6 +522,28 @@ async def _run_canaries_step(
         return None
 
 
+async def _evaluate_escalation_step(account: AccountSnapshot) -> float | None:
+    """P5 (b) (Run 2 foundations Task 19): evaluate the drawdown escalation on the account's net
+    liquidation, send the notice when its state changes (main chat), and return the drawdown percent
+    while it is **active** (else None). Paper only: in live it does nothing. Never raises."""
+    try:
+        from src.execution.circuit_breakers import evaluate_escalation
+        from src.storage import escalation
+
+        notice = await asyncio.to_thread(evaluate_escalation, account.net_liquidation)
+        if notice is not None:
+            from src.notify.notices import send_notice
+
+            await send_notice(notice, thread="main")
+        if get_config().is_live or not await asyncio.to_thread(escalation.is_active):
+            return None
+        record = await asyncio.to_thread(escalation.state)
+        return float(record["drawdown_pct"]) if record and "drawdown_pct" in record else None
+    except Exception:
+        logger.exception("EOD: the escalation step failed — continuing")
+        return None
+
+
 def _gate_line(today: date) -> str | None:
     """The P7 stabilisation gate for the EOD (Run 2 foundations Task 18): computed from the stored
     canaries, mandate states and envelope snapshots, stored as the day's ``stabilisation_days`` row,
@@ -945,10 +967,16 @@ async def run() -> None:
     # 7a'. Book repair (risk-envelope Task 30): today's tap-only proposals, each with S10 and
     #      U_ew before and after; every stored proposal re-marked (tapped or not). Nothing is
     #      sent from here: a card's Approve is the only way any of it acts. Never fatal.
+    #      P5 (b) (Run 2 foundations Task 19): the escalation is evaluated first (paper only); while
+    #      it is active the new cards are must-answer cards, and every earlier pending one is
+    #      posted again, so each session puts every unanswered proposal in front of the operator.
+    escalation_pct = await _evaluate_escalation_step(account)
     try:
-        from src.orchestrator.repair_cards import run_repair_step
+        from src.orchestrator.repair_cards import run_must_answer_step, run_repair_step
 
-        await run_repair_step(positions, account, today=today)
+        await run_repair_step(positions, account, today=today, must_answer=escalation_pct)
+        if escalation_pct is not None:
+            await run_must_answer_step(escalation_pct, before=today)
     except Exception:
         logger.exception("EOD: repair proposals failed — continuing")
 

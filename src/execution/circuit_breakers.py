@@ -27,6 +27,11 @@ Breakers, all configured under `automation:` in settings.yaml:
     ``csp_budget_fraction``, ``storage.slow_breaker.csp_budget_fraction``) and a human resets it.
     Its threshold is the ``slow_breaker`` switch (off, 8, 10, 12 or 15 percent; off in live).
 
+  * the **drawdown escalation** (P5 (b), Run 2 foundations Task 19; ``envelope.escalation_pct``, 15) —
+    ``evaluate_escalation`` sets ``storage.escalation``'s state while the flows-adjusted drawdown on the
+    slow window is at or above the threshold (paper only; not latched). It is read by the Rules Engine
+    and the CSP generator (``escalation_csp_stop``) and by the EOD's must-answer repair cards.
+
 Nothing here feeds the risk engine, scoring, or sizing — it only gates whether the
 order machinery runs, so it stays clear of "the fence" around the deterministic layer.
 (The slow breaker's state is read by the sizer through ``storage.slow_breaker``, not from here.)
@@ -46,11 +51,11 @@ from src.common.hedge_view import pnl_today as hedge_pnl_today
 from src.common.market_hours import today_et
 from src.common.schemas import OrderState, PositionSnapshot
 from src.common.spreads_view import pnl_today as spreads_pnl_today
-from src.storage import slow_breaker
+from src.storage import escalation, slow_breaker
 from src.storage.db import session_scope
 from src.storage.envelope_switches import get_switch
 from src.storage.models import FillRow, OrderRow
-from src.storage.portfolio_snapshots import window_high_net_liq
+from src.storage.portfolio_snapshots import window_high_and_day, window_high_net_liq
 from src.storage.positions import load_latest_position_snapshot
 from src.storage.system_settings import (
     get_breaker_ack,
@@ -413,4 +418,63 @@ def evaluate_slow_breaker(net_liquidation: float) -> str | None:
         )
     except Exception:
         log.warning("slow breaker evaluation failed", exc_info=True)
+        return None
+
+
+def _escalation_raw(net_liquidation: float) -> tuple[float, float, float] | None:
+    """``(drawdown percent, window high, flows-adjusted net liquidation)`` on the slow window, or
+    None when net liq or the history is unknown. Like the slow breaker's, the window restarts at a
+    human reset or a run boundary's rewindow (``slow_breaker.reset_at``); unlike it, the drawdown is
+    taken on net liquidation **less the deposits and withdrawals made since the high's day**, so
+    cash taken out is not read as a loss (P5 (b), R-D5)."""
+    if net_liquidation <= 0:
+        return None
+    sessions = get_envelope_cfg().slow_breaker.window_sessions
+    found = window_high_and_day(sessions, since=slow_breaker.reset_at())
+    if found is None:
+        return None
+    hwm, high_day = found
+    if hwm <= 0:
+        return None
+    adjusted = net_liquidation - escalation.net_flows_since(high_day)
+    return max(0.0, (hwm - adjusted) / hwm * 100.0), hwm, adjusted
+
+
+def escalation_drawdown(nlv: float) -> float | None:
+    """Percent flows-adjusted drawdown of *nlv* from the slow window's high; None when the high or
+    net liq is unknown. Measures only: the state change is ``evaluate_escalation``."""
+    raw = _escalation_raw(nlv)
+    return None if raw is None else raw[0]
+
+
+def evaluate_escalation(nlv: float) -> str | None:
+    """P5 (b): set the escalation active while the flows-adjusted drawdown is at or above
+    ``envelope.escalation_pct`` (15%), inactive below it (not latched). Returns the notice text on the
+    call that **changes** the state (the caller sends it), else None. Paper only: in live it does
+    nothing. A drawdown that cannot be measured leaves the state as it is. Never raises."""
+    try:
+        if get_config().is_live:
+            return None
+        raw = _escalation_raw(nlv)
+        if raw is None:
+            return None
+        drawdown, hwm, adjusted = raw
+        threshold = get_envelope_cfg().escalation_pct
+        active = drawdown >= threshold - 1e-9
+        if not escalation.set_active(active, drawdown_pct=drawdown, high=hwm, nlv=adjusted):
+            return None
+        if active:
+            return (
+                f"Escalation ON: the account is {drawdown:.1f}% under its slow-window high "
+                f"${hwm:,.0f} (flows-adjusted net liquidation ${adjusted:,.0f}; threshold "
+                f"{threshold:g}%). No new put opens until S10 is back under L(t), every pending "
+                "repair proposal is re-posted daily as a must-answer card, and a hold needs "
+                "/hold <id> <reason>."
+            )
+        return (
+            f"Escalation off: the drawdown is {drawdown:.1f}%, back under {threshold:g}%. New puts "
+            "are governed by the envelope alone again."
+        )
+    except Exception:
+        log.warning("escalation evaluation failed", exc_info=True)
         return None

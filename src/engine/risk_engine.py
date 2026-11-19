@@ -86,6 +86,7 @@ from src.engine.regime_limits import (
     tech_exposure,
     vrp_waiver,
 )
+from src.storage import escalation
 from src.storage.slow_breaker import csp_budget_fraction as slow_breaker_fraction
 
 _INCOME_STRATEGIES = (Strategy.COVERED_CALL, Strategy.CASH_SECURED_PUT)
@@ -355,6 +356,9 @@ def validate_candidates(
     vrp_waived_ids: set[str] = set()  # name-level signal lots the fair-value floor would refuse
     hedge_names, hedge_keys = _hedge_book_for_clash()
     hedge_cfg_names = set(get_hedge_cfg().underlyings)
+    # P5 (b) escalation (Run 2 foundations Task 19, R-D5): read once per call. Paper only: in live the
+    # escalation reads off. An unreadable state reads active (fail closed).
+    escalation_active = (not get_config().is_live) and escalation.is_active()
     for cand in candidates:
         reasons: list[str] = []
         limits = _strategy_limits(cand.strategy)
@@ -443,6 +447,19 @@ def validate_candidates(
             and cand.iv_rv_ratio < float(min_iv_rv)
         ):
             reasons.append("iv_rv_below_minimum")
+
+        # --- P5 (b) escalation: at a 15% flows-adjusted drawdown on the slow window no new put opens
+        # unless the measured room shows S10_gross at or under L(t); an unmeasured room stops it
+        # (fail closed). An opening cash-secured put only: a covered call or a roll is never stopped.
+        is_csp = cand.strategy == Strategy.CASH_SECURED_PUT
+        if is_csp and not is_roll and escalation_active:
+            room_ok = (
+                envelope is not None
+                and envelope[0].measured
+                and envelope[0].s10_gross <= envelope[0].s10_limit + 1e-9
+            )
+            if not room_ok:
+                reasons.append("escalation_csp_stop")
 
         # A leveraged sleeve lot (Task 23): the sleeve's own DTE and delta windows replace the put's.
         is_sleeve = cand.strategy == Strategy.CASH_SECURED_PUT and (

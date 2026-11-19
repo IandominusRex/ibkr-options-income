@@ -1523,7 +1523,12 @@ async def test_process_queued_orders_auto_trips_halt_on_drawdown(monkeypatch, tm
     assert get_halt_source() == "breaker"
     # 2026-10-12: the alert went only to the main chat and was missed; the scan thread, where
     # the skipped cycles show, gets it too.
-    threads = [c.kwargs.get("message_thread_id") for c in bot.send_message.call_args_list]
+    # A 15% drawdown also starts the P5 (b) escalation (Run 2 foundations Task 19), whose one notice
+    # goes to the main chat; the halt alert itself still goes to both.
+    sent = bot.send_message.call_args_list
+    escalation = [c for c in sent if str(c.kwargs.get("text", "")).startswith("Escalation ON")]
+    assert [c.kwargs.get("message_thread_id") for c in escalation] == [None]
+    threads = [c.kwargs.get("message_thread_id") for c in sent if c not in escalation]
     assert threads == [None, 2]
 
 

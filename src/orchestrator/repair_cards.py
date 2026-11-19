@@ -157,12 +157,37 @@ def build_and_store(
 
 
 async def run_repair_step(
-    positions: list[PositionSnapshot], account: AccountSnapshot, *, today: date
+    positions: list[PositionSnapshot],
+    account: AccountSnapshot,
+    *,
+    today: date,
+    must_answer: float | None = None,
 ) -> int:
-    """The EOD step: build, store, mark, and post the new cards. Returns the cards posted."""
+    """The EOD step: build, store, mark, and post the new cards. Returns the cards posted.
+    *must_answer* (the active escalation's drawdown, percent) marks the new cards as must-answer."""
     import asyncio
 
     from src.notify.sender import send_repair_cards
 
     saved = await asyncio.to_thread(build_and_store, positions, account, today=today)
-    return await send_repair_cards(saved)
+    return await send_repair_cards(saved, must_answer=must_answer)
+
+
+async def run_must_answer_step(drawdown_pct: float, *, before: date | None = None) -> int:
+    """P5 (b), the EOD's escalation step (Run 2 foundations Task 19): while the escalation is active,
+    every proposal still pending is posted again as a must-answer card, each session, until a human
+    approves, rejects or holds it (``/hold <id> <reason>``). *before* keeps the proposals built on an
+    earlier day: the EOD posts today's new ones itself, already marked (``run_repair_step``). Returns
+    the cards posted. Sends nothing but cards: a card's Approve is the only way anything in it acts.
+    Never raises."""
+    import asyncio
+
+    from src.notify.sender import send_repair_cards
+    from src.storage.repair_proposals import pending_proposals
+
+    try:
+        pending = await asyncio.to_thread(pending_proposals, before)
+        return await send_repair_cards(pending, must_answer=drawdown_pct)
+    except Exception:
+        log.exception("repair: must-answer cards not posted")
+        return 0

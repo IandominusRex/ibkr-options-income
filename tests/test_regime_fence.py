@@ -87,6 +87,8 @@ DETERMINISTIC = sorted(
         SRC / "storage" / "process_starts.py",
         # Task 18: the P7 stabilisation gate's pure rule
         SRC / "engine" / "stabilisation.py",
+        # Task 19: the P5 (b) escalation's state
+        SRC / "storage" / "escalation.py",
     }
 )
 

@@ -56,12 +56,14 @@ from src.engine.regime_limits import (
     tech_exposure,
     vrp_waiver,
 )
+from src.storage import escalation
 from src.storage.slow_breaker import csp_budget_fraction as slow_breaker_fraction
 from src.strategies._evaluation import (
     REASON_BELOW_FAIR_VALUE,
     REASON_DELTA_MISSING,
     REASON_DELTA_RANGE,
     REASON_DTE_RANGE,
+    REASON_ESCALATION_CSP_STOP,
     REASON_INSUFFICIENT_CASH,
     REASON_LOSS_EXIT_COOLDOWN,
     REASON_NO_HEADROOM,
@@ -225,6 +227,15 @@ def screen_csp_candidates(
     tech_held = tech_exposure(sizing, budgets.ticker_collateral)
     tech_pct = get_envelope_cfg().tech_cap_pct
 
+    # P5 (b) escalation (Run 2 foundations Task 19), as the gate applies it: while the account is 15%
+    # under its slow-window high (paper only) no put is proposed unless the measured room shows
+    # S10_gross at or under L(t); an unmeasured room stops it (fail closed). Read once per call.
+    escalation_stop = (not cfg.is_live) and escalation.is_active()
+    if escalation_stop and envelope is not None:
+        escalation_stop = not (
+            envelope[0].measured and envelope[0].s10_gross <= envelope[0].s10_limit + 1e-9
+        )
+
     enforce_volume = volume_gate_active()  # N19: skip the volume gate before the morning cutoff
     rejected: list[tuple[TradeCandidate, list[str]]] = []
     # The ideal zone depends on (symbol, right, DTE) — not on the strike — so memoize per
@@ -236,6 +247,8 @@ def screen_csp_candidates(
             continue
         result.evaluated += 1
         reasons: list[str] = []
+        if escalation_stop:
+            reasons.append(REASON_ESCALATION_CSP_STOP)
 
         delta_abs = abs(quote.delta) if quote.delta is not None else None
         if delta_abs is None:

@@ -99,6 +99,7 @@ envelope:
     underwater_block_pct: 10.0  # R11: a name held across every book at >= this % of NLV AND under its basis (below) blocks a new put
     underwater_atr: 2.0         # R11: "under its basis" = the spot is more than this many ATR(14) below it; a smaller holding halves
   trim_points: 1.0              # Task 31: a tap-only trim proposal sells the shares that take this many points off S10_gross
+  escalation_pct: 15.0          # P5 (b), paper only: at this % flows-adjusted drawdown on the slow window, no new put unless S10_gross <= L(t); pending repair proposals become must-answer cards
 
 # --- The index hedge: quote capture (Task 16) and the bridge (Tasks 33-37), risk-envelope plan ---
 # The twice-a-session capture of bid, ask and size for every hedge menu item's legs (XND and QQQ) into

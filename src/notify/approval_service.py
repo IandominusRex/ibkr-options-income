@@ -482,7 +482,7 @@ async def _handle_repair_button(query: Any, context: ContextTypes.DEFAULT_TYPE, 
     """``repair:<id>:approve|reject`` (risk-envelope Task 30). Tap-only: this tap is the human
     decision; nothing in a repair proposal is ever sent without one (P10)."""
     parts = data.split(":")
-    if len(parts) != 3 or parts[2] not in ("approve", "reject", "sellonly"):
+    if len(parts) != 3 or parts[2] not in ("approve", "reject", "sellonly", "hold"):
         logger.warning("Unexpected repair callback_data: %r", data)
         return
     try:
@@ -492,6 +492,10 @@ async def _handle_repair_button(query: Any, context: ContextTypes.DEFAULT_TYPE, 
         return
     from src.storage.repair_proposals import load_proposal
 
+    if parts[2] == "hold":  # a must-answer card's Hold: only asks for the typed reason (P5 (b))
+        if query.message is not None:
+            await query.message.reply_text(f"Send /hold {proposal_id} <your reason>")
+        return
     if parts[2] == "sellonly":  # a de-lever's "Sell only" (Task 32); on any other card, nothing
         first = await asyncio.to_thread(load_proposal, proposal_id)
         if first is None or first[0].kind != "delever":
@@ -1542,6 +1546,35 @@ async def handle_resume_command(update: Update, context: ContextTypes.DEFAULT_TY
     )
 
 
+async def handle_hold_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """``/hold <id> <reason>``: answer a pending repair proposal "hold" with a typed reason (P5 (b),
+    Run 2 foundations Task 19). The reason is logged on the proposal (``repair_proposals.hold_reason``)
+    and it stops being re-posted as a must-answer card. A hold sells and buys nothing, and without a
+    reason nothing is recorded."""
+    if not _is_authorized(update) or update.message is None:
+        return
+    from src.storage.repair_proposals import hold
+
+    args = list(context.args or [])
+    usage = "Usage: /hold <proposal id> <your reason> (a hold needs a reason; it sells nothing)"
+    try:
+        proposal_id = int(args[0].lstrip("#")) if args else None
+    except ValueError:
+        proposal_id = None
+    reason = " ".join(args[1:]).strip()
+    if proposal_id is None or not reason:
+        await update.message.reply_text(usage)
+        return
+    done = await asyncio.to_thread(hold, proposal_id, by="telegram", reason=reason)
+    if not done:
+        await update.message.reply_text(
+            f"Proposal {proposal_id} is not pending (already answered, or no such id): nothing recorded."
+        )
+        return
+    logger.warning("Repair proposal %s held via /hold: %s", proposal_id, reason)
+    await update.message.reply_text(f"Held proposal {proposal_id}. Reason logged: {reason}")
+
+
 async def handle_regime_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Show the market regime and its limits, or suspend / resume them.
 
@@ -2501,6 +2534,7 @@ async def _run_service(token: str, chat_id: str) -> None:
     app.add_handler(CommandHandler("autonomy", handle_autonomy_command))
     app.add_handler(CommandHandler("halt", handle_halt_command))
     app.add_handler(CommandHandler("resume", handle_resume_command))
+    app.add_handler(CommandHandler("hold", handle_hold_command))
     app.add_handler(CommandHandler("regime", handle_regime_command))
     app.add_handler(CommandHandler("calendar", handle_calendar_command))
     app.add_handler(CommandHandler("campaigns", handle_campaigns_command))

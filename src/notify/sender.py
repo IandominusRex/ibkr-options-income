@@ -1077,22 +1077,32 @@ async def send_order_notification(
         logger.exception("Failed to send order notification for order_id=%s", order_id)
 
 
-def repair_keyboard(proposal_id: int, kind: str = "") -> InlineKeyboardMarkup:
+def repair_keyboard(
+    proposal_id: int, kind: str = "", *, must_answer: bool = False
+) -> InlineKeyboardMarkup:
     """Approve / Reject for a tap-only repair card (``repair:<id>:approve|reject``). A de-lever
-    (Task 32) adds "Sell only" (``repair:<id>:sellonly``: the sell leg without the twin buy)."""
+    (Task 32) adds "Sell only" (``repair:<id>:sellonly``: the sell leg without the twin buy). A
+    must-answer card (P5 (b)) adds "Hold" (``repair:<id>:hold``), which only asks for the typed
+    reason: ``/hold <id> <reason>`` is what records it."""
     row = [InlineKeyboardButton("✅ Approve", callback_data=f"repair:{proposal_id}:approve")]
     if kind == "delever":
         row.append(
             InlineKeyboardButton("Sell only", callback_data=f"repair:{proposal_id}:sellonly")
         )
     row.append(InlineKeyboardButton("❌ Reject", callback_data=f"repair:{proposal_id}:reject"))
+    if must_answer:
+        row.append(InlineKeyboardButton("Hold", callback_data=f"repair:{proposal_id}:hold"))
     return InlineKeyboardMarkup([row])
 
 
-async def send_repair_cards(proposals: list[RepairProposal]) -> int:
+async def send_repair_cards(
+    proposals: list[RepairProposal], *, must_answer: float | None = None
+) -> int:
     """Post one tap-only card per stored repair proposal to the account thread (risk-envelope
     Task 30, P10). The buttons are the only way anything in a proposal is ever sent: nothing here
-    queues an order. Returns the cards posted; never raises."""
+    queues an order. *must_answer* (the escalation's flows-adjusted drawdown, percent; P5 (b), Run 2
+    foundations Task 19) marks each card "Must answer: escalation at X%" and adds a Hold button. Returns
+    the cards posted; never raises."""
     from src.notify.formatters import format_repair_proposal
 
     cfg = get_config()
@@ -1110,8 +1120,10 @@ async def send_repair_cards(proposals: list[RepairProposal]) -> int:
                     await bot.send_message(
                         chat_id=str(chat_id),
                         message_thread_id=thread_id(cfg.secrets.telegram_thread_account),
-                        text=format_repair_proposal(p),
-                        reply_markup=repair_keyboard(p.id, p.kind),
+                        text=format_repair_proposal(p, must_answer=must_answer),
+                        reply_markup=repair_keyboard(
+                            p.id, p.kind, must_answer=must_answer is not None
+                        ),
                     )
                     posted += 1
                 except Exception:

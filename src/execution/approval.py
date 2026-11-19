@@ -51,6 +51,7 @@ from src.engine.regime_limits import (
 from src.engine.risk_engine import validate_candidates
 from src.execution.circuit_breakers import (
     evaluate_breakers,
+    evaluate_escalation,
     evaluate_slow_breaker,
     remaining_entry_allowance,
 )
@@ -496,6 +497,15 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
     # The slow drawdown breaker (Task 22) is not a halt: a trip shrinks the CSP budget and stops
     # the spreads book, and this pass goes on. It notifies once, on the call that trips it.
     slow_notice = evaluate_slow_breaker(account_snap.net_liquidation)
+    # P5 (b) escalation (Run 2 foundations Task 19, paper only): evaluated beside it; a change of
+    # state is notified once and the Rules Engine reads the state on every put it gates.
+    escalation_notice = evaluate_escalation(account_snap.net_liquidation)
+    if escalation_notice is not None:
+        log.critical("%s", escalation_notice)
+        try:
+            await bot.send_message(chat_id=chat_id, text=escalation_notice)
+        except Exception:
+            log.exception("Failed to send the escalation notification")
     if slow_notice is not None:
         log.critical("%s", slow_notice)
         for thread in [

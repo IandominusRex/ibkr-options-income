@@ -750,6 +750,9 @@ _REJECT_REASON_LABELS: dict[str, str] = {
         "half size only"
     ),
     "regime_daily_limit": "the market regime's new-CSP limit for today is used up",
+    "escalation_csp_stop": (
+        "a 15% drawdown on the slow window: no new put until S10 is back under L(t)"
+    ),
     # Scale-in ladder codes (engine/regime_limits.py): the next lot waits for a lower price.
     "scale_in_zone_not_reached": "the price has not reached the next lower entry zone",
     "loss_exit_cooldown": "a loss exit on this name earlier today",
@@ -1559,6 +1562,7 @@ def format_help() -> str:
         "/autonomy LEVEL — Promote/demote \\(observe\\|manual\\|whitelist\\|full\\)",
         "/halt — 🛑 Kill switch: stop all order transmission now",
         "/resume — Release the kill switch and resume execution",
+        "/hold ID REASON — Hold a pending repair proposal, with a reason \\(an escalation asks\\)",
         "/regime — Market regime \\(SPY, QQQ\\) and its new\\-CSP limits",
         "/regime off — Suspend the regime limits until the next trading day",
         "/regime on — Resume the regime limits",
@@ -2712,23 +2716,32 @@ _REPAIR_TITLES = {
 }
 
 
-def format_repair_proposal(p: RepairProposal) -> str:
+def format_repair_proposal(p: RepairProposal, *, must_answer: float | None = None) -> str:
     """A tap-only book-repair card (risk-envelope Task 30; spec §3.7 item 2): what it does, and
     S10_gross and U_ew before and after it beside today's L(t). Plain text. Nothing is sent until
     a human taps Approve; a tapped order is gated by the Rules Engine at decision and send time
-    on a fresh quote."""
+    on a fresh quote.
+
+    *must_answer* (the flows-adjusted drawdown in percent, P5 (b), Run 2 foundations Task 19) marks
+    the card an escalation's must-answer: it is re-posted every session until Approve, Reject or
+    ``/hold <id> <reason>`` answers it."""
     limits = (
         f"L(t): S10 {p.s10_limit:.1f}%, U_ew {p.uew_limit:.2f}"
         if p.s10_limit is not None and p.uew_limit is not None
         else "L(t): not measured"
     )
-    return "\n".join(
-        [
-            f"{_REPAIR_TITLES.get(p.kind, 'Repair')}: {p.symbol} (tap-only)",
-            p.detail,
-            f"S10 {_env_pct(p.s10_before)} -> {_env_pct(p.s10_after)} (gross)",
-            f"U_ew {p.uew_before:.2f} -> {p.uew_after:.2f}",
-            limits,
-            "Nothing is sent unless you approve; an approved order is re-gated on a fresh quote.",
+    lines = [
+        f"{_REPAIR_TITLES.get(p.kind, 'Repair')}: {p.symbol} (tap-only)",
+        p.detail,
+        f"S10 {_env_pct(p.s10_before)} -> {_env_pct(p.s10_after)} (gross)",
+        f"U_ew {p.uew_before:.2f} -> {p.uew_after:.2f}",
+        limits,
+        "Nothing is sent unless you approve; an approved order is re-gated on a fresh quote.",
+    ]
+    if must_answer is not None:
+        lines = [
+            f"Must answer: escalation at {must_answer:.1f}%",
+            *lines,
+            f"Approve, Reject, or Hold: send /hold {p.id} <your reason>.",
         ]
-    )
+    return "\n".join(lines)

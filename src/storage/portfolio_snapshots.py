@@ -96,17 +96,14 @@ def latest_capture_time() -> datetime | None:
         return None
 
 
-def window_high_net_liq(
+def window_high_and_day(
     sessions: int, today: date | None = None, since: datetime | None = None
-) -> float:
-    """Highest net liquidation the monitor recorded across the last ``sessions`` ET days on file
-    (today included); 0.0 when nothing is recorded. The drawdown breaker's reference level: the
-    monitor snapshots all day, so it does not depend on the breaker having run on a quiet day.
-
-    *since* (an aware datetime) drops every snapshot captured before it: the slow breaker's window
-    after a human reset starts at the reset's timestamp, so a pre-reset high can never re-enter
-    through a day that has no snapshots, nor can that morning's pre-reset snapshots count.
-    Never raises."""
+) -> tuple[float, date] | None:
+    """``(highest net liquidation, the ET day it was recorded)`` across the last ``sessions`` ET days
+    on file (today included), or None when nothing is recorded (or the read fails). The day lets a
+    caller net out the deposits and withdrawals made since the high (P5 (b)'s escalation, Run 2
+    foundations Task 19). *since* and the window are those of ``window_high_net_liq``; on a tie the
+    later day wins. Never raises."""
     today = today or today_et()
     floor = datetime.combine(today - timedelta(days=sessions * 3 + 4), datetime.min.time())
     since_utc = None if since is None else _as_utc(since)
@@ -119,8 +116,8 @@ def window_high_net_liq(
                 ).where(PortfolioSnapshotRow.captured_at >= floor)
             ).all()
     except Exception:
-        log.exception("window_high_net_liq failed")
-        return 0.0
+        log.exception("window_high_and_day failed")
+        return None
     best: dict[date, float] = {}
     for at, nlv in rows:
         captured = _as_utc(at)
@@ -132,7 +129,25 @@ def window_high_net_liq(
         if day <= today:
             best[day] = max(best.get(day, 0.0), float(nlv))
     days = sorted(best)[-max(sessions, 1) :]
-    return max((best[d] for d in days), default=0.0)
+    if not days:
+        return None
+    top = max(days, key=lambda d: (best[d], d))
+    return best[top], top
+
+
+def window_high_net_liq(
+    sessions: int, today: date | None = None, since: datetime | None = None
+) -> float:
+    """Highest net liquidation the monitor recorded across the last ``sessions`` ET days on file
+    (today included); 0.0 when nothing is recorded. The drawdown breaker's reference level: the
+    monitor snapshots all day, so it does not depend on the breaker having run on a quiet day.
+
+    *since* (an aware datetime) drops every snapshot captured before it: the slow breaker's window
+    after a human reset starts at the reset's timestamp, so a pre-reset high can never re-enter
+    through a day that has no snapshots, nor can that morning's pre-reset snapshots count.
+    Never raises."""
+    found = window_high_and_day(sessions, today, since)
+    return found[0] if found is not None else 0.0
 
 
 def prune_portfolio_snapshots(days: int, *, now: datetime | None = None) -> int:

@@ -124,6 +124,9 @@ _REASON_LABELS: dict[str, str] = {
         "half size only"
     ),
     "regime_daily_limit": "the market regime's new-CSP limit for today is used up",
+    "escalation_csp_stop": (
+        "a 15% drawdown on the slow window: no new put until S10 is back under L(t)"
+    ),
     # Scale-in ladder codes (engine/regime_limits.py): the next lot waits for a lower price.
     "scale_in_zone_not_reached": "the price has not reached the next lower entry zone",
     "loss_exit_cooldown": "a loss exit on this name earlier today",

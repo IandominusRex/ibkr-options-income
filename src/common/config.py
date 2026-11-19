@@ -2869,6 +2869,7 @@ class RiskEnvelopeCfg(_KeyedCfg):
         "tech_cap_pct",
         "stacking",
         "trim_points",
+        "escalation_pct",
     )
 
     s10_target_pct: float = Field(default=15.0, gt=0, lt=100)
@@ -2899,6 +2900,10 @@ class RiskEnvelopeCfg(_KeyedCfg):
     )  # behind the ``stacking_rule`` switch
     # Task 31: a trim proposal sells the shares that take this many points off S10_gross.
     trim_points: float = Field(default=1.0, gt=0, le=20)
+    # P5 (b), Run 2 foundations Task 19: at a flows-adjusted drawdown of this % on the slow window
+    # (paper only) no new cash-secured put opens unless S10_gross is at or under L(t), and every
+    # pending repair proposal is posted daily as a must-answer card.
+    escalation_pct: float = Field(default=15.0, gt=0, lt=100)
 
     @model_validator(mode="after")
     def _second_glide(self) -> RiskEnvelopeCfg:

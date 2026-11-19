@@ -86,6 +86,43 @@ def decide(proposal_id: int, status: str, *, by: str, result: str | None = None)
         return True
 
 
+def hold(proposal_id: int, *, by: str, reason: str) -> bool:
+    """Answer a pending proposal "hold" with its typed *reason* (P5 (b): under an escalation a hold
+    is logged with a reason, ``/hold <id> <reason>``). The proposal becomes ``held`` (no longer
+    pending, so no longer re-posted), with ``decided_by`` / ``decided_at`` and ``hold_reason`` set;
+    its shadow value keeps being marked. False when it is missing, not pending, or *reason* is blank.
+    Nothing is sent: a hold sells and buys nothing."""
+    text = reason.strip()
+    if not text:
+        return False
+    with session_scope() as s:
+        row = s.get(RepairProposalRow, proposal_id)
+        if row is None or row.status != "pending":
+            return False
+        row.status = "held"
+        row.decided_at = datetime.now(UTC)
+        row.decided_by = by
+        row.hold_reason = text
+        return True
+
+
+def pending_proposals(before: date | None = None) -> list[RepairProposal]:
+    """Every proposal still ``pending`` (no tap, no hold), oldest first, with its id: what an
+    escalation re-posts as a must-answer card each session. *before* keeps only those built on an
+    earlier day (today's own are posted when they are built). An unreadable payload is skipped."""
+    out: list[RepairProposal] = []
+    query = select(RepairProposalRow).where(RepairProposalRow.status == "pending")
+    if before is not None:
+        query = query.where(RepairProposalRow.day < before)
+    with session_scope() as s:
+        for row in s.scalars(query.order_by(RepairProposalRow.id)):
+            try:
+                out.append(RepairProposal.model_validate({**row.payload, "id": row.id}))
+            except Exception:
+                log.warning("repair proposal %s unreadable, not re-posted", row.id, exc_info=True)
+    return out
+
+
 Valuer = Callable[[RepairProposal], float | None]
 
 
