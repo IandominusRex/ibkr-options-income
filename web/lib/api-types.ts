@@ -2380,7 +2380,7 @@ export interface components {
          * @description Every intent the web layer can enqueue. Later milestones register handlers.
          * @enum {string}
          */
-        CommandKind: "approve" | "reject" | "promote" | "roll_request" | "halt" | "resume" | "set_autonomy" | "set_roll_mode" | "set_income_target" | "universe_add" | "universe_remove" | "refresh" | "ledger_import" | "ledger_annotate" | "ledger_ca_reviewed" | "news_brief" | "value_approve" | "value_reject" | "value_trim" | "value_snapshot" | "value_analyse" | "value_refresh";
+        CommandKind: "approve" | "reject" | "promote" | "roll_request" | "halt" | "resume" | "set_autonomy" | "set_roll_mode" | "set_income_target" | "universe_add" | "universe_remove" | "refresh" | "ledger_import" | "ledger_annotate" | "ledger_ca_reviewed" | "news_brief" | "value_approve" | "value_reject" | "value_trim" | "value_snapshot" | "value_analyse" | "value_refresh" | "discretionary_order" | "discretionary_confirm";
         /** CommandRequest */
         CommandRequest: {
             kind: components["schemas"]["CommandKind"];

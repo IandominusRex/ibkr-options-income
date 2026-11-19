@@ -443,12 +443,15 @@ async def buy_envelope(ib: Any, positions: list[Any], account: Any, symbol: str)
         return None
 
 
-async def send_time_gate(ib: Any, intent: StockOrderIntent, mid: float) -> RiskVerdict:
-    """``risk_engine.validate_stock_order`` on a book read now and the quote's *mid*."""
+async def gate_book(
+    ib: Any, intent: StockOrderIntent, mid: float
+) -> tuple[RiskVerdict, dict[str, Any]]:
+    """``risk_engine.validate_stock_order`` on a book read now and the quote's *mid*, with the book
+    it read (the discretionary card measures the envelope from the same one)."""
     from src.engine.risk_engine import validate_stock_order
 
     book = await book_for(ib, intent, mid)
-    return validate_stock_order(
+    verdict = validate_stock_order(
         intent,
         book["account"],
         book["positions"],
@@ -458,6 +461,12 @@ async def send_time_gate(ib: Any, intent: StockOrderIntent, mid: float) -> RiskV
         les_shares=book.get("les_shares", 0.0),
         manual_shares=book.get("manual_shares"),
     )
+    return verdict, book
+
+
+async def send_time_gate(ib: Any, intent: StockOrderIntent, mid: float) -> RiskVerdict:
+    """``risk_engine.validate_stock_order`` on a book read now and the quote's *mid*."""
+    return (await gate_book(ib, intent, mid))[0]
 
 
 async def gate_now(ib: Any, intent: StockOrderIntent) -> tuple[RiskVerdict, StockQuote | None]:

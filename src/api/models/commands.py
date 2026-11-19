@@ -46,6 +46,8 @@ class CommandKind(StrEnum):
     VALUE_SNAPSHOT = "value_snapshot"
     VALUE_ANALYSE = "value_analyse"
     VALUE_REFRESH = "value_refresh"
+    DISCRETIONARY_ORDER = "discretionary_order"
+    DISCRETIONARY_CONFIRM = "discretionary_confirm"
 
 
 # --- Payloads ---------------------------------------------------------------
@@ -205,6 +207,25 @@ class ValueSnapshotPayload(BaseModel):
     fingerprint: dict = Field(default_factory=dict)
 
 
+class DiscretionaryOrderPayload(BaseModel):
+    """The web order form's first call (Run 2 foundations Task 22): the drain opens an intent and posts
+    the card. It sends nothing; ``discretionary_confirm`` is the tap."""
+
+    model_config = ConfigDict(extra="forbid")
+    side: Literal["BUY", "SELL"]
+    symbol: str = Field(pattern=_SYMBOL)
+    qty: int = Field(ge=1, le=1_000_000)
+
+
+class DiscretionaryConfirmPayload(BaseModel):
+    """The web form's Send: ``intent_id`` from the first call's result; ``reason`` (at least 10
+    characters) is required only when the intent was measured over the budget."""
+
+    model_config = ConfigDict(extra="forbid")
+    intent_id: int = Field(ge=1)
+    reason: str | None = Field(default=None, max_length=500)
+
+
 PAYLOAD_FOR: dict[CommandKind, type[BaseModel]] = {
     CommandKind.APPROVE: ApprovePayload,
     CommandKind.REJECT: RejectPayload,
@@ -228,6 +249,8 @@ PAYLOAD_FOR: dict[CommandKind, type[BaseModel]] = {
     CommandKind.VALUE_SNAPSHOT: ValueSnapshotPayload,
     CommandKind.VALUE_ANALYSE: ValueSymbolPayload,
     CommandKind.VALUE_REFRESH: ValueSymbolPayload,
+    CommandKind.DISCRETIONARY_ORDER: DiscretionaryOrderPayload,
+    CommandKind.DISCRETIONARY_CONFIRM: DiscretionaryConfirmPayload,
 }
 
 

@@ -85,10 +85,13 @@ def set_status(
     reason: str | None = None,
     numbers: dict[str, Any] | None = None,
     order_ref: str | None = None,
+    expect: tuple[str, ...] = ("pending",),
 ) -> bool:
-    """Move a ``pending`` intent to *status*, atomically: False when it is missing or no longer
-    pending (a repeated tap, or an expired intent, never acts twice). ``status="pending"`` keeps it
-    pending and only records *numbers* / *reason*. A terminal status stamps ``decided_at``."""
+    """Move an intent to *status*, atomically, when its status is one of *expect* (``pending`` by
+    default): False when it is missing or already decided (a repeated tap, or an expired intent,
+    never acts twice). ``status="pending"`` keeps it pending and only records *numbers* / *reason*.
+    A terminal status stamps ``decided_at``. A claimed (``sent``) intent the stock order path then
+    refuses moves on to ``refused`` with ``expect=("sent",)``."""
     values: dict[str, Any] = {"status": status}
     if result is not None:
         values["result"] = result
@@ -104,7 +107,7 @@ def set_status(
         res = s.execute(
             update(DiscretionaryIntentRow)
             .where(
-                DiscretionaryIntentRow.id == intent_id, DiscretionaryIntentRow.status == "pending"
+                DiscretionaryIntentRow.id == intent_id, DiscretionaryIntentRow.status.in_(expect)
             )
             .values(**values)
         )

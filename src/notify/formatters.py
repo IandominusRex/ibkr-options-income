@@ -785,6 +785,13 @@ _REJECT_REASON_LABELS: dict[str, str] = {
     "t20_budget": "would push the loss in a 20% tech drop (T20) over today's envelope limit",
     "s20_budget": "would push the loss at SPY -20% (S20) over its 25% limit",
     "envelope_unmeasured": "the risk envelope could not be measured (no live IV), so new puts wait",
+    # Run 2 foundations Task 21: the operator's /buy and /sell (the discretionary path).
+    "discretionary_over_budget": "over the 5-point discretionary budget: a typed reason sends it",
+    "discretionary_unmeasured": "the budget could not be measured (the share-origin book is unreadable)",
+    "stock_sell_not_wheel_shares": "more shares than the wheel owns (never a value or LES share)",
+    "stock_sell_uncovers_call": "would leave a short call uncovered",
+    "stock_book_unknown": "the name's share book could not be read",
+    "stock_no_quote": "no fresh two-sided quote",
     "above_value_ceiling": "strike above the value book's price worth paying",
     "release_not_paper": "closing a put to fund a value buy is paper only",
     "release_not_csp": "only a cash-secured put can be closed to free cash",
@@ -1563,6 +1570,9 @@ def format_help() -> str:
         "/halt — 🛑 Kill switch: stop all order transmission now",
         "/resume — Release the kill switch and resume execution",
         "/hold ID REASON — Hold a pending repair proposal, with a reason \\(an escalation asks\\)",
+        "/buy SYMBOL QTY — Your own share buy: a card with the envelope before and after, then one tap",
+        "/sell SYMBOL QTY — Your own share sale of the wheel's shares: a card, then one tap",
+        "/buyreason ID REASON — Send a /buy that is over the 5\\-point budget, with a typed reason",
         "/regime — Market regime \\(SPY, QQQ\\) and its new\\-CSP limits",
         "/regime off — Suspend the regime limits until the next trading day",
         "/regime on — Resume the regime limits",
@@ -2705,6 +2715,100 @@ def format_manual_buy_line(
         )
     if after.unmeasured:
         lines.append(f"Unmeasured: {', '.join(after.unmeasured)}")
+    return "\n".join(lines)
+
+
+def _disc_pair(numbers: dict, key: str, *, pct: bool, limit: str = "") -> str:
+    before, after = numbers.get(f"{key}_before"), numbers.get(f"{key}_after")
+    if before is None or after is None:
+        return "not measured"
+    digits = 1 if pct else 2
+
+    def fmt(v: float) -> str:
+        shown = round(v, digits) + 0.0  # a loss of nothing reads 0.0, never -0.0
+        return f"{shown:.{digits}f}%" if pct else f"{shown:.{digits}f}"
+
+    return f"{fmt(before)} → {fmt(after)}{limit}"
+
+
+def format_discretionary_card(
+    *,
+    intent_id: int,
+    side: str,
+    symbol: str,
+    qty: int,
+    mid: float | None,
+    numbers: dict,
+    reasons: list[str],
+    status: str,
+    over_budget: bool,
+    s10_target2_pct: float = 10.0,
+    ttl_minutes: int = 10,
+) -> str:
+    """The card of an operator ``/buy`` or ``/sell`` (Run 2 foundations Task 22; rulings R-E1,
+    R-E2): what would be sent, S10, S20, U_ew and T20 before and after beside L(t) (a buy; a sell
+    lowers risk and meets no budget), the budget left, and how to send it. Plain text. A refused
+    intent says why and offers nothing; over the budget it names ``/buyreason``."""
+    kind = "buy" if side.upper() == "BUY" else "sell"
+    lines = [f"Manual {kind}: {side.upper()} {qty} {symbol} (intent {intent_id}, tap-only)"]
+    if status == "refused":
+        why = ", ".join(
+            f"{_REJECT_REASON_LABELS.get(r, r)} ({r})" if r in _REJECT_REASON_LABELS else r
+            for r in reasons
+        )
+        return "\n".join([*lines, f"Refused: {why}. Nothing was sent."])
+    if mid is not None:
+        lines.append(f"Limit at the mid, ${mid:,.2f} on a fresh quote; it is re-gated when sent.")
+    if kind == "sell":
+        lines.append("A sale lowers risk, so there is no budget test and no reason is needed.")
+    elif numbers:
+        s10_limit, uew_limit, s20_limit = (
+            numbers.get("s10_limit"),
+            numbers.get("uew_limit"),
+            numbers.get("s20_limit"),
+        )
+        t20_limit = numbers.get("t20_limit")
+        lines += [
+            "S10 " + _disc_pair(numbers, "s10", pct=True, limit=f" (L(t) {_env_pct(s10_limit)})"),
+            "S20 "
+            + _disc_pair(
+                numbers,
+                "s20",
+                pct=True,
+                limit=" (no limit)" if s20_limit is None else f" (limit {s20_limit:.1f}%)",
+            ),
+            "U_ew "
+            + _disc_pair(
+                numbers,
+                "uew",
+                pct=False,
+                limit="" if uew_limit is None else f" (L(t) {uew_limit:.2f})",
+            ),
+            "T20 "
+            + _disc_pair(
+                numbers,
+                "t20",
+                pct=True,
+                limit=" (no limit)" if t20_limit is None else f" (limit {t20_limit:.1f}%)",
+            ),
+        ]
+        left_b, left_a = numbers.get("budget_left_before"), numbers.get("budget_left_after")
+        if left_b is None or left_a is None:
+            lines.append("Discretionary budget: not measured")
+        else:
+            lines.append(f"Discretionary: budget left {left_b:.1f} → {left_a:.1f} pts")
+        budget = numbers.get("budget", 5.0)
+        lines.append(
+            f"At the {s10_target2_pct:g}% second target the budget stays {budget:g} points, "
+            f"so the system's own room shrinks to {s10_target2_pct - budget:g}."
+        )
+    if over_budget:
+        lines.append(
+            f"Over the budget: reply /buyreason {intent_id} <reason> "
+            "(at least 10 characters) to send it."
+        )
+    else:
+        lines.append(f"Tap Send to place it, or Cancel. It expires in {ttl_minutes} minutes.")
     return "\n".join(lines)
 
 

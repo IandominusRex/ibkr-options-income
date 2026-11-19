@@ -856,3 +856,69 @@ def _news_brief(*, payload: dict, **_: Any) -> dict:
     except briefs.InvalidSymbol as exc:
         raise CommandFailed("invalid_symbol") from exc
     return {"request_id": req, "symbol": sym}
+
+
+# ---------------------------------------------------------------------------
+# Run 2 foundations Task 22 — the web order form (`discretionary_order`, `discretionary_confirm`).
+#
+# The same path as Telegram's /buy and /sell (``src/execution/discretionary_orders.py``): the first
+# kind opens an intent, measures it and posts the card to Telegram; the second is the tap that
+# sends it (the stock order path, gated at decision and again at send time). The send runs as a
+# background task, so the drain is not held for the fill timeout; the web polls the intent.
+# ---------------------------------------------------------------------------
+
+
+async def _post_discretionary_card(bot: Any, chat_id: str, prepared: Any) -> None:
+    """The intent's card in the account thread, as Telegram's /buy posts it (best effort: the
+    intent stands and the web shows it even when Telegram is down)."""
+    from src.notify.sender import discretionary_card, thread_id
+
+    try:
+        text, markup = discretionary_card(prepared)
+        await bot.send_message(
+            chat_id=chat_id,
+            message_thread_id=thread_id(get_config().secrets.telegram_thread_account),
+            text=text,
+            reply_markup=markup,
+        )
+    except Exception:
+        log.warning("discretionary card %s not posted", prepared.intent_id, exc_info=True)
+
+
+@register("discretionary_order")
+async def _discretionary_order(
+    *, command: Any, ib: Any, bot: Any, chat_id: str, payload: dict, **_: Any
+) -> dict:
+    from src.api.models.commands import DiscretionaryOrderPayload
+    from src.execution import discretionary_orders as do
+
+    p = DiscretionaryOrderPayload(**payload)
+    prepared = await do.request(ib, p.side, p.symbol.lstrip("$").upper(), p.qty, "web")
+    await _post_discretionary_card(bot, chat_id, prepared)
+    return {
+        "intent_id": prepared.intent_id,
+        "status": prepared.status,
+        "within_budget": prepared.within_budget,
+        "over_budget": prepared.over_budget,
+        "reasons": prepared.reasons,
+        "numbers": prepared.numbers,
+    }
+
+
+@register("discretionary_confirm")
+async def _discretionary_confirm(
+    *, command: Any, ib: Any, bot: Any, chat_id: str, payload: dict, **_: Any
+) -> dict:
+    from src.api.models.commands import DiscretionaryConfirmPayload
+    from src.execution import discretionary_orders as do
+
+    p = DiscretionaryConfirmPayload(**payload)
+    try:
+        intent = do.start_send(ib, p.intent_id, p.reason)
+    except do.NotSendable as exc:
+        raise CommandFailed(exc.code, {"text": exc.text}) from exc
+    return {
+        "intent_id": p.intent_id,
+        "status": intent.status if intent is not None else "unknown",
+        "order_ref": f"manual:{p.intent_id}",
+    }

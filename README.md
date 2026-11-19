@@ -62,6 +62,7 @@ live-cutover checklist), **[STATUS.md](STATUS.md)**; to fork and run it yourself
 | `/news` | Link to the latest news digest |
 | `/regime` | Market regime for SPY and QQQ (normal / cautious / stressed / crisis) and what it means for new puts; `/regime off` suspends the regime limits for the rest of the trading day, `/regime on` resumes them |
 | `/hold ID REASON` | Answer a pending repair proposal "hold" with a reason (an escalation at a 15% drawdown asks for one); sells nothing |
+| `/buy SYMBOL QTY` · `/sell SYMBOL QTY` · `/buyreason ID REASON` | Your own share order: a card with the envelope before and after and the 5-point discretionary budget left, then one tap to send (over the budget, a typed reason); a sell is the wheel's shares only. Gated twice, tap-only |
 | `/value`, `/value NAME`, `/value NAME analyse` | The value book: the top names per list and the proposals waiting for your tap (with Approve / Reject buttons), one name's stored ticker file (refreshed in the background when stale), or a request for Claude's read of it |
 | `/expire` | Expire all pending approvals (clears the queue without executing) |
 | `/health` | System health check: IBKR connections, database, time since last scan, pending/open counts |

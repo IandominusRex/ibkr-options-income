@@ -93,6 +93,8 @@ DETERMINISTIC = sorted(
         SRC / "execution" / "position_audit.py",
         # Task 21: the discretionary intents' table (the manual stock source's state)
         SRC / "storage" / "discretionary.py",
+        # Task 22: the operator's /buy and /sell through the stock order path
+        SRC / "execution" / "discretionary_orders.py",
     }
 )
 

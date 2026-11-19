@@ -158,6 +158,13 @@ _REASON_LABELS: dict[str, str] = {
     "t20_budget": "would push the loss in a 20% tech drop (T20) over today's envelope limit",
     "s20_budget": "would push the loss at SPY -20% (S20) over its 25% limit",
     "envelope_unmeasured": "the risk envelope could not be measured (no live IV), so new puts wait",
+    # Run 2 foundations Task 21: the operator's /buy and /sell (the discretionary path).
+    "discretionary_over_budget": "over the 5-point discretionary budget: a typed reason sends it",
+    "discretionary_unmeasured": "the budget could not be measured (the share-origin book is unreadable)",
+    "stock_sell_not_wheel_shares": "more shares than the wheel owns (never a value or LES share)",
+    "stock_sell_uncovers_call": "would leave a short call uncovered",
+    "stock_book_unknown": "the name's share book could not be read",
+    "stock_no_quote": "no fresh two-sided quote",
     "above_value_ceiling": "strike above the value book's price worth paying",
     "release_not_paper": "closing a put to fund a value buy is paper only",
     "release_not_csp": "only a cash-secured put can be closed to free cash",

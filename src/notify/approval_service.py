@@ -30,6 +30,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import signal
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
@@ -389,6 +390,9 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     data = query.data or ""
     if data.startswith("repair:"):
         await _handle_repair_button(query, context, data)
+        return
+    if data.startswith("disc:"):
+        await _handle_discretionary_button(query, context, data)
         return
     parts = data.split(":", 1)
     if len(parts) != 2 or parts[0] not in ("approve", "reject"):
@@ -1575,6 +1579,143 @@ async def handle_hold_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     await update.message.reply_text(f"Held proposal {proposal_id}. Reason logged: {reason}")
 
 
+_DISC_SYMBOL = re.compile(r"^[A-Za-z][A-Za-z0-9.\-]{0,9}$")
+
+
+async def _discretionary_command(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, side: str
+) -> None:
+    """``/buy SYMBOL QTY`` and ``/sell SYMBOL QTY``: the operator's own share order (Run 2
+    foundations Task 22; Mastermind §6A P4 b-c). It opens an intent and posts a card with the
+    envelope before and after; nothing is sent until a Send tap (or, over the budget, a typed
+    ``/buyreason``). The order, when sent, is the stock order path's, gated twice."""
+    if not _is_authorized(update) or update.message is None:
+        return
+    args = list(context.args or [])
+    usage = f"Usage: /{side.lower()} SYMBOL QTY (QTY a whole number of shares)"
+    try:
+        qty = int(args[1]) if len(args) == 2 else 0
+    except ValueError:
+        qty = 0
+    if len(args) != 2 or not _DISC_SYMBOL.match(args[0].lstrip("$")) or qty < 1:
+        await update.message.reply_text(usage)
+        return
+    from src.execution import discretionary_orders as do
+    from src.notify.sender import discretionary_card
+
+    ib: IB | None = context.bot_data.get("ib_exec")
+    prepared = await do.request(ib, side, args[0].lstrip("$").upper(), qty, "telegram")
+    text, markup = discretionary_card(prepared)
+    await update.message.reply_text(text, reply_markup=markup)
+
+
+async def handle_buy_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """``/buy SYMBOL QTY``: see ``_discretionary_command``."""
+    await _discretionary_command(update, context, "BUY")
+
+
+async def handle_sell_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """``/sell SYMBOL QTY``: see ``_discretionary_command``."""
+    await _discretionary_command(update, context, "SELL")
+
+
+def _spawn_discretionary_send(
+    ib: IB | None,
+    intent_id: int,
+    reason: str | None,
+    reply: Callable[[str], Awaitable[Any]],
+) -> None:
+    """The send as its own task (a stock order waits up to the fill timeout; the bot keeps serving),
+    as ``_handle_repair_button`` does."""
+    from src.execution import discretionary_orders as do
+
+    async def _send() -> None:
+        line = await do.send(ib, intent_id, reason=reason)
+        try:
+            await reply(f"Manual order {intent_id}: {line}")
+        except Exception:
+            logger.warning(
+                "discretionary %s: the reply was not delivered", intent_id, exc_info=True
+            )
+
+    task = asyncio.create_task(_send())
+    _DISC_TASKS.add(task)
+    task.add_done_callback(_DISC_TASKS.discard)
+
+
+_DISC_TASKS: set[asyncio.Task[None]] = set()
+
+
+async def handle_buyreason_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """``/buyreason ID REASON``: send a ``/buy`` that is over the discretionary budget, with a typed
+    reason (at least 10 characters; R-E2). The reason is logged on the intent and in the order's
+    snapshot. The envelope stays hard: the send-time gate still refuses a buy that breaches it."""
+    if not _is_authorized(update) or update.message is None:
+        return
+    from src.execution import discretionary_orders as do
+
+    args = list(context.args or [])
+    usage = "Usage: /buyreason <intent id> <your reason> (at least 10 characters)"
+    try:
+        intent_id = int(args[0].lstrip("#")) if args else None
+    except ValueError:
+        intent_id = None
+    reason = " ".join(args[1:]).strip()
+    if intent_id is None:
+        await update.message.reply_text(usage)
+        return
+    if len(reason) < do.MIN_REASON_CHARS:
+        await update.message.reply_text(
+            f"A reason needs at least {do.MIN_REASON_CHARS} characters. {usage}"
+        )
+        return
+    await update.message.reply_text(f"Sending intent {intent_id} with your reason.")
+    _spawn_discretionary_send(
+        context.bot_data.get("ib_exec"), intent_id, reason, update.message.reply_text
+    )
+
+
+async def _handle_discretionary_button(
+    query: Any, context: ContextTypes.DEFAULT_TYPE, data: str
+) -> None:
+    """``disc:<id>:send|cancel``: the tap on an operator order card. Send claims the intent
+    atomically (a second tap, or an expired intent, sends nothing) and hands it to the stock order
+    path; an over-budget intent needs ``/buyreason`` instead."""
+    from src.execution import discretionary_orders as do
+
+    parts = data.split(":")
+    if len(parts) != 3 or parts[2] not in ("send", "cancel"):
+        logger.warning("Unexpected discretionary callback_data: %r", data)
+        return
+    try:
+        intent_id = int(parts[1])
+    except ValueError:
+        logger.warning("Non-integer intent id in callback_data: %r", data)
+        return
+    if parts[2] == "cancel":
+        done = await asyncio.to_thread(do.cancel, intent_id)
+        await query.edit_message_text(
+            f"Cancelled intent {intent_id}: nothing was sent."
+            if done
+            else f"Intent {intent_id} is no longer pending: nothing was sent."
+        )
+        return
+    from src.storage.discretionary import expire_stale, load_intent
+
+    await asyncio.to_thread(expire_stale, datetime.now(UTC))
+    intent = await asyncio.to_thread(load_intent, intent_id)
+    if intent is not None and intent.status == "pending" and do.needs_reason(intent, None):
+        if query.message is not None:
+            await query.message.reply_text(
+                f"Over the budget: reply /buyreason {intent_id} <reason> "
+                f"(at least {do.MIN_REASON_CHARS} characters). Nothing was sent."
+            )
+        return
+    _spawn_discretionary_send(
+        context.bot_data.get("ib_exec"), intent_id, None, query.edit_message_text
+    )
+
+
 async def handle_regime_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Show the market regime and its limits, or suspend / resume them.
 
@@ -2524,7 +2665,7 @@ async def _run_service(token: str, chat_id: str) -> None:
     app.bot_data["ib_scan"] = ib_scan
 
     # Button callbacks
-    app.add_handler(CallbackQueryHandler(handle_button, pattern="^(approve|reject|repair):"))
+    app.add_handler(CallbackQueryHandler(handle_button, pattern="^(approve|reject|repair|disc):"))
     app.add_handler(CallbackQueryHandler(handle_live_confirm, pattern="^confirm_live:"))
     app.add_handler(CallbackQueryHandler(handle_close_short, pattern="^close_short:"))
     app.add_handler(CallbackQueryHandler(handle_value_button, pattern="^vbook:"))
@@ -2544,6 +2685,9 @@ async def _run_service(token: str, chat_id: str) -> None:
     app.add_handler(CommandHandler("halt", handle_halt_command))
     app.add_handler(CommandHandler("resume", handle_resume_command))
     app.add_handler(CommandHandler("hold", handle_hold_command))
+    app.add_handler(CommandHandler("buy", handle_buy_command))
+    app.add_handler(CommandHandler("sell", handle_sell_command))
+    app.add_handler(CommandHandler("buyreason", handle_buyreason_command))
     app.add_handler(CommandHandler("regime", handle_regime_command))
     app.add_handler(CommandHandler("calendar", handle_calendar_command))
     app.add_handler(CommandHandler("campaigns", handle_campaigns_command))

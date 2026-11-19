@@ -6616,7 +6616,9 @@
           "value_trim",
           "value_snapshot",
           "value_analyse",
-          "value_refresh"
+          "value_refresh",
+          "discretionary_order",
+          "discretionary_confirm"
         ],
         "title": "CommandKind",
         "description": "Every intent the web layer can enqueue. Later milestones register handlers."

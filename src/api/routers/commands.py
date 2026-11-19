@@ -43,8 +43,11 @@ router = APIRouter(prefix="/commands", tags=["commands"])
 # and tests/test_write_path_invariants.py::test_control_kinds_never_require_live_confirmation.
 # `value_approve` and `value_trim` reach an order through the value process (an approved buy may
 # release wheel capital), so they confirm in live too, though the value process refuses live.
+# `discretionary_confirm` (Run 2 foundations Task 22) is the web form's Send for a manual share
+# order, so it confirms in live too; `discretionary_order` only opens an intent and sends nothing.
 _LIVE_CONFIRM_KINDS: frozenset[CommandKind] = frozenset(
     {
+        CommandKind.DISCRETIONARY_CONFIRM,
         CommandKind.APPROVE,
         CommandKind.PROMOTE,
         CommandKind.ROLL_REQUEST,

@@ -12,6 +12,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import IntegrityError
@@ -1093,6 +1094,42 @@ def repair_keyboard(
     if must_answer:
         row.append(InlineKeyboardButton("Hold", callback_data=f"repair:{proposal_id}:hold"))
     return InlineKeyboardMarkup([row])
+
+
+def discretionary_keyboard(intent_id: int, *, send: bool) -> InlineKeyboardMarkup:
+    """Send / Cancel for an operator ``/buy`` or ``/sell`` card (``disc:<id>:send|cancel``). Over
+    the budget there is no Send: a typed ``/buyreason <id> <reason>`` is what sends it (Run 2
+    foundations Task 22, R-E2). A refused intent has no buttons (the caller passes no keyboard)."""
+    row = []
+    if send:
+        row.append(InlineKeyboardButton("✅ Send", callback_data=f"disc:{intent_id}:send"))
+    row.append(InlineKeyboardButton("❌ Cancel", callback_data=f"disc:{intent_id}:cancel"))
+    return InlineKeyboardMarkup([row])
+
+
+def discretionary_card(prepared: Any) -> tuple[str, InlineKeyboardMarkup | None]:
+    """The text and buttons for a measured operator intent (``discretionary_orders.PreparedIntent``):
+    Send and Cancel within the budget, Cancel alone over it, none when it was refused."""
+    from src.common.config import get_envelope_cfg
+    from src.notify.formatters import format_discretionary_card
+    from src.storage.discretionary import INTENT_TTL_MINUTES
+
+    text = format_discretionary_card(
+        intent_id=prepared.intent_id,
+        side=prepared.side,
+        symbol=prepared.symbol,
+        qty=prepared.qty,
+        mid=prepared.mid,
+        numbers=prepared.numbers,
+        reasons=prepared.reasons,
+        status=prepared.status,
+        over_budget=prepared.over_budget,
+        s10_target2_pct=get_envelope_cfg().s10_target2_pct,
+        ttl_minutes=INTENT_TTL_MINUTES,
+    )
+    if prepared.status != "pending":
+        return text, None
+    return text, discretionary_keyboard(prepared.intent_id, send=prepared.within_budget)
 
 
 async def send_repair_cards(

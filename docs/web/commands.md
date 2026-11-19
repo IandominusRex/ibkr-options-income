@@ -547,6 +547,47 @@ strike or expiry would rank on a fresh chain.
   `/news TICKER` enqueues the same request directly (`origin: "telegram"`), not through this kind.
 - **Milestone:** News thread (docs/superpowers/plans/2026-10-09-news-thread.md Tasks 28-30).
 
+### `discretionary_order` — open a manual `/buy` or `/sell` intent (Run 2 foundations Task 22)
+
+- **Payload:** `{ side: "BUY" | "SELL", symbol: str, qty: int }` — symbol `^\$?[A-Za-z][A-Za-z0-9.\-]{0,9}$`
+  (a leading `$` and lower case are normalised), `qty` a whole number from 1 to 1,000,000, extra keys refused.
+- **Dedupe key:** `None` (each request is its own intent).
+- **Applied by:** the drain's `_discretionary_order` handler: `src.execution.discretionary_orders.request`
+  writes one `discretionary_intents` row (`requested_by: "web"`), measures it (a fresh quote and the Rules
+  Engine's gate on live IV; the envelope before and after and the budget used) and posts the same card as
+  Telegram's `/buy` to the account thread. **It sends nothing.** A gate refusal (any reason but the budget
+  alone) leaves the intent `refused`; a buy over `envelope.discretionary_budget_points` (5) stays `pending`
+  with `over_budget: true`, and needs a typed reason (at least 10 characters) on the confirm.
+- **Result:** `{"intent_id": int, "status": "pending" | "refused", "within_budget": bool,
+  "over_budget": bool, "reasons": [str], "numbers": {s10_before, s10_after, s20_*, uew_*, t20_*, the limits,
+  budget, budget_used_*, budget_left_*, mid, measured_at, over_budget}}`. The web then polls
+  `GET /discretionary/intents/{id}` (read-only).
+- **Live mode:** No confirmation: it opens an intent and sends nothing.
+- **Failure modes:** none of its own; a refusal is a normal result (`status: "refused"` and the reasons), and an
+  unconnected broker refuses the intent with `broker not connected: nothing was sent`.
+- **Reachable from:** the manual order form (`ManualOrder`, Task 23), or `POST /commands` directly.
+
+### `discretionary_confirm` — send a manual intent (Run 2 foundations Task 22)
+
+- **Payload:** `{ intent_id: int, reason?: str }` — `reason` (at most 500 characters) is required, at least 10
+  characters, only when the intent was measured over the budget; extra keys refused.
+- **Dedupe key:** `None` (the intent's atomic claim is the guard: a second confirm cannot send twice).
+- **Applied by:** `_discretionary_confirm`: `discretionary_orders.start_send` claims the intent atomically
+  (`pending` to `sent`) and runs the order as a background task, so the drain is not held for the fill timeout.
+  The order is the stock order path's: a `LimitOrder` at the mid of a fresh quote on a qualified contract, gated
+  by `risk_engine.validate_stock_order` at decision time and again at send time, with
+  `orderRef = "manual:<intent_id>"` written before `placeOrder`. A send-time refusal (the envelope is hard, a
+  reason does not override it) moves the intent to `refused` with its reasons. The reason is logged on the
+  intent and in the order's snapshot.
+- **Result:** `{"intent_id": int, "status": "sent", "order_ref": "manual:<id>"}`; read the outcome from
+  `GET /discretionary/intents/{id}` (`status`, `result`).
+- **Live mode:** Needs the second confirmation (`confirm_token`), like `approve`: it reaches an order.
+- **Failure modes:** `intent_unknown`, `intent_expired` (older than ten minutes), `intent_not_pending` (already
+  sent, refused, cancelled), `reason_required` (over the budget with no typed reason of at least 10 characters;
+  nothing is claimed), `broker_unavailable` (the intent is refused). `detail.text` carries the sentence.
+- **Reachable from:** the manual order form (Task 23), or `POST /commands` directly. Telegram's `/buy`, `/sell`,
+  `/buyreason` and the card's Send / Cancel buttons use the same module and write the same table.
+
 ---
 
 ## The value book's kinds (value book Part 6, spec §9.7)
