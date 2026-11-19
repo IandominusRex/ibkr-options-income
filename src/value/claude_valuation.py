@@ -8,11 +8,17 @@ value is more than 75% of the whole (the validator of spec §6.5), and caps it a
 ``clamp_multiple`` (1.5) x Python's own fair value for the list. The capped value is the one
 that is used; the uncapped one is kept for the operator to read. Where Python has no fair value,
 Claude's cannot be used either.
+
+Run 2 Track V (Mastermind spec §10.9) moves the value verdict from drivers to a **menu**: Python
+builds five scenarios per list, each driver at a fixed quantile of the same filed-history bound
+(``build_menu``), computes each one's value with the same arithmetic, and Claude chooses a letter,
+never a number (Tasks 31-32 wire the letter in and retire the drivers path above).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from src.common.config import ValueRulesCfg
 from src.common.value_ai_types import DriverBounds, Drivers, Range
@@ -124,6 +130,39 @@ def two_stage_dcf(
     return Dcf(value=total, terminal_share=pv_terminal / total)
 
 
+def _drivers_value(
+    card: ValueScorecard, bounds: DriverBounds, kept: Drivers, rules: ValueRulesCfg
+) -> tuple[float | None, float | None, str | None]:
+    """Python's fair value for one complete driver set: ``(value, terminal_share, unreliable)``.
+    The value is the justified P/TBV for banks and insurers and the two-stage DCF otherwise; it is
+    still returned beside ``unreliable`` when only the 75% terminal check failed (the caller
+    decides whether to keep it). ``unreliable`` is None for a usable value."""
+    if bounds.method == "ptbv":
+        assert kept.rote is not None and kept.terminal is not None and kept.discount is not None
+        tbv = card.metrics.get("tbv_ps")
+        assert tbv is not None  # bounds_for refused a name without it
+        if kept.rote <= kept.terminal or tbv <= 0 or kept.discount <= kept.terminal:
+            return None, None, "ROTE at or below growth"
+        return (kept.rote - kept.terminal) / (kept.discount - kept.terminal) * tbv, None, None
+    assert kept.margin is not None and kept.growth is not None
+    assert kept.terminal is not None and kept.discount is not None
+    revenue_ps = card.metrics.get("revenue_ps_ttm")
+    assert revenue_ps is not None  # bounds_for refused a name without it
+    base = kept.margin * revenue_ps
+    out = (
+        None
+        if base <= 0
+        else two_stage_dcf(
+            base, kept.growth, kept.discount, kept.terminal, rules.valuation.dcf_years
+        )
+    )
+    if out is None:
+        return None, None, "the cash flow is not positive"
+    if out.terminal_share > rules.valuation.terminal_value_max_share:
+        return out.value, out.terminal_share, "terminal value above 75% of the whole"
+    return out.value, out.terminal_share, None
+
+
 def claude_fair_value(
     card: ValueScorecard, list_name: str, drivers: Drivers, rules: ValueRulesCfg
 ) -> ClaudeValue:
@@ -138,53 +177,18 @@ def claude_fair_value(
     kept, clamps = clamp_drivers(drivers, bounds)
     if kept is None:
         return ClaudeValue(None, python_fair_value=python_fv, unreliable="a driver is missing")
-    terminal_share: float | None = None
-    if bounds.method == "ptbv":
-        assert kept.rote is not None and kept.terminal is not None and kept.discount is not None
-        tbv = card.metrics.get("tbv_ps")
-        assert tbv is not None  # bounds_for refused a name without it
-        if kept.rote <= kept.terminal or tbv <= 0:
-            return ClaudeValue(
-                None,
-                python_fair_value=python_fv,
-                unreliable="ROTE at or below growth",
-                clamps=clamps,
-                drivers=kept,
-            )
-        uncapped = (kept.rote - kept.terminal) / (kept.discount - kept.terminal) * tbv
-    else:
-        assert kept.margin is not None and kept.growth is not None
-        assert kept.terminal is not None and kept.discount is not None
-        revenue_ps = card.metrics.get("revenue_ps_ttm")
-        assert revenue_ps is not None  # bounds_for refused a name without it
-        base = kept.margin * revenue_ps
-        out = (
-            None
-            if base <= 0
-            else two_stage_dcf(
-                base, kept.growth, kept.discount, kept.terminal, rules.valuation.dcf_years
-            )
+    uncapped, terminal_share, unreliable = _drivers_value(card, bounds, kept, rules)
+    if unreliable is not None:
+        return ClaudeValue(
+            None,
+            uncapped=uncapped,
+            python_fair_value=python_fv,
+            unreliable=unreliable,
+            clamps=clamps,
+            drivers=kept,
+            terminal_share=terminal_share,
         )
-        if out is None:
-            return ClaudeValue(
-                None,
-                python_fair_value=python_fv,
-                unreliable="the cash flow is not positive",
-                clamps=clamps,
-                drivers=kept,
-            )
-        terminal_share = out.terminal_share
-        if terminal_share > rules.valuation.terminal_value_max_share:
-            return ClaudeValue(
-                None,
-                uncapped=out.value,
-                python_fair_value=python_fv,
-                unreliable="terminal value above 75% of the whole",
-                clamps=clamps,
-                drivers=kept,
-                terminal_share=terminal_share,
-            )
-        uncapped = out.value
+    assert uncapped is not None
     cap = rules.claude.clamp_multiple * python_fv
     return ClaudeValue(
         fair_value=min(uncapped, cap),
@@ -195,3 +199,79 @@ def claude_fair_value(
         drivers=kept,
         terminal_share=terminal_share,
     )
+
+
+# ── the scenario menu (Run 2 Task 30; Mastermind spec §10.9, rulings R-G2 and R-G3) ────────────
+
+Letter = Literal["A", "B", "C", "D", "E"]
+# The five scenarios, bear to bull: each growth, margin and ROTE driver sits at this percentile of
+# its bound, the discount rate at one minus it (R-G2).
+PCTL: dict[str, float] = {"A": 0.10, "B": 0.30, "C": 0.50, "D": 0.70, "E": 0.90}
+_TERMINAL_P: dict[str, float] = {"A": 0.0, "B": 0.0, "C": 0.5, "D": 1.0, "E": 1.0}
+
+
+@dataclass(frozen=True, slots=True)
+class MenuItem:
+    """One scenario: its drivers (every one a quantile of a filed-history bound) and Python's
+    value for them. ``value`` is None, with ``dropped`` saying why, for a scenario Python's
+    validators refuse; it stays on the menu so the record shows it."""
+
+    letter: Letter
+    drivers: Drivers
+    value: float | None
+    dropped: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Menu:
+    """One list's menu: items A-E, and Python's own fair value, which is what X ("no view") means.
+    X is not an item."""
+
+    list_name: str
+    items: tuple[MenuItem, ...]
+    python_fair_value: float | None
+
+
+def quantile(r: Range, p: float) -> float:
+    """Linear inside the range: ``lo + p x (hi - lo)`` (R-G2)."""
+    return r.lo + p * (r.hi - r.lo)
+
+
+def _scenario_drivers(bounds: DriverBounds, letter: str) -> Drivers:
+    p = PCTL[letter]
+    terminal = quantile(bounds.terminal, _TERMINAL_P[letter])
+    discount = quantile(bounds.discount, 1.0 - p)
+    if bounds.method == "ptbv":
+        assert bounds.rote is not None
+        return Drivers(rote=quantile(bounds.rote, p), terminal=terminal, discount=discount)
+    assert bounds.growth is not None and bounds.margin is not None
+    return Drivers(
+        growth=quantile(bounds.growth, p),
+        terminal=terminal,
+        discount=discount,
+        margin=quantile(bounds.margin, p),
+    )
+
+
+def build_menu(card: ValueScorecard, list_name: str, rules: ValueRulesCfg) -> Menu | None:
+    """The five-scenario menu for one list, built only from the scorecard and the rules; None when
+    ``bounds_for`` has no history for the list or Python has no fair value (then X, which has no
+    baseline either, is the only answer)."""
+    ev = card.lists.get(list_name)
+    python_fv = ev.fair_value if ev is not None else None
+    bounds = bounds_for(card, list_name, rules)
+    if bounds is None or python_fv is None:
+        return None
+    items: list[MenuItem] = []
+    for letter in ("A", "B", "C", "D", "E"):
+        drivers = _scenario_drivers(bounds, letter)
+        value, _share, unreliable = _drivers_value(card, bounds, drivers, rules)
+        items.append(
+            MenuItem(
+                letter=letter,
+                drivers=drivers,
+                value=None if unreliable is not None else value,
+                dropped=unreliable,
+            )
+        )
+    return Menu(list_name=list_name, items=tuple(items), python_fair_value=python_fv)
