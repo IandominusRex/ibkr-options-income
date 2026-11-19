@@ -80,6 +80,8 @@ DETERMINISTIC = sorted(
         # reporting tier, fenced by tests/test_web_fence.py)
         SRC / "storage" / "stabilisation.py",
         SRC / "common" / "scoreboard_types.py",
+        # Task 16: the daily gate canaries (synthetic openings against the pure validators)
+        SRC / "engine" / "canaries.py",
     }
 )
 

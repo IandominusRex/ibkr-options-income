@@ -1065,3 +1065,19 @@ class MandateDayRow(Base):
     leg: Mapped[str | None] = mapped_column(String(12), nullable=True)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class CanaryDayRow(Base):
+    """One session's gate canaries as the EOD run stored them (Run 2 foundations Task 16): ``outcome``
+    is ``pass`` or ``fail`` (R-D2: a failed or unmeasured canary fails the session), ``results`` the
+    per-canary list (name, outcome, expected, got). One row per ET day (the EOD upserts). Read by the
+    P7 stabilisation gate (Task 18) and the activation ledger (Task 17); a record, never an input to
+    a limit."""
+
+    __tablename__ = "canary_days"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    day: Mapped[date] = mapped_column(Date, unique=True)
+    outcome: Mapped[str] = mapped_column(String(8))
+    results: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)

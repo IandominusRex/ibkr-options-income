@@ -447,6 +447,81 @@ def _store_mandate_state(today: date) -> None:
         logger.exception("EOD: the mandate state could not be stored — continuing")
 
 
+def _canary_book(
+    positions: list[PositionSnapshot], account: AccountSnapshot, today: date
+) -> tuple[Any, Any]:
+    """The inputs the gate canaries need (Run 2 foundations Task 16, R-D1): the stored-IV envelope
+    (``(room, inputs)``, built as ``repair_cards.build_and_store`` builds it, ``may_start=False`` so
+    it never starts the glide) and the sizing context. A part that cannot be built is None: its
+    canaries then read unmeasured, which fails the session (fail closed)."""
+    envelope_pair = None
+    try:
+        from src.analytics.shock_inputs import build_inputs, stored_ivs
+        from src.common.books import les_by_name_for_envelope, value_exposure
+        from src.engine.envelope import room as envelope_room
+
+        exposure = value_exposure()
+        value_by_name = dict(exposure.by_name) if exposure.active and exposure.readable else {}
+        underlyings = sorted(
+            {(p.underlying or p.symbol).upper() for p in positions if p.sec_type == "OPT"}
+        )
+        inputs = build_inputs(
+            positions,
+            nlv=account.net_liquidation,
+            value_by_name=value_by_name,
+            les_by_name=les_by_name_for_envelope(),
+            ivs=stored_ivs(underlyings),
+            today=today,
+        )
+        envelope_pair = (envelope_room(inputs, today=today, may_start=False), inputs)
+    except Exception:
+        logger.exception("EOD: the canary envelope could not be built")
+    sizing = None
+    try:
+        from src.regime.context import build_sizing_context
+
+        with session_scope() as s:
+            sizing = build_sizing_context(
+                now=datetime.now(UTC), session=s, for_send=False, positions=positions
+            )
+    except Exception:
+        logger.exception("EOD: the canary sizing context could not be built")
+    return envelope_pair, sizing
+
+
+async def _run_canaries_step(
+    positions: list[PositionSnapshot], account: AccountSnapshot, today: date
+) -> str | None:
+    """EOD step 6a'': run the gate canaries on today's book, store the day (``canary_days``) and,
+    when the session fails, send one alert to the main chat (paper only: in live the canaries are
+    stored and the alert reads off). Returns the session's outcome, or None when nothing could be
+    run or stored (the gate then sees a gap in its history, which keeps it shut). Never raises."""
+    try:
+        from src.engine.canaries import run_canaries, session_outcome
+        from src.storage.stabilisation import save_canary_day
+
+        envelope_pair, sizing = await asyncio.to_thread(_canary_book, positions, account, today)
+        results = await asyncio.to_thread(run_canaries, account, positions, envelope_pair, sizing)
+        outcome = session_outcome(results)
+        save_canary_day(today, results)
+        logger.info("EOD: gate canaries %s: %s", outcome, [(r.name, r.outcome) for r in results])
+        if outcome == "fail" and not get_config().is_live:
+            from src.notify.notices import send_notice
+
+            bad = [r for r in results if r.outcome in ("fail", "unmeasured")]
+            names = ", ".join(r.name for r in bad)
+            got = "; ".join(f"{r.name}: {', '.join(r.got) or 'nothing'}" for r in bad)
+            await send_notice(
+                f"Canary FAILED: {names} did not reject ({got}). "
+                "The P7 gate stays shut for 10 sessions.",
+                thread="main",
+            )
+        return outcome
+    except Exception:
+        logger.exception("EOD: the gate canaries failed — continuing")
+        return None
+
+
 def _scoreboard_blocks(today: date) -> tuple[list[str] | None, str | None]:
     """The R6 headline lines (None with no run boundary marked) and the MarkdownV2 protection block
     for the EOD message (Run 2 foundations Task 14). Each is best-effort: a failure leaves its part
@@ -775,6 +850,10 @@ async def run() -> None:
 
     # 6a'. The R6 mandate state for today, stored once (the scoreboard reads the journal above).
     _store_mandate_state(today)
+
+    # 6a''. The gate canaries (Task 16): each admission limit rejects a synthetic opening built
+    #       from today's book, or the P7 gate stays shut. Stores one row a day; never fatal.
+    await _run_canaries_step(positions, account, today)
 
     # 6b. Reconcile the verdict outcome ledger (deterministic, DB-only). Attaches realized
     #     outcomes to closed trades so the enrichment layer accumulates labeled history.
