@@ -121,7 +121,8 @@ class MenuItemView(BaseModel):
 
 class MenuView(BaseModel):
     """One list's scenario menu (Run 2 Track V; Mastermind spec §10.9), built by ``src/value/``
-    and sent as plain data. ``python_fair_value`` is what the letter X ("no view") means."""
+    and sent as plain data. ``python_fair_value`` is the value the letter X ("no view") stands on: the
+    verdict still applies with it (operator ruling O-G2, 2026-11-20)."""
 
     list_name: str
     items: list[MenuItemView] = Field(default_factory=list)
@@ -152,7 +153,8 @@ MenuLetter = Literal["A", "B", "C", "D", "E", "X"]
 
 class ListCall(BaseModel):
     """Claude's call on one list: a verdict from the fixed enum and a menu letter (X, the default,
-    is "no view" and means Python's baseline). Nothing numeric: a number in the reply is not read."""
+    is "no view": Python's own fair value, with the verdict still applying). Nothing numeric: a number
+    in the reply is not read."""
 
     list_name: str
     verdict: ClaudeVerdict

@@ -21,15 +21,18 @@ from src.common.value_freshness import rules_digest
 # v5 (Plan A Track V): v4 less `rules.claude.clamp_multiple`; Claude chooses a scenario letter
 # (Mastermind §10.9, R14). It also adds `rules.valuation.ttm_margin_min_share` (0.5, operator
 # ruling 2026-11-19): an operating name whose TTM FCF margin is under half its own 5-year median
-# takes the median margin as its base, so Python's baseline (what X means) is no longer a
-# capex-ramp trough. The scenario menu code (`claude_valuation.build_menu`, quantiles and the
+# takes the median margin as its base, so Python's baseline (the value X stands on) is no longer a
+# capex-ramp trough, and `rules.valuation.capex_ramp_min_ratio` (1.5, operator ruling 2026-11-20):
+# only when its TTM capex/OCF is also at least that multiple of its own 5-year median, so a
+# deteriorating business is not reset. v5 was re-pinned for that key before any deployment (it was
+# `4a6f404ef2f8` without it). The scenario menu code (`claude_valuation.build_menu`, quantiles and the
 # 75% terminal check) is outside the hash, so a change to it needs a `value_rules` bump too.
 FROZEN: dict[str, str] = {
     "v1": "e1a1b3b096b1",
     "v2": "d07717fe5348",
     "v3": "ad8841127029",
     "v4": "be30d1eaa915",
-    "v5": "4a6f404ef2f8",
+    "v5": "90b7327aaba2",
 }
 
 

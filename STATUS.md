@@ -424,17 +424,22 @@ exception: Claude's value verdict chooses a letter and never types a number.
 - **The GOOGL / META fair value** was a method fault, not a units or data fault: the base of every method was the trailing-twelve-month FCF
   less SBC, a trough in the 2026 capex ramp (GOOGL TTM capex 89% of operating cash flow). Operator ruling R-G1 (2026-11-19): an operating name
   whose TTM FCF margin is under 50% of its own 5-year median takes the median margin as its base (`rules.valuation.ttm_margin_min_share`). GOOGL
-  and META land at 0.34-1.43x price on both lists; MSFT (ratios 0.58 and 0.60) is not reset and stays at 0.19x and 0.285x.
+  and META land at 0.34-1.43x price on both lists; MSFT (ratios 0.58 and 0.60) is not reset and stays at 0.19x and 0.285x. **Operator ruling O-G2
+  (2026-11-20) adds a capex condition** (`rules.valuation.capex_ramp_min_ratio`, 1.5): the reset fires only when TTM capex / operating cash flow is
+  also at least 1.5 times the name's own 5-year median (GOOGL 2.6x, META 1.9x; MSFT's 1.85x would pass but its margin does not trigger), so a deteriorating
+  business with a flat capex ratio is not reset; no capex or OCF history, or a non-positive OCF, means no reset.
 - **The sanity quarantine:** the VALUE NOTE prints `fair value withheld (failed the sanity band)` for a list whose fair value is outside 0.1-10
   times the price (`value_text.sanity_quarantined`); the verdict stays.
 - **The scenario menu** (`claude_valuation.build_menu`): five scenarios A-E, each driver at a fixed quantile of its filed-history bound; Claude
-  returns a letter or X ("no view": Python's baseline), validated name by name (an out-of-menu letter, a number or an Ollama reply is X). The
-  effective value is the chosen scenario's, with no 1.5x cap; the breaker's cap-binding leg is replaced by an extreme-letter leg
+  returns a letter or X ("no view"), validated name by name (an out-of-menu letter or a number is X; an Ollama reply is forced to X and is never an opinion). The
+  effective value is the chosen scenario's, with no 1.5x cap; **X means Python's own fair value with Claude's verdict still applying (operator ruling O-G2, 2026-11-20,
+  reversing R-32a's "X means the whole baseline")**, bounded by Python's price and timing gates, so an X verdict can still make the value book auto-buy through
+  the usual gates; the breaker's cap-binding leg is replaced by an extreme-letter leg
   (`claude.breaker.extreme_share_max` 0.35). `value_claude_verdicts` carries `method` (`menu_v1`; `drivers_v1` on every earlier row, which is no opinion),
-  `letter` and `menu_json`. Ruleset **v5** is pinned (`4a6f404ef2f8`).
+  `letter` and `menu_json`. Ruleset **v5** is pinned (`90b7327aaba2`; re-pinned from `4a6f404ef2f8` for `capex_ramp_min_ratio` before any deployment).
 - **Known limits:** the API and the web still describe Claude's value as clamped drivers and a cap (a `menu_v1` row shows no clamp); the first v5
   night starts Claude's effect afresh (v4 opinions lapse until a name is read again); the menu's C scenario is not Python's own value (growth sits at the
-  midpoint of its bound), so a chosen C can lower the effective value; X means the whole baseline (Claude's verdict does not apply with it).
+  midpoint of its bound), so a chosen C can lower the effective value; an X verdict that Python's price or timing gates would stop still stops (it cannot lift a name over them).
 
 ## Built (2026-11-19 — Run 2 foundations, Section A: run tooling)
 

@@ -2151,9 +2151,16 @@ adds **re-evaluations** (spec §7.1) and **Stage 1b**, the point-in-time backtes
    "no view"); Python builds the five scenarios from the company's filed history, computes each one's
    fair value and uses the chosen one's, with no cap (**ruleset v5**, Run 2: copy the new keys into
    the private `config/value.yaml`: `ruleset_version: v5`, delete `rules.claude.clamp_multiple`,
-   add `claude.breaker.extreme_share_max: 0.35` and `rules.valuation.ttm_margin_min_share: 0.5`,
-   the base reset for a name in a capex ramp; X, a bad letter and every Ollama reply mean Python's
-   baseline, and a verdict from before v5 is no opinion until the name is read again). On a healthy name Claude's verdict becomes
+   add `claude.breaker.extreme_share_max: 0.35`, `rules.valuation.ttm_margin_min_share: 0.5` and
+   `rules.valuation.capex_ramp_min_ratio: 1.5`, the base reset for a name in a capex ramp: its TTM
+   FCF margin under half its own 5-year median *and* its TTM capex/operating cash flow at least 1.5
+   times its own 5-year median, so a deteriorating business is not reset). **X is not "no verdict"**
+   (operator ruling 2026-11-20): it names no scenario, so the fair value used is Python's own, but
+   Claude's validated verdict still decides the effective verdict, bounded by Python's price and
+   timing gates, and so, through the usual gates and the autonomy ladder, an X verdict can still
+   make the book auto-buy. A bad letter reads as X; a missing or malformed reply, a verdict that
+   fails validation and every Ollama reply mean Python's baseline, and a verdict from before v5 is
+   no opinion until the name is read again). On a healthy name Claude's verdict becomes
    the **effective** verdict (in paper; in live only with `claude.apply_live: true`), recorded in
    `value_effective`, and a `claude` shadow track runs beside the baseline. A breaker stops Claude's
    verdict applying if its READYs run past 3x the baseline's or its extreme letters (A or E) are more

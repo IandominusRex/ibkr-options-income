@@ -7,7 +7,8 @@ prose and the kill-trigger picks; a ``review`` (a held name's re-evaluation, spe
 adds the review state; a ``filing`` read proposes grounded facts from the sliced sections only.
 Claude never returns a fair value, a price, a strike, a size or a driver: the schema has no numeric
 field for one. It chooses a letter from the scenario menu Python built (Run 2 Track V, Mastermind
-spec §10.9), or X for "no view".
+spec §10.9), or X for "no view" (Python's own baseline value; the verdict still applies, operator
+ruling 2026-11-20).
 """
 
 from __future__ import annotations
@@ -94,8 +95,9 @@ _VERDICTS = """Verdicts, per list the name is on:
 _MENU_HELP = """Scenario menu: for each list, Python built five scenarios from this company's own filed
 history (each assumption sits at a fixed point of the range its history allows; every value is
 Python's arithmetic). Choose the ONE letter whose scenario you believe, A (bear) to E (bull), or X
-if you have no view: X means Python's own baseline fair value. A letter that is not on the menu,
-or a number, is read as X. You return the letter and a verdict; never a number."""
+if you have no view: X means Python's own baseline fair value, and your verdict applies on it just
+the same. A letter that is not on the menu, or a number, is read as X. You return the letter and a
+verdict; never a number."""
 
 
 def _money(v: float | None) -> str:
@@ -115,7 +117,7 @@ def _menus(req: AnalystRequest) -> str:
                 lines.append(f"  {item.letter} {name}: not available (Python dropped it)")
             else:
                 lines.append(f"  {item.letter} {name}: {_money(item.value)} a share · {drivers}")
-        lines.append("  X no view: Python's baseline")
+        lines.append("  X no view: Python's baseline value; your verdict still applies")
         blocks.append("\n".join(lines))
     return "\n".join(blocks) or "(no menu: choose X for every list)"
 

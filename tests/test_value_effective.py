@@ -58,3 +58,27 @@ def test_unknown_and_not_applicable_are_final() -> None:
     assert _eff(unknown, "READY", 60.0).verdict == "UNKNOWN"
     etf = build_scorecard(inputs(is_etf=True), CFG)
     assert _eff(etf, "READY", 60.0).verdict == "NOT_APPLICABLE"
+
+
+@pytest.mark.parametrize(
+    ("card", "claude", "verdict"),
+    [
+        (CHEAP, "READY", "READY"),  # Claude's READY, Python's gates pass
+        (CHEAP, "NO", "NO"),  # Claude stops a name Python would buy
+        (CHEAP, "WATCH", "WATCH"),
+        (DEAR, "READY", "WAIT"),  # 40 > Python's own ceiling 35.14: the price gate bounds it
+        (SOON, "READY", "WATCH"),  # the timing gate bounds it
+    ],
+)
+def test_an_x_verdict_decides_on_pythons_own_fair_value_bounded_by_its_gates(
+    card, claude, verdict
+) -> None:
+    """O-G2 (operator, 2026-11-20): X carries Python's own fair value (no scenario, no number of
+    Claude's); the verdict decides and Python's price and timing gates bound it."""
+    python = card.lists["deep_value"]
+    out = _eff(card, claude, python.fair_value)
+    assert (out.verdict, out.decided_by) == (verdict, "claude")
+    assert out.fair_value == python.fair_value and out.margin_of_safety is not None
+    assert out.entry_ceiling == pytest.approx(python.entry_ceiling)
+    assert out.margin_of_safety == pytest.approx(python.margin_of_safety)
+    assert out.python_verdict == card.verdict_for("deep_value")

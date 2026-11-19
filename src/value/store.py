@@ -317,8 +317,8 @@ class ValueClaudeReadRow(ValueBase):
 
 class ValueClaudeVerdictRow(ValueBase):
     """Claude's validated verdict on one list (spec §8.2, §8.3): a verdict from a fixed set, a
-    menu letter (A-E, or X for "no view": Python's baseline), the menu Python built and the value
-    of the scenario chosen. The one Claude table the gate reads (spec §9.4, §16)."""
+    menu letter (A-E, or X for "no view": Python's own value), the menu Python built and the value
+    of the scenario chosen (X's is Python's, and the verdict still applies). The one Claude table the gate reads (spec §9.4, §16)."""
 
     __tablename__ = "value_claude_verdicts"
 

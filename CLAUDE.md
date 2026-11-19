@@ -124,24 +124,31 @@ the value book's effective verdict (READY / WATCH / WAIT / NO), bounded by Pytho
 gates, and its fair value replaces Python's in the entry ceiling and the margin of safety, and from
 Part 5 the size tier and the wheel's value-suggested put ceiling. That fair value is never a number
 Claude typed: Claude chooses one of five scenarios Python builds from the company's filed history
-(bear to bull, each driver at a fixed quantile of its bound), or X for Python's baseline; Python
-computes each scenario's value (`src/value/claude_valuation.py::build_menu`). Python's baseline,
-which X means, takes the 5-year median FCF margin as its base for an operating name whose
-trailing-twelve-month margin is under half of it (a capex-ramp trough, not the steady state:
-`rules.valuation.ttm_margin_min_share`, operator ruling 2026-11-19). It is applied in paper and
+(bear to bull, each driver at a fixed quantile of its bound), or X for no scenario; Python
+computes each scenario's value (`src/value/claude_valuation.py::build_menu`). **X is not "no
+verdict" (operator ruling 2026-11-20):** it names no scenario, so no number moves and the fair
+value used is Python's own baseline, but Claude's validated verdict still decides the effective
+verdict, bounded by Python's price and timing gates exactly as with a scenario letter. Python's
+baseline takes the 5-year median FCF margin as its base for an operating name whose
+trailing-twelve-month margin is under half of it while its capex-to-operating-cash-flow ratio is at
+least 1.5 times its own 5-year median (a capex-ramp trough, not a deteriorating business and not the
+steady state: `rules.valuation.ttm_margin_min_share` and `capex_ramp_min_ratio`, operator rulings
+2026-11-19 and 2026-11-20). It is applied in paper and
 **record-only in live** (`value.claude.apply_live: false`) until the go-live review has read the
 Claude-vs-baseline record; a breaker stops it applying when Claude's READYs run away from the
 baseline's or its extreme letters (A or E) pass a set share of the month's calls; an Ollama-produced
-verdict, a malformed reply or a missing or out-of-menu letter means Python's baseline. Claude never
+verdict, a malformed reply or a verdict that fails validation means Python's baseline (a missing or
+out-of-menu letter reads as X: Python's own value, the verdict still applying). Claude never
 lifts a name over a gate or the Rules Engine, sets a price, a strike or a size directly, moves a
 stop, or causes an automatic sale (an exit only Claude's value would fire waits for a tap).
 `value_claude_verdicts` holds each verdict with its letter, the whole menu Python built and the
-chosen scenario's value (beside Python's own); rows written before ruleset v5 are labelled
-`drivers_v1` and read as no opinion. The verdict that decides, and the baseline it replaced, are in
+value used (the chosen scenario's, or Python's own for X; beside Python's own); rows written before
+ruleset v5 are labelled `drivers_v1` and read as no opinion. The verdict that decides, and the baseline it replaced, are in
 `value_effective`, and the `claude` shadow track measures it (`python -m scripts.value_report`).
 
 **Said outright, because it is a consequence and not a side note:** a Claude-decided effective READY
-that Python's gate passes can make the value book *auto-buy* (the autonomy ladder allows it), and an
+that Python's gate passes can make the value book *auto-buy* (the autonomy ladder allows it; an X
+verdict counts, since it decides on Python's own fair value even though it names no scenario), and an
 auto buy short of cash opens a funding request whose capital-release closes of **wheel cash-secured
 puts need no tap** (a release inherits its buy's approval, Part 5 ruling 7). So an LLM verdict can,
 through two deterministic steps, cause the wheel to close puts. Python gates every step twice
@@ -543,7 +550,8 @@ the value book. It is **deterministic tier**:
   imports nothing from `src.value`, the trading path, `src.notify`, `src.ledger`, `src.storage` or
   `src.research`. It returns plain data (`src/common/value_ai_types.py`, pydantic only): a menu
   letter and a verdict enum per list, no number (`tests/test_value_fence.py::test_the_analyst_returns_no_number`
-  keeps `ListCall` free of a numeric field and `src/value_ai/` from naming `Drivers`); `src/value/`
+  keeps `ListCall` free of a numeric field and `src/value_ai/` from naming `Drivers`); the letter X
+  names no scenario and its verdict applies on Python's own fair value (operator ruling 2026-11-20); `src/value/`
   builds the scenario menu it chooses from (`MenuView`), computes, grounds (`grounding.py`) and
   stores it, and reads its reads' cost and priority itself (`claude_reads.py`). Importing the analyst loads `src.claude.cli` alone from the
   reasoning layer (a `sys.modules` test).
@@ -566,7 +574,8 @@ the value book. It is **deterministic tier**:
   through `src/common/value_inputs.py`.
 - Parts 1–4 place, size and gate nothing: every shadow row is hypothetical. Claude's verdict (the
   second written exception under the core invariant) decides the effective verdict, the `claude`
-  shadow track and `value_effective`.
+  shadow track and `value_effective`: with a scenario letter on that scenario's value, with X on
+  Python's own (operator ruling 2026-11-20).
 - **Part 5 (Stage 3, paper only) trades.** Its gate is `src/value/risk.py::validate` (pure,
   deterministic, no model call, run at decision time and again at send time on a fresh quote); its
   orders go only through `src/value/executor.py` on clientId 31 (`LimitOrder` at mid,

@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 from src.common.config import get_config
+from src.common.value_ai_types import Drivers
 from src.value.claude_valuation import (
     ClaudeValue,
     bounds_for,
@@ -78,11 +79,14 @@ def test_no_cap_applies_an_extreme_scenario_above_one_and_a_half_times_pythons_s
     assert not hasattr(e, "clamp_bound") and not hasattr(e, "uncapped")
 
 
-def test_x_means_pythons_baseline_and_a_bad_letter_is_x() -> None:
+def test_x_and_a_bad_letter_carry_pythons_own_fair_value_never_a_scenarios() -> None:
+    """O-G2 (2026-11-20): X is no scenario, so no number of Claude's moves; the fair value the
+    verdict is bounded by is Python's own (its baseline), and nothing else changes."""
     for letter in ("X", "F", "", "12.5", "a"):
         v = menu_fair_value(STEADY, "deep_value", letter, RULES)
-        assert v.fair_value is None  # no Claude value: the effective value is Python's own
-        assert v.python_fair_value == pytest.approx(46.853626592284414)
+        assert v.fair_value == pytest.approx(46.853626592284414)  # Python's, not a scenario's
+        assert v.python_fair_value == pytest.approx(v.fair_value)
+        assert v.drivers == Drivers() and v.unreliable is None and v.letter == letter
 
 
 def test_a_dropped_scenario_has_no_value_and_says_why() -> None:
@@ -116,4 +120,6 @@ def test_without_pythons_fair_value_there_is_no_menu_and_no_claude_value() -> No
     )
     v = menu_fair_value(card, "deep_value", "C", RULES)
     assert v.fair_value is None and v.unreliable == "no menu for this list"
+    # X has Python's own value to stand on, and Python has none here: no value, so no bound
+    assert menu_fair_value(card, "deep_value", "X", RULES).fair_value is None
     assert bounds_for(STEADY, "no_such_list", RULES) is None

@@ -72,8 +72,9 @@ def _hash_without(*blocks: str, base_reset: bool = False) -> str:
     rules = ValueCfg().rules.model_dump(mode="json")
     for block in blocks:
         del rules[block]
-    if base_reset:  # v5's one valuation key (Run 2 Task 29): take it out to compare with v1-v4
+    if base_reset:  # v5's two valuation keys (Run 2 Task 29, O-G2): take them out to compare v1-v4
         del rules["valuation"]["ttm_margin_min_share"]
+        del rules["valuation"]["capex_ramp_min_ratio"]
     blob = json.dumps(rules, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
@@ -81,19 +82,23 @@ def _hash_without(*blocks: str, base_reset: bool = False) -> str:
 def test_v1_to_v5_are_pinned_and_the_example_is_v5() -> None:
     """Part 1 froze v1 (the entry rules), Part 2 v2 (+ exits), Part 3 v3 (+ re-evaluation);
     Part 4 froze v4 = v3 + Claude's bounds, before Claude's first read (spec §8.2). Run 2 Track V
-    froze v5 = v4 + the base reset, less the 1.5x cap: Claude chooses a scenario letter."""
+    froze v5 = v4 + the base reset and its capex condition, less the 1.5x cap: Claude chooses a
+    scenario letter. v5 was re-pinned for the capex key before any deployment (it was
+    ``4a6f404ef2f8`` without it); v4's pin never moved."""
     assert FROZEN["v1"] == "e1a1b3b096b1" and FROZEN["v2"] == "d07717fe5348"
     assert FROZEN["v3"] == "ad8841127029" and FROZEN["v4"] == "be30d1eaa915"
-    assert FROZEN["v5"] == "4a6f404ef2f8" == ruleset_hash(ValueCfg().rules)
+    assert FROZEN["v5"] == "90b7327aaba2" == ruleset_hash(ValueCfg().rules)
     assert ruleset_id(get_config().value) == ("v5", FROZEN["v5"])
     assert ruleset_id(ValueCfg()) == ("v5", FROZEN["v5"])
 
 
-def test_v5_is_v4_plus_the_base_reset_key_less_the_clamp_multiple() -> None:
-    """Run 2 Tasks 29 and 32: put v4's 1.5x cap back and take v5's one valuation key out, and the
-    rules hash exactly as v4's: nothing else in the ruleset moved."""
+def test_v5_is_v4_plus_the_base_reset_keys_less_the_clamp_multiple() -> None:
+    """Run 2 Tasks 29 and 32 and O-G2: put v4's 1.5x cap back and take v5's two valuation keys
+    (the base reset and its capex condition) out, and the rules hash exactly as v4's: nothing else
+    in the ruleset moved."""
     rules = ValueCfg().rules.model_dump(mode="json")
     del rules["valuation"]["ttm_margin_min_share"]
+    del rules["valuation"]["capex_ramp_min_ratio"]
     rules["claude"]["clamp_multiple"] = 1.5
     blob = json.dumps(rules, sort_keys=True, separators=(",", ":"))
     assert hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12] == FROZEN["v4"]
@@ -109,6 +114,12 @@ def test_the_base_reset_key_is_a_rule_and_bounded() -> None:
     for bad in (-0.1, 1.5):
         with pytest.raises(ValidationError):
             ValueCfg(**{"rules": {"valuation": {"ttm_margin_min_share": bad}}})
+    # the capex condition (O-G2): a rule too, 1.5 by default, never negative
+    assert cfg.rules.valuation.capex_ramp_min_ratio == 1.5
+    ramp = ValueCfg(**{"rules": {"valuation": {"capex_ramp_min_ratio": 2.0}}})
+    assert ruleset_hash(ramp.rules) != ruleset_hash(cfg.rules)
+    with pytest.raises(ValidationError):
+        ValueCfg(**{"rules": {"valuation": {"capex_ramp_min_ratio": -0.1}}})
 
 
 def test_v4_changes_no_python_rule() -> None:

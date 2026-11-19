@@ -2,11 +2,12 @@
 
 ``accept`` turns one ``AnalystResult`` into rows: per list, the verdict and the menu letter Claude
 chose, the whole scenario menu Python built (every item's drivers and value), and the chosen
-scenario's value (``claude_valuation.menu_fair_value``: Python's arithmetic, no cap; X means
-Python's baseline); the prose; the kill triggers with their thresholds bounded; and, for a review,
-the review state on the re-evaluation. Between filings a re-read may lower Claude's value, never
-raise it: a letter whose scenario values the name higher on the same accession is refused and the
-earlier letter kept.
+scenario's value (``claude_valuation.menu_fair_value``: Python's arithmetic, no cap); the prose;
+the kill triggers with their thresholds bounded; and, for a review, the review state on the
+re-evaluation. An X letter names no scenario: its value is Python's own baseline, and the verdict
+still decides on it (operator ruling O-G2, 2026-11-20). Between filings a re-read may lower
+Claude's value, never raise it: a letter whose value (X's is Python's) is higher on the same
+accession is refused and the earlier letter kept, with this read's verdict.
 
 ``opinions`` reads the latest usable verdict per name and list and rebuilds the menu on
 **tonight's** scorecard, so Claude's value moves only when the filed inputs or Python's own
@@ -154,8 +155,8 @@ def accept(
         )
         if before is not None and before.fair_value is not None:
             if value.fair_value is None:
-                # between filings a re-read that gives no usable scenario (X, a dropped one) never
-                # wipes out the earlier usable opinion: the earlier row stands
+                # between filings a re-read that names a scenario Python dropped (X is never here:
+                # its value is Python's own) never wipes out the earlier usable opinion: it stands
                 out.refused = [
                     *(out.refused or []),
                     f"{call_list.list_name}: no usable scenario on the same filing; the earlier "
@@ -265,8 +266,9 @@ def opinions(
     vs: Session, cards: list[ValueScorecard], rules: ValueRulesCfg
 ) -> dict[tuple[str, str], tuple[ClaudeOpinion, ClaudeValue]]:
     """Every name's latest CLI menu verdict per list, its fair value rebuilt from the stored
-    letter on tonight's scorecard (None for X: Python's baseline). Ignores the breaker and the
-    live switch: callers decide whether an opinion applies (``applies``)."""
+    letter on tonight's scorecard (X: Python's own baseline value, so the verdict still decides).
+    Ignores the breaker and the live switch: callers decide whether an opinion applies
+    (``applies``)."""
     by_symbol = {c.symbol: c for c in cards}
     out: dict[tuple[str, str], tuple[ClaudeOpinion, ClaudeValue]] = {}
     rows = vs.scalars(

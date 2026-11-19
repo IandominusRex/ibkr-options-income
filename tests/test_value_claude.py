@@ -99,7 +99,7 @@ def _result(read_id: int, *, verdict="READY", letter="C", backend="cli", reasons
     )
 
 
-def _accept(card, result, *, kind="standard", reevaluation_id=None):
+def _accept(card, result, *, kind="standard", reevaluation_id=None, cfg=CFG):
     with value_session() as s:
         read = ValueClaudeReadRow(
             symbol=card.symbol,
@@ -112,7 +112,7 @@ def _accept(card, result, *, kind="standard", reevaluation_id=None):
         s.add(read)
         s.flush()
         return cv.accept(
-            s, read, result.model_copy(update={"read_id": read.id}), card, CFG, now=NOW
+            s, read, result.model_copy(update={"read_id": read.id}), card, cfg, now=NOW
         )
 
 
@@ -146,10 +146,14 @@ def test_a_read_stores_the_chosen_scenarios_value_the_letter_and_the_whole_menu(
         assert s.scalars(select(ValueClaudeNoteRow)).one().profile == "p"
 
 
-def test_x_stores_no_value_and_pythons_baseline_applies(value_db) -> None:
-    _accept(CHEAP, _result(0, letter="X"))
+def test_x_stores_pythons_own_value_and_the_verdict_stands_on_it(value_db) -> None:
+    """O-G2 (operator, 2026-11-20): with a valid CLI reply an X letter no longer means Python's
+    whole baseline. The verdict decides, bounded by Python's price and timing gates, on Python's
+    own fair value; no scenario was chosen, so no number of Claude's moves."""
+    _accept(CHEAP, _result(0, letter="X", verdict="WAIT"))
     (v,) = _verdicts()
-    assert (v.method, v.letter, v.fair_value, v.verdict) == ("menu_v1", "X", None, "READY")
+    assert (v.method, v.letter, v.verdict) == ("menu_v1", "X", "WAIT")
+    assert v.fair_value == pytest.approx(46.853626592284414) == v.python_fair_value
     assert json.loads(v.drivers_json) == {
         "growth": None,
         "terminal": None,
@@ -160,11 +164,103 @@ def test_x_stores_no_value_and_pythons_baseline_applies(value_db) -> None:
     with value_session() as s:
         ops = cv.opinions(s, [CHEAP], CFG.rules)
         opinion, value = ops[("STDY", "deep_value")]
-        assert opinion.fair_value is None and value.letter == "X"
+        assert opinion.fair_value == pytest.approx(46.853626592284414) and value.letter == "X"
         eff = cv.persist_effective(
             s, [CHEAP], ops, applied=True, as_of=CHEAP.as_of, now=NOW, review_above_pct=60.0
-        )
-        assert eff[("STDY", "deep_value")].decided_by == "python"  # no scenario, no Claude value
+        )[("STDY", "deep_value")]
+        # Claude's WAIT stands though Python says READY: the verdict is Claude's
+        assert (eff.verdict, eff.decided_by, eff.python_verdict) == ("WAIT", "claude", "READY")
+        assert eff.fair_value == pytest.approx(CHEAP.lists["deep_value"].fair_value)  # Python's own
+        assert eff.entry_ceiling == pytest.approx(CHEAP.lists["deep_value"].entry_ceiling)
+
+
+def _soon():
+    from datetime import timedelta
+
+    from tests.value_fixtures import AS_OF
+
+    return build_scorecard(inputs(close=30.0, next_earnings=AS_OF + timedelta(days=3)), CFG)
+
+
+@pytest.mark.parametrize(
+    ("card", "expected"), [(CHEAP, "READY"), (DEAR, "WAIT"), (_soon(), "WATCH")]
+)
+def test_an_x_ready_is_bounded_by_pythons_price_and_timing_gates(value_db, card, expected) -> None:
+    """X + READY cannot lift a name over Python's own ceiling (DEAR: 40 against a 35.14 ceiling)
+    or its timing gate (earnings in 3 days), exactly as for a scenario letter."""
+    _accept(card, _result(0, letter="X", verdict="READY"))
+    with value_session() as s:
+        ops = cv.opinions(s, [card], CFG.rules)
+        eff = cv.persist_effective(
+            s, [card], ops, applied=True, as_of=card.as_of, now=NOW, review_above_pct=60.0
+        )[("STDY", "deep_value")]
+    assert (eff.verdict, eff.decided_by) == (expected, "claude")
+    assert eff.fair_value == pytest.approx(card.lists["deep_value"].fair_value)  # Python's own
+
+
+def test_an_x_no_still_stops_a_name_python_would_buy(value_db) -> None:
+    _accept(CHEAP, _result(0, letter="X", verdict="NO"))
+    with value_session() as s:
+        ops = cv.opinions(s, [CHEAP], CFG.rules)
+        eff = cv.persist_effective(
+            s, [CHEAP], ops, applied=True, as_of=CHEAP.as_of, now=NOW, review_above_pct=60.0
+        )[("STDY", "deep_value")]
+    assert (eff.verdict, eff.decided_by) == ("NO", "claude")
+
+
+def test_an_x_is_not_applied_when_the_breaker_is_tripped_or_in_live(value_db) -> None:
+    """The gates around Claude's verdict hold for X as for any letter: ``applied`` False (the
+    breaker, or live with apply_live off) keeps Python's baseline."""
+    _accept(CHEAP, _result(0, letter="X", verdict="NO"))
+    with value_session() as s:
+        ops = cv.opinions(s, [CHEAP], CFG.rules)
+        eff = cv.persist_effective(
+            s, [CHEAP], ops, applied=False, as_of=CHEAP.as_of, now=NOW, review_above_pct=60.0
+        )[("STDY", "deep_value")]
+        assert (eff.verdict, eff.decided_by) == ("READY", "python")
+        cv.set_breaker(s, {"tripped": True, "reason": "x"}, NOW)
+        assert cv.applies(s, CFG, is_live=False) is False
+        assert cv.applies(s, CFG, is_live=True) is False  # live: apply_live ships false
+
+
+def test_an_x_from_ollama_is_stored_and_never_an_opinion(value_db) -> None:
+    _accept(CHEAP, _result(0, letter="X", verdict="NO", backend="ollama"))
+    (v,) = _verdicts()
+    assert v.backend == "ollama" and v.letter == "X"
+    with value_session() as s:
+        assert cv.opinions(s, [CHEAP], CFG.rules) == {}
+        eff = cv.persist_effective(
+            s, [CHEAP], {}, applied=True, as_of=CHEAP.as_of, now=NOW, review_above_pct=60.0
+        )[("STDY", "deep_value")]
+    assert (eff.verdict, eff.decided_by) == ("READY", "python")
+
+
+def test_an_x_with_no_usable_reply_stores_nothing_and_python_decides(value_db) -> None:
+    """A reply the parser dropped (a verdict outside the four, X or not: see
+    ``test_value_ai``) reaches ``accept`` as no reply: the call is recorded, nothing else is."""
+    result = AnalystResult(read_id=0, reply=None, call=AnalystCall(error="unparseable", raw="?"))
+    _accept(CHEAP, result)
+    assert _verdicts() == []
+    with value_session() as s:
+        assert cv.opinions(s, [CHEAP], CFG.rules) == {}
+        eff = cv.persist_effective(
+            s, [CHEAP], {}, applied=True, as_of=CHEAP.as_of, now=NOW, review_above_pct=60.0
+        )[("STDY", "deep_value")]
+    assert (eff.verdict, eff.decided_by) == ("READY", "python")
+
+
+def test_a_ready_x_counts_as_claudes_ready_in_the_breakers_inputs(value_db) -> None:
+    _file(DEAR)
+    _accept(DEAR, _result(0, letter="X", verdict="READY"))  # WAIT: Python's price gate holds
+    with value_session() as s:
+        ops = cv.opinions(s, [DEAR], CFG.rules)
+        counts = cv.night_counts([DEAR], {"STDY": "trading"}, ops, 60.0)
+    assert (counts["ready"], counts["letters"], counts["extreme"]) == (0, 1, 0)
+    _accept(CHEAP, _result(0, letter="X", verdict="READY"))
+    with value_session() as s:
+        ops = cv.opinions(s, [CHEAP], CFG.rules)
+        counts = cv.night_counts([CHEAP], {"STDY": "trading"}, ops, 60.0)
+    assert (counts["ready"], counts["letters"], counts["extreme"]) == (1, 1, 0)
 
 
 def test_a_malformed_reply_stores_the_call_and_nothing_else(value_db) -> None:
@@ -351,12 +447,13 @@ def test_night_counts_the_trading_universes_letters_and_the_extreme_ones(value_d
         counts = cv.night_counts(cards, names, ops, 60.0)
     assert (counts["letters"], counts["extreme"]) == (1, 1)
     assert "values" not in counts and "clamped" not in counts
-    # X is a letter too: it dilutes the extreme share
+    # X is a letter too: it dilutes the extreme share. Its value is Python's own (46.85), below E's
+    # (83.09), so on the same filing it lowers the value and replaces E (the between-filings rule)
     _accept(CHEAP, _result(0, letter="X"))
     with value_session() as s:
         ops = cv.opinions(s, cards, CFG.rules)
         counts = cv.night_counts(cards, names, ops, 60.0)
-    assert (counts["letters"], counts["extreme"]) == (1, 1)  # the same-filing X kept E
+    assert (counts["letters"], counts["extreme"]) == (1, 0)
     filed = build_scorecard(inputs(close=30.0, fin=financials(accn="0000000001-26-000002")), CFG)
     _accept(filed, _result(0, letter="X"))
     with value_session() as s:
@@ -684,24 +781,81 @@ def test_night_counts_lists_the_names_behind_the_ready_count(value_db) -> None:
     assert counts["ready"] == 1 and counts["ready_names"] == ["STDY"]
 
 
-def test_a_same_filing_reread_with_no_usable_scenario_keeps_the_earlier_opinion(value_db) -> None:
-    """Review I2: a re-read on the same accession that gives no usable scenario (X) must not wipe
-    out the earlier usable value (which would hand the name back to Python's higher one)."""
+def test_a_same_filing_x_reread_cannot_raise_the_value_above_an_earlier_lower_scenario(
+    value_db,
+) -> None:
+    """O-G2: X's value is Python's baseline (46.85). After a lower scenario (C, 28.52) on the same
+    accession an X re-read would raise the value, so the earlier scenario stands; this read's
+    verdict is the one stored."""
+    _accept(CHEAP, _result(0, letter="C", verdict="READY"))
+    (first,) = _verdicts()
+    assert first.fair_value == pytest.approx(MENU["C"].value)
+    assert first.fair_value < first.python_fair_value
+    out = _accept(CHEAP, _result(0, letter="X", verdict="WATCH"))
+    assert out.kept_earlier == 1 and out.verdicts == 1
+    old, new = _verdicts()
+    assert old.superseded is True and new.superseded is False
+    assert (new.letter, new.verdict) == ("C", "WATCH")  # the earlier scenario, this read's verdict
+    assert new.fair_value == pytest.approx(first.fair_value)
+    assert "raised between filings" in new.clamps_json
+    with value_session() as s:
+        opinion, value = cv.opinions(s, [CHEAP], CFG.rules)[("STDY", "deep_value")]
+        assert value.letter == "C" and opinion.fair_value == pytest.approx(first.fair_value)
+        assert opinion.verdict == "WATCH"
+
+
+def test_a_same_filing_x_reread_may_lower_the_value_below_an_earlier_higher_scenario(
+    value_db,
+) -> None:
+    _accept(CHEAP, _result(0, letter="E"))
+    (first,) = _verdicts()
+    out = _accept(CHEAP, _result(0, letter="X", verdict="WAIT"))
+    assert out.kept_earlier == 0 and out.verdicts == 1
+    old, new = _verdicts()
+    assert old.superseded is True
+    assert (new.letter, new.verdict) == ("X", "WAIT")
+    assert new.fair_value == pytest.approx(new.python_fair_value)
+    assert new.fair_value < first.fair_value
+    assert json.loads(new.clamps_json) == []
+
+
+def test_an_x_reread_on_a_new_filing_is_stored_as_it_is_and_an_equal_x_is_kept(value_db) -> None:
     _accept(CHEAP, _result(0, letter="C"))
+    filed = build_scorecard(inputs(close=30.0, fin=financials(accn="0000000001-26-000002")), CFG)
+    out = _accept(filed, _result(0, letter="X"))  # a new accession: the choice moves either way
+    assert out.kept_earlier == 0
+    last = _verdicts()[-1]
+    assert (last.letter, last.accn) == ("X", "0000000001-26-000002")
+    assert last.fair_value == pytest.approx(last.python_fair_value)
+    # X after X on the same accession: the same value, not higher, so it is accepted
+    out = _accept(filed, _result(0, letter="X", verdict="WAIT"))
+    assert out.kept_earlier == 0 and _verdicts()[-1].verdict == "WAIT"
+
+
+def test_a_same_filing_reread_that_names_a_dropped_scenario_keeps_the_earlier_opinion(
+    value_db,
+) -> None:
+    """Review I2, kept: a letter whose scenario Python dropped (the parser never offers one, but a
+    caller can still hand one over) gives no value, and must not wipe out the earlier opinion."""
+    tight = CFG.model_copy(
+        update={
+            "rules": CFG.rules.model_copy(
+                update={
+                    "valuation": CFG.rules.valuation.model_copy(
+                        update={"terminal_value_max_share": 0.55}
+                    )
+                }
+            )
+        }
+    )
+    _accept(CHEAP, _result(0, letter="D"), cfg=tight)
     (first,) = _verdicts()
     assert first.fair_value is not None
-    out = _accept(CHEAP, _result(0, letter="X"))
+    out = _accept(CHEAP, _result(0, letter="E"), cfg=tight)  # E is dropped under the tight rule
     assert out.kept_earlier == 1 and out.verdicts == 0
     assert out.refused and "earlier" in out.refused[0]
     rows = _verdicts()
     assert [r.id for r in rows] == [first.id] and rows[0].superseded is False
-    with value_session() as s:
-        _, value = cv.opinions(s, [CHEAP], CFG.rules)[("STDY", "deep_value")]
-        assert value.fair_value == pytest.approx(first.fair_value)
-    # on a new filing the X read is stored as it is: no value, so Python's baseline applies
-    filed = build_scorecard(inputs(close=30.0, fin=financials(accn="0000000001-26-000002")), CFG)
-    _accept(filed, _result(0, letter="X"))
-    assert _verdicts()[-1].fair_value is None
 
 
 def test_the_prompt_shows_dollar_metrics_in_millions() -> None:

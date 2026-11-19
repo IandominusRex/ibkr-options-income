@@ -81,19 +81,47 @@ def _median_margin_base(
     return med * revenue, med
 
 
+def _capex_ramp(inputs: ValueInputs, years: list[Year], min_ratio: float) -> bool:
+    """True when the TTM capex-to-operating-cash-flow ratio is at least *min_ratio* times the
+    median of the same ratio over the newest five filed years (O-G2, operator ruling 2026-11-20):
+    a capex ramp. It needs a positive TTM operating cash flow, a TTM capex and at least one filed
+    year with both and a positive OCF, whose median ratio is positive; anything else (no capex or
+    OCF history, a non-positive OCF) reads as no ramp."""
+    ocf, capex = _ttm(inputs, "operating_cash_flow"), _ttm(inputs, "capital_expenditure")
+    if ocf is None or capex is None or ocf <= 0.0:
+        return False
+    ratios = [
+        y.capex / y.ocf
+        for y in years[:5]
+        if y.ocf is not None and y.capex is not None and y.ocf > 0.0
+    ]
+    if not ratios or median(ratios) <= 0.0:
+        return False
+    return capex / ocf >= min_ratio * median(ratios)
+
+
 def _ttm_trough(
-    inputs: ValueInputs, sbc_share: float, median_margin: float | None, min_share: float
+    inputs: ValueInputs,
+    years: list[Year],
+    sbc_share: float,
+    median_margin: float | None,
+    min_share: float,
+    capex_ramp_min_ratio: float,
 ) -> bool:
     """True when the TTM FCF margin, on the same SBC basis as the base, is under *min_share* of
-    the 5-year median margin (Run 2 Task 29, operator ruling R-G1): a capex-ramp trough. It needs
-    a positive median and a TTM FCF and revenue; anything else reads as no trough."""
+    the 5-year median margin (Run 2 Task 29, operator ruling R-G1) **and** the margin collapse
+    coincides with a capex ramp (``_capex_ramp``, operator ruling O-G2): a capex-ramp trough, not a
+    deteriorating business. It needs a positive median and a TTM FCF and revenue; anything else
+    reads as no trough."""
     if min_share <= 0.0 or median_margin is None or median_margin <= 0.0:
         return False
     fcf, revenue = gates.ttm_fcf(inputs), _ttm(inputs, "revenue")
     if fcf is None or not revenue or revenue <= 0.0:
         return False
     ttm_margin = (fcf - sbc_share * (_ttm(inputs, "sbc") or 0.0)) / revenue
-    return ttm_margin < min_share * median_margin
+    return ttm_margin < min_share * median_margin and _capex_ramp(
+        inputs, years, capex_ramp_min_ratio
+    )
 
 
 def normalised_fcf(
@@ -102,16 +130,20 @@ def normalised_fcf(
     company_class: CompanyClass,
     sbc_share: float,
     ttm_margin_min_share: float = 0.0,
+    capex_ramp_min_ratio: float = 1.5,
 ) -> float | None:
     """TTM FCF less *sbc_share* of TTM SBC; for a cyclical, the 5-year median of that margin
     times TTM revenue. Untagged SBC counts as zero. An operating name whose TTM margin is under
-    *ttm_margin_min_share* of its own 5-year median takes the cyclical base too (a capex-ramp
-    trough is not the steady state; 0, the default, never resets)."""
+    *ttm_margin_min_share* of its own 5-year median, while its TTM capex-to-OCF ratio is at least
+    *capex_ramp_min_ratio* times its own 5-year median, takes the cyclical base too (a capex-ramp
+    trough is not the steady state; a share of 0, the default, never resets)."""
     if company_class == "cyclical":
         return _median_margin_base(inputs, years, sbc_share)[0]
     if company_class == "operating" and ttm_margin_min_share > 0.0:
         base, med = _median_margin_base(inputs, years, sbc_share)
-        if base is not None and _ttm_trough(inputs, sbc_share, med, ttm_margin_min_share):
+        if base is not None and _ttm_trough(
+            inputs, years, sbc_share, med, ttm_margin_min_share, capex_ramp_min_ratio
+        ):
             return base
     fcf = gates.ttm_fcf(inputs)
     if fcf is None:
@@ -300,8 +332,17 @@ def build_scorecard(inputs: ValueInputs, cfg: ValueCfg) -> ValueScorecard:
     assert inputs.price is not None
 
     v = rules.valuation
-    nfcf = normalised_fcf(inputs, years, company_class, 1.0, v.ttm_margin_min_share)
-    gfcf = normalised_fcf(inputs, years, company_class, v.growth_sbc_share, v.ttm_margin_min_share)
+    nfcf = normalised_fcf(
+        inputs, years, company_class, 1.0, v.ttm_margin_min_share, v.capex_ramp_min_ratio
+    )
+    gfcf = normalised_fcf(
+        inputs,
+        years,
+        company_class,
+        v.growth_sbc_share,
+        v.ttm_margin_min_share,
+        v.capex_ramp_min_ratio,
+    )
     per_share = per_share_count(inputs, years)
     nfcf_ps = None if nfcf is None or not per_share else nfcf / per_share
     gfcf_ps = None if gfcf is None or not per_share else gfcf / per_share

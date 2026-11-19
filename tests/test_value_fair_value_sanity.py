@@ -7,6 +7,11 @@ mega-cap values at 0.02-0.04 of its price. The operator's ruling (R-G1, 2026-11-
 an operating name whose TTM FCF margin is under half its own 5-year median margin takes the cyclical
 path's base (the 5-year median margin x TTM revenue). The fixtures are the diagnosis numbers (filed
 figures, $ millions), not live data.
+
+O-G2 (operator, 2026-11-20) adds a capex condition: the reset fires only when the margin collapse
+coincides with a capex ramp, the TTM capex-to-operating-cash-flow ratio at least
+``capex_ramp_min_ratio`` (1.5) times the name's own 5-year median ratio. A deteriorating business,
+whose margin falls with a flat capex ratio, is not reset.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ import pytest
 from src.common.config import ValueCfg, get_config
 from src.common.value_text import sanity_quarantined
 from src.common.value_types import TtmPoint
+from src.value import gates
 from src.value.scorecard import build_scorecard, normalised_fcf
 from tests.value_fixtures import AS_OF, STEADY, financials, inputs
 
@@ -191,6 +197,135 @@ def test_a_steady_name_is_untouched() -> None:
     assert normalised_fcf(i, years, "operating", 1.0, ttm_margin_min_share=0.5) == normalised_fcf(
         i, years, "operating", 1.0
     )
+
+
+# ── the capex condition (O-G2, 2026-11-20) ───────────────────────────────────────────────────
+
+
+def _capex_ratios(symbol: str) -> tuple[float, float]:
+    """(TTM capex / OCF, the 5-year median of the filed years' capex / OCF)."""
+    from statistics import median
+
+    annual, ttm, _, _ = COMPANIES[symbol]
+    ratios = [
+        c / o
+        for c, o in zip(
+            annual["capital_expenditure"][:5], annual["operating_cash_flow"][:5], strict=True
+        )
+    ]
+    return ttm["capital_expenditure"] / ttm["operating_cash_flow"], median(ratios)
+
+
+def test_the_capex_condition_holds_for_googl_and_meta_and_the_names_still_reset() -> None:
+    """The diagnosis' ramp: GOOGL 89% of OCF against about a third in a normal year, META 78%."""
+    assert CFG.rules.valuation.capex_ramp_min_ratio == 1.5
+    for symbol, expected_ttm, expected_ratio in (("GOOGL", 0.89, 2.59), ("META", 0.785, 1.92)):
+        ttm, med = _capex_ratios(symbol)
+        assert ttm == pytest.approx(expected_ttm, abs=0.005)
+        assert ttm / med == pytest.approx(expected_ratio, abs=0.01) and ttm >= 1.5 * med
+        on, close = _card(symbol)
+        off, _ = _card(symbol, _cfg(0.0))
+        for list_name in ("deep_value", "quality_growth"):
+            fair = on.lists[list_name].fair_value
+            assert fair is not None and 0.3 <= fair / close <= 3.0, (symbol, list_name)
+            assert off.lists[list_name].fair_value != fair  # the reset is what moved it
+
+
+def test_msft_the_control_is_unchanged_by_the_capex_condition() -> None:
+    """MSFT's TTM margin is 0.58-0.60 of its median (above 50%), so the capex condition is never
+    asked: its capex ratio (1.85x the median) would pass it, and the values are the unreset ones."""
+    ttm, med = _capex_ratios("MSFT")
+    assert ttm / med == pytest.approx(1.85, abs=0.02) and ttm >= 1.5 * med
+    on, close = _card("MSFT")
+    off, _ = _card("MSFT", _cfg(0.0))
+    for list_name in ("deep_value", "quality_growth"):
+        assert on.lists[list_name].fair_value == pytest.approx(off.lists[list_name].fair_value)
+    assert on.lists["deep_value"].fair_value / close == pytest.approx(0.192, abs=0.02)
+    assert on.lists["quality_growth"].fair_value / close == pytest.approx(0.285, abs=0.03)
+
+
+def _steady(ocf: float, capex: float, **annual: list[float | None]):
+    """Steady Co (history: capex about 23% of OCF, margins about 15%) with a collapsed TTM: the
+    margin falls under half its median whatever the capex, so only the capex ratio differs."""
+    fin = financials(STEADY, **annual)  # type: ignore[arg-type]
+    fin.ttm["operating_cash_flow"] = TtmPoint(value=ocf, end=AS_OF, basis="ytd")
+    fin.ttm["capital_expenditure"] = TtmPoint(value=capex, end=AS_OF, basis="ytd")
+    return inputs(fin=fin)
+
+
+def _base(i, share=0.5, ratio=1.5, sbc_share=1.0, company_class="operating"):
+    years, _ = gates.build_years_for(i)
+    return normalised_fcf(i, years, company_class, sbc_share, share, ratio)  # type: ignore[arg-type]
+
+
+def test_a_margin_collapse_with_a_flat_capex_ratio_is_not_reset() -> None:
+    """A deteriorating business: OCF falls to 150 on 1,600 of revenue, capex falls with it (35, the
+    same 23% of OCF as its history), so the TTM FCF margin is a third of its median but there is no
+    capex ramp. The base stays the TTM one: 150 - 35 - 40 of SBC = 75."""
+    i = _steady(ocf=150.0, capex=35.0)
+    assert _base(i, share=0.5, ratio=1.5) == pytest.approx(75.0)
+    assert _base(i, share=0.5, ratio=0.0) > 150.0  # without the condition it would reset
+    assert _base(i, share=0.0) == pytest.approx(75.0)  # and with the reset off it is the TTM base
+    # the scorecard agrees: the same fair values as with the whole reset off
+    card = build_scorecard(i, CFG)
+    off = build_scorecard(i, _cfg(0.0))
+    for list_name in ("deep_value", "quality_growth"):
+        assert card.lists[list_name].fair_value == pytest.approx(off.lists[list_name].fair_value)
+
+
+def test_the_same_collapse_with_a_capex_ramp_is_reset() -> None:
+    """The same margin collapse, but capex is 87% of OCF (3.7x its own history): the ramp."""
+    i = _steady(ocf=150.0, capex=130.0)
+    base = _base(i, share=0.5, ratio=1.5)
+    assert base is not None and base > 150.0  # the 5-year median margin x 1,600 of revenue
+    assert base == pytest.approx(_base(i, share=0.5, ratio=0.0))
+    assert _base(i, share=0.0) == pytest.approx(150.0 - 130.0 - 40.0)  # the TTM base: negative
+
+
+def test_the_ramp_threshold_is_a_multiple_of_the_names_own_median() -> None:
+    """History median capex/OCF is 0.233: 1.5x is 0.35. A TTM ratio just under does not reset,
+    just over does."""
+    under = _steady(ocf=150.0, capex=150.0 * 0.34)
+    over = _steady(ocf=150.0, capex=150.0 * 0.36)
+    assert _base(under) == pytest.approx(150.0 * 0.66 - 40.0)
+    base = _base(over)
+    assert base is not None and base > 150.0
+
+
+def test_no_capex_or_ocf_history_or_a_non_positive_ocf_is_no_ramp() -> None:
+    """Fail to the unreset baseline: an unknown or unusable ratio is never a ramp. ``_capex_ramp``
+    is asked directly, since a missing history also empties the margin median upstream."""
+    from src.value.scorecard import _capex_ramp
+
+    i = _steady(ocf=150.0, capex=130.0)
+    years, _ = gates.build_years_for(i)
+    assert _capex_ramp(i, years, 1.5) is True  # the baseline case: 0.87 against a 0.23 median
+    # the filed years carry no capex, or no OCF, or an OCF that is not positive: no ratio at all
+    assert _capex_ramp(i, [replace(y, capex=None) for y in years], 1.5) is False
+    assert _capex_ramp(i, [replace(y, ocf=None) for y in years], 1.5) is False
+    assert _capex_ramp(i, [replace(y, ocf=0.0) for y in years], 1.5) is False
+    assert _capex_ramp(i, [replace(y, ocf=-5.0) for y in years], 1.5) is False
+    assert _capex_ramp(i, [], 1.5) is False
+    # one usable year is enough history; years with no ratio are skipped, not counted as zero
+    mixed = [replace(y, capex=None) for y in years[:4]] + years[4:]
+    assert _capex_ramp(i, mixed, 1.5) is True
+    # a TTM with no capex, no OCF, or an OCF that is not positive
+    for ocf, capex in ((150.0, None), (None, 130.0), (0.0, 130.0), (-20.0, 130.0)):
+        j = _steady(ocf=150.0, capex=130.0)
+        assert j.financials is not None
+        for item, value in (("operating_cash_flow", ocf), ("capital_expenditure", capex)):
+            if value is None:
+                j.financials.ttm.pop(item)
+            else:
+                j.financials.ttm[item] = TtmPoint(value=value, end=AS_OF, basis="ytd")
+        assert _capex_ramp(j, years, 1.5) is False, (ocf, capex)
+        assert _base(j, share=0.5, ratio=1.5) == _base(j, share=0.0), (ocf, capex)
+
+
+def test_a_history_with_no_capex_at_all_gives_no_ratio_and_so_no_reset() -> None:
+    """A median capex/OCF of zero is no ratio to compare with: no reset, not a reset on anything."""
+    zero_capex = _steady(ocf=150.0, capex=130.0, capital_expenditure=[0.0, 0.0, 0.0, 0.0, 0.0])
+    assert _base(zero_capex, share=0.5, ratio=1.5) == _base(zero_capex, share=0.0)
 
 
 # ── the sanity quarantine (R-G1 ruling 2) ────────────────────────────────────────────────────

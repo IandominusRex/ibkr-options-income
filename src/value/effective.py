@@ -2,13 +2,16 @@
 
 - Python's ``NO``, ``UNKNOWN`` and ``NOT_APPLICABLE`` are final: Claude cannot lift a name over
   a health, data or list-entry gate, nor value a name Python cannot.
-- On a healthy name with a usable Claude opinion (a CLI verdict that is not superseded, whose
-  chosen menu scenario Python valued (never X: X means Python's baseline), while the breaker is
-  not tripped and Claude applies in this mode), the scenario's value replaces Python's in the entry ceiling and the margin of
-  safety, and the verdict is the **stricter** of Claude's word and what price and timing allow
-  against Claude's fair value: Claude decides which state a name is in, Python's gates bound it.
-  So a Claude READY with timing failing is WATCH, a Claude READY above Claude's own ceiling is
-  WAIT, and a Claude WAIT stays WAIT until Claude reads the name again.
+- On a healthy name with a usable Claude opinion (a CLI verdict that is not superseded, carrying a
+  fair value, while the breaker is not tripped and Claude applies in this mode), that value
+  replaces Python's in the entry ceiling and the margin of safety, and the verdict is the
+  **stricter** of Claude's word and what price and timing allow against that fair value: Claude
+  decides which state a name is in, Python's gates bound it. So a Claude READY with timing failing
+  is WATCH, a Claude READY above the ceiling is WAIT, and a Claude WAIT stays WAIT until Claude
+  reads the name again. The value is the chosen scenario's, computed by Python; for the letter X
+  (no scenario) it is Python's own fair value, so the verdict decides and no number moves
+  (operator ruling O-G2, 2026-11-20). An opinion with no value (a scenario Python dropped, X where
+  Python has none) is Python's baseline.
 - Anything else keeps Python's baseline, labelled ``python``.
 """
 
@@ -27,7 +30,7 @@ class ClaudeOpinion:
     """What a stored Claude verdict says about one list, as the night reads it."""
 
     verdict: str  # READY | WATCH | WAIT | NO
-    fair_value: float | None  # the chosen scenario's value; None for X or an unusable letter
+    fair_value: float | None  # the chosen scenario's value (X: Python's own); None if unusable
     verdict_id: int | None = None
 
 

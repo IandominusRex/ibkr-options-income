@@ -11,9 +11,11 @@
 # changes no entry rule; v3 (Part 3) adds `rules.reevaluation` (spec §7.1) and the exit engine's
 # Part 3 rules (shock stops, the 8-K and going-concern thesis exits), and changes no entry rule;
 # v4 (Part 4) adds `rules.claude` (spec §8.2, §8.4) and changes nothing else. v5 (Run 2 Track V,
-# the Mastermind spec §10.9) adds `rules.valuation.ttm_margin_min_share` (the base reset for a
-# capex-ramp trough, operator ruling 2026-11-19) and removes `rules.claude.clamp_multiple`: Claude
-# chooses a scenario letter and the 1.5x cap is gone (Mastermind spec §10.9).
+# the Mastermind spec §10.9) adds `rules.valuation.ttm_margin_min_share` and `capex_ramp_min_ratio`
+# (the base reset for a capex-ramp trough: a margin collapse that coincides with a capex ramp;
+# operator rulings 2026-11-19 and 2026-11-20) and removes `rules.claude.clamp_multiple`: Claude
+# chooses a scenario letter and the 1.5x cap is gone (Mastermind spec §10.9). The letter X names no
+# scenario: its fair value is Python's own and Claude's verdict still applies on it (2026-11-20).
 
 ruleset_version: v5
 db_url: sqlite:///data/value.db
@@ -143,6 +145,7 @@ rules:
     growth_sbc_share: 0.5
     terminal_value_max_share: 0.75
     ttm_margin_min_share: 0.5   # TTM FCF margin under this share of its 5-year median: the median base (cyclical path); 0 = off
+    capex_ramp_min_ratio: 1.5   # ...and only when TTM capex/OCF is at least this multiple of its own 5-year median (a capex ramp); no history = no reset
 
   quality_growth:            # spec §6.0, the entry rule
     revenue_cagr_min_pct: 10.0

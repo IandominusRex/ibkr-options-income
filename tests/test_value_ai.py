@@ -109,6 +109,13 @@ def test_a_malformed_or_verdictless_reply_means_no_notes() -> None:
     assert parse_reply(json.dumps({"lists": []}), REQ) is None
     bad = {"lists": [{"list": "deep_value", "letter": "C", "verdict": "BUY"}]}
     assert parse_reply(json.dumps(bad), REQ) is None
+    # an X letter does not rescue a verdict outside the four: the list is dropped, so no reply
+    for verdict in ("BUY", "ready", "", None, 3):
+        bad_x = {"lists": [{"list": "deep_value", "letter": "X", "verdict": verdict}]}
+        assert parse_reply(json.dumps(bad_x), REQ) is None, verdict
+    good_x = {"lists": [{"list": "deep_value", "letter": "X", "verdict": "READY"}]}
+    reply = parse_reply(json.dumps(good_x), REQ)
+    assert reply is not None and [(c.letter, c.verdict) for c in reply.lists] == [("X", "READY")]
 
 
 def _letter(raw: object, **extra: object):
@@ -188,7 +195,8 @@ def test_the_prompt_shows_the_menu_and_the_kill_menu_and_asks_for_no_number() ->
     )
     assert "D constructive: $50.94 a share" in text
     assert "E bull: not available (Python dropped it)" in text
-    assert "X no view: Python's baseline" in text
+    assert "X no view: Python's baseline value; your verdict still applies" in text
+    assert "X means Python's own baseline fair value, and your verdict applies" in text
     assert "drivers (fractions" not in text.lower() and "DRIVER BOUNDS" not in text
     assert "inside its bound" not in text and "clamped" not in text
     assert "you choose a" in text and "letter from the scenario menu" in text

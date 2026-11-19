@@ -1664,6 +1664,10 @@ class ValueValuationCfg(_ValueModel):
     # the list's SBC basis) is under this share of its own 5-year median margin takes the cyclical
     # path's base (the median margin x TTM revenue); 0 turns the reset off.
     ttm_margin_min_share: float = 0.5
+    # O-G2 (operator, 2026-11-20): the reset needs a capex ramp too: the TTM capex / operating cash
+    # flow at least this multiple of the name's own 5-year median ratio. No capex or OCF history, or
+    # a non-positive OCF, means no reset.
+    capex_ramp_min_ratio: float = 1.5
 
     @model_validator(mode="after")
     def _rates_above_growth(self) -> ValueValuationCfg:
@@ -1676,6 +1680,8 @@ class ValueValuationCfg(_ValueModel):
             raise ValueError("value valuation.dcf_years must be at least 2")
         if not 0.0 <= self.ttm_margin_min_share <= 1.0:
             raise ValueError("value valuation.ttm_margin_min_share must be between 0 and 1")
+        if self.capex_ramp_min_ratio < 0.0:
+            raise ValueError("value valuation.capex_ramp_min_ratio must not be negative")
         return self
 
 

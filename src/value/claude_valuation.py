@@ -6,8 +6,14 @@ from the company's own filed history (``bounds_for``), and each scenario's value
 arithmetic (the two-stage DCF, or the justified P/TBV for banks and insurers; a scenario whose
 terminal value is more than 75% of the whole is dropped). Claude chooses a letter, A (bear) to E
 (bull), or X for "no view"; the effective fair value is the chosen scenario's value
-(``menu_fair_value``), with no cap, and X (or a missing, malformed or out-of-menu letter, or any
-Ollama reply) means Python's own baseline. Where Python has no fair value there is no menu.
+(``menu_fair_value``), with no cap.
+
+X (and a letter that is not on the menu) names no scenario, so no number moves: its fair value is
+Python's own baseline, and Claude's verdict still decides the effective verdict on it, bounded by
+Python's price and timing gates (operator ruling O-G2, 2026-11-20; ``effective.effective``). A
+missing or malformed reply, a verdict that failed validation and any Ollama reply never reach this
+module as an opinion: they mean Python's baseline. Where Python has no fair value there is no
+menu, and X has no value to stand on.
 """
 
 from __future__ import annotations
@@ -32,9 +38,12 @@ HOLD_YEARS = 5  # Claude's growth holds for years 1-5, then fades to terminal by
 
 @dataclass(frozen=True, slots=True)
 class ClaudeValue:
-    """One list's Claude fair value: the chosen scenario's, computed by Python. ``fair_value`` is
-    None for X, a letter off the menu, a scenario Python dropped (``unreliable`` says why) or a
-    list with no menu; the effective value is then Python's baseline."""
+    """One list's Claude fair value: the chosen scenario's, computed by Python. For X (or a letter
+    that is not on the menu) it is Python's own fair value, which Claude's verdict is then bounded
+    by (O-G2); ``drivers`` is empty, because no scenario was chosen. ``fair_value`` is None for a
+    scenario Python dropped (``unreliable`` says why), a scenario letter on a list with no menu,
+    and X on a list where Python has no fair value: the effective value is then Python's baseline
+    and Claude's verdict does not apply."""
 
     fair_value: float | None
     python_fair_value: float | None = None
@@ -226,18 +235,19 @@ def menu_fair_value(
 ) -> ClaudeValue:
     """The effective fair value for the scenario *letter* names, on *card*: that scenario's value,
     computed by Python (the menu is rebuilt from the card, so the value moves with the filed
-    inputs). X, or any letter that is not on the menu, has no value: Python's baseline applies.
-    *menu* is the card's menu when the caller already built it."""
+    inputs). X, or any letter that is not a scenario (A-E), names none: its value is Python's own
+    baseline, so no number of Claude's moves and its verdict is bounded by Python's gates on it
+    (O-G2). *menu* is the card's menu when the caller already built it."""
     ev = card.lists.get(list_name)
     python_fv = ev.fair_value if ev is not None else None
+    if letter not in PCTL:  # X, or a letter the menu does not have
+        return ClaudeValue(python_fv, python_fair_value=python_fv, letter=letter)
     built = menu if menu is not None else build_menu(card, list_name, rules)
     if built is None:
         return ClaudeValue(
             None, python_fair_value=python_fv, unreliable="no menu for this list", letter=letter
         )
-    item = next((i for i in built.items if i.letter == letter), None)
-    if item is None:  # X, or a letter the menu does not have
-        return ClaudeValue(None, python_fair_value=built.python_fair_value, letter=letter)
+    item = next(i for i in built.items if i.letter == letter)
     return ClaudeValue(
         item.value,
         python_fair_value=built.python_fair_value,

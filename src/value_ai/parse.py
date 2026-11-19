@@ -4,7 +4,7 @@ verdict may apply is ``src/value/``'s check.
 
 The reply carries a menu letter per list and no number (Run 2 Track V): a letter that is not on the
 list's menu, a number, a bool or anything else in its place reads as ``X`` ("no view": Python's
-baseline), and a ``drivers`` object is never read.
+own value, the verdict still applying), and a ``drivers`` object is never read.
 """
 
 from __future__ import annotations
