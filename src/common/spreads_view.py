@@ -11,6 +11,7 @@ holds or held; ``shadow`` and ``baseline`` rows are simulated and never reach th
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from dataclasses import dataclass
@@ -36,6 +37,19 @@ class OpenSpreadLeg:
     strike: float
     expiry: date
     qty: float
+
+
+@dataclass(frozen=True, slots=True)
+class DayPlanRecord:
+    """One stored daily plan (``spread_day_plans``), plain values: the day, whether the brief
+    failed, the model that wrote it (``ollama:<model>`` for the local fallback), its bias and its
+    skip conditions (Run 2 foundations Task 28, the free-stream scoring)."""
+
+    day: date
+    failed: bool
+    model: str
+    bias: str | None
+    skip_conditions: tuple[str, ...]
 
 
 def _path() -> Path | None:
@@ -145,6 +159,44 @@ def pnl_between(start: date, end: date) -> float | None:
         if last is not None:
             total += (float(credit) - float(last)) * 100.0 * int(contracts)
     return total
+
+
+def day_plans() -> list[DayPlanRecord] | None:
+    """Every stored daily plan, oldest first (Run 2 foundations Task 28). None when the file is
+    missing or unreadable (so "no plans" and "cannot tell" differ); empty when it holds none."""
+    try:
+        con = connect()
+    except sqlite3.Error:
+        log.warning("spreads_view: spreads.db could not be opened", exc_info=True)
+        return None
+    if con is None:
+        return None
+    try:
+        rows = con.execute(
+            "SELECT day, failed, model, plan FROM spread_day_plans ORDER BY day"
+        ).fetchall()
+    except sqlite3.Error:
+        log.warning("spreads_view: the day plans could not be read", exc_info=True)
+        return None
+    finally:
+        con.close()
+    out: list[DayPlanRecord] = []
+    for day, failed, model, raw in rows:
+        plan = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(plan, dict):
+            plan = {}  # a failed brief stores no plan
+        skips = plan.get("skip_conditions") or []
+        bias = plan.get("bias")
+        out.append(
+            DayPlanRecord(
+                day=date.fromisoformat(str(day)[:10]),
+                failed=bool(failed),
+                model=str(model or ""),
+                bias=bias if isinstance(bias, str) else None,
+                skip_conditions=tuple(str(x) for x in skips if isinstance(x, str)),
+            )
+        )
+    return out
 
 
 def open_legs() -> list[OpenSpreadLeg] | None:

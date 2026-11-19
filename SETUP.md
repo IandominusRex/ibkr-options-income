@@ -424,6 +424,13 @@ the whole-list check that at least a third of `actively_wheeling` sits outside `
 It writes `data/reports/universe_review_<date>.md` and changes nothing: editing `universe.yaml` stays
 your decision.
 
+**Scoring the two free streams** (read-only, no new Claude call): `python -m scripts.score_spreads_plans` scores
+the stored spreads day plans' bias against SPY's open-to-close and the base rate, and their `SPY below|above <level>`
+skip conditions against the day's low or high; `python -m scripts.score_news_verdicts` scores the news verdicts
+(`overreaction_likely`, `further_*_likely`) as fades at +1, +3 and +5 sessions against the buy-a-7%-drop rule, by
+event day. Both write `data/reports/free_streams_<date>.md`. The hypotheses, windows and exclusions were fixed
+beforehand in `docs/runs/run-2/preregistration-free-streams.md`; the expected result is no edge.
+
 **Also re-run it whenever your account size changes materially**, not just when you edit a cap.
 Every `portfolio:` percentage is relative to net liq or deployable cash (D1, Task 9), so the same
 config can behave very differently at a different account size — `cash_reserve_absolute: 10000` in

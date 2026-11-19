@@ -254,6 +254,16 @@ def recent_posts(
     return list(s.scalars(q.order_by(NewsPostRow.id.desc()).limit(limit)))
 
 
+def posts_with_subject(s: Session) -> list[NewsPostRow]:
+    """Every post that names a subject (a ticker or an index), oldest first: the free-stream
+    scoring reads each one's stored explanation verdict (Run 2 foundations Task 28)."""
+    return list(
+        s.scalars(
+            select(NewsPostRow).where(NewsPostRow.subject.is_not(None)).order_by(NewsPostRow.id)
+        )
+    )
+
+
 def latest_brief(s: Session, symbol: str) -> NewsPostRow | None:
     return s.scalar(
         select(NewsPostRow)
