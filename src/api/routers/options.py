@@ -146,6 +146,7 @@ _REASON_LABELS: dict[str, str] = {
     "shock_budget": "would push the loss at SPY -10% (S10) over today's envelope limit",
     "gross_budget": "would push exposure-weighted gross (U_ew) over today's envelope limit",
     "t20_budget": "would push the loss in a 20% tech drop (T20) over today's envelope limit",
+    "s20_budget": "would push the loss at SPY -20% (S20) over its 25% limit",
     "envelope_unmeasured": "the risk envelope could not be measured (no live IV), so new puts wait",
     "above_value_ceiling": "strike above the value book's price worth paying",
     "release_not_paper": "closing a put to fund a value buy is paper only",

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
 
 from src.analytics.shock import measure
 from src.common.envelope_types import BookLine, ShockInputs
+from src.engine import envelope as env
 from src.storage import envelope_state as st
 
 DAY = date(2026, 11, 18)
@@ -74,6 +76,37 @@ def test_the_config_refuses_a_second_target_above_the_first() -> None:
         RiskEnvelopeCfg(s10_target_pct=15.0, s10_target2_pct=16.0)
     with pytest.raises(ValueError):
         RiskEnvelopeCfg(glide_weeks=13, glide2_end_week=13)
+
+
+def test_admits_refuses_s20_over_25_percent_even_under_l_of_t() -> None:
+    # 1,466 QQQ shares at $500 (beta 1.5) = $733k: S10 11%, S20 22%, U_ew 0.73. Six 470 puts lift
+    # S20 over 25 while S10 stays under its 15 limit and U_ew under 1.25: only s20_budget binds.
+    book = _inputs(BookLine("QQQ", "stock", 1466, 500.0))
+    before = measure(book)
+    room = st.room_for(before, enforce="record", t20_on=False, today=DAY, may_start=False)
+    assert room.s20_limit == 25.0 and room.s20_gross == pytest.approx(before.s20)
+    put = BookLine("QQQ", "short_put", 6, 500.0, strike=470.0, dte=30, iv=0.25)
+    after = measure(replace(book, lines=book.lines + (put,)))
+    assert after.s10 < room.s10_limit and after.s20 > 25.0 and after.uew < room.uew_limit
+    assert env.admits(room, book, [put]) == [env.S20_BUDGET]
+
+
+def test_a_trade_that_lowers_s20_passes_above_the_limit() -> None:
+    book = _inputs(BookLine("QQQ", "stock", 2000, 500.0))  # S20 30% already
+    room = st.room_for(measure(book), enforce="record", t20_on=False, today=DAY, may_start=False)
+    call = BookLine("QQQ", "short_call", 5, 500.0, strike=520.0, dte=30, iv=0.25)
+    assert env.S20_BUDGET not in env.admits(room, book, [call])
+
+
+def test_with_added_carries_s20_and_the_snapshot_stores_its_limit() -> None:
+    book = _inputs(BookLine("QQQ", "stock", 1000, 500.0))
+    room = st.room_for(measure(book), enforce="record", t20_on=False, today=DAY, may_start=False)
+    put = BookLine("QQQ", "short_put", 2, 500.0, strike=480.0, dte=30, iv=0.25)
+    room2, _ = env.with_added(room, book, [put])
+    assert room2.s20_gross > room.s20_gross and room2.s20_limit == 25.0
+    env.record_snapshot(measure(book), room, "stored", nlv=NLV)
+    snap = st.latest_snapshot("stored")
+    assert snap is not None and snap.s20_limit == 25.0
 
 
 def _inputs(*lines: BookLine) -> ShockInputs:

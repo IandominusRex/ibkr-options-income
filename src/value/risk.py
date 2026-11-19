@@ -12,7 +12,9 @@ linear: the context carries the room (``envelope``) and the buy's rates per doll
 (``s10_per_dollar``: the fraction of NLV a dollar of the name loses at SPY -10%, beta x 0.10 / NLV,
 leverage-capped as the shock engine moves it; ``uew_per_dollar``: leverage / NLV), built by
 ``stage3`` from the pure shock engine. ``envelope_shock_budget`` (S10_gross after the buy above
-L(t)), ``envelope_gross_budget`` (U_ew above its limit) and ``envelope_unmeasured`` refuse only
+L(t)), ``envelope_gross_budget`` (U_ew above its limit), ``envelope_s20_budget`` (R7, Run 2 foundations
+Task 8: S20_gross above the room's fixed ``s20_limit``, skipped when it is None; the rate
+``s20_per_dollar`` is beta x 0.20 / NLV) and ``envelope_unmeasured`` refuse only
 while the room's ``enforce`` is ``on``; in ``record`` they are returned by ``envelope_reasons`` for
 the record and refuse nothing. They are never ``FUNDABLE``: released capital frees cash, not
 envelope room, so an envelope-blocked buy opens no funding request.
@@ -29,6 +31,7 @@ from src.common.envelope_types import EnvelopeRoom
 FUNDABLE = frozenset({"gross_notional_cap"})
 ENVELOPE_SHOCK = "envelope_shock_budget"
 ENVELOPE_GROSS = "envelope_gross_budget"
+ENVELOPE_S20 = "envelope_s20_budget"
 ENVELOPE_UNMEASURED = "envelope_unmeasured"
 _EPS = 1e-9
 
@@ -42,11 +45,13 @@ class ValueEnvelope:
     room: EnvelopeRoom
     s10_per_dollar: Mapping[str, float] = field(default_factory=dict)
     uew_per_dollar: Mapping[str, float] = field(default_factory=dict)
+    s20_per_dollar: Mapping[str, float] = field(default_factory=dict)  # R7: beta x 0.20 / NLV
 
     def after_buy(self, symbol: str, cost: float) -> ValueEnvelope:
         """The envelope with *cost* dollars of *symbol* bought (later buys this cycle see it)."""
         s10 = self.s10_per_dollar.get(symbol)
         uew = self.uew_per_dollar.get(symbol)
+        s20 = self.s20_per_dollar.get(symbol)
         if s10 is None or uew is None or cost <= 0:
             return self
         return replace(
@@ -55,6 +60,7 @@ class ValueEnvelope:
                 self.room,
                 s10_gross=self.room.s10_gross + cost * s10 * 100.0,
                 uew=self.room.uew + cost * uew,
+                s20_gross=self.room.s20_gross + (cost * s20 * 100.0 if s20 is not None else 0.0),
             ),
         )
 
@@ -95,6 +101,7 @@ class BuyContext:
     envelope: EnvelopeRoom | None = None
     s10_per_dollar: float | None = None
     uew_per_dollar: float | None = None
+    s20_per_dollar: float | None = None  # R7; None with an s20_limit set reads unmeasured
 
     @property
     def cost(self) -> float:
@@ -103,12 +110,18 @@ class BuyContext:
 
 def envelope_reasons(ctx: BuyContext) -> list[str]:
     """What the risk envelope says of the buy, whatever the mode (empty with no envelope or while
-    it is ``off``). S10 and U_ew after the buy are compared with their limits as ``admits`` does
-    for a put: refused only when the measure ends above its limit **and** the buy raises it."""
+    it is ``off``). S10, U_ew and (R7) S20 after the buy are compared with their limits as
+    ``admits`` does for a put: refused only when the measure ends above its limit **and** the buy
+    raises it. A room with an ``s20_limit`` and a buy with no S20 rate is unmeasured (fail closed)."""
     room = ctx.envelope
     if room is None or room.enforce == "off":
         return []
-    if not room.measured or ctx.s10_per_dollar is None or ctx.uew_per_dollar is None:
+    if (
+        not room.measured
+        or ctx.s10_per_dollar is None
+        or ctx.uew_per_dollar is None
+        or (room.s20_limit is not None and ctx.s20_per_dollar is None)
+    ):
         return [ENVELOPE_UNMEASURED]
     out: list[str] = []
     s10_add = ctx.cost * ctx.s10_per_dollar * 100.0
@@ -117,6 +130,10 @@ def envelope_reasons(ctx: BuyContext) -> list[str]:
     uew_add = ctx.cost * ctx.uew_per_dollar
     if room.uew + uew_add > room.uew_limit + _EPS and uew_add > _EPS:
         out.append(ENVELOPE_GROSS)
+    if room.s20_limit is not None and ctx.s20_per_dollar is not None:
+        s20_add = ctx.cost * ctx.s20_per_dollar * 100.0
+        if room.s20_gross + s20_add > room.s20_limit + _EPS and s20_add > _EPS:
+            out.append(ENVELOPE_S20)
     return out
 
 

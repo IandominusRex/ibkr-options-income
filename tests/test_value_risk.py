@@ -183,3 +183,44 @@ def test_a_filled_buy_joins_the_envelope_for_the_next() -> None:
     after = env.after_buy("GOOGL", 10_000.0)
     assert after.room.s10_gross == pytest.approx(21.2) and after.room.uew == pytest.approx(1.30)
     assert env.after_buy("ZZZ", 10_000.0) is env  # no rate: unchanged (that buy was unmeasured)
+
+
+# --- Run 2 foundations Task 8 (R7): S20 as an admission limit on a value buy -----------------------
+
+# The $1,500 buy adds 1.0 point at SPY -20% (1,500 x rate x 100).
+S20_RATE = 1.0 / 150_000.0
+
+
+def _s20(*, s20=24.5, limit: float | None = 25.0, rate: float | None = S20_RATE) -> BuyContext:
+    room = replace(_room(), s20_gross=s20, s20_limit=limit)
+    return replace(_env(), envelope=room, s20_per_dollar=rate)
+
+
+def test_a_value_buy_over_s20_is_refused() -> None:
+    assert _v(_s20()) == ["envelope_s20_budget"]  # 24.5 + 1.0 > 25.0, S10 and U_ew still fine
+    assert _v(_s20(s20=23.9)) == []  # 24.9: under it
+    assert _v(_s20(limit=None)) == []  # no S20 limit on the room: no S20 test
+    # a book already over its limit takes no buy that raises S20
+    assert "envelope_s20_budget" in _v(_s20(s20=30.0))
+
+
+def test_a_value_buy_with_no_s20_rate_is_unmeasured_under_an_s20_limit() -> None:
+    assert _v(_s20(rate=None)) == ["envelope_unmeasured"]
+    assert _v(_s20(rate=None, limit=None)) == []  # no limit, no rate needed
+
+
+def test_s20_is_recorded_not_refused_in_record_mode_and_never_fundable() -> None:
+    ctx = replace(_s20(), envelope=replace(_s20().envelope, enforce="record"))
+    assert _v(ctx) == [] and envelope_reasons(ctx) == ["envelope_s20_budget"]
+    assert not fundable_only(_v(replace(_s20(), gross_used=99_000.0)))
+
+
+def test_a_filled_buy_moves_s20_for_the_next() -> None:
+    venv = ValueEnvelope(
+        room=replace(_room(), s20_gross=20.0, s20_limit=25.0),
+        s10_per_dollar={"GOOGL": S10_RATE},
+        uew_per_dollar={"GOOGL": UEW_RATE},
+        s20_per_dollar={"GOOGL": 2 * S10_RATE},
+    )
+    after = venv.after_buy("GOOGL", 10_000.0)
+    assert after.room.s20_gross == pytest.approx(22.4) and after.room.s20_limit == 25.0

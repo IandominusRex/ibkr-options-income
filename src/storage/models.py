@@ -345,6 +345,7 @@ class EnvelopeSnapshotRow(Base):
     s10_limit: Mapped[float | None] = mapped_column(Float, nullable=True)
     uew_limit: Mapped[float | None] = mapped_column(Float, nullable=True)
     t20_limit: Mapped[float | None] = mapped_column(Float, nullable=True)
+    s20_limit: Mapped[float | None] = mapped_column(Float, nullable=True)  # R7 (Run 2 Task 8)
     nlv: Mapped[float | None] = mapped_column(Float, nullable=True)
     cash_after_itm: Mapped[float | None] = mapped_column(Float, nullable=True)
     reasons: Mapped[list] = mapped_column(JSON, default=list)

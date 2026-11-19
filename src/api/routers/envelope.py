@@ -198,6 +198,7 @@ def get_envelope(_user: OwnerUser, db: TradingDb) -> RiskEnvelopeResponse:
             s10=snap.s10_limit if snap is not None else None,
             uew=snap.uew_limit if snap is not None else None,
             t20=snap.t20_limit if snap is not None else None,
+            s20=snap.s20_limit if snap is not None else None,
             s10_target=cfg.s10_target_pct,
             uew_target=cfg.uew_target,
         ),

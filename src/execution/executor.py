@@ -114,14 +114,17 @@ def _envelope_at_send(
 def _envelope_detail(reasons: list[str], envelope: tuple[EnvelopeRoom, ShockInputs] | None) -> str:
     """The envelope's numbers for a send-time refusal (empty when it did not refuse)."""
     if envelope is None or not any(
-        r in ("shock_budget", "gross_budget", "t20_budget") for r in reasons
+        r in ("shock_budget", "gross_budget", "t20_budget", "s20_budget") for r in reasons
     ):
         return ""
     room = envelope[0]
-    return (
+    detail = (
         f"; S10 {room.s10_gross:.1f}% vs L(t) {room.s10_limit:.1f}%, "
         f"U_ew {room.uew:.2f} vs {room.uew_limit:.2f}"
     )
+    if "s20_budget" in reasons and room.s20_limit is not None:
+        detail += f", S20 {room.s20_gross:.1f}% vs {room.s20_limit:.1f}%"
+    return detail
 
 
 def _live_regate_detail(candidate: TradeCandidate, quote: OptionQuote) -> str:

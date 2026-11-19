@@ -173,7 +173,8 @@ def test_admits_rejects_a_put_that_breaches_l_of_t() -> None:
     inputs = _inputs(SPY_BOOK)
     r = env.room(inputs, today=DAY)  # record: L = 15% (the book's own, rounded up), U_ew 1.5
     assert r.s10_limit == pytest.approx(15.0) and r.uew_limit == pytest.approx(1.5)
-    assert env.admits(r, inputs, [_put()]) == ["shock_budget", "gross_budget"]
+    # the SPY book's S20 is over 25% too (R7), so s20_budget binds beside the other two
+    assert env.admits(r, inputs, [_put()]) == ["shock_budget", "gross_budget", "s20_budget"]
 
 
 def test_admits_passes_a_covered_call() -> None:
@@ -191,6 +192,8 @@ def env_inputs_with(inputs: ShockInputs, line: BookLine) -> ShockInputs:
 
 
 def test_max_contracts_under_room_trims() -> None:
+    from dataclasses import replace
+
     sw.set_switch("envelope_enforce", "on", source="cli")
     from src.storage.system_settings import set_setting
 
@@ -202,7 +205,8 @@ def test_max_contracts_under_room_trims() -> None:
         ),
     )  # fmt: skip
     inputs = _inputs(SPY_BOOK)
-    r = env.room(inputs, today=DAY)
+    # this tests S10's trim: the S20 limit (R7) is its own test, so take it off the room
+    r = replace(env.room(inputs, today=DAY), s20_limit=None)
     assert (r.s10_limit, r.uew_limit) == pytest.approx((18.0, 9.0)) and r.measured
     n, why = env.max_contracts_under(r, inputs, _put(strike=520.0), 20)
     assert 0 < n < 20 and why == "shock_budget"

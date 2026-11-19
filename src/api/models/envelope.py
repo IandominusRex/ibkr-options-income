@@ -50,6 +50,7 @@ class RiskEnvelopeLimits(BaseModel):
     s10: float | None = None
     uew: float | None = None
     t20: float | None = None  # only while switch t20_limit is on
+    s20: float | None = None  # R7: the fixed S20 admission limit (envelope.s20_limit_pct)
     s10_target: float
     uew_target: float
 

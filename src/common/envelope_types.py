@@ -103,6 +103,10 @@ class EnvelopeRoom:
     enforce: str
     measured: bool
     reasons_if_unmeasured: tuple[str, ...] = ()
+    # R7 (Run 2 foundations Task 8): S20_gross (the no-long-option loss at SPY -20%, percent of
+    # NLV) and its fixed admission limit; ``s20_limit`` None means no S20 test.
+    s20_gross: float = 0.0
+    s20_limit: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +126,7 @@ class EnvelopeSnapshot:
     nlv: float | None = None
     cash_after_itm: float | None = None
     reasons: tuple[str, ...] = field(default_factory=tuple)
+    s20_limit: float | None = None  # R7: the S20 admission limit the measurement was compared with
 
 
 @dataclass(frozen=True, slots=True)

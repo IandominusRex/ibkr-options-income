@@ -149,8 +149,8 @@ def screen_csp_candidates(
     A contract that passes every other check is trimmed to the largest count the envelope admits
     (``envelope.max_contracts_under``, the function the gate's ``admits`` agrees with); a lower
     count is recorded on the ``SizingNote`` (``envelope_from``, ``envelope_binding``) and zero is
-    rejected with the binding reason (``shock_budget``, ``gross_budget``, ``t20_budget`` or
-    ``envelope_unmeasured``). In ``record`` mode the size is unchanged and the would-be trim is
+    rejected with the binding reason (``shock_budget``, ``gross_budget``, ``t20_budget``,
+    ``s20_budget`` or ``envelope_unmeasured``). In ``record`` mode the size is unchanged and the would-be trim is
     written to ``sizing_actions`` (kind ``envelope_record``); ``off`` changes nothing.
     """
     cfg = get_config()

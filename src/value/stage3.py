@@ -227,14 +227,17 @@ async def value_envelope(
         )
         s10: dict[str, float] = {}
         uew: dict[str, float] = {}
+        s20: dict[str, float] = {}
         for sym in symbols:
             try:
                 move = name_move(sym, SCENARIOS["S10"]["index"], inputs, scenario="S10")
+                move20 = name_move(sym, SCENARIOS["S20"]["index"], inputs, scenario="S20")
             except KeyError:
                 continue  # no beta: the buy is unmeasured
             s10[sym] = max(0.0, -move) / nlv
+            s20[sym] = max(0.0, -move20) / nlv  # R7: the same construction at SPY -20%
             uew[sym] = float(inputs.leverage.get(sym, 1)) / nlv
-        return ValueEnvelope(room=room, s10_per_dollar=s10, uew_per_dollar=uew)
+        return ValueEnvelope(room=room, s10_per_dollar=s10, uew_per_dollar=uew, s20_per_dollar=s20)
     except Exception:
         log.warning(
             "value: the risk envelope could not be measured; buys fail closed", exc_info=True

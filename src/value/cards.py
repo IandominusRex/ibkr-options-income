@@ -56,6 +56,7 @@ VALUE_REASON_LABELS: dict[str, str] = {
     # the risk envelope (risk-envelope Task 20): refuses while envelope_enforce is on; never funded
     "envelope_shock_budget": "the account's loss at SPY -10% (S10) would pass today's limit",
     "envelope_gross_budget": "the account's exposure-weighted gross (U_ew) would pass today's limit",
+    "envelope_s20_budget": "the account's loss at SPY -20% (S20) would pass 25%",
     "envelope_unmeasured": "the risk envelope could not be measured, so buys wait",
     # command reasons
     "no_such_proposal": "that proposal no longer exists",

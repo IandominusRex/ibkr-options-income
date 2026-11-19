@@ -12946,6 +12946,17 @@
             ],
             "title": "T20"
           },
+          "s20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S20"
+          },
           "s10_target": {
             "type": "number",
             "title": "S10 Target"

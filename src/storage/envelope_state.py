@@ -242,6 +242,8 @@ def room_for(
         enforce=enforce,
         measured=result.measured and glide_ok,
         reasons_if_unmeasured=tuple(reasons),
+        s20_gross=result.s20,
+        s20_limit=cfg.s20_limit_pct,
     )
 
 
@@ -277,6 +279,7 @@ def save_snapshot(
     cash_after_itm: float | None = None,
     reasons: tuple[str, ...] = (),
     captured_at: datetime | None = None,
+    s20_limit: float | None = None,
 ) -> None:
     """Write one ``envelope_snapshots`` row. Never raises (a display record)."""
     try:
@@ -307,6 +310,7 @@ def save_snapshot(
                     s10_limit=s10_limit,
                     uew_limit=uew_limit,
                     t20_limit=t20_limit,
+                    s20_limit=s20_limit,
                     nlv=nlv,
                     cash_after_itm=cash_after_itm,
                     reasons=list(reasons),
@@ -351,6 +355,7 @@ def snapshot_from_row(row: Any) -> EnvelopeSnapshot:
         nlv=row.nlv,
         cash_after_itm=row.cash_after_itm,
         reasons=tuple(row.reasons or ()),
+        s20_limit=getattr(row, "s20_limit", None),
     )
 
 

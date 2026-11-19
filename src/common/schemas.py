@@ -683,7 +683,7 @@ class SizingNote(BaseModel):
     claude_reason: str | None = None
     # The risk envelope trimmed this lot (risk-envelope Task 19, P3): the count before the trim
     # and the reason that bound the next contract (``shock_budget``, ``gross_budget``,
-    # ``t20_budget``). Display and audit only; the gate re-tests the envelope itself.
+    # ``t20_budget``, ``s20_budget``). Display and audit only; the gate re-tests the envelope itself.
     envelope_from: int | None = None
     envelope_binding: str | None = None
     # The leveraged sleeve (risk-envelope Task 23): which path opened this lot, frozen on the card

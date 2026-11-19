@@ -212,6 +212,7 @@ def buy_context(
         envelope=envelope.room if envelope is not None else None,
         s10_per_dollar=envelope.s10_per_dollar.get(symbol) if envelope is not None else None,
         uew_per_dollar=envelope.uew_per_dollar.get(symbol) if envelope is not None else None,
+        s20_per_dollar=envelope.s20_per_dollar.get(symbol) if envelope is not None else None,
     )
 
 

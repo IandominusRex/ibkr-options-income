@@ -385,7 +385,13 @@ def simulate(
 
 # --- the record evidence (P1) ---------------------------------------------------------------
 
-_ENVELOPE_REASONS = ("shock_budget", "gross_budget", "t20_budget", "envelope_unmeasured")
+_ENVELOPE_REASONS = (
+    "shock_budget",
+    "gross_budget",
+    "t20_budget",
+    "s20_budget",
+    "envelope_unmeasured",
+)
 _Row = tuple[date, str, str, str]  # (action day, candidate id, record key, reason)
 
 

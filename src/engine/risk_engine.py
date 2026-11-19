@@ -285,7 +285,7 @@ def validate_candidates(
     the book's shock inputs, `src/engine/envelope.py`). Every opening CSP that reaches the shared
     budgets is tested with ``envelope.admits``: ``shock_budget`` (S10_gross after the lot above
     L(t)), ``gross_budget`` (U_ew above its limit), ``t20_budget`` (when the ``t20_limit`` switch is
-    on) or ``envelope_unmeasured``. Covered calls and rolls are never tested. The room's
+    on), ``s20_budget`` (S20_gross above its fixed 25% limit, R7) or ``envelope_unmeasured``. Covered calls and rolls are never tested. The room's
     ``enforce`` decides: ``on`` appends the reasons, ``record`` returns them on the verdict's
     ``envelope_would`` (the caller writes them to ``sizing_actions``, kind ``envelope_record``, in
     its own transaction: the gate writes nothing) and admits, ``off`` does nothing. With no envelope and the
@@ -1039,7 +1039,7 @@ def validate_stock_order(
       wheel's calls once the value book's are set aside (``stock_sell_uncovers_call``). A sell
       lowers risk, so the envelope never blocks one.
     * A **buy** must pass the envelope after it: *envelope* (the room and the book on live IV)
-      ``admits`` the shares (``shock_budget``, ``gross_budget``, ``t20_budget``), whatever
+      ``admits`` the shares (``shock_budget``, ``gross_budget``, ``t20_budget``, ``s20_budget``), whatever
       ``envelope_enforce`` reads; no envelope, or an unmeasured one, is ``envelope_unmeasured``.
 
     *account* is the account snapshot the order is gated against (a buy with no net liquidation

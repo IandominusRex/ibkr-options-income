@@ -47,6 +47,8 @@ _ADDED_COLUMNS: dict[str, dict[str, str]] = {
     "iv_history": {"flagged": "INTEGER DEFAULT 0"},
     # A captured hedge leg's model IV (risk-envelope Task 33): the BS fallback of a hedge mark.
     "hedge_quotes": {"iv": "FLOAT"},
+    # The S20 admission limit a measurement was compared with (Run 2 foundations Task 8, R7).
+    "envelope_snapshots": {"s20_limit": "FLOAT"},
     # risk_verdicts existed as an empty, unwired table long before anything wrote to it, so
     # deployed databases already have the original three-column shape. These are the columns
     # added when the assessment audit trail was turned on.

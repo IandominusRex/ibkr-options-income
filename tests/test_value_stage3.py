@@ -206,6 +206,8 @@ def test_the_value_envelope_measures_the_whole_book(db, monkeypatch) -> None:
     assert env.room.measured is False  # `on` with no glide record: the value book never starts it
     assert "no_glide_record" in env.room.reasons_if_unmeasured
     assert env.s10_per_dollar["STDY"] == 1.5 * 0.10 / 100_000.0
+    assert env.s20_per_dollar["STDY"] == 1.5 * 0.20 / 100_000.0
+    assert env.room.s20_limit == 25.0
     assert env.uew_per_dollar["STDY"] == 1.0 / 100_000.0
 
 

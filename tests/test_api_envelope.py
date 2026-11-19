@@ -29,6 +29,7 @@ def _seed_snapshot(source: str, *, at: datetime, s10: float = 22.3) -> None:
         s10_limit=23.0,
         uew_limit=1.37,
         t20_limit=None,
+        s20_limit=25.0,
         nlv=650_000.0,
         cash_after_itm=-12_345.0,
         reasons=("unmeasured:AMD",),
@@ -74,7 +75,8 @@ def test_get_envelope_reads_the_latest_snapshot(client) -> None:
     assert snap["unmeasured"] == ["AMD"] and snap["measured"] is False
     assert body["stored"]["s10"] == 22.0 and body["live"]["s10"] == 22.3
     assert body["limits"] == {
-        "s10": 23.0, "uew": 1.37, "t20": None, "s10_target": 15.0, "uew_target": 1.25,
+        "s10": 23.0, "uew": 1.37, "t20": None, "s20": 25.0, "s10_target": 15.0,
+        "uew_target": 1.25,
     }  # fmt: skip
     assert body["enforce"] == "record"
     assert body["glide"]["week"] == 3 and body["glide"]["weeks"] == 13

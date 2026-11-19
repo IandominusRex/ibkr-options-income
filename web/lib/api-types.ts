@@ -4889,6 +4889,8 @@ export interface components {
             uew?: number | null;
             /** T20 */
             t20?: number | null;
+            /** S20 */
+            s20?: number | null;
             /** S10 Target */
             s10_target: number;
             /** Uew Target */

@@ -14,6 +14,8 @@ and ``max_contracts_under`` a count that a generator or the Rules Engine applies
   **and** the trade raises S10 (spec §3.4.1: while the book is above L(t), only openings that do
   not raise S10 pass, so a covered call is never blocked); ``gross_budget`` likewise for U_ew;
   ``t20_budget`` when the ``t20_limit`` switch is on (H8; T20_gross against the same L(t));
+  ``s20_budget`` (R7, Run 2 foundations Task 8) when S20_gross after the trade is above the fixed
+  ``envelope.s20_limit_pct`` (25) and the trade raises S20, under the same enforce switch;
   ``envelope_unmeasured`` first, alone, when anything cannot be valued.
 * ``max_contracts_under`` (P3): the largest count of a line that ``admits`` passes, and the
   reason that binds the next contract.
@@ -45,6 +47,7 @@ log = logging.getLogger(__name__)
 SHOCK_BUDGET = "shock_budget"
 GROSS_BUDGET = "gross_budget"
 T20_BUDGET = "t20_budget"
+S20_BUDGET = "s20_budget"
 UNMEASURED = "envelope_unmeasured"
 _EPS = 1e-9
 
@@ -88,6 +91,8 @@ def admits(room: EnvelopeRoom, inputs: ShockInputs, add: list[BookLine]) -> list
         reasons.append(GROSS_BUDGET)
     if room.t20_limit is not None and _above(after.t20, room.t20_limit, room.t20_gross):
         reasons.append(T20_BUDGET)
+    if room.s20_limit is not None and _above(after.s20, room.s20_limit, room.s20_gross):
+        reasons.append(S20_BUDGET)
     return reasons
 
 
@@ -152,7 +157,7 @@ def with_added(
     new_inputs = replace(inputs, lines=inputs.lines + tuple(add))
     after = measure(new_inputs)
     return (
-        replace(room, s10_gross=after.s10, uew=after.uew, t20_gross=after.t20),
+        replace(room, s10_gross=after.s10, uew=after.uew, t20_gross=after.t20, s20_gross=after.s20),
         new_inputs,
     )
 
@@ -188,6 +193,7 @@ def record_snapshot(
         nlv=nlv,
         cash_after_itm=cash_after_itm,
         reasons=room.reasons_if_unmeasured,
+        s20_limit=room.s20_limit,
     )
 
 
