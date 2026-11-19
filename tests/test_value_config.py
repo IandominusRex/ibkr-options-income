@@ -88,9 +88,14 @@ def test_v1_to_v4_stay_pinned_and_v5_is_the_example_version() -> None:
     assert ruleset_id(get_config().value)[1] != FROZEN["v4"]
 
 
-def test_v5_differs_from_v4_only_by_the_base_reset_key() -> None:
-    """Run 2 Task 29: take the one new valuation key out and the rules hash exactly as v4's."""
-    assert _hash_without(base_reset=True) == FROZEN["v4"]
+def test_v5_is_v4_plus_the_base_reset_key_less_the_clamp_multiple() -> None:
+    """Run 2 Tasks 29 and 32: put v4's 1.5x cap back and take v5's one valuation key out, and the
+    rules hash exactly as v4's: nothing else in the ruleset moved."""
+    rules = ValueCfg().rules.model_dump(mode="json")
+    del rules["valuation"]["ttm_margin_min_share"]
+    rules["claude"]["clamp_multiple"] = 1.5
+    blob = json.dumps(rules, sort_keys=True, separators=(",", ":"))
+    assert hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12] == FROZEN["v4"]
 
 
 def test_the_base_reset_key_is_a_rule_and_bounded() -> None:
@@ -114,22 +119,27 @@ def test_v4_changes_no_python_rule() -> None:
 
 
 def test_claudes_bounds_are_in_the_ruleset_and_its_switches_are_not() -> None:
-    """Spec §8.2: the bounds and the clamp are rules (a change is a version bump); whether
-    Claude reads, and whether its verdict applies in live, are not."""
+    """Spec §8.2: the bounds are rules (a change is a version bump); whether Claude reads, and
+    whether its verdict applies in live, are not. The breaker's thresholds are not rules either."""
     cfg = ValueCfg()
-    assert cfg.rules.claude.clamp_multiple == 1.5
+    assert not hasattr(cfg.rules.claude, "clamp_multiple")  # v5 retired the 1.5x cap
     assert cfg.rules.claude.kill_bounds["dilution_above"] == (1.0, 10.0)
-    for change in ({"clamp_multiple": 1.4}, {"terminal_max": 0.03}, {"kill_near_pct": 5.0}):
+    for change in ({"terminal_max": 0.03}, {"kill_near_pct": 5.0}):
         moved = ValueCfg(**{"rules": {"claude": change}})
         assert ruleset_hash(moved.rules) != ruleset_hash(cfg.rules)
     switches = ValueCfg(**{"claude": {"enabled": True, "apply_live": True}})
     assert ruleset_hash(switches.rules) == ruleset_hash(cfg.rules)
     assert cfg.claude.enabled is False and cfg.claude.apply_live is False
+    breaker = ValueCfg(**{"claude": {"breaker": {"extreme_share_max": 0.5}}})
+    assert ruleset_hash(breaker.rules) == ruleset_hash(cfg.rules)
+    assert cfg.claude.breaker.extreme_share_max == 0.35
 
 
 def test_nonsense_claude_keys_are_refused() -> None:
     for bad in (
-        {"rules": {"claude": {"clamp_multiple": 0.9}}},
+        {"rules": {"claude": {"clamp_multiple": 1.5}}},  # retired in v5: spelling it is an error
+        {"claude": {"breaker": {"extreme_share_max": 0.0}}},
+        {"claude": {"breaker": {"extreme_share_max": 1.5}}},
         {"rules": {"claude": {"terminal_max": 0.13}}},
         {"rules": {"claude": {"kill_bounds": {"revenue_growth_below": [5.0, 1.0]}}}},
         {"rules": {"claude": {"kill_bounds": {"insider_selling": [1.0, 2.0]}}}},

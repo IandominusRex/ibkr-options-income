@@ -31,8 +31,11 @@ Part 4 (spec §8, Claude as the analyst). Claude's half of the ticker file, ever
 ``value_claude_verdicts``, the one the gate (Part 5) reads:
 - ``value_claude_reads`` - every read: queued, then done / failed / skipped, with the model,
   the backend, the cost, the prompt and the raw reply;
-- ``value_claude_verdicts`` - per read and list: Claude's verdict, its drivers after Python
-  clamped them, and the fair value Python computed and capped at 1.5x its own;
+- ``value_claude_verdicts`` - per read and list: Claude's verdict and menu letter, the whole
+  scenario menu Python built (every item's drivers and value), and the chosen scenario's value
+  with Python's own beside it; ``method`` is ``menu_v1`` from ruleset v5 and ``drivers_v1`` on
+  every row written before (those carry Claude's clamped drivers and a value capped at 1.5x
+  Python's, and are kept apart: nothing reads them as an opinion);
 - ``value_claude_notes`` - profile, why cheap, thesis, bear case, review state;
 - ``value_kill_triggers`` - the predicates Claude picked from the menu, and Python's last
   evaluation of each;
@@ -313,9 +316,9 @@ class ValueClaudeReadRow(ValueBase):
 
 
 class ValueClaudeVerdictRow(ValueBase):
-    """Claude's validated verdict on one list (spec §8.2, §8.3): a verdict from a fixed set,
-    the drivers after Python clamped them, and the fair value Python computed and capped. The
-    one Claude table the gate reads (spec §9.4, §16)."""
+    """Claude's validated verdict on one list (spec §8.2, §8.3): a verdict from a fixed set, a
+    menu letter (A-E, or X for "no view": Python's baseline), the menu Python built and the value
+    of the scenario chosen. The one Claude table the gate reads (spec §9.4, §16)."""
 
     __tablename__ = "value_claude_verdicts"
 
@@ -327,16 +330,24 @@ class ValueClaudeVerdictRow(ValueBase):
     why: Mapped[str] = mapped_column(Text, default="")
     drivers_json: Mapped[str] = mapped_column(Text)
     clamps_json: Mapped[str] = mapped_column(Text, default="[]")
-    fair_value: Mapped[float | None] = mapped_column(Float, nullable=True)  # capped: the one used
-    uncapped: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # the chosen scenario's value, the one used (``drivers_v1`` rows: capped at 1.5x Python's)
+    fair_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    uncapped: Mapped[float | None] = mapped_column(Float, nullable=True)  # ``drivers_v1`` rows only
     python_fair_value: Mapped[float | None] = mapped_column(Float, nullable=True)
-    clamp_bound: Mapped[bool] = mapped_column(Boolean, default=False)
+    clamp_bound: Mapped[bool] = mapped_column(Boolean, default=False)  # ``drivers_v1`` rows only
     unreliable: Mapped[str | None] = mapped_column(Text, nullable=True)
     accn: Mapped[str | None] = mapped_column(String(32), nullable=True)
     fingerprint_key: Mapped[str] = mapped_column(String(16))
     backend: Mapped[str] = mapped_column(String(8))
     created_at: Mapped[datetime] = mapped_column(DateTime)
     superseded: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Run 2 Track V: ``menu_v1`` (v5 on) or ``drivers_v1`` (every row before); a row written
+    # without a method is a v4 row, and the column is added to an old file with that default
+    method: Mapped[str] = mapped_column(
+        String(16), default="drivers_v1", server_default="drivers_v1"
+    )
+    letter: Mapped[str | None] = mapped_column(String(1), nullable=True)  # A-E or X; v4 rows None
+    menu_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # the menu and the reasons
 
     __table_args__ = (Index("ix_value_claude_verdicts_key", "symbol", "list_name", "superseded"),)
 
@@ -573,6 +584,11 @@ _SessionLocal: sessionmaker[Session] | None = None
 # (the src/spreads/store.py pattern).
 _ADDED_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
     "value_ticker_files": (("freshness_json", "TEXT"),),
+    "value_claude_verdicts": (
+        ("method", "TEXT DEFAULT 'drivers_v1'"),
+        ("letter", "VARCHAR(1)"),
+        ("menu_json", "TEXT"),
+    ),
     "value_shadow_legs": (("plan", "VARCHAR(8) NOT NULL DEFAULT 'main'"),),
     "value_shadow_events": (("plan", "VARCHAR(8) NOT NULL DEFAULT 'main'"),),
     "value_reevaluations": (("position_id", "INTEGER"), ("posted_at", "DATETIME")),

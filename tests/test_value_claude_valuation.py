@@ -1,12 +1,18 @@
-"""Claude's fair value, computed and clamped by Python (value book spec §8.2)."""
+"""Claude's fair value, the chosen menu scenario's value computed by Python (spec §8.2; Run 2
+Track V, Mastermind spec §10.9, rulings R-G2 to R-G5)."""
 
 from __future__ import annotations
 
 import pytest
 
-from src.common.config import ValueCfg, get_config
-from src.common.value_ai_types import Drivers
-from src.value.claude_valuation import bounds_for, clamp_drivers, claude_fair_value, two_stage_dcf
+from src.common.config import get_config
+from src.value.claude_valuation import (
+    ClaudeValue,
+    bounds_for,
+    build_menu,
+    menu_fair_value,
+    two_stage_dcf,
+)
 from src.value.scorecard import build_scorecard
 from tests.value_fixtures import BANK, financials, inputs
 
@@ -39,29 +45,6 @@ def test_the_bounds_come_from_the_companys_own_history() -> None:
     )
 
 
-def test_every_driver_out_of_bounds_is_clamped_and_recorded() -> None:
-    bounds = bounds_for(STEADY, "deep_value", RULES)
-    assert bounds is not None
-    kept, clamps = clamp_drivers(
-        Drivers(growth=0.40, terminal=0.03, discount=0.07, margin=0.30), bounds
-    )
-    assert kept is not None
-    assert (kept.growth, kept.terminal, kept.discount, kept.margin) == (
-        pytest.approx(0.19741499781411548),
-        0.025,
-        0.09,
-        0.1625,
-    )
-    assert clamps == [
-        "growth 0.4000 -> 0.1974",
-        "terminal 0.0300 -> 0.0250",
-        "discount 0.0700 -> 0.0900",
-        "margin 0.3000 -> 0.1625",
-    ]
-    missing, _ = clamp_drivers(Drivers(growth=0.1, terminal=0.02, discount=0.09), bounds)
-    assert missing is None  # a malformed driver set means no Claude fair value
-
-
 def test_the_two_stage_dcf() -> None:
     # $1 of FCF, 10% for five years then fading to 2.5% by year 10, at 9%.
     out = two_stage_dcf(1.0, 0.10, 0.09, 0.025)
@@ -71,51 +54,59 @@ def test_the_two_stage_dcf() -> None:
     assert two_stage_dcf(1.0, 0.10, 0.025, 0.025) is None  # rate at terminal growth
 
 
-def test_a_value_above_one_and_a_half_times_pythons_is_capped_and_the_cap_used() -> None:
-    v = claude_fair_value(
-        STEADY,
-        "deep_value",
-        Drivers(growth=0.15, terminal=0.025, discount=0.09, margin=0.16),
-        RULES,
+def _menu(card=STEADY, name="deep_value"):
+    menu = build_menu(card, name, RULES)
+    assert menu is not None
+    return menu
+
+
+def test_the_effective_value_is_the_chosen_scenarios_python_value() -> None:
+    menu = _menu()
+    for item in menu.items:
+        v = menu_fair_value(STEADY, "deep_value", item.letter, RULES)
+        assert isinstance(v, ClaudeValue) and v.letter == item.letter
+        assert v.fair_value == pytest.approx(item.value)
+        assert v.drivers == item.drivers and v.unreliable is None
+        assert v.python_fair_value == pytest.approx(46.853626592284414)
+
+
+def test_no_cap_applies_an_extreme_scenario_above_one_and_a_half_times_pythons_stands() -> None:
+    e = menu_fair_value(STEADY, "deep_value", "E", RULES)
+    assert e.fair_value is not None and e.python_fair_value is not None
+    assert e.fair_value > 1.5 * e.python_fair_value  # 83.09 against 70.28: the cap is gone
+    assert e.fair_value == pytest.approx(_menu().items[4].value)
+    assert not hasattr(e, "clamp_bound") and not hasattr(e, "uncapped")
+
+
+def test_x_means_pythons_baseline_and_a_bad_letter_is_x() -> None:
+    for letter in ("X", "F", "", "12.5", "a"):
+        v = menu_fair_value(STEADY, "deep_value", letter, RULES)
+        assert v.fair_value is None  # no Claude value: the effective value is Python's own
+        assert v.python_fair_value == pytest.approx(46.853626592284414)
+
+
+def test_a_dropped_scenario_has_no_value_and_says_why() -> None:
+    tight = RULES.model_copy(
+        update={"valuation": RULES.valuation.model_copy(update={"terminal_value_max_share": 0.55})}
     )
-    assert v.uncapped == pytest.approx(80.98530915510761)
-    assert v.fair_value == pytest.approx(1.5 * 46.853626592284414)  # 70.28
-    assert v.clamp_bound is True and v.clamps == []
-
-
-def test_lowering_is_never_capped() -> None:
-    v = claude_fair_value(
-        STEADY,
-        "quality_growth",
-        Drivers(growth=0.12, terminal=0.02, discount=0.09, margin=0.17),
-        RULES,
-    )
-    assert v.fair_value == pytest.approx(69.06334253911646)  # below Python's 86.87
-    assert v.clamp_bound is False
-
-
-def test_a_bank_is_valued_on_claudes_rote() -> None:
-    v = claude_fair_value(
-        HBR, "deep_value", Drivers(rote=0.12, terminal=0.02, discount=0.10), RULES
-    )
-    assert v.fair_value == pytest.approx((0.12 - 0.02) / (0.10 - 0.02) * 21.5)  # 26.875
-
-
-def test_a_terminal_value_above_three_quarters_is_unreliable() -> None:
-    loose = ValueCfg(
-        ruleset_version="test", rules={"claude": {"terminal_max": 0.08, "discount_max": 0.12}}
-    ).rules
-    v = claude_fair_value(
-        STEADY,
-        "deep_value",
-        Drivers(growth=0.15, terminal=0.08, discount=0.09, margin=0.16),
-        loose,
-    )
+    v = menu_fair_value(STEADY, "deep_value", "E", tight)
     assert v.fair_value is None and v.unreliable == "terminal value above 75% of the whole"
-    assert v.terminal_share is not None and v.terminal_share > 0.75
+    assert menu_fair_value(STEADY, "deep_value", "D", tight).fair_value is not None
 
 
-def test_without_pythons_fair_value_claudes_cannot_be_used() -> None:
+def test_a_bank_is_valued_on_the_justified_price_to_tbv_of_the_scenario() -> None:
+    v = menu_fair_value(HBR, "deep_value", "C", RULES)
+    item = _menu(HBR).items[2]
+    assert item.drivers.rote is not None and item.drivers.terminal is not None
+    assert item.drivers.discount is not None
+    assert v.fair_value == pytest.approx(
+        (item.drivers.rote - item.drivers.terminal)
+        / (item.drivers.discount - item.drivers.terminal)
+        * 21.5
+    )
+
+
+def test_without_pythons_fair_value_there_is_no_menu_and_no_claude_value() -> None:
     card = STEADY.model_copy(
         update={
             "lists": {
@@ -123,8 +114,6 @@ def test_without_pythons_fair_value_claudes_cannot_be_used() -> None:
             }
         }
     )
-    v = claude_fair_value(
-        card, "deep_value", Drivers(growth=0.1, terminal=0.02, discount=0.09, margin=0.15), RULES
-    )
-    assert v.fair_value is None and v.unreliable == "Python has no fair value for this list"
+    v = menu_fair_value(card, "deep_value", "C", RULES)
+    assert v.fair_value is None and v.unreliable == "no menu for this list"
     assert bounds_for(STEADY, "no_such_list", RULES) is None

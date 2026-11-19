@@ -362,12 +362,12 @@ def claude_section(
     *,
     breaker: str,
     ready_multiple: float,
-    clamp_rate_pct: float,
+    extreme_share_max: float,
 ) -> list[str]:
     """Spec §12, "Claude vs the baseline": per list, the two tracks' READY entries (trading
-    universe) at 63 sessions over SPY, the pairs both tracks entered on the same day, and how
-    often the 1.5x clamp bit and how many READYs Claude made against the baseline over the
-    nights read (*nights*: each nightly run's ``claude`` counts). It is not a pass/fail line;
+    universe) at 63 sessions over SPY, the pairs both tracks entered on the same day, how many
+    of Claude's menu letters were extreme (A or E) and how many READYs Claude made against the
+    baseline over the nights read (*nights*: each nightly run's ``claude`` counts). It is not a pass/fail line;
     it is what the operator reads before turning ``value.claude.apply_live`` on."""
     lines = ["-- Claude vs the Python baseline (trading universe, READY, 63 sessions) --"]
     h = GO_LIVE_HORIZON
@@ -399,13 +399,13 @@ def claude_section(
         )
     ready = sum(n.get("ready", 0) for n in nights)
     base = sum(n.get("baseline_ready", 0) for n in nights)
-    values = sum(n.get("values", 0) for n in nights)
-    clamped = sum(n.get("clamped", 0) for n in nights)
-    rate = "n/a" if not values else f"{clamped * 100.0 / values:.0f}%"
+    letters = sum(n.get("letters", 0) for n in nights)
+    extreme = sum(n.get("extreme", 0) for n in nights)
+    rate = "n/a" if not letters else f"{extreme * 100.0 / letters:.0f}%"
     lines.append(
         f"Last {len(nights)} nights: Claude READY {ready} vs the baseline's {base} (breaker at "
-        f"{ready_multiple:g}x) · the 1.5x clamp set {clamped} of {values} fair values ({rate}; "
-        f"breaker above {clamp_rate_pct:g}%) · breaker {breaker}"
+        f"{ready_multiple:g}x) · extreme letters (A or E) {extreme} of {letters} ({rate}; "
+        f"breaker above {extreme_share_max * 100:g}%) · breaker {breaker}"
     )
     return lines
 

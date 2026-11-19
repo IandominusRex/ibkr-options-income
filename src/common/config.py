@@ -1824,12 +1824,12 @@ _KILL_BOUNDS: dict[str, tuple[float, float]] = {
 
 
 class ValueClaudeRulesCfg(_ValueModel):
-    """Spec §8.2 and §8.4: the bounds Claude's valuation drivers are held to, the clamp on
-    Claude's fair value, the kill-trigger menu's threshold ranges and trigger 6's nearness.
-    Under ``rules:``, so every key is in the ruleset fingerprint (v4). Growth and margins are
-    fractions, like ``rules.valuation``; ``*_pts`` and ``*_pct`` are percent."""
+    """Spec §8.2 and §8.4: the bounds the scenario menu is built from (since v5 Claude chooses a
+    letter and Python sets each scenario's drivers at a fixed quantile of these bounds; there is
+    no clamp on the value and no 1.5x cap), the kill-trigger menu's threshold ranges and trigger
+    6's nearness. Under ``rules:``, so every key is in the ruleset fingerprint. Growth and margins
+    are fractions, like ``rules.valuation``; ``*_pts`` and ``*_pct`` are percent."""
 
-    clamp_multiple: float = 1.5  # Claude's fair value is capped at 1.5 x Python's
     growth_floor: float = -0.10  # FCF/share growth, years 1-5: never below -10% ...
     growth_cap: float = 0.30  # ... never above 30% ...
     growth_over_realised: float = 0.05  # ... nor the realised 5-year CAGR + 5 points
@@ -1844,8 +1844,6 @@ class ValueClaudeRulesCfg(_ValueModel):
 
     @model_validator(mode="after")
     def _sane(self) -> ValueClaudeRulesCfg:
-        if self.clamp_multiple < 1.0:
-            raise ValueError("value rules.claude.clamp_multiple must be >= 1")
         if not self.growth_floor < 0 < self.growth_cap or self.growth_over_realised < 0:
             raise ValueError("value rules.claude: growth_floor < 0 < growth_cap")
         if not 0 <= self.terminal_min <= self.terminal_max < self.discount_max:
@@ -1958,15 +1956,25 @@ class ValueClaudeModelsCfg(_ValueModel):
 
 class ValueClaudeBreakerCfg(_ValueModel):
     """Spec §8.2's breaker: over the last ``sessions`` nightly runs, Claude's READY count above
-    ``ready_multiple`` x the baseline's (and at least ``min_ready``), or the 1.5x clamp binding on
-    more than ``clamp_rate_pct`` of Claude's fair values, stops Claude's verdict applying until
-    the operator resets it (``python -m scripts.value_claude --reset-breaker``)."""
+    ``ready_multiple`` x the baseline's (and at least ``min_ready``), or its extreme letters (A or
+    E) above ``extreme_share_max`` of the trading universe's letters (at least ``min_values`` of
+    them; Run 2 Track V, ruling R-G5, replacing the cap-binding leg), stops Claude's verdict
+    applying until the operator resets it (``python -m scripts.value_claude --reset-breaker``)."""
 
     sessions: int = 20
     ready_multiple: float = 3.0
     min_ready: int = 5  # a handful of READYs never trips it while the baseline has none
+    extreme_share_max: float = 0.35  # A or E above this share of the letters trips it
+    min_values: int = 8  # the extreme share is read over at least this many letters
+    # Retired with the 1.5x cap in v5 and read by nothing; kept so a private value.yaml copied
+    # from the v4 example still loads (``_ValueModel`` refuses unknown keys).
     clamp_rate_pct: float = 25.0
-    min_values: int = 8  # the clamp rate is read over at least this many fair values
+
+    @model_validator(mode="after")
+    def _share(self) -> ValueClaudeBreakerCfg:
+        if not 0.0 < self.extreme_share_max <= 1.0:
+            raise ValueError("value claude.breaker.extreme_share_max must be in (0, 1]")
+        return self
 
 
 def _outside_repo(v: str, key: str) -> str:

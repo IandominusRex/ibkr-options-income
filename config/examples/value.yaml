@@ -12,7 +12,8 @@
 # Part 3 rules (shock stops, the 8-K and going-concern thesis exits), and changes no entry rule;
 # v4 (Part 4) adds `rules.claude` (spec §8.2, §8.4) and changes nothing else. v5 (Run 2 Track V,
 # the Mastermind spec §10.9) adds `rules.valuation.ttm_margin_min_share` (the base reset for a
-# capex-ramp trough, operator ruling 2026-11-19).
+# capex-ramp trough, operator ruling 2026-11-19) and removes `rules.claude.clamp_multiple`: Claude
+# chooses a scenario letter and the 1.5x cap is gone (Mastermind spec §10.9).
 
 ruleset_version: v5
 db_url: sqlite:///data/value.db
@@ -215,8 +216,7 @@ rules:
     debounce_sessions: 3     # a trigger this close to an open re-evaluation joins it, unless Major
     down_shock_atr: 0.5      # full only: the stop rises to the shock low - 0.5 x ATR(14) before it
 
-  claude:                    # spec §8.2, §8.4: what Claude's analysis is held to (fractions)
-    clamp_multiple: 1.5      # Claude's fair value is capped at 1.5 x Python's
+  claude:                    # spec §8.2, §8.4: the bounds the scenario menu is built from (fractions)
     growth_floor: -0.10      # FCF/share growth, years 1-5 (fading to terminal over 6-10) ...
     growth_cap: 0.30         # ... at most 30% ...
     growth_over_realised: 0.05   # ... and at most the realised 5-year CAGR + 5 points
@@ -257,8 +257,8 @@ claude:                      # spec §8: Claude as the analyst (src/value_ai/). 
     sessions: 20
     ready_multiple: 3.0      # Claude's READYs above 3 x the baseline's ...
     min_ready: 5             # ... and at least 5
-    clamp_rate_pct: 25.0     # or the 1.5x clamp binding on more than 25% of Claude's values ...
-    min_values: 8            # ... read over at least 8 of them
+    extreme_share_max: 0.35  # or its extreme letters (A or E) above 35% of the trading universe's ...
+    min_values: 8            # ... letters, read over at least 8 of them
 
 book:                        # Stage 3, paper only (spec §9, revision 4): no cash is held back; the
                              # caps are ceilings, and a valid buy short of cash asks the wheel to

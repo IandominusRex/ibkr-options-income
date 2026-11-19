@@ -93,7 +93,7 @@ def _claude_lines(s: Session, ruleset: str | None) -> list[str]:
         nights,
         breaker=f"TRIPPED ({state.get('reason', '')})" if state.get("tripped") else "ok",
         ready_multiple=vcfg.claude.breaker.ready_multiple,
-        clamp_rate_pct=vcfg.claude.breaker.clamp_rate_pct,
+        extreme_share_max=vcfg.claude.breaker.extreme_share_max,
     )
 
 
@@ -213,6 +213,8 @@ def symbol_json(symbol: str) -> str:
                 "verdict": v.verdict,
                 "why": v.why,
                 "fair_value": v.fair_value,
+                "method": v.method,
+                "letter": v.letter,
                 "uncapped": v.uncapped,
                 "clamp_bound": v.clamp_bound,
                 "drivers": json.loads(v.drivers_json),

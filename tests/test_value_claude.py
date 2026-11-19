@@ -51,7 +51,7 @@ NOW = datetime(2026, 11, 2, 15, 0)  # naive UTC, 10:00 ET
 CHEAP = build_scorecard(inputs(close=30.0), CFG)  # deep: Python FV 46.85, READY
 DEAR = build_scorecard(inputs(close=40.0), CFG)  # deep: Python WAIT
 # Python's deep-value menu for Steady Co (A bear .. E bull): C 28.52, D 50.94 and E 83.09 against
-# Python's own 46.85; the old 1.5x cap (70.28) still applies until Task 32.
+# Python's own 46.85. The effective value is the chosen scenario's, with no cap (Run 2 Task 32).
 MENU = {i.letter: i for i in build_menu(CHEAP, "deep_value", CFG.rules).items}  # type: ignore[union-attr]
 
 
@@ -79,11 +79,19 @@ def _file(card, *, universe: str = "trading", rank: float = 0.9) -> None:
         )
 
 
-def _result(read_id: int, *, verdict="READY", letter="C", backend="cli", **reply):
+def _result(read_id: int, *, verdict="READY", letter="C", backend="cli", reasons=None, **reply):
     return AnalystResult(
         read_id=read_id,
         reply=AnalystReply(
-            lists=[ListCall(list_name="deep_value", verdict=verdict, why="w", letter=letter)],
+            lists=[
+                ListCall(
+                    list_name="deep_value",
+                    verdict=verdict,
+                    why="w",
+                    letter=letter,
+                    reasons=reasons or [],
+                )
+            ],
             profile="p",
             **reply,
         ),
@@ -113,24 +121,50 @@ def _verdicts():
         return list(s.scalars(select(ValueClaudeVerdictRow).order_by(ValueClaudeVerdictRow.id)))
 
 
-def test_a_read_stores_the_chosen_scenarios_drivers_and_value(value_db) -> None:
-    out = _accept(CHEAP, _result(0, letter="E"))
+def test_a_read_stores_the_chosen_scenarios_value_the_letter_and_the_whole_menu(value_db) -> None:
+    out = _accept(CHEAP, _result(0, letter="E", reasons=["fcf_ttm"]))
     assert out.verdicts == 1
     (v,) = _verdicts()
     assert v.verdict == "READY" and v.backend == "cli" and v.superseded is False
-    # E's value is Python's arithmetic on drivers Python built; the 1.5x cap (70.28) still binds
-    assert v.uncapped == pytest.approx(MENU["E"].value)
-    assert v.fair_value == pytest.approx(1.5 * 46.853626592284414) and v.clamp_bound is True
+    # E's value is Python's arithmetic on drivers Python built; no 1.5x cap (70.28) applies
+    assert v.fair_value == pytest.approx(MENU["E"].value) and v.fair_value > 1.5 * 46.8536
+    assert v.python_fair_value == pytest.approx(46.853626592284414)
+    assert (v.uncapped, v.clamp_bound, v.unreliable) == (None, False, None)
+    assert (v.method, v.letter) == ("menu_v1", "E")
     assert json.loads(v.drivers_json)["growth"] == pytest.approx(MENU["E"].drivers.growth)
     assert json.loads(v.clamps_json) == []  # a menu's drivers are inside their bounds by build
+    menu = json.loads(v.menu_json)
+    assert [i["letter"] for i in menu["items"]] == ["A", "B", "C", "D", "E"]
+    assert menu["items"][2]["value"] == pytest.approx(MENU["C"].value)
+    assert menu["items"][2]["drivers"]["margin"] == pytest.approx(MENU["C"].drivers.margin)
+    assert menu["python_fair_value"] == pytest.approx(46.853626592284414)
+    assert menu["reasons"] == ["fcf_ttm"]  # recorded, never checked
     assert v.accn == "0000000001-26-000001"
     with value_session() as s:
         read = s.scalars(select(ValueClaudeReadRow)).one()
         assert (read.status, read.model, read.prompt, read.raw) == ("done", "sonnet", "P", "R")
         assert s.scalars(select(ValueClaudeNoteRow)).one().profile == "p"
-    # C is below Python's own value, so no cap: the value is the scenario's
-    _accept(CHEAP, _result(0, letter="C"))
-    assert _verdicts()[-1].fair_value == pytest.approx(MENU["C"].value)
+
+
+def test_x_stores_no_value_and_pythons_baseline_applies(value_db) -> None:
+    _accept(CHEAP, _result(0, letter="X"))
+    (v,) = _verdicts()
+    assert (v.method, v.letter, v.fair_value, v.verdict) == ("menu_v1", "X", None, "READY")
+    assert json.loads(v.drivers_json) == {
+        "growth": None,
+        "terminal": None,
+        "discount": None,
+        "margin": None,
+        "rote": None,
+    }
+    with value_session() as s:
+        ops = cv.opinions(s, [CHEAP], CFG.rules)
+        opinion, value = ops[("STDY", "deep_value")]
+        assert opinion.fair_value is None and value.letter == "X"
+        eff = cv.persist_effective(
+            s, [CHEAP], ops, applied=True, as_of=CHEAP.as_of, now=NOW, review_above_pct=60.0
+        )
+        assert eff[("STDY", "deep_value")].decided_by == "python"  # no scenario, no Claude value
 
 
 def test_a_malformed_reply_stores_the_call_and_nothing_else(value_db) -> None:
@@ -217,13 +251,16 @@ def test_opinions_recompute_on_tonights_card_and_the_effective_verdict_is_writte
     with value_session() as s:
         ops = cv.opinions(s, [DEAR], CFG.rules)
         opinion, value = ops[("STDY", "deep_value")]
-        # scenario E is $83.09 a share: the 1.5x cap (70.28) is the value that is used
-        assert opinion.fair_value == value.fair_value == pytest.approx(1.5 * 46.853626592284414)
-        assert value.uncapped == pytest.approx(MENU["E"].value)
+        # scenario E is $83.09 a share: that is the value that is used (no 1.5x cap)
+        assert opinion.fair_value == value.fair_value == pytest.approx(MENU["E"].value)
+        assert value.letter == "E"
         eff = cv.persist_effective(
             s, [DEAR], ops, applied=True, as_of=DEAR.as_of, now=NOW, review_above_pct=60.0
         )
         assert eff[("STDY", "deep_value")].verdict == "READY"  # Claude lifts Python's WAIT
+        # the effective fair value is the chosen scenario's, above 1.5x Python's (no cap)
+        assert eff[("STDY", "deep_value")].fair_value == pytest.approx(MENU["E"].value)
+        assert eff[("STDY", "deep_value")].fair_value > 1.5 * DEAR.lists["deep_value"].fair_value
         cv.persist_effective(
             s, [DEAR], ops, applied=False, as_of=DEAR.as_of, now=NOW, review_above_pct=60.0
         )
@@ -258,30 +295,137 @@ def _night(s, as_of: date, started_at: datetime = NOW, **claude: Any) -> None:
     )
 
 
-def test_the_breaker_trips_on_the_ready_multiple_and_on_the_clamp_rate(value_db) -> None:
+def test_the_breaker_trips_on_the_ready_multiple(value_db) -> None:
+    quiet = {"letters": 0, "extreme": 0}
     with value_session() as s:
         for i in range(3):
-            _night(s, date(2026, 10, 20 + i), ready=2, baseline_ready=1, values=2, clamped=0)
+            _night(s, date(2026, 10, 20 + i), ready=2, baseline_ready=1, **quiet)
         # 6 + 2 READY against 3 baseline: below 3x (9); then tonight's 4 makes 10 > 9
-        assert (
-            cv.check_breaker(
-                s, CFG, {"ready": 2, "baseline_ready": 0, "values": 1, "clamped": 0}, NOW
-            )
-            is False
-        )
-        assert (
-            cv.check_breaker(
-                s, CFG, {"ready": 4, "baseline_ready": 0, "values": 1, "clamped": 0}, NOW
-            )
-            is True
-        )
+        assert cv.check_breaker(s, CFG, {"ready": 2, "baseline_ready": 0, **quiet}, NOW) is False
+        assert cv.check_breaker(s, CFG, {"ready": 4, "baseline_ready": 0, **quiet}, NOW) is True
         assert "Claude READY 10" in cv.breaker_state(s)["reason"]
+
+
+def test_the_breaker_trips_when_extreme_letters_pass_the_share_and_not_at_it(value_db) -> None:
+    """R-G5: A or E among the trading universe's letters over the window, above 35%."""
+    assert CFG.claude.breaker.extreme_share_max == 0.35
+    calm = {"ready": 0, "baseline_ready": 0}
     with value_session() as s:
-        cv.reset_breaker(s, NOW - timedelta(days=1))  # before those nights: they still count
-        # clamp rate: 3 of 9 values (33% > 25%) with at least 8 values read
-        tonight = {"ready": 0, "baseline_ready": 0, "values": 3, "clamped": 3}
-        assert cv.check_breaker(s, CFG, tonight, NOW) is True
-        assert "set 3 of 9" in cv.breaker_state(s)["reason"]
+        for i in range(3):
+            _night(s, date(2026, 10, 20 + i), letters=6, extreme=2, **calm)
+        # 18 letters, 6 extreme, plus tonight's 2 and 1: 20 and 7 is exactly 35%: no trip
+        assert cv.check_breaker(s, CFG, {"letters": 2, "extreme": 1, **calm}, NOW) is False
+        assert cv.breaker_state(s)["tripped"] is False
+        # tonight 2 of 2 extreme: 20 letters, 8 extreme = 40% > 35%
+        assert cv.check_breaker(s, CFG, {"letters": 2, "extreme": 2, **calm}, NOW) is True
+        reason = cv.breaker_state(s)["reason"]
+        assert "extreme" in reason and "8 of 20" in reason and "35%" in reason
+
+
+def test_a_small_sample_of_letters_never_trips_the_extreme_leg(value_db) -> None:
+    """The floor is ``breaker.min_values`` letters (8), as the retired clamp leg's was."""
+    calm = {"ready": 0, "baseline_ready": 0}
+    with value_session() as s:
+        assert cv.check_breaker(s, CFG, {"letters": 7, "extreme": 7, **calm}, NOW) is False
+        assert cv.check_breaker(s, CFG, {"letters": 8, "extreme": 8, **calm}, NOW) is True
+
+
+def test_the_cap_binding_leg_no_longer_exists(value_db) -> None:
+    """A night whose old summary says the cap bound on every value does not trip anything: those
+    keys are not read, and a v4 night has no letters to count."""
+    with value_session() as s:
+        for i in range(3):
+            _night(s, date(2026, 10, 20 + i), ready=0, baseline_ready=0, values=50, clamped=50)
+        tonight = {"ready": 0, "baseline_ready": 0, "letters": 0, "extreme": 0}
+        assert cv.check_breaker(s, CFG, tonight, NOW) is False
+    assert not hasattr(CFG.rules.claude, "clamp_multiple")
+
+
+def test_night_counts_the_trading_universes_letters_and_the_extreme_ones(value_db) -> None:
+    names = {"STDY": "trading", "EVID": "evidence"}
+    cards = [CHEAP, build_scorecard(inputs(symbol="EVID", close=30.0), CFG)]
+    _accept(CHEAP, _result(0, letter="E"))
+    _accept(cards[1], _result(0, letter="E"))  # the evidence universe counts toward nothing
+    with value_session() as s:
+        ops = cv.opinions(s, cards, CFG.rules)
+        counts = cv.night_counts(cards, names, ops, 60.0)
+    assert (counts["letters"], counts["extreme"]) == (1, 1)
+    assert "values" not in counts and "clamped" not in counts
+    # X is a letter too: it dilutes the extreme share
+    _accept(CHEAP, _result(0, letter="X"))
+    with value_session() as s:
+        ops = cv.opinions(s, cards, CFG.rules)
+        counts = cv.night_counts(cards, names, ops, 60.0)
+    assert (counts["letters"], counts["extreme"]) == (1, 1)  # the same-filing X kept E
+    filed = build_scorecard(inputs(close=30.0, fin=financials(accn="0000000001-26-000002")), CFG)
+    _accept(filed, _result(0, letter="X"))
+    with value_session() as s:
+        ops = cv.opinions(s, [filed], CFG.rules)
+        counts = cv.night_counts([filed], names, ops, 60.0)
+    assert (counts["letters"], counts["extreme"]) == (1, 0)
+
+
+def test_a_v4_row_is_labelled_drivers_v1_and_is_no_opinion_and_no_count(value_db) -> None:
+    """Rows from before the v5 bump stay apart: they carry ``method == "drivers_v1"``, no letter,
+    and neither the opinions nor the breaker's counts read them (spec §10.9 item 6)."""
+    with value_session() as s:
+        s.add(
+            ValueClaudeVerdictRow(
+                read_id=1,
+                symbol="STDY",
+                list_name="deep_value",
+                verdict="READY",
+                drivers_json="{}",
+                fair_value=60.0,
+                python_fair_value=46.85,
+                fingerprint_key="k",
+                backend="cli",
+                created_at=NOW,
+            )
+        )
+    (row,) = _verdicts()
+    assert (row.method, row.letter, row.menu_json) == ("drivers_v1", None, None)
+    with value_session() as s:
+        ops = cv.opinions(s, [CHEAP], CFG.rules)
+        assert ops == {}
+        assert cv.night_counts([CHEAP], {"STDY": "trading"}, ops, 60.0)["letters"] == 0
+    # a new menu read supersedes it and is the one that applies
+    _accept(CHEAP, _result(0, letter="C"))
+    old, new = _verdicts()
+    assert old.superseded is True and new.method == "menu_v1"
+
+
+def test_an_existing_value_db_gains_the_menu_columns_labelled_drivers_v1(
+    tmp_path, monkeypatch
+) -> None:
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE value_claude_verdicts (id INTEGER PRIMARY KEY AUTOINCREMENT, read_id INTEGER "
+        "NOT NULL, symbol VARCHAR(16) NOT NULL, list_name VARCHAR(16) NOT NULL, verdict VARCHAR(8) "
+        "NOT NULL, why TEXT, drivers_json TEXT NOT NULL, clamps_json TEXT, fair_value FLOAT, "
+        "uncapped FLOAT, python_fair_value FLOAT, clamp_bound BOOLEAN, unreliable TEXT, "
+        "accn VARCHAR(32), fingerprint_key VARCHAR(16) NOT NULL, backend VARCHAR(8) NOT NULL, "
+        "created_at DATETIME NOT NULL, superseded BOOLEAN)"
+    )
+    con.execute(
+        "INSERT INTO value_claude_verdicts (read_id, symbol, list_name, verdict, drivers_json, "
+        "fingerprint_key, backend, created_at, superseded) VALUES "
+        "(1, 'OLD', 'deep_value', 'READY', '{}', 'k', 'cli', '2026-11-01 00:00:00', 0)"
+    )
+    con.commit()
+    con.close()
+    monkeypatch.setattr(store, "_resolve_url", lambda: f"sqlite:///{path.as_posix()}")
+    store.reset_engine()
+    try:
+        init_value_db()
+        with value_session() as s:
+            row = s.scalars(select(ValueClaudeVerdictRow)).one()
+            assert (row.method, row.letter, row.menu_json) == ("drivers_v1", None, None)
+    finally:
+        store.reset_engine()
 
 
 def test_the_queue_reads_the_top_unread_trading_names_and_stale_ones(value_db) -> None:

@@ -1,18 +1,13 @@
-"""Claude's fair value, computed by Python (spec §8.2). Pure: no I/O.
+"""Claude's fair value, computed by Python (spec §8.2; Run 2 Track V, Mastermind spec §10.9).
 
-Claude never returns a fair value. It returns **drivers** (growth, terminal growth, discount
-rate, normalised FCF margin; sustainable ROTE for banks and insurers), each held to a bound
-Python derives from the company's own filed history. Python clamps every driver into its bound
-(recording the clamp), runs the arithmetic, drops the result as ``unreliable`` when the terminal
-value is more than 75% of the whole (the validator of spec §6.5), and caps it at
-``clamp_multiple`` (1.5) x Python's own fair value for the list. The capped value is the one
-that is used; the uncapped one is kept for the operator to read. Where Python has no fair value,
-Claude's cannot be used either.
-
-Run 2 Track V (Mastermind spec §10.9) moves the value verdict from drivers to a **menu**: Python
-builds five scenarios per list, each driver at a fixed quantile of the same filed-history bound
-(``build_menu``), computes each one's value with the same arithmetic, and Claude chooses a letter,
-never a number (Tasks 31-32 wire the letter in and retire the drivers path above).
+Claude never returns a fair value, a driver or any number. Python builds a **menu** of five
+scenarios per list (``build_menu``): each driver sits at a fixed quantile of a bound Python derives
+from the company's own filed history (``bounds_for``), and each scenario's value is Python's own
+arithmetic (the two-stage DCF, or the justified P/TBV for banks and insurers; a scenario whose
+terminal value is more than 75% of the whole is dropped). Claude chooses a letter, A (bear) to E
+(bull), or X for "no view"; the effective fair value is the chosen scenario's value
+(``menu_fair_value``), with no cap, and X (or a missing, malformed or out-of-menu letter, or any
+Ollama reply) means Python's own baseline. Where Python has no fair value there is no menu.
 """
 
 from __future__ import annotations
@@ -37,17 +32,15 @@ HOLD_YEARS = 5  # Claude's growth holds for years 1-5, then fades to terminal by
 
 @dataclass(frozen=True, slots=True)
 class ClaudeValue:
-    """One list's Claude fair value. ``fair_value`` is the usable (capped) number, None when
-    the drivers were unusable (``unreliable`` says why)."""
+    """One list's Claude fair value: the chosen scenario's, computed by Python. ``fair_value`` is
+    None for X, a letter off the menu, a scenario Python dropped (``unreliable`` says why) or a
+    list with no menu; the effective value is then Python's baseline."""
 
     fair_value: float | None
-    uncapped: float | None = None
     python_fair_value: float | None = None
-    clamp_bound: bool = False  # the 1.5x cap set the value (the breaker counts these)
     unreliable: str | None = None
-    clamps: list[str] = field(default_factory=list)  # each driver moved into its bound
-    drivers: Drivers = field(default_factory=Drivers)  # after clamping
-    terminal_share: float | None = None
+    drivers: Drivers = field(default_factory=Drivers)  # the scenario's, Python's; empty for X
+    letter: str = "X"
 
 
 def bounds_for(card: ValueScorecard, list_name: str, rules: ValueRulesCfg) -> DriverBounds | None:
@@ -87,28 +80,6 @@ def bounds_for(card: ValueScorecard, list_name: str, rules: ValueRulesCfg) -> Dr
         discount=discount,
         margin=Range(lo=median - band, hi=min(median + band, best)),
     )
-
-
-def clamp_drivers(drivers: Drivers, bounds: DriverBounds) -> tuple[Drivers | None, list[str]]:
-    """Each driver the method needs, moved into its bound; None when one is missing (a
-    malformed driver set means no Claude fair value, never a guess)."""
-    names = (
-        ("rote", "terminal", "discount")
-        if bounds.method == "ptbv"
-        else ("growth", "terminal", "discount", "margin")
-    )
-    out: dict[str, float] = {}
-    clamps: list[str] = []
-    for name in names:
-        value = getattr(drivers, name)
-        bound: Range | None = getattr(bounds, name)
-        if value is None or bound is None:
-            return None, clamps
-        kept = min(max(value, bound.lo), bound.hi)
-        if kept != value:
-            clamps.append(f"{name} {value:.4f} -> {kept:.4f}")
-        out[name] = kept
-    return Drivers(**out), clamps
 
 
 def two_stage_dcf(
@@ -167,44 +138,6 @@ def _drivers_value(
     if out.terminal_share > rules.valuation.terminal_value_max_share:
         return out.value, out.terminal_share, "terminal value above 75% of the whole"
     return out.value, out.terminal_share, None
-
-
-def claude_fair_value(
-    card: ValueScorecard, list_name: str, drivers: Drivers, rules: ValueRulesCfg
-) -> ClaudeValue:
-    """Spec §8.2: bound, compute, validate and clamp. Lowering is never capped."""
-    ev = card.lists.get(list_name)
-    python_fv = ev.fair_value if ev is not None else None
-    if python_fv is None:
-        return ClaudeValue(None, unreliable="Python has no fair value for this list")
-    bounds = bounds_for(card, list_name, rules)
-    if bounds is None:
-        return ClaudeValue(None, python_fair_value=python_fv, unreliable="no history to bound")
-    kept, clamps = clamp_drivers(drivers, bounds)
-    if kept is None:
-        return ClaudeValue(None, python_fair_value=python_fv, unreliable="a driver is missing")
-    uncapped, terminal_share, unreliable = _drivers_value(card, bounds, kept, rules)
-    if unreliable is not None:
-        return ClaudeValue(
-            None,
-            uncapped=uncapped,
-            python_fair_value=python_fv,
-            unreliable=unreliable,
-            clamps=clamps,
-            drivers=kept,
-            terminal_share=terminal_share,
-        )
-    assert uncapped is not None
-    cap = rules.claude.clamp_multiple * python_fv
-    return ClaudeValue(
-        fair_value=min(uncapped, cap),
-        uncapped=uncapped,
-        python_fair_value=python_fv,
-        clamp_bound=uncapped > cap,
-        clamps=clamps,
-        drivers=kept,
-        terminal_share=terminal_share,
-    )
 
 
 # ── the scenario menu (Run 2 Task 30; Mastermind spec §10.9, rulings R-G2 and R-G3) ────────────
@@ -281,6 +214,37 @@ def build_menu(card: ValueScorecard, list_name: str, rules: ValueRulesCfg) -> Me
             )
         )
     return Menu(list_name=list_name, items=tuple(items), python_fair_value=python_fv)
+
+
+def menu_fair_value(
+    card: ValueScorecard,
+    list_name: str,
+    letter: str,
+    rules: ValueRulesCfg,
+    *,
+    menu: Menu | None = None,
+) -> ClaudeValue:
+    """The effective fair value for the scenario *letter* names, on *card*: that scenario's value,
+    computed by Python (the menu is rebuilt from the card, so the value moves with the filed
+    inputs). X, or any letter that is not on the menu, has no value: Python's baseline applies.
+    *menu* is the card's menu when the caller already built it."""
+    ev = card.lists.get(list_name)
+    python_fv = ev.fair_value if ev is not None else None
+    built = menu if menu is not None else build_menu(card, list_name, rules)
+    if built is None:
+        return ClaudeValue(
+            None, python_fair_value=python_fv, unreliable="no menu for this list", letter=letter
+        )
+    item = next((i for i in built.items if i.letter == letter), None)
+    if item is None:  # X, or a letter the menu does not have
+        return ClaudeValue(None, python_fair_value=built.python_fair_value, letter=letter)
+    return ClaudeValue(
+        item.value,
+        python_fair_value=built.python_fair_value,
+        unreliable=item.dropped,
+        drivers=item.drivers,
+        letter=letter,
+    )
 
 
 def menu_view(menu: Menu) -> MenuView:

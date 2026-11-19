@@ -3,8 +3,8 @@
 - Python's ``NO``, ``UNKNOWN`` and ``NOT_APPLICABLE`` are final: Claude cannot lift a name over
   a health, data or list-entry gate, nor value a name Python cannot.
 - On a healthy name with a usable Claude opinion (a CLI verdict that is not superseded, whose
-  fair value Python computed and clamped, while the breaker is not tripped and Claude applies in
-  this mode), Claude's fair value replaces Python's in the entry ceiling and the margin of
+  chosen menu scenario Python valued (never X: X means Python's baseline), while the breaker is
+  not tripped and Claude applies in this mode), the scenario's value replaces Python's in the entry ceiling and the margin of
   safety, and the verdict is the **stricter** of Claude's word and what price and timing allow
   against Claude's fair value: Claude decides which state a name is in, Python's gates bound it.
   So a Claude READY with timing failing is WATCH, a Claude READY above Claude's own ceiling is
@@ -27,7 +27,7 @@ class ClaudeOpinion:
     """What a stored Claude verdict says about one list, as the night reads it."""
 
     verdict: str  # READY | WATCH | WAIT | NO
-    fair_value: float | None  # Claude's clamped fair value; None when unusable
+    fair_value: float | None  # the chosen scenario's value; None for X or an unusable letter
     verdict_id: int | None = None
 
 

@@ -1,16 +1,19 @@
-"""Accepting Claude's reads, and what they decide (spec §6.7, §8.2, §8.3, §8.5).
+"""Accepting Claude's reads, and what they decide (spec §6.7, §8.2, §8.3, §8.5; Run 2 Track V).
 
-``accept`` turns one ``AnalystResult`` into rows: per list, the verdict and the drivers after
-Python bounded them, with the fair value Python computed and capped (``claude_valuation``);
-the prose; the kill triggers with their thresholds bounded; and, for a review, the review state on
-the re-evaluation. Between filings a re-read may lower Claude's value, never raise it: drivers that
-would value the name higher on the same accession are refused and the earlier ones kept.
+``accept`` turns one ``AnalystResult`` into rows: per list, the verdict and the menu letter Claude
+chose, the whole scenario menu Python built (every item's drivers and value), and the chosen
+scenario's value (``claude_valuation.menu_fair_value``: Python's arithmetic, no cap; X means
+Python's baseline); the prose; the kill triggers with their thresholds bounded; and, for a review,
+the review state on the re-evaluation. Between filings a re-read may lower Claude's value, never
+raise it: a letter whose scenario values the name higher on the same accession is refused and the
+earlier letter kept.
 
-``opinions`` reads the latest usable verdict per name and list and recomputes its fair value from
-the stored drivers on **tonight's** scorecard, so Claude's value moves only when the filed inputs
-or Python's own value (the cap) move. An Ollama verdict is never an opinion. ``persist_effective``
-writes ``value_effective`` every night. The breaker (spec §8.2) is read from the nightly runs'
-summaries and, once tripped, stays tripped until the operator resets it.
+``opinions`` reads the latest usable verdict per name and list and rebuilds the menu on
+**tonight's** scorecard, so Claude's value moves only when the filed inputs or Python's own
+bounds move. Rows written before ruleset v5 (``method == "drivers_v1"``) are kept apart and are no
+opinion. An Ollama verdict is never an opinion. ``persist_effective`` writes ``value_effective``
+every night. The breaker (spec §8.2) is read from the nightly runs' summaries and, once tripped,
+stays tripped until the operator resets it.
 """
 
 from __future__ import annotations
@@ -24,10 +27,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.common.config import ValueCfg, ValueRulesCfg
-from src.common.value_ai_types import AnalystResult, Drivers, FilingSection, KillTrigger
+from src.common.value_ai_types import AnalystResult, FilingSection, KillTrigger
 from src.common.value_types import ValueFinancials
 from src.value import grounding, kill_triggers
-from src.value.claude_valuation import ClaudeValue, Menu, build_menu, claude_fair_value
+from src.value.claude_valuation import ClaudeValue, Menu, build_menu, menu_fair_value
 from src.value.effective import ClaudeOpinion, Effective, effective
 from src.value.schemas import LISTS, ValueScorecard
 from src.value.store import (
@@ -43,6 +46,8 @@ from src.value.store import (
 )
 
 BREAKER_KEY = "breaker"
+METHOD = "menu_v1"  # ``value_claude_verdicts.method`` from ruleset v5; earlier rows are drivers_v1
+EXTREME = ("A", "E")  # the letters the breaker watches
 
 
 @dataclass(slots=True)
@@ -70,12 +75,26 @@ def _latest_verdict(vs: Session, symbol: str, list_name: str) -> ValueClaudeVerd
     ).first()
 
 
-def _scenario_drivers(menu: Menu | None, letter: str) -> Drivers:
-    """The drivers of the menu item *letter* names; none for X, a dropped item or no menu."""
-    for item in menu.items if menu is not None else ():
-        if item.letter == letter:
-            return item.drivers
-    return Drivers()
+def _menu_record(menu: Menu | None, python_fair_value: float | None, reasons: list[str]) -> str:
+    """The menu as stored: every item's drivers, Python's value (None where dropped, with why),
+    the baseline X stands for, and Claude's reasons (recorded, never checked)."""
+    items = (
+        [
+            {
+                "letter": i.letter,
+                "value": i.value,
+                "dropped": i.dropped,
+                "drivers": {k: v for k, v in i.drivers.model_dump().items() if v is not None},
+            }
+            for i in menu.items
+        ]
+        if menu is not None
+        else []
+    )
+    return json.dumps(
+        {"items": items, "python_fair_value": python_fair_value, "reasons": reasons},
+        sort_keys=True,
+    )
 
 
 def bounded_trigger(t: KillTrigger, rules: ValueRulesCfg) -> KillTrigger | None:
@@ -119,43 +138,35 @@ def accept(
         if call_list.list_name not in card.lists:
             out.refused = [*(out.refused or []), f"{call_list.list_name}: not on this list"]
             continue
-        # The letter picks one of the scenarios Python built; its drivers are Python's, never
-        # Claude's. X (or a letter whose scenario Python dropped) has no drivers: no value.
+        # The letter picks one of the scenarios Python built: its drivers and value are Python's,
+        # never Claude's. X (or a letter whose scenario Python dropped) has no value.
         menu = build_menu(card, call_list.list_name, rules)
-        value = claude_fair_value(
-            card, call_list.list_name, _scenario_drivers(menu, call_list.letter), rules
-        )
-        drivers = value.drivers
+        value = menu_fair_value(card, call_list.list_name, call_list.letter, rules, menu=menu)
+        letter: str = call_list.letter
         prev = (
             _latest_verdict(vs, read.symbol, call_list.list_name) if call.backend == "cli" else None
         )
-        clamps = list(value.clamps)
-        if prev is not None and prev.accn == accn and value.fair_value is not None:
-            before = claude_fair_value(
-                card, call_list.list_name, Drivers.model_validate_json(prev.drivers_json), rules
-            )
-            if before.fair_value is not None and value.fair_value > before.fair_value:
-                value, drivers = before, before.drivers  # between filings: lower, never raise
-                clamps.append("raised between filings: the earlier drivers stand")
+        notes: list[str] = []
+        before = (
+            menu_fair_value(card, call_list.list_name, prev.letter, rules, menu=menu)
+            if prev is not None and prev.method == METHOD and prev.letter and prev.accn == accn
+            else None
+        )
+        if before is not None and before.fair_value is not None:
+            if value.fair_value is None:
+                # between filings a re-read that gives no usable scenario (X, a dropped one) never
+                # wipes out the earlier usable opinion: the earlier row stands
+                out.refused = [
+                    *(out.refused or []),
+                    f"{call_list.list_name}: no usable scenario on the same filing; the earlier "
+                    "one stands",
+                ]
                 out.kept_earlier += 1
-        if (
-            prev is not None
-            and prev.accn == accn
-            and value.fair_value is None
-            and claude_fair_value(
-                card, call_list.list_name, Drivers.model_validate_json(prev.drivers_json), rules
-            ).fair_value
-            is not None
-        ):
-            # between filings a re-read that cannot be valued (X, a dropped scenario)
-            # never wipes out the earlier usable opinion: the earlier row stands
-            out.refused = [
-                *(out.refused or []),
-                f"{call_list.list_name}: no usable scenario on the same filing; the earlier "
-                "one stands",
-            ]
-            out.kept_earlier += 1
-            continue
+                continue
+            if value.fair_value > before.fair_value:
+                value, letter = before, before.letter  # between filings: lower, never raise
+                notes.append("raised between filings: the earlier scenario stands")
+                out.kept_earlier += 1
         if prev is not None:
             prev.superseded = True
         vs.add(
@@ -165,17 +176,20 @@ def accept(
                 list_name=call_list.list_name,
                 verdict=call_list.verdict,
                 why=call_list.why,
-                drivers_json=drivers.model_dump_json(),
-                clamps_json=json.dumps(clamps),
+                drivers_json=value.drivers.model_dump_json(),
+                clamps_json=json.dumps(notes),
                 fair_value=value.fair_value,
-                uncapped=value.uncapped,
+                uncapped=None,
                 python_fair_value=value.python_fair_value,
-                clamp_bound=value.clamp_bound,
+                clamp_bound=False,
                 unreliable=value.unreliable,
                 accn=accn,
                 fingerprint_key=card.fingerprint.key(),
                 backend=call.backend,
                 created_at=now,
+                method=METHOD,
+                letter=letter,
+                menu_json=_menu_record(menu, value.python_fair_value, call_list.reasons),
             )
         )
         out.verdicts += 1
@@ -250,9 +264,9 @@ def accept(
 def opinions(
     vs: Session, cards: list[ValueScorecard], rules: ValueRulesCfg
 ) -> dict[tuple[str, str], tuple[ClaudeOpinion, ClaudeValue]]:
-    """Every name's latest usable CLI verdict per list, its fair value recomputed from the
-    stored drivers on tonight's scorecard. Ignores the breaker and the live switch: callers
-    decide whether an opinion applies (``applies``)."""
+    """Every name's latest CLI menu verdict per list, its fair value rebuilt from the stored
+    letter on tonight's scorecard (None for X: Python's baseline). Ignores the breaker and the
+    live switch: callers decide whether an opinion applies (``applies``)."""
     by_symbol = {c.symbol: c for c in cards}
     out: dict[tuple[str, str], tuple[ClaudeOpinion, ClaudeValue]] = {}
     rows = vs.scalars(
@@ -265,10 +279,9 @@ def opinions(
         .order_by(ValueClaudeVerdictRow.id)  # the newest row for a pair wins, deterministically
     )
     for row in rows:
-        card = by_symbol[row.symbol]
-        value = claude_fair_value(
-            card, row.list_name, Drivers.model_validate_json(row.drivers_json), rules
-        )
+        if row.method != METHOD:
+            continue  # a drivers_v1 row (before ruleset v5) is kept apart: no opinion
+        value = menu_fair_value(by_symbol[row.symbol], row.list_name, row.letter or "X", rules)
         out[(row.symbol, row.list_name)] = (
             ClaudeOpinion(row.verdict, value.fair_value, row.id),
             value,
@@ -305,9 +318,10 @@ def night_counts(
     review_above_pct: float,
 ) -> dict[str, Any]:
     """Tonight's breaker inputs over the trading universe: Claude-decided READYs (opinions
-    applied), the baseline's READYs, Claude's usable fair values and how many the cap set, plus
-    the names behind the READY count (the ``min_ready`` guard counts names, not name-nights)."""
-    out: dict[str, Any] = {"ready": 0, "baseline_ready": 0, "values": 0, "clamped": 0}
+    applied), the baseline's READYs, the menu letters Claude has chosen (X included) and how many
+    are extreme (A or E), plus the names behind the READY count (the ``min_ready`` guard counts
+    names, not name-nights). A ``drivers_v1`` row is no opinion, so it counts toward nothing."""
+    out: dict[str, Any] = {"ready": 0, "baseline_ready": 0, "letters": 0, "extreme": 0}
     ready_names: set[str] = set()
     for card in cards:
         if tags.get(card.symbol) != "trading":
@@ -319,9 +333,8 @@ def night_counts(
             if found is None:
                 continue
             opinion, value = found
-            if value.fair_value is not None:
-                out["values"] += 1
-                out["clamped"] += int(value.clamp_bound)
+            out["letters"] += 1
+            out["extreme"] += int(value.letter in EXTREME)
             eff = effective(card, name, opinion, review_above_pct=review_above_pct)
             if eff.decided_by == "claude" and eff.verdict == "READY":
                 out["ready"] += 1
@@ -342,7 +355,7 @@ def _since(raw: object) -> datetime | None:
 
 def check_breaker(vs: Session, cfg: ValueCfg, tonight: dict[str, Any], now: datetime) -> bool:
     """Trip the breaker when the last ``sessions`` nights (tonight included) breach either
-    rate. Returns whether it is tripped after tonight. Never resets itself. Once the operator
+    leg: Claude's READYs against the baseline's, or its extreme letters' share of the letters. Returns whether it is tripped after tonight. Never resets itself. Once the operator
     has reset it, only nightly runs started after the reset count, so the window that tripped it
     cannot trip it again. The ``min_ready`` guard counts distinct READY names over the window;
     the multiple compares the READY counts as they are."""
@@ -350,7 +363,7 @@ def check_breaker(vs: Session, cfg: ValueCfg, tonight: dict[str, Any], now: date
     if state.get("tripped"):
         return True
     b = cfg.claude.breaker
-    keys = ("ready", "baseline_ready", "values", "clamped")
+    keys = ("ready", "baseline_ready", "letters", "extreme")
     totals = {k: int(tonight.get(k, 0)) for k in keys}
     names: set[str] = set(tonight.get("ready_names", ()))
     legacy = 0 if "ready_names" in tonight else totals["ready"]  # a night with no names
@@ -377,12 +390,12 @@ def check_breaker(vs: Session, cfg: ValueCfg, tonight: dict[str, Any], now: date
             f"{totals['baseline_ready']} over {b.sessions} sessions"
         )
     elif (
-        totals["values"] >= b.min_values
-        and totals["clamped"] * 100.0 / totals["values"] > b.clamp_rate_pct
+        totals["letters"] >= b.min_values
+        and totals["extreme"] / totals["letters"] > b.extreme_share_max + 1e-9
     ):
         reason = (
-            f"the 1.5x clamp set {totals['clamped']} of {totals['values']} fair values "
-            f"(> {b.clamp_rate_pct:g}%) over {b.sessions} sessions"
+            f"extreme letters (A or E) are {totals['extreme']} of {totals['letters']} "
+            f"(> {b.extreme_share_max * 100:g}%) over {b.sessions} sessions"
         )
     if reason is None:
         return False
