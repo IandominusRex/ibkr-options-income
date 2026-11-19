@@ -330,7 +330,10 @@ async def test_buy_blocked_by_s10_or_uew_records_the_reason(cycle, db) -> None:
     assert (strategy, would, sent) == ("stock_buy", 16, 0) and "shock_budget" in reason
 
 
-async def test_record_mode_writes_les_record_and_sends_nothing(cycle, db) -> None:
+async def test_record_mode_writes_les_record_and_sends_nothing(cycle, db, monkeypatch) -> None:
+    # sizing_actions rows are dated by the real clock (today_et); pin it to the cycle's own day so
+    # the pace check (3 sessions) does not depend on the date the suite runs.
+    monkeypatch.setattr("src.regime.actions.today_et", lambda: TODAY)
     [action] = await cycle["run"]("record")
     assert action.mode == "record" and action.result is None
     assert cycle["sent"] == [] and cycle["notices"] == []
@@ -339,6 +342,7 @@ async def test_record_mode_writes_les_record_and_sends_nothing(cycle, db) -> Non
     assert reason.startswith("would buy 16 TQQQ: admitted")
     cycle["envelope"] = "refuse"
     cycle["signal"] = _signal(asof=TODAY + timedelta(days=4), washout=True, tier_pct=6.0)
+    monkeypatch.setattr("src.regime.actions.today_et", lambda: TODAY + timedelta(days=7))
     await cycle["run"]("record", now=NOW + timedelta(days=7))  # Monday next week: pace clear
     assert any("refused: shock_budget" in r[4] for r in _rows(db, "les_record"))
 

@@ -85,8 +85,8 @@ plan). A review fix pass adds one commit.
 | Section / task | Status | Commits | Gate | Date | Rulings |
 |---|---|---|---|---|---|
 | **Plan written** | done | (this file, committed on `main`) | Prototyped Sections A, B, D (Tasks 1-2, 7-9's pure rule, 18's pure rule, 20's pure rule) on a code-only copy of `main` at ff77916: 25 new tests green; ruff clean; mypy clean (400 files). Full suite on the code-only copy: base 6,275 passed / 45 failed / 1 skipped; prototype 6,301 passed / 44 failed. The failures are environmental and identical in both (tests that read `data/` or need a git checkout); the three gitignore tests pass in the prototype copy because it is a git repo. Two existing tests newly fail on `s20_budget` (`tests/test_envelope.py::test_admits_rejects_a_put_that_breaches_l_of_t`, `::test_max_contracts_under_room_trims`): Task 8 Step 4 handles them | 2026-11-19 | Rulings R-A1 to R-G6 below; code facts F1-F12 |
-| A0 setup | | | | | |
-| Section A entry | | | | | |
+| A0 setup | done | (see below) | Worktree `.claude/worktrees/run-2-foundations` on `feat/run-2-foundations` from c2d9fbc; 16 GiB free; `init_db` ok | 2026-11-19 | **R-A0 (orchestrator):** `tests/test_les_orders.py::test_record_mode_writes_les_record_and_sends_nothing` failed on a clean checkout (6,319 passed / 1 failed / 1 skipped): `record_stock_action` dates `sizing_actions` rows by the real clock (`today_et`) while the cycle ran at a pinned 2026-11-16, so from 2026-11-19 on the 3-session pace check blocked the second would-be buy, and it stays red from then on. Fixed in the test only (pin `src.regime.actions.today_et`); no source change. *Cost if wrong:* none (test-only) |
+| Section A entry | done | | A1-A3 pass. A4 baseline after R-A0: pytest 6,320 passed / 1 skipped (full run was 6,319 + the one fixed, confirmed alone 15/15); ruff clean; mypy clean (397 files); vitest 1,639 passed (154 files); tsc and eslint clean | 2026-11-19 | |
 | Task 1: run boundaries | | | | | |
 | Task 2: glide reset and anchor; slow re-window | | | | | |
 | Task 3: campaigns close-flat | | | | | |
