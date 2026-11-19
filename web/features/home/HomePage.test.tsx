@@ -16,6 +16,12 @@ vi.mock("./HeroChart", () => ({ HeroChart: () => <div data-testid="chart" /> }))
 import { HomePage } from "./HomePage";
 
 const responses = {
+  "/scoreboard": {
+    as_of: "", run: 2, start: "2026-11-18", today: "2026-11-20", nlv_usd: 1, return_pct: 1.2, bench_return_pct: 0.8, excess_pct: 0.4,
+    drawdown_pct: 0.6, bench_drawdown_pct: 0.4, mandate: { state: "in", leg: null, beta: 0.62, beta_window: 20, dd_account: 0.6, dd_benchmark: 0.4 },
+    legs: { up: 0, calm: 0, down: 0 }, run1_line: null, gaps: [],
+    protections: [{ name: "envelope enforce", value: "on", changed_at: null, last_fired: null }],
+  },
   "/portfolio/value": {
     as_of: "",
     series: { range: "1m", points: [], latest: 248310.42, latest_at: null, previous_close: null, change_today: null, change_today_pct: null, change: null, change_pct: null, change_since: null },
@@ -45,6 +51,23 @@ describe("HomePage", () => {
     for (let i = 1; i < order.length; i++) {
       expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
+  });
+  it("puts the mandate card and the protection strip between the hero and the pay card, under All only", async () => {
+    nav.params = new URLSearchParams();
+    renderWithQuery(<HomePage />, responses);
+    const hero = await screen.findByRole("region", { name: "Account value" });
+    const mandate = await screen.findByRole("region", { name: "Mandate" });
+    const protections = await screen.findByRole("region", { name: "Protections" });
+    const pay = await screen.findByRole("button", { name: /October pay/ });
+    for (const [a, b] of [[hero, mandate], [mandate, protections], [protections, pay]]) {
+      expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    cleanup();
+    nav.params = new URLSearchParams("strategy=csp");
+    renderWithQuery(<HomePage />, responses);
+    await screen.findByRole("region", { name: "Account value" });
+    expect(screen.queryByRole("region", { name: "Mandate" })).toBeNull();
+    nav.params = new URLSearchParams();
   });
   it("puts the Value book card right after Positions, under All only", async () => {
     nav.params = new URLSearchParams();

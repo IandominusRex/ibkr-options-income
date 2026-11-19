@@ -817,6 +817,16 @@ Operate. Dials as the project default.
   stale card reads "This card is out of date; refresh it." Unavailable reads "The value book has not written
   anything yet."; off reads "The value book is off." No new token, colour, font, radius or elevation.
 
+- **Mandate card and Protections (2026-11-19, Run 2 foundations Task 15):** two white cards between the hero and
+  the pay card, under All only (the mandate is the whole account's). "Mandate" reads, in order, the NLV return
+  against the 50/50 SPY and QQQ with the excess beneath it, the drawdown against the benchmark's, the mandate
+  state as a status word (neutral "In", flag "Breach: beta" or "Breach: drawdown" with the two drawdowns in a
+  sentence, hatched "Not measured"; a null beta reads "beta: not enough sessions"), then "Excess return by market"
+  as three figures (Up, Calm, Down markets) and, when there is one, the Run 1 line as a muted footnote. Gain and
+  loss colour is not used: these are percents, not signed money, and the flag word carries the breach. "Protections"
+  lists the eight protections as name, state word and "Last fired <day>", with `never` in the muted ink. The
+  hero's calendar is labelled "premium booked (assignments book zero)". Read-only, no lime. No new token, colour,
+  font, radius or elevation.
 ### Position
 Operate. Dials as the project default. Added 2026-10-15 at the operator's request: pressing a
 Positions row opens the contract itself. The composition is the operator's (chart on top, the
@@ -1261,6 +1271,12 @@ sibling keys; re-run the check after edits.
   legacy pages that Parts 2-4 have yet to restyle.
 
 ## Decision Log
+
+- 2026-11-19: **The mandate card and the protection strip on Home** (Run 2 foundations Task 15). Added the two cards
+  (Surfaces, Home). A breach is a flag word with the leg named, not red, because the figures are percents and the
+  Words First Rule keeps state off colour alone; an unknown is a hatched n/a; "never" is muted ink. The calendar's
+  caption says the figure is premium booked and an assignment books zero. No new token, colour, font, radius or
+  elevation.
 
 - 2026-11-14: **The risk envelope card on Portfolio** (risk-envelope plan, Task 15). Added the Envelope card
   (Components) and its Surfaces bullet. The rules that shaped it: unknown is a hatched n/a and never a zero; an

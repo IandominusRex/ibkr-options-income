@@ -1736,6 +1736,7 @@ reskinned without an edit. The structure it added:
   is pending: when `GET /value/book` says the value process's drain is stale it says "Not checking" and when it last
   checked, because the protected `CommandReceipt` would name the trading service, the wrong process for a value tap.
 - **`features/home/ValueWaiting.tsx`** — web overhaul Part 4: the value proposals that wait on a tap, as rows in
+- **`features/home/MandateCard.tsx`, `ProtectionStrip.tsx`, `scoreboard.ts`** — Run 2 foundations Task 15: two read-only Home cards over `GET /scoreboard` (`useScoreboard`, key `["scoreboard"]`, every 5 minutes), between the hero and the pay card, under All only. The Mandate card reads the NLV return against the 50/50, the drawdown, the mandate state as a status word (a breach is the flag tone naming its leg; a null beta reads "beta: not enough sessions"), the excess by market leg and the Run 1 footnote; the Protections card lists the eight protections with their state and "Last fired <day>" (`never` muted). The hero's calendar is labelled "premium booked (assignments book zero)". Unknown is a hatched n/a; nothing here sends a command.
   "Needs you" (a secondary **Review in the Value book** that jumps to the Value card, which keeps the one decide
   flow) and as the phone banner's value count. It reads the same `useValueBook` query and says an unreadable book in
   a sentence; `NeedsYou` mounts it, and `ProposalsBanner` counts and names the same proposals through

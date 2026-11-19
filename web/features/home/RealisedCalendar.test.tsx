@@ -68,7 +68,7 @@ describe("RealisedCalendar", () => {
   it("opens a dialog on the current New York month with the month's total", async () => {
     const dialog = await openIt();
     expect(await within(dialog).findByRole("heading", { name: "October 2026" })).toBeInTheDocument();
-    expect(within(dialog).getByText("Realised in October")).toBeInTheDocument();
+    expect(within(dialog).getByText("Premium booked (assignments book zero) in October")).toBeInTheDocument();
     expect(within(dialog).getByText("+$12,514.18")).toBeInTheDocument(); // 1717.88 - 1603.70 + 12400 = 12514.18
     expect(within(dialog).getByText("from 6 closes")).toBeInTheDocument();
   });
@@ -168,7 +168,7 @@ describe("RealisedCalendar", () => {
 
     it("asks for the value-only calendar beside the whole one", async () => {
       await openIt(withValue());
-      await screen.findByText("Realised in October");
+      await screen.findByText("Premium booked (assignments book zero) in October");
       expect(apiFetchMock.mock.calls.some((c) => c[0] === "/pnl/calendar?month=2026-10&strategy=value")).toBe(true);
     });
     it("says the month includes the value book, with its own figure and count, apart from the total", async () => {
@@ -206,13 +206,13 @@ describe("RealisedCalendar", () => {
       const dialog = await openIt(
         serve({ "/pnl/calendar?month=2026-10&strategy=value": { ...cal("2026-10", [], { strategy: "value" }), value_available: true } }),
       );
-      await within(dialog).findByText("Realised in October");
+      await within(dialog).findByText("Premium booked (assignments book zero) in October");
       expect(within(dialog).queryByText(/Includes the value book/)).toBeNull();
     });
     it("does not take a response that is not the value-only calendar for the book's share", async () => {
       // The default fixture answers every path with the whole calendar, strategy "all".
       const dialog = await openIt();
-      await within(dialog).findByText("Realised in October");
+      await within(dialog).findByText("Premium booked (assignments book zero) in October");
       expect(within(dialog).queryByText(/Includes the value book/)).toBeNull();
     });
     it("flags an unread value book in words, rather than leaving the sales out unsaid", async () => {
@@ -229,7 +229,7 @@ describe("RealisedCalendar", () => {
           "/value/book": { as_of: "", available: false, enabled: false, positions: [], proposals: [], funding: [], release_max_closes: 2, drain_healthy: true, drain_last_seen: null },
         }),
       );
-      await within(dialog).findByText("Realised in October");
+      await within(dialog).findByText("Premium booked (assignments book zero) in October");
       await new Promise((r) => setTimeout(r, 20));
       expect(within(dialog).queryByText("Value book unavailable")).toBeNull();
     });

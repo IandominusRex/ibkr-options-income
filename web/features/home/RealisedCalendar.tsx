@@ -215,7 +215,7 @@ function CalendarBody({ now, onLeave }: { now?: Date; onLeave: () => void }) {
       ) : (
         <>
           <div className="mt-2">
-            <p className="text-[0.8125rem] text-muted">Realised in {name}</p>
+            <p className="text-[0.8125rem] text-muted">Premium booked (assignments book zero) in {name}</p>
             {cal.n_closed === 0 ? (
               <p className="mt-0.5 text-sm">Nothing closed in {name}.</p>
             ) : (
@@ -280,7 +280,7 @@ export function RealisedCalendarButton({ now }: { now?: Date }) {
         type="button"
         aria-haspopup="dialog"
         aria-label="Daily realised P&L calendar"
-        title="Daily realised P&L"
+        title="Daily premium booked (assignments book zero)"
         onClick={() => setOpen(true)}
         className="grid h-11 w-11 place-items-center rounded-full text-muted hover:bg-sunk hover:text-content md:h-9 md:w-9"
       >

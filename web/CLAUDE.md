@@ -824,6 +824,8 @@ features/
                     rolled trade; ReviewSheet takes optional `onSubmitted` / `onSettled`
                     callbacks; and the realised calendar's day panel links "Open this day in
                     History".
+                    Run 2 foundations Task 15: MandateCard, ProtectionStrip and scoreboard.ts (`GET /scoreboard`, read-only,
+                    under All only: the R6 mandate and the eight protections; a breach is a flag word naming its leg).
                     Web overhaul Part 3: PositionRowItem (the position row, extracted from
                     PositionsCard so Home and Portfolio draw one row; `flags` and `detail` are the
                     Portfolio additions).

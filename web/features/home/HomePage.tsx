@@ -8,10 +8,12 @@ import { useHydrated } from "@/lib/useHydrated";
 import { useStrategyFilter } from "@/lib/useStrategyFilter";
 import { MarketCard } from "@/features/market/MarketCard";
 import { AccountHero } from "./AccountHero";
+import { MandateCard } from "./MandateCard";
 import { NeedsYou, usePendingApprovals } from "./NeedsYou";
 import { PayCard } from "./PayCard";
 import { PositionsCard } from "./PositionsCard";
 import { ProposalsBanner } from "./ProposalsBanner";
+import { ProtectionStrip } from "./ProtectionStrip";
 import { TodayTrades } from "./TodayTrades";
 
 export function HomePage() {
@@ -49,6 +51,13 @@ export function HomePage() {
       <div className="mt-5 grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[auto_auto_1fr]">
         <div className="min-w-0 lg:col-start-1 lg:row-span-3 lg:row-start-1">
           <AccountHero />
+          {/* The mandate is the whole account's (Run 2 foundations Task 15), so it sits under All only. */}
+          {strategy === "all" && (
+            <>
+              <MandateCard />
+              <ProtectionStrip />
+            </>
+          )}
           <div className="lg:hidden">
             <ProposalsBanner strategy={strategy} />
           </div>

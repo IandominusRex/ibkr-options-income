@@ -193,6 +193,8 @@ describe("AccountHero", () => {
     renderWithQuery(<AccountHero />, { "/portfolio/value": body("1m") });
     const button = await screen.findByRole("button", { name: "Daily realised P&L calendar" });
     expect(button).toHaveAttribute("aria-haspopup", "dialog");
+    // The realised figure is premium booked: an assignment books zero (Run 2 foundations Task 15).
+    expect(button).toHaveAttribute("title", "Daily premium booked (assignments book zero)");
     expect(screen.queryByText(/TradingView/)).toBeNull();
     expect(screen.queryByRole("link", { name: /TradingView/ })).toBeNull();
     expect(chart.options.at(-1)?.layout?.attributionLogo).toBe(false);
