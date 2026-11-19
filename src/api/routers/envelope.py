@@ -185,6 +185,8 @@ def get_envelope(_user: OwnerUser, db: TradingDb) -> RiskEnvelopeResponse:
                 uew_start=rec.uew_start,
                 s10_today=s10_today,
                 uew_today=uew_today,
+                s10_target2=rec.s10_target2,
+                weeks2=rec.weeks2,
             )
 
     return RiskEnvelopeResponse(

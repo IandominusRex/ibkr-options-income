@@ -4847,6 +4847,10 @@ export interface components {
             s10_today: number;
             /** Uew Today */
             uew_today: number;
+            /** S10 Target2 */
+            s10_target2?: number | null;
+            /** Weeks2 */
+            weeks2?: number | null;
         };
         /**
          * RiskEnvelopeLes

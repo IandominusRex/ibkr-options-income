@@ -63,6 +63,9 @@ class RiskEnvelopeGlide(BaseModel):
     uew_start: float
     s10_today: float
     uew_today: float
+    # R7: S10's second phase, to s10_target2 at week weeks2 (None on a record written before R7)
+    s10_target2: float | None = None
+    weeks2: int | None = None
 
 
 class RiskEnvelopeSwitch(BaseModel):

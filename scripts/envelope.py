@@ -117,10 +117,13 @@ def _glide_text() -> str:
     today = today_et()
     span = glide_span(rec, today)
     s10, uew = limits_on(rec, today)
+    targets = f"{rec.s10_target:.1f}% by week {rec.weeks}"
+    if rec.s10_target2 is not None and rec.weeks2 is not None:
+        targets += f", then {rec.s10_target2:.1f}% by week {rec.weeks2}"
     return (
         f"glide: started {rec.start_date} at S10 {rec.s10_start:.1f}% / U_ew {rec.uew_start:.2f};"
         f" week {span.week} of {span.weeks}, ends {span.end}; today's L(t) S10 {s10:.2f}%,"
-        f" U_ew {uew:.3f}; targets {rec.s10_target:.1f}% / {rec.uew_target:.2f}"
+        f" U_ew {uew:.3f}; S10 targets {targets}; U_ew target {rec.uew_target:.2f}"
     )
 
 

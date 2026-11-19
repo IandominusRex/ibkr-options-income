@@ -1,12 +1,14 @@
 """The envelope's stored state (risk-envelope plan Task 13; spec §3.4.1-3.4.2, rulings E4, E5).
 
 * **The glide record.** JSON in ``system_settings`` key ``envelope_glide``:
-  ``{start_date, s10_start, uew_start, weeks, s10_target, uew_target}``. Written once, on the
+  ``{start_date, s10_start, uew_start, weeks, s10_target, uew_target, s10_target2, weeks2}``
+  (the last two are R7's second phase; a record without them reads one-phase). Written once, on the
   first session the ``envelope_enforce`` switch reads ``on`` and the book is fully measured
   (``start_glide`` is idempotent), dated from the run boundary (``glide_anchor``) and deleted
   only by ``reset_glide`` (``scripts.envelope reset-glide``), from S10_gross rounded **up** to a whole percent and U_ew
   rounded up to 0.01 (never below the targets). ``limits_on`` steps the limit down linearly each
-  week: ``k = min(weeks, days // 7)``, ``L = start - (start - target) x k / weeks``.
+  week: ``k = min(weeks, days // 7)``, ``L = start - (start - target) x k / weeks``; from week
+  ``weeks`` S10 steps on to ``s10_target2`` by week ``weeks2`` (R7), U_ew keeps one phase.
 * **The measurement record.** One ``envelope_snapshots`` row per measurement (``save_snapshot``),
   read back as plain ``EnvelopeSnapshot`` data (``latest_snapshot``, ``snapshot_from_row``).
 * **Manual buys already reported** (Task 14): the exec ids in ``envelope_manual_buy_seen``.
@@ -47,6 +49,10 @@ class GlideRecord:
     weeks: int
     s10_target: float
     uew_target: float
+    # R7: S10's second phase, from s10_target at week ``weeks`` to s10_target2 at week ``weeks2``.
+    # None on a record written before R7: it reads one-phase.
+    s10_target2: float | None = None
+    weeks2: int | None = None
 
 
 def round_up(value: float, step: float) -> float:
@@ -68,6 +74,8 @@ def parse_glide(raw: str) -> GlideRecord:
     """A stored glide record; ``ValueError`` when it is not one."""
     try:
         data = json.loads(raw)
+        target2 = data.get("s10_target2")
+        weeks2 = data.get("weeks2")
         return GlideRecord(
             start_date=date.fromisoformat(str(data["start_date"])),
             s10_start=float(data["s10_start"]),
@@ -75,6 +83,8 @@ def parse_glide(raw: str) -> GlideRecord:
             weeks=int(data["weeks"]),
             s10_target=float(data["s10_target"]),
             uew_target=float(data["uew_target"]),
+            s10_target2=float(target2) if target2 is not None else None,
+            weeks2=int(weeks2) if weeks2 is not None else None,
         )
     except (ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"unreadable envelope glide record: {raw!r}") from exc
@@ -89,6 +99,8 @@ def _dump(rec: GlideRecord) -> str:
             "weeks": rec.weeks,
             "s10_target": rec.s10_target,
             "uew_target": rec.uew_target,
+            "s10_target2": rec.s10_target2,
+            "weeks2": rec.weeks2,
         }
     )
 
@@ -116,7 +128,14 @@ def start_glide(result: ShockResult, today: date) -> GlideRecord:
     cfg = get_envelope_cfg()
     s10, uew = start_levels(result, s10_target=cfg.s10_target_pct, uew_target=cfg.uew_target)
     rec = GlideRecord(
-        glide_anchor(today), s10, uew, cfg.glide_weeks, cfg.s10_target_pct, cfg.uew_target
+        glide_anchor(today),
+        s10,
+        uew,
+        cfg.glide_weeks,
+        cfg.s10_target_pct,
+        cfg.uew_target,
+        cfg.s10_target2_pct,
+        cfg.glide2_end_week,
     )
     set_setting(GLIDE_KEY, _dump(rec))
     if load_glide() != rec:
@@ -159,10 +178,17 @@ def _step(rec: GlideRecord, day: date) -> int:
 
 
 def limits_on(record: GlideRecord, day: date) -> tuple[float, float]:
-    """(S10 limit, U_ew limit) on *day*: linear weekly steps to the targets, then the targets."""
+    """(S10 limit, U_ew limit) on *day*: linear weekly steps to the first targets over ``weeks``;
+    then (R7) S10 steps on from ``s10_target`` to ``s10_target2`` by week ``weeks2``, and stays.
+    U_ew has one phase."""
     k = _step(record, day)
     s10 = record.s10_start - (record.s10_start - record.s10_target) * k / record.weeks
     uew = record.uew_start - (record.uew_start - record.uew_target) * k / record.weeks
+    if record.s10_target2 is not None and record.weeks2 is not None:
+        k2 = max(0, min(record.weeks2, (day - record.start_date).days // 7)) - record.weeks
+        if k2 > 0:
+            span = record.weeks2 - record.weeks
+            s10 = record.s10_target - (record.s10_target - record.s10_target2) * k2 / span
     return s10, uew
 
 
@@ -219,14 +245,20 @@ def room_for(
     )
 
 
+def _last_week(record: GlideRecord) -> int:
+    return record.weeks2 if record.weeks2 is not None else record.weeks
+
+
 def glide_end(record: GlideRecord) -> date:
-    return record.start_date + timedelta(days=7 * record.weeks)
+    """The day the last phase reaches its target (week ``weeks2`` with R7's second glide)."""
+    return record.start_date + timedelta(days=7 * _last_week(record))
 
 
 def glide_span(record: GlideRecord, day: date) -> GlideSpan:
-    """The glide's start, end and the 1-based week *day* falls in (capped at ``weeks``)."""
-    week = min(record.weeks, max(0, (day - record.start_date).days) // 7 + 1)
-    return GlideSpan(record.start_date, glide_end(record), week, record.weeks)
+    """The glide's start, end and the 1-based week *day* falls in (capped at the last week)."""
+    last = _last_week(record)
+    week = min(last, max(0, (day - record.start_date).days) // 7 + 1)
+    return GlideSpan(record.start_date, glide_end(record), week, last)
 
 
 # --- the measurement record ---------------------------------------------------------------

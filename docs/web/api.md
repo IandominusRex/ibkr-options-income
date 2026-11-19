@@ -1820,7 +1820,7 @@ never `0`.
 | `live`, `stored` | the latest snapshot of each source, or `null` |
 | `limits` | `{ s10, uew, t20, s10_target, uew_target }`: the limits the shown snapshot was compared with (`null` with no snapshot; `t20` only while switch `t20_limit` is on) and the glide's targets (`envelope.s10_target_pct`, `uew_target`). In `record` mode the limits are the would-be start of the glide today |
 | `enforce` | the `envelope_enforce` switch as the trading process reads it (`off` \| `record` \| `on`) |
-| `glide` | `null` until the glide starts, else `{ start, end, week (1-based, capped), weeks, s10_start, uew_start, s10_today, uew_today }` |
+| `glide` | `null` until the glide starts, else `{ start, end, week (1-based, capped at the last week), weeks (the last week: 26 with R7's second glide), s10_start, uew_start, s10_today, uew_today, s10_target2, weeks2 }` (`s10_target2` and `weeks2` are `null` on a record written before R7: it reads one-phase) |
 | `switches` | `RiskEnvelopeSwitch[]` `{ name, value, default, source ("default", "cli", "report:<id>", "trigger:<id>"), set_at }`, all fifteen |
 | `cash_after_itm_assignment` | the shown snapshot's cash after every in-the-money short put is assigned (spec §3.4.7), or `null` |
 | `les` | `RiskEnvelopeLes[]` for QQQ and SOXX when recorded: `{ index, asof, trend_up, pullback, washout, trend_break, tier_pct, reasons, breadth_osc, breadth_asof }` (record only; nothing trades on it yet) |

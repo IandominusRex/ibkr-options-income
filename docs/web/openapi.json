@@ -12793,6 +12793,28 @@
           "uew_today": {
             "type": "number",
             "title": "Uew Today"
+          },
+          "s10_target2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S10 Target2"
+          },
+          "weeks2": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weeks2"
           }
         },
         "type": "object",

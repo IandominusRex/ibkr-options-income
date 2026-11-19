@@ -2806,7 +2806,8 @@ class RiskEnvelopeCfg(_KeyedCfg):
     """The risk envelope (risk-envelope plan Tasks 12-13; spec §3.4, rulings E4, E5, P5, H7, H8).
 
     ``s10_target_pct`` / ``uew_target`` are where the glide L(t) ends after ``glide_weeks``
-    weekly steps. Betas are Blume (0.67 β + 0.33) over ``beta_sessions`` daily log returns of
+    weekly steps; S10's limit then steps on to ``s10_target2_pct`` by ``glide2_end_week`` (R7), and
+    ``s20_limit_pct`` is a fixed admission limit on S20_gross. Betas are Blume (0.67 β + 0.33) over ``beta_sessions`` daily log returns of
     ``price_history``; fewer than ``beta_min_sessions`` means ``beta_fallback`` and a flag.
     ``semis_names`` move in the S-SMH scenario by their beta to SMH; ``governing`` maps a
     leveraged ETF to the index whose beta it moves by; ``soxx_proxy``'s beta stands in for SOXX
@@ -2821,6 +2822,9 @@ class RiskEnvelopeCfg(_KeyedCfg):
         "s10_target_pct",
         "uew_target",
         "glide_weeks",
+        "s10_target2_pct",
+        "glide2_end_week",
+        "s20_limit_pct",
         "beta_sessions",
         "beta_min_sessions",
         "beta_fallback",
@@ -2839,6 +2843,11 @@ class RiskEnvelopeCfg(_KeyedCfg):
     s10_target_pct: float = Field(default=15.0, gt=0, lt=100)
     uew_target: float = Field(default=1.25, gt=0)
     glide_weeks: int = Field(default=13, ge=1)
+    # R7 (Mastermind §6A P2): a second glide from s10_target_pct at week glide_weeks down to
+    # s10_target2_pct at week glide2_end_week; and S20_gross <= s20_limit_pct as an admission test.
+    s10_target2_pct: float = Field(default=10.0, gt=0, lt=100)
+    glide2_end_week: int = Field(default=26, ge=2)
+    s20_limit_pct: float = Field(default=25.0, gt=0, lt=100)
     beta_sessions: int = Field(default=250, ge=20)
     beta_min_sessions: int = Field(default=120, ge=10)
     beta_fallback: float = Field(default=1.5, gt=0)
@@ -2859,6 +2868,14 @@ class RiskEnvelopeCfg(_KeyedCfg):
     )  # behind the ``stacking_rule`` switch
     # Task 31: a trim proposal sells the shares that take this many points off S10_gross.
     trim_points: float = Field(default=1.0, gt=0, le=20)
+
+    @model_validator(mode="after")
+    def _second_glide(self) -> RiskEnvelopeCfg:
+        if self.s10_target2_pct > self.s10_target_pct:
+            raise ValueError("envelope.s10_target2_pct must not exceed s10_target_pct")
+        if self.glide2_end_week <= self.glide_weeks:
+            raise ValueError("envelope.glide2_end_week must be after glide_weeks")
+        return self
 
     @field_validator("semis_names")
     @classmethod

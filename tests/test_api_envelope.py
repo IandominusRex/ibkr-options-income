@@ -87,6 +87,24 @@ def test_get_envelope_reads_the_latest_snapshot(client) -> None:
     assert les["index"] == "QQQ" and les["tier_pct"] == 3.0 and les["breadth_osc"] == -22.5
 
 
+def test_get_envelope_reports_the_second_glide(client) -> None:
+    """R7: a two-phase record reads to week 26, carries its second target, and a one-phase
+    record (written before R7) reports None for both."""
+    from src.storage.system_settings import set_setting
+
+    start = (datetime.now(UTC) - timedelta(days=7 * 15 + 1)).date()
+    raw = {"start_date": start.isoformat(), "s10_start": 15.0, "uew_start": 1.25, "weeks": 13,
+           "s10_target": 15.0, "uew_target": 1.25}  # fmt: skip
+    set_setting("envelope_glide", json.dumps({**raw, "s10_target2": 10.0, "weeks2": 26}))
+    glide = client.get("/envelope", headers=OWNER).json()["glide"]
+    assert (glide["week"], glide["weeks"]) == (16, 26)
+    assert (glide["s10_target2"], glide["weeks2"]) == (10.0, 26)
+    assert glide["s10_today"] == 15.0 - 5.0 * 2 / 13
+    set_setting("envelope_glide", json.dumps(raw))
+    glide = client.get("/envelope", headers=OWNER).json()["glide"]
+    assert glide["weeks"] == 13 and glide["s10_target2"] is None and glide["weeks2"] is None
+
+
 def test_get_envelope_reads_defaults_in_live(client, monkeypatch) -> None:
     from src.common.config import Config
     from src.storage.envelope_switches import set_switch
