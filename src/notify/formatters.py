@@ -2105,6 +2105,7 @@ def format_eod_summary(
     *,
     scoreboard: list[str] | None = None,
     protection: str | None = None,
+    gate_lines: list[str] | None = None,
 ) -> str:
     """Build the EOD report Telegram MarkdownV2 message (2026-10-14 rebuild).
 
@@ -2140,7 +2141,11 @@ def format_eod_summary(
     if scoreboard:
         parts += [_md(line) for line in scoreboard]
     if protection:
-        parts += ["", protection, ""]
+        parts += ["", protection]
+    if gate_lines:  # the P7 gate and the activation ledger (Run 2 foundations Tasks 17-18)
+        parts += [_md(line) for line in gate_lines]
+    if protection or gate_lines:
+        parts.append("")
     parts += ["```", *metrics, "```"]
     if not have_base:
         parts.append(_md("No previous close on record — changes not shown."))

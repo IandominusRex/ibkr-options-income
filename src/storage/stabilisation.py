@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from src.common.scoreboard_types import MandateState
 from src.storage.db import session_scope
-from src.storage.models import CanaryDayRow, MandateDayRow
+from src.storage.models import CanaryDayRow, MandateDayRow, StabilisationDayRow
 
 
 def save_mandate_day(day: date, state: MandateState) -> None:
@@ -77,3 +77,15 @@ def canary_days(since: date) -> list[tuple[date, str]]:
             .order_by(CanaryDayRow.day)
         ).all()
     return [(d, o) for d, o in rows]
+
+
+def stabilisation_days(since: date) -> list[tuple[date, bool]]:
+    """``(day, open)`` for every stored P7 gate session on or after *since*, oldest first (the
+    gate's own writer and ``gate_open`` are Task 18)."""
+    with session_scope() as s:
+        rows = s.execute(
+            select(StabilisationDayRow.day, StabilisationDayRow.open)
+            .where(StabilisationDayRow.day >= since)
+            .order_by(StabilisationDayRow.day)
+        ).all()
+    return [(d, bool(o)) for d, o in rows]

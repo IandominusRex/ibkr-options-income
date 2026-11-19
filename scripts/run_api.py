@@ -13,9 +13,11 @@ import uvicorn
 from src.common.config import get_config
 from src.common.logging import setup_logging
 from src.research.store.session import init_research_db
+from src.storage.process_starts import record_process_start
 
 
 def main() -> None:
+    record_process_start("web_api")
     setup_logging()
     init_research_db()
     cfg = get_config()

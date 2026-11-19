@@ -1,0 +1,14 @@
+# The activation ledger (Mastermind spec §6A P3 c, e): each item is a control and the observable live signal that
+# shows it works. "Merged" is not "active": an item is present only when its signal is seen. Detectors are a fixed
+# set (src/storage/activation.py). Edit target dates here; a new detector is a code change.
+items:
+  - {id: envelope_on, title: "Envelope enforce on (paper)", target_date: 2026-11-21, detector: "switch_on:envelope_enforce", process: approval_service}
+  - {id: glide_started, title: "Glide record written from the run boundary", target_date: 2026-11-24, detector: glide_record, process: approval_service}
+  - {id: first_s10_reject, title: "First S10-reasoned reject", target_date: 2026-12-19, detector: "first_reason:shock_budget|s20_budget", process: approval_service}
+  - {id: stacking_live, title: "Stacking rule on and first stacking reject", target_date: 2026-12-19, detector: "first_reason:stacking_block|stacking_halve|stacking_underwater_block|stacking_underwater_halve", process: approval_service}
+  - {id: slow_breaker_on, title: "Slow breaker on", target_date: 2026-11-21, detector: "switch_on:slow_breaker", process: approval_service}
+  - {id: canaries_clean_10, title: "10 consecutive clean canary sessions", target_date: 2026-12-05, detector: "canary_clean_streak:10", process: eod}
+  - {id: mandate_posted_10, title: "Mandate state posted for 10 sessions (P1 done-when)", target_date: 2026-12-05, detector: "mandate_days:10", process: eod}
+  - {id: gate_computed_10, title: "P7 gate computed for 10 sessions", target_date: 2026-12-05, detector: "stabilisation_days:10", process: eod}
+  - {id: repair_answered, title: "First repair proposal answered", target_date: 2027-01-15, detector: repair_answered, process: approval_service}
+  - {id: calibration_ruled, title: "max_risk_units_per_* re-derived and ruled (P3 d)", target_date: 2026-12-05, detector: manual, process: none}

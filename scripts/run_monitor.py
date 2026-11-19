@@ -12,9 +12,11 @@ import asyncio
 
 from src.common.logging import setup_logging
 from src.monitor.intraday import run
+from src.storage.process_starts import record_process_start
 
 
 def main() -> None:
+    record_process_start("intraday_monitor")
     setup_logging()
 
     try:

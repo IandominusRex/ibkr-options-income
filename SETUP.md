@@ -2592,6 +2592,8 @@ run 1 first, since runs and instants must increase together.
 |---|---|
 | `python -m scripts.run_boundary show` | Every boundary (`run N <UTC instant> (ET date) NLV $X <note>`), then the glide record and the slow window's start. Reads only. |
 | `python -m scripts.run_boundary mark --run N --at ISO --nlv X [--note TEXT] [--yes]` | Mark run N's start. Without `--yes` it prints the row and returns 1; with it, writes the row, prints it and sends a Telegram notice. A trailing `Z` means UTC. |
+| `python -m scripts.activation show` | The activation ledger: each control, whether its live signal has been seen (present), is still due (pending), is late (overdue), cannot count because its daemon runs old code (blocked_stale) or cannot be checked (unknown), and the first day it was seen. Evaluating stores first-seen days; it changes nothing else. The EOD message ends with the one-line summary. |
+| `python -m scripts.activation mark ITEM_ID --note TEXT` | Record a manual ledger item (the `max_risk_units_per_*` calibration ruling) as done. Any other item is refused: its signal is read from the database. |
 | `python -m scripts.campaigns close-flat [--dry-run]` | Close every open campaign with no short option and no shares held (newest `portfolio_snapshots` row). Connects to nothing. |
 | `python -m scripts.envelope reset-glide --yes [--allow-above-target]` and `rewindow-slow-breaker [--at ISO]` | The two re-anchors of step 6 (see §20's scripts table). |
 

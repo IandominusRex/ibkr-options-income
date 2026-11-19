@@ -363,6 +363,8 @@ def test_the_value_entrypoint_imports_only_its_feed_and_the_service() -> None:
         "src.value.commands",
         "src.storage.app_commands",
         "src.storage.db",
+        # Run 2 foundations Task 17: the start record, lazily inside main() (system_settings only)
+        "src.storage.process_starts",
         "src.value.store",
         # Part 6 Task 4: the card outbox
         "src.value.outbox",

@@ -14,9 +14,11 @@ from src.common.logging import setup_logging
 from src.research.ingest.jobs import build_scheduler, run_job
 from src.research.ingest.symbols import refresh_symbol_directory
 from src.research.store.session import init_research_db
+from src.storage.process_starts import record_process_start
 
 
 def main() -> None:
+    record_process_start("research_worker")
     setup_logging()
     init_research_db()
 

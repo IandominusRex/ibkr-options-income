@@ -6,5 +6,7 @@ Usage:
 """
 
 from src.notify.approval_service import main
+from src.storage.process_starts import record_process_start
 
+record_process_start("approval_service")
 main()

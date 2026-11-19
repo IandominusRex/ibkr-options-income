@@ -12,6 +12,7 @@ import signal
 
 from src.common.logging import setup_logging
 from src.news.service import run
+from src.storage.process_starts import record_process_start
 
 
 async def _main() -> None:
@@ -23,6 +24,7 @@ async def _main() -> None:
 
 
 def main() -> None:
+    record_process_start("news_service")
     setup_logging()
     try:
         asyncio.run(_main())

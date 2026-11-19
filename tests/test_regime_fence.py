@@ -82,6 +82,9 @@ DETERMINISTIC = sorted(
         SRC / "common" / "scoreboard_types.py",
         # Task 16: the daily gate canaries (synthetic openings against the pure validators)
         SRC / "engine" / "canaries.py",
+        # Task 17: the activation ledger and the process start records
+        SRC / "storage" / "activation.py",
+        SRC / "storage" / "process_starts.py",
     }
 )
 

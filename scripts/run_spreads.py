@@ -16,6 +16,7 @@ import signal
 from src.common.config import Config
 from src.common.logging import setup_logging
 from src.spreads.service import Picker, run
+from src.storage.process_starts import record_process_start
 
 
 def make_picker(cfg: Config) -> Picker:
@@ -33,6 +34,7 @@ async def _main() -> None:
 
 
 def main() -> None:
+    record_process_start("spreads_service")
     setup_logging()
     try:
         asyncio.run(_main())

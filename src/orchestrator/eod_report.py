@@ -522,6 +522,19 @@ async def _run_canaries_step(
         return None
 
 
+def _activation_line(today: date) -> str | None:
+    """The activation ledger's one EOD line (Run 2 foundations Task 17): ``Activation: 6/10 present ·
+    overdue: ... · stale: ...``. Evaluating the ledger also stores the first day each signal was seen.
+    None when the ledger cannot be evaluated; never raises."""
+    try:
+        from src.storage import activation
+
+        return activation.summary_line(activation.evaluate(today))
+    except Exception:
+        logger.exception("EOD: the activation ledger failed — continuing")
+        return None
+
+
 def _scoreboard_blocks(today: date) -> tuple[list[str] | None, str | None]:
     """The R6 headline lines (None with no run boundary marked) and the MarkdownV2 protection block
     for the EOD message (Run 2 foundations Task 14). Each is best-effort: a failure leaves its part
@@ -577,7 +590,9 @@ def _envelope_section() -> str:
         return ""
 
 
-async def _send_eod_telegram(summary: EODSummary, narrative: str | None) -> None:
+async def _send_eod_telegram(
+    summary: EODSummary, narrative: str | None, gate_lines: list[str] | None = None
+) -> None:
     cfg = get_config()
     token = cfg.secrets.telegram_bot_token
     chat_id = cfg.secrets.telegram_chat_id
@@ -590,7 +605,9 @@ async def _send_eod_telegram(summary: EODSummary, narrative: str | None) -> None
 
     thread_id_val = thread_id(cfg.secrets.telegram_thread_account)
     lines, protection = _scoreboard_blocks(summary.date)
-    text = format_eod_summary(summary, narrative, scoreboard=lines, protection=protection)
+    text = format_eod_summary(
+        summary, narrative, scoreboard=lines, protection=protection, gate_lines=gate_lines
+    )
     section = _envelope_section()
     if section:
         text = f"{text}\n\n{section}"
@@ -854,6 +871,12 @@ async def run() -> None:
     # 6a''. The gate canaries (Task 16): each admission limit rejects a synthetic opening built
     #       from today's book, or the P7 gate stays shut. Stores one row a day; never fatal.
     await _run_canaries_step(positions, account, today)
+    gate_lines: list[str] = []
+
+    # 6a'''. The activation ledger (Task 17): each control and the live signal that shows it works.
+    activation_line = await asyncio.to_thread(_activation_line, today)
+    if activation_line:
+        gate_lines.append(activation_line)
 
     # 6b. Reconcile the verdict outcome ledger (deterministic, DB-only). Attaches realized
     #     outcomes to closed trades so the enrichment layer accumulates labeled history.
@@ -891,7 +914,7 @@ async def run() -> None:
         logger.exception("EOD: sizing counterfactual resolution failed — continuing")
 
     # 7. Send Telegram.
-    await _send_eod_telegram(summary, narrative)
+    await _send_eod_telegram(summary, narrative, gate_lines)
 
     # 7a. Data-gated envelope switches: a PASSed replay/capture report in data/envelope_reports/
     #     turns its switch on (paper only) and the operator is told. Best-effort, never fatal.

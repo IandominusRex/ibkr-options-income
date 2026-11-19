@@ -1081,3 +1081,34 @@ class CanaryDayRow(Base):
     outcome: Mapped[str] = mapped_column(String(8))
     results: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class ActivationSignalRow(Base):
+    """One activation-ledger item whose live signal has been seen (Run 2 foundations Task 17, P3 c):
+    ``first_seen`` is the first ET day the signal was observed and is never moved, ``last_seen`` the
+    latest evaluation that still saw it, ``detail`` what was seen (or a manual item's note). Written
+    only by ``src/storage/activation.py``; a record for a human and the EOD line, never a gate input."""
+
+    __tablename__ = "activation_signals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    item_id: Mapped[str] = mapped_column(String(48), unique=True)
+    first_seen: Mapped[date] = mapped_column(Date)
+    last_seen: Mapped[date] = mapped_column(Date)
+    detail: Mapped[str] = mapped_column(Text, default="")
+
+
+class StabilisationDayRow(Base):
+    """The P7 stabilisation gate as the EOD run computed it for one session (Run 2 foundations Tasks
+    17-18, R-D4): ``open`` and the reason codes that shut it, with the inputs it read, as JSON. One row
+    per ET day (the EOD upserts). ``gate_open()`` in ``src/storage/stabilisation.py`` reads the newest
+    row, and treats a missing, unreadable or stale (over 4 days old) one as shut."""
+
+    __tablename__ = "stabilisation_days"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    day: Mapped[date] = mapped_column(Date, unique=True)
+    open: Mapped[bool] = mapped_column(Boolean, default=False)
+    reasons: Mapped[list] = mapped_column(JSON, default=list)
+    inputs: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)

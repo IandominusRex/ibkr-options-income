@@ -338,6 +338,9 @@ def _post_digest() -> int:
 
 
 def main() -> None:
+    from src.storage.process_starts import record_process_start
+
+    record_process_start("value_service")
     setup_logging()
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
