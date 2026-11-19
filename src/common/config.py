@@ -1472,6 +1472,9 @@ class NewsCfg(BaseModel):
     db_url: str = "sqlite:///data/news.db"
     charts_dir: str = "data/news_charts"
     retention_days: int = 30
+    # How far back a scheduled release with no actual yet is polled again (Run 2 foundations
+    # Task 26: two days left the Oct CPI row without its actual for good).
+    actuals_lookback_days: int = Field(default=14, ge=1)
     lookback_hours: dict[str, int] = Field(
         default_factory=lambda: {
             "government": 168,

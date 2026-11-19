@@ -262,7 +262,8 @@ class Collector:
                     select(EconEventRow).where(
                         EconEventRow.actual.is_(None),
                         EconEventRow.scheduled_at <= naive_utc(now),
-                        EconEventRow.scheduled_at >= naive_utc(now - timedelta(days=2)),
+                        EconEventRow.scheduled_at
+                        >= naive_utc(now - timedelta(days=self.cfg.actuals_lookback_days)),
                     )
                 )
             )

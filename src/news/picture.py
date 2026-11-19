@@ -290,6 +290,27 @@ def _clean(text: str, refs: list[float], rel_tol: float) -> str | None:
     return kept
 
 
+_BACKWARDATION_WORDS = ("inverted", "inversion", "backwardation")
+
+
+def title_contradicts(title: str, ratio: float | None) -> bool:
+    """True when a story title states the opposite of the VIX / VIX3M term structure: "inverted",
+    "inversion" or "backwardation" while the ratio is below 1, or "contango" while it is above 1.
+    Case-insensitive; an unknown ratio (and a flat 1.0) contradicts nothing."""
+    if ratio is None:
+        return False
+    low = title.lower()
+    if ratio < 1.0 and any(w in low for w in _BACKWARDATION_WORDS):
+        return True
+    return ratio > 1.0 and "contango" in low
+
+
+def _term_ratio(sheet: FactSheet) -> float | None:
+    """Today's VIX / VIX3M from the fact sheet (None when the backdrop has none)."""
+    fact = sheet.get("VIX/VIX3M")
+    return fact.value if fact is not None else None
+
+
 def validate_drafts(
     draft: PictureDraft,
     *,
@@ -299,12 +320,14 @@ def validate_drafts(
     refs: list[float],
     rel_tol: float,
     max_stories: int,
+    term_ratio: float | None = None,
 ) -> list[ValidStory]:
     """The stories of *draft* that pass Python's checks, in the model's order, at most *max_stories*.
 
     *piles* maps each cluster the model was shown to its triage pile; *alive_ids* are the
     stories Python still holds alive. A story id the model made up, or one Python has ended, is
-    treated as a new story (so it needs a pile 1 cluster): the model cannot revive a story.
+    treated as a new story (so it needs a pile 1 cluster): the model cannot revive a story. A new
+    story whose title contradicts today's VIX / VIX3M (*term_ratio*) is dropped.
     """
     out: list[ValidStory] = []
     used: set[int] = set()
@@ -334,6 +357,8 @@ def validate_drafts(
         description = _clean(d.description, refs, rel_tol)
         if title is None or description is None:
             continue
+        if story_id is None and title_contradicts(title, term_ratio):
+            continue
         out.append(ValidStory(story_id, title, description, evidence, clusters))
     return out[:max_stories]
 
@@ -349,15 +374,19 @@ def _alive_stories(
     now: datetime,
     window_days: int,
     min_new: int,
+    term_ratio: float | None = None,
 ) -> tuple[list[PictureStoryRow], list[PictureStoryRow]]:
     """(alive, ended): a story lives while enough of its clusters were seen inside the window,
-    or while it is younger than the window. Python alone decides this."""
+    or while it is younger than the window; one whose stored title contradicts today's VIX /
+    VIX3M (*term_ratio*) is ended. Python alone decides this."""
     alive: list[PictureStoryRow] = []
     ended: list[PictureStoryRow] = []
     for st in stories:
         held = set(st.cluster_ids or []) | set(attached.get(st.id, []))
         support = sorted(held & window_ids)
-        if story_alive(st, support, now=now, window_days=window_days, min_new=min_new):
+        if title_contradicts(st.title, term_ratio):
+            ended.append(st)
+        elif story_alive(st, support, now=now, window_days=window_days, min_new=min_new):
             alive.append(st)
         else:
             ended.append(st)
@@ -372,6 +401,7 @@ def build_picture(now: datetime) -> MarketPicture | None:
     window_start = now - timedelta(days=pcfg.story_window_days)
 
     sheet, regimes, regime_source = picture_facts(now)
+    term_ratio = _term_ratio(sheet)
     events: list[str] = _safe(lambda: upcoming_events(now), [], "the event calendar")
     seasonality = _safe(lambda: month_seasonality(today.month), None, "the seasonality")
 
@@ -398,6 +428,7 @@ def build_picture(now: datetime) -> MarketPicture | None:
         now=now,
         window_days=pcfg.story_window_days,
         min_new=pcfg.story_min_new_clusters,
+        term_ratio=term_ratio,
     )
 
     ranked: list[TriageView] = sorted(
@@ -436,6 +467,7 @@ def build_picture(now: datetime) -> MarketPicture | None:
                 refs=sheet.numbers(),
                 rel_tol=cfg.grounding.rel_tol,
                 max_stories=pcfg.max_stories,
+                term_ratio=term_ratio,
             )
 
     shown_stories: list[PictureStory] = []

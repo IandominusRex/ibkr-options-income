@@ -1932,6 +1932,8 @@ dossiers" below).
    10 reserved for the picture and the 4 for the dossiers); copy the `dossier:` block from the example too, and
    `triage:` and `picture:` if you want to tune them: all three have code defaults identical to the example, so
    leaving them out changes nothing, but then you cannot see what is in force.
+   `actuals_lookback_days: 14` (top level, since 2026-11-19) is how many days back a scheduled release with no
+   actual yet is polled again (it was 2, which left the October CPI row without its print); the code default is 14.
 4. Probe the sources: `python -m scripts.news_probe`. It prints item counts per RSS feed, whether
    Finnhub answers, and re-derives Nasdaq's economic-calendar date offset. Delete any feed that
    returns `0 items` twice from `sources.rss_feeds`. If the probe prints

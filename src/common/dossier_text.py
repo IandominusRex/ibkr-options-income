@@ -88,19 +88,26 @@ def _reported_line(items: list[DossierReported]) -> str:
     return REPORTED_LABEL + "; ".join(f"{r.text} ({r.cluster_id})" for r in items)
 
 
-def _story_line(story: str, evidence: list[str]) -> str:
+def _written(at: datetime | None) -> str:
+    """`` (written Nov 10)``: the ET day Claude's prose was written, so a reader can tell a story
+    from this morning from one a week old (empty when the time is not known)."""
+    return "" if at is None else f" (written {_aware(at).astimezone(_ET):%b %d})"
+
+
+def _story_line(story: str, evidence: list[str], written: str = "") -> str:
     cited = f" ({', '.join(evidence)})" if evidence else ""
-    return f"Story: {story}{cited}"
+    return f"Story: {story}{cited}{written}"
 
 
-def _shorten(story: str, evidence: list[str], allowance: int) -> str:
+def _shorten(story: str, evidence: list[str], allowance: int, written: str = "") -> str:
     """The story line cut so that the whole line fits *allowance* words (never below a few)."""
     cited = f" ({', '.join(evidence)})" if evidence else ""
-    keep = max(_MIN_STORY_WORDS, allowance - len(cited.split()) - 1)  # -1: the "Story:" label
+    # -1: the "Story:" label
+    keep = max(_MIN_STORY_WORDS, allowance - len(cited.split()) - len(written.split()) - 1)
     cut = story.split()
     if len(cut) <= keep:
-        return _story_line(story, evidence)
-    return f"Story: {' '.join(cut[:keep])}…{cited}"
+        return _story_line(story, evidence, written)
+    return f"Story: {' '.join(cut[:keep])}…{cited}{written}"
 
 
 def _rank(label: str) -> int:
@@ -165,12 +172,16 @@ def render_dossier(
         )
     if d.prose_at is None:
         top.append("Notes not written yet (numbers only)")
-    story = _story_line(d.story, d.story_evidence) if d.story else ""
+    story_written = _written(d.prose_at)
+    story = _story_line(d.story, d.story_evidence, story_written) if d.story else ""
     events = [_event_line(e) for e in d.events]
     tail: list[str] = []
     if not compact:
         if d.profile:
-            tail.append(f"Profile (Claude's summary, general knowledge): {d.profile}")
+            profile_written = _written(d.profile_at or d.prose_at)
+            tail.append(
+                f"Profile (Claude's summary, general knowledge): {d.profile}{profile_written}"
+            )
         if d.sentiment_7d is not None:
             n = d.sentiment_items_7d
             tail.append(
@@ -190,7 +201,7 @@ def render_dossier(
             base = _words(*top, story, _reported_line(reported), *events, *tail)
         if base > budget and story:
             allowance = len(story.split()) - (base - budget)
-            story = _shorten(d.story, d.story_evidence, allowance)
+            story = _shorten(d.story, d.story_evidence, allowance, story_written)
             base = _words(*top, story, _reported_line(reported), *events, *tail)
         if base > budget and reported:
             reported = []

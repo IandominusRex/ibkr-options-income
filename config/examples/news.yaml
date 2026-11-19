@@ -4,6 +4,7 @@ enabled: true
 db_url: "sqlite:///data/news.db"
 charts_dir: "data/news_charts"
 retention_days: 30
+actuals_lookback_days: 14   # a scheduled release with no actual is polled again for this many days
 lookback_hours: {government: 168, geopolitics: 168, macro: 168, markets: 36, ticker: 72}
 # Preferred outlets for the card's primary link/preview, best first (matched on domain).
 source_rank: [reuters.com, bloomberg.com, wsj.com, cnbc.com, ft.com, apnews.com, marketwatch.com, finance.yahoo.com, barrons.com]
