@@ -21,7 +21,7 @@ AnalyticsMap = dict[str, tuple[IVStats, TechnicalStats, FundamentalStats]]
 
 # Prompt version, bumped by hand with any edit to the prompts in this module (a test pins the
 # format: ``YYYY-MM-DD.N``). Stored on every review row beside the model that produced it.
-PROMPT_VERSION = "2026-11-19.1"
+PROMPT_VERSION = "2026-11-20.1"
 
 # Compact universe knowledge injected into every review prompt: tiers and structural rules only
 # (no price, no IV rank, no dated research banner: a figure written once goes stale, and the
@@ -748,8 +748,7 @@ def build_prompt(
         "",
         "=== DECISION RUBRIC ===",
         *rubric_intro,
-        "  sell — no concrete red flag inside this trade's window. Most gate-passing trades are "
-        '"sell".',
+        "  sell — no concrete red flag inside this trade's window.",
         "  wait — a dated catalyst falls INSIDE this trade (earnings per F3, a scheduled event "
         "in NEWS)",
         "         that should pass first. Name it.",

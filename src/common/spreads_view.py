@@ -182,7 +182,14 @@ def day_plans() -> list[DayPlanRecord] | None:
         con.close()
     out: list[DayPlanRecord] = []
     for day, failed, model, raw in rows:
-        plan = json.loads(raw) if isinstance(raw, str) else raw
+        corrupt = False
+        try:
+            plan = json.loads(raw) if isinstance(raw, str) else raw
+        except ValueError:
+            # review M8: one unreadable row must not stop the scorer; it reads as a failed plan
+            # (counted missing, never scored) and the rest are still returned
+            log.warning("spreads_view: the plan stored for %s is not valid JSON", day)
+            plan, corrupt = {}, True
         if not isinstance(plan, dict):
             plan = {}  # a failed brief stores no plan
         skips = plan.get("skip_conditions") or []
@@ -190,7 +197,7 @@ def day_plans() -> list[DayPlanRecord] | None:
         out.append(
             DayPlanRecord(
                 day=date.fromisoformat(str(day)[:10]),
-                failed=bool(failed),
+                failed=bool(failed) or corrupt,
                 model=str(model or ""),
                 bias=bias if isinstance(bias, str) else None,
                 skip_conditions=tuple(str(x) for x in skips if isinstance(x, str)),

@@ -122,6 +122,28 @@ def test_the_daily_rollup_counts_every_reason_before_pruning() -> None:
     assert rollup_daily(date(2026, 11, 11)) == 0
 
 
+def test_a_failed_rollup_reads_none_and_the_retention_skips_the_purge(monkeypatch) -> None:
+    """Review M2: a rollup that failed must not be followed by the purge of its source rows."""
+    from src.orchestrator.eod_report import _retention_step
+    from src.storage import risk_verdicts as rv
+
+    old = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
+    with session_scope() as s:
+        s.add(_verdict(old, reasons=["shock_budget"]))
+    with monkeypatch.context() as m:
+        m.setattr(rv, "session_scope", lambda: (_ for _ in ()).throw(OSError("locked")))
+        assert rollup_daily(date(2026, 11, 11)) is None
+    purged: list[int] = []
+    monkeypatch.setattr(rv, "rollup_daily", lambda upto: None)
+    monkeypatch.setattr(rv, "purge_old_risk_verdicts", lambda *a, **k: purged.append(1) or 0)
+    _retention_step(date(2027, 3, 1))
+    assert purged == []  # skipped
+    assert _count(RiskVerdictRow) == 1
+    monkeypatch.setattr(rv, "rollup_daily", lambda upto: 0)  # nothing to roll up: purge runs
+    _retention_step(date(2027, 3, 1))
+    assert purged == [1]
+
+
 def test_envelope_snapshots_are_never_pruned() -> None:
     from src.orchestrator.eod_report import _retention_step
 

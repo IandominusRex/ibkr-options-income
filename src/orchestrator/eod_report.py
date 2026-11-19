@@ -58,13 +58,14 @@ from src.orchestrator.eod_facts import (
 )
 from src.storage.campaigns import (
     close_flat_campaigns,
+    has_wheel_holdings,
     mark_assignments_from_ledger,
     mark_campaign_assigned,
 )
 from src.storage.db import init_db, session_scope
 from src.storage.models import FillRow, JournalRow
 from src.storage.portfolio_snapshots import load_latest_portfolio_snapshot
-from src.storage.positions import save_position_snapshot
+from src.storage.positions import load_latest_position_snapshot, save_position_snapshot
 from src.storage.system_settings import EOD_COMPLETED_KEY, set_setting
 
 logger = logging.getLogger(__name__)
@@ -494,8 +495,10 @@ async def _run_canaries_step(
 ) -> str | None:
     """EOD step 6a'': run the gate canaries on today's book, store the day (``canary_days``) and,
     when the session fails, send one alert to the main chat (paper only: in live the canaries are
-    stored and the alert reads off). Returns the session's outcome, or None when nothing could be
-    run or stored (the gate then sees a gap in its history, which keeps it shut). Never raises."""
+    stored and the alert reads off). Returns the session's outcome, or None when the step itself
+    raised: it then stores a failed ``step_error`` day (review M1, best effort), because the gate
+    reads the last 10 *stored* rows and a missing day would leave older passes holding it open.
+    Never raises."""
     try:
         from src.engine.canaries import run_canaries, session_outcome
         from src.storage.stabilisation import save_canary_day
@@ -519,6 +522,16 @@ async def _run_canaries_step(
         return outcome
     except Exception:
         logger.exception("EOD: the gate canaries failed — continuing")
+        try:
+            from src.engine.canaries import CanaryResult
+            from src.storage.stabilisation import save_canary_day
+
+            save_canary_day(
+                today,
+                [CanaryResult("step_error", "unmeasured", ("the canary step ran",), ())],
+            )
+        except Exception:
+            logger.exception("EOD: could not store the failed canary day — the gate may read a gap")
         return None
 
 
@@ -806,8 +819,11 @@ def _retention_step(today: date) -> None:
     from src.storage.portfolio_snapshots import prune_portfolio_snapshots
     from src.storage.risk_verdicts import purge_old_risk_verdicts, rollup_daily
 
-    rollup_daily(today)
-    purge_old_risk_verdicts()
+    # Review M2: a failed rollup (None) must not be followed by the purge of its source rows.
+    if rollup_daily(today) is None:
+        logger.warning("EOD: verdict rollup failed — skipping the risk_verdicts purge")
+    else:
+        purge_old_risk_verdicts()
     prune_portfolio_snapshots(get_config().storage.portfolio_snapshot_retention_days)
 
 
@@ -964,7 +980,13 @@ async def run() -> None:
         mark_assignments_from_ledger(today - timedelta(days=10))
         # Run 2 foundations Task 3: a campaign whose name holds no short and no shares is over
         # (a put assigned and called away leaves its assigned flag and basis behind otherwise).
-        close_flat_campaigns(positions, today=today)
+        # Review I1: an empty view straight after a held one is a failed portfolio sync, not a
+        # flat book; read the previous EOD's snapshot BEFORE today's is saved.
+        close_flat_campaigns(
+            positions,
+            today=today,
+            previous_had_holdings=has_wheel_holdings(load_latest_position_snapshot(before=today)),
+        )
         save_position_snapshot(today, positions)
     except Exception:
         logger.exception("EOD: ledger reconciliation failed — continuing")

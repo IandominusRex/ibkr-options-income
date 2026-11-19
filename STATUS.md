@@ -388,17 +388,29 @@ revision 5 (§6A P1-P9, §15 Phase 0, §10.9); it amends the risk-envelope spec 
      universe composer to design invariant §4.2 (orchestrator ruling O-C1). The follow-up is a session parameter on the builders.
   4. **The manual-order web form (`/trades/manual`) got lint and the da-vinci pre-flight only**: no browser check at 1440 and 390 px and no
      finish reviewer (R-23d). It should get that pass before the operator relies on it.
-  5. **`close_flat_campaigns` would close every open campaign if `get_positions` returned an empty list** instead of raising; it raises on a
-     failed fetch, so this is theoretical (R-3b).
-  6. **The strategist rubric still says "Most gate-passing trades are sell"** (`src/claude/prompts/strategist.py`), which anchors toward a
-     default verdict; the plan named only the "Default to" wording (R-25b).
+  5. **Fixed in the review pass (2026-11-20):** `close_flat_campaigns` closed every open campaign on an empty `get_positions` list, which a
+     failed Gateway sync returns without raising. The EOD now closes nothing when the book reads empty and the previous EOD's snapshot held
+     a stock or short option, so a genuinely flat book closes one EOD later (the CLI stays an explicit operator action). The canary step
+     stores a failed `step_error` day if it raises, `rollup_daily` returns `None` on failure so the EOD skips the verdict purge, and
+     `spreads_view.day_plans` reads a corrupt plan row as a failed plan.
+  6. **Fixed in the review pass:** the strategist rubric's "Most gate-passing trades are sell" sentence is gone (`PROMPT_VERSION` 2026-11-20.1).
   7. **P1's 50% threshold resets only GOOGL and META in the trading universe.** MSFT (TTM-to-median 0.58-0.60) stays outside the [0.3, 3] band;
      a 0.6 threshold would catch it, an operator rule change (R-29e).
   8. **The API and the web still word Claude's value as "clamped drivers and a cap"** though `menu_v1` rows carry no clamp (R-32f): a wording
      lag only.
   9. **The P3 d calibration note stays** in `config/examples/risk_limits.yaml` (the `max_risk_units_per_*` comment, "Re-derive ... before
      trusting them") until the operator rules (Operator to-do 6, `python -m scripts.activation mark calibration_ruled`); it is an open defect.
-  10. **Not yet verified live.** Section D's activation ledger reads `unknown` per daemon until that daemon restarts after the merge (no start
+  10. **P1's reset fires on any positive-FCF margin collapse, not only a capex ramp** (review M3): an operating collapse with small positive
+     FCF also takes the 5-year-median-margin base (a higher value). The operator should confirm whether to require a capex condition.
+  11. **Live: Telegram `/buy` Send places on one tap, while the web confirm needs a second** (review M4). Decide before going live.
+  12. **The discretionary budget reads manual shares from the ledger**, so a `/buy` that filled but is not yet ingested is under-counted by the
+     next `/buy` (review M5). A soft limit only: the envelope stays hard.
+  13. **The sleeve canary tests `sleeve_contracts`' arithmetic, not the gate's `sleeve_cap` wiring** (review M6).
+  14. **`spreads_view.open_legs` keys every leg on `spreads.underlying`** (review M7): a book trading SPX or XSP while the config says SPY would
+     raise the position alarm daily.
+  15. **Nothing band-checks the effective fair value since v5 removed the cap** except the extreme-letter breaker; the sanity quarantine covers
+     only the VALUE NOTE.
+  16. **Not yet verified live.** Section D's activation ledger reads `unknown` per daemon until that daemon restarts after the merge (no start
      record); the P7 gate stays shut until the run boundary is marked and 10 clean canary sessions exist; the escalation, the position alarm,
      `/buy` and `/sell` and the second glide have run on mocks only.
 - **Operator to-dos** are the plan's list: mark the Run 2 boundary (SETUP §21), copy the new keys into the private configs, rule on the

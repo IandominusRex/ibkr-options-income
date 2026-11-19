@@ -45,13 +45,14 @@ def record_assessments(run_id: str, assessed: list[AssessedContract]) -> int:
         return 0
 
 
-def rollup_daily(upto: date) -> int:
+def rollup_daily(upto: date) -> int | None:
     """Count every ET day before *upto* that has ``risk_verdicts`` rows and no rollup yet into
     ``risk_verdict_daily`` (stage, reason, n); returns the rows written (Run 2 foundations Task 5,
     R-A6). A rejected verdict counts each of its reasons once, a passed one counts ``pass``. A day
     already rolled up is never touched, and *upto*'s own day (still filling) is never rolled up.
-    Never raises (logs, returns 0): the EOD runs it before pruning, and a failure must stop
-    nothing."""
+    Never raises: a failure logs and returns ``None`` (review M2), which is not the same as ``0``
+    ("nothing to roll up"); the EOD skips the purge on ``None`` so a day whose counts were not
+    saved keeps its source rows."""
     try:
         with session_scope() as s:
             done = {d for (d,) in s.execute(select(RiskVerdictDailyRow.day).distinct()).all()}
@@ -78,7 +79,7 @@ def rollup_daily(upto: date) -> int:
         return len(counts)
     except Exception:
         log.exception("risk_verdicts daily rollup failed")
-        return 0
+        return None
 
 
 def purge_old_risk_verdicts(days: int = 14, *, now: datetime | None = None) -> int:

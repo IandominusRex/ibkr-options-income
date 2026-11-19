@@ -347,7 +347,34 @@ def test_the_eod_step_sends_no_alert_in_live_and_never_raises(monkeypatch) -> No
     monkeypatch.setattr(eod, "_canary_book", boom)
     monkeypatch.setattr(Config, "is_live", property(lambda self: False))
     assert asyncio.run(eod._run_canaries_step([], acct, date(2026, 11, 20))) is None
-    assert stab.canary_days(date(2026, 11, 20)) == []
+    # review M1: a step that raised stores a failed day, so the gate cannot read older passes
+    assert stab.canary_days(date(2026, 11, 20)) == [(date(2026, 11, 20), "fail")]
+
+
+def test_a_step_that_raised_shuts_the_gate_over_ten_older_passes(monkeypatch) -> None:
+    import asyncio
+    from datetime import timedelta
+
+    from src.engine.stabilisation import GateInputs, gate_state
+    from src.orchestrator import eod_report as eod
+    from src.storage import stabilisation as stab
+
+    ok = [CanaryResult("s10", "pass", ("x",), ("x",))]
+    for i in range(10, 0, -1):
+        stab.save_canary_day(DAY - timedelta(days=i), ok)
+
+    def boom(positions, account, today):
+        raise RuntimeError("no book")
+
+    monkeypatch.setattr(eod, "_canary_book", boom)
+    assert asyncio.run(eod._run_canaries_step([], _account(), DAY)) is None
+    outcomes = [o for _, o in stab.canary_days(DAY - timedelta(days=10))]
+    assert outcomes[-1] == "fail" and len(outcomes) == 11
+    state = gate_state(GateInputs("on", False, [], ["in"] * 13, outcomes))
+    assert not state.open and "canary_failed" in state.reasons
+    # and a storage failure on top of the step failure still never raises
+    monkeypatch.setattr(stab, "save_canary_day", lambda *a, **k: (_ for _ in ()).throw(OSError()))
+    assert asyncio.run(eod._run_canaries_step([], _account(), DAY)) is None
 
 
 def test_the_eod_builds_the_canary_book_from_its_own_inputs() -> None:

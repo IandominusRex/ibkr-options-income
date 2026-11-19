@@ -78,6 +78,40 @@ def test_shares_or_an_open_short_keep_it_open() -> None:
     assert campaigns.close_flat_campaigns([_shares("AAPL")], today=TODAY) == ["GOOGL-1"]
 
 
+def test_an_empty_view_after_a_held_book_closes_nothing() -> None:
+    """I1: an empty wheel view right after a non-empty one is a failed sync, not a flat book."""
+    _seed()
+    _seed("AAPL", cid="AAPL-1")
+    assert campaigns.close_flat_campaigns([], today=TODAY, previous_had_holdings=True) == []
+    assert _row().status == "open" and _row("AAPL-1").status == "open"
+
+
+def test_an_empty_view_after_an_empty_one_closes() -> None:
+    _seed()
+    assert campaigns.close_flat_campaigns([], today=TODAY, previous_had_holdings=False) == [
+        "GOOGL-1"
+    ]
+
+
+def test_a_non_empty_view_closes_the_flat_names_whatever_came_before() -> None:
+    _seed()
+    _seed("AAPL", cid="AAPL-1")
+    closed = campaigns.close_flat_campaigns(
+        [_shares("AAPL")], today=TODAY, previous_had_holdings=True
+    )
+    assert closed == ["GOOGL-1"]
+
+
+def test_has_holdings_counts_stock_and_short_options_only() -> None:
+    assert campaigns.has_wheel_holdings([_shares("AAPL")])
+    assert campaigns.has_wheel_holdings([_short_put("AAPL")])
+    assert not campaigns.has_wheel_holdings([])
+    long_call = PositionSnapshot(
+        symbol="AAPL 261218C00300000", sec_type="OPT", position=1, avg_cost=1.0, underlying="AAPL"
+    )
+    assert not campaigns.has_wheel_holdings([long_call])
+
+
 def test_dry_run_changes_nothing() -> None:
     _seed()
     assert campaigns.close_flat_campaigns([], today=TODAY, dry_run=True) == ["GOOGL-1"]

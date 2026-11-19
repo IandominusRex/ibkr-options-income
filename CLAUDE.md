@@ -173,8 +173,9 @@ level; over the 5-point discretionary budget (`envelope.discretionary_budget_poi
 manual-origin shares may use) it needs a second tap and a typed reason.** The envelope stays hard inside the
 budget: a buy that breaches S10, S20, U_ew or T20 on live IV is refused whatever the operator types. A `/sell`
 meets no budget but may sell only the wheel view's shares less 100 per open short call, never a value or LES share.
-No LLM output selects, sizes, prices or gates it, and the shares stay in the wheel's count W (the ledger tags the
-fills `manual`; TWS orders stay ungated, as before). `discretionary_orders.py` and `src/storage/discretionary.py`
+No LLM output selects, sizes, prices or gates it, and the shares stay in the wheel's count W (the stock-order path writes an
+`OrderRow`, so the ledger tags the fills `system`, not `manual`; the `manual:` ref is what `src/storage/share_origin.py` reads
+to count them as manual-origin shares; TWS orders stay ungated, as before). `discretionary_orders.py` and `src/storage/discretionary.py`
 are on the deterministic list.
 
 ## The fence — the enrichment learning loop may not touch the deterministic layer

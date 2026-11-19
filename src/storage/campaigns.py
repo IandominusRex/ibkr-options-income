@@ -351,8 +351,20 @@ def mark_assignments_from_ledger(since: date) -> int:
     return recorded
 
 
+def has_wheel_holdings(positions: list[PositionSnapshot]) -> bool:
+    """True when *positions* holds any share line or short option (what keeps a campaign open)."""
+    return any(
+        (p.sec_type == "STK" and p.position != 0) or (p.sec_type == "OPT" and p.position < 0)
+        for p in positions
+    )
+
+
 def close_flat_campaigns(
-    positions: list[PositionSnapshot], *, today: date, dry_run: bool = False
+    positions: list[PositionSnapshot],
+    *,
+    today: date,
+    dry_run: bool = False,
+    previous_had_holdings: bool = False,
 ) -> list[str]:
     """Close every open campaign whose symbol has no open short option and no shares in
     *positions* (Run 2 foundations Task 3, R-A4). A campaign that outlives its position keeps an
@@ -362,7 +374,18 @@ def close_flat_campaigns(
     *positions* is the wheel view (``get_positions()``, manual shares included). Returns the
     campaign ids closed, or that would be under *dry_run*. Never raises (logs and returns what
     was closed): a campaign that stays open for a day is harmless, a failed EOD is not.
+
+    Guard (review I1): ``get_positions`` reads ib_async's local portfolio cache, which a failed
+    account-updates sync leaves empty without raising. So when *positions* holds nothing and the
+    previous EOD's snapshot (*previous_had_holdings*) held something, nothing is closed: a
+    genuinely flat book closes one EOD later, when the previous snapshot is flat too. The by-hand
+    CLI leaves the flag False: an explicit operator action.
     """
+    if previous_had_holdings and not has_wheel_holdings(positions):
+        log.warning(
+            "close_flat_campaigns: empty book after a held one; waiting for a second flat EOD"
+        )
+        return []
     held = {
         (p.underlying or p.symbol).upper()
         for p in positions

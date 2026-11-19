@@ -41,6 +41,9 @@ def test_the_rubric_has_no_default_verdict(single: bool) -> None:
     prompt = strat.build_prompt([_candidate()], _make_account(), single_ticker=single)
     assert "Default to" not in prompt
     assert 'Default "' not in prompt
+    # review pass: no base-rate sentence anchoring the verdict either
+    assert "Most gate-passing trades" not in prompt
+    assert "no concrete red flag inside this trade's window" in prompt
     assert "citing a specific FACT" in prompt
 
 

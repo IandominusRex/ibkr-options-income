@@ -253,6 +253,23 @@ def test_the_spreads_view_reads_the_stored_day_plans(tmp_path, monkeypatch) -> N
         (date(2026, 11, 10), False, "bearish", ("Skip if SPY below 700",)),
         (date(2026, 11, 11), True, None, ()),
     ]
+    # review M8: one corrupt plan row is read as a failed (unscorable) plan, the rest still read
+    import sqlite3
+
+    con = sqlite3.connect(path)
+    con.execute(
+        "INSERT INTO spread_day_plans (day, failed, model, effort, plan, market, prompt_text, created_at) "
+        "VALUES ('2026-11-09', 0, 'opus', 'high', '{oops', '{}', 'p', '2026-11-09 14:00:00')"
+    )
+    con.commit()
+    con.close()
+    plans = view.day_plans()
+    assert plans is not None
+    assert [(p.day, p.failed, p.bias) for p in plans] == [
+        (date(2026, 11, 9), True, None),
+        (date(2026, 11, 10), False, "bearish"),
+        (date(2026, 11, 11), True, None),
+    ]
     monkeypatch.setattr(view, "_path", lambda: tmp_path / "absent.db")
     assert view.day_plans() is None
 

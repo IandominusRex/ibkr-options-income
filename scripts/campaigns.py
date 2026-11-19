@@ -7,7 +7,9 @@ Usage:
 the latest stored portfolio snapshot (the wheel view, manual shares included). It connects to
 nothing: it reads the newest ``portfolio_snapshots`` row, and refuses when there is none. The EOD
 run does the same after its assignment reconcile; this is the by-hand form the run-boundary
-procedure (SETUP "Starting a run") uses after the liquidation.
+procedure (SETUP "Starting a run") uses after the liquidation. Unlike the EOD run it has no
+empty-view guard (review I1: the EOD waits for a second flat snapshot): running it is the
+operator's explicit statement that the book is flat.
 """
 
 from __future__ import annotations
