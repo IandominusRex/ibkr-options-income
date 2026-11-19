@@ -23,6 +23,7 @@ from src.common.books import (
     Attribution,
     ValueExposure,
     is_spreads_underlying,
+    les_exposure,
     value_exposure,
 )
 from src.common.config import RollCfg, get_config, get_envelope_cfg, get_hedge_cfg
@@ -327,12 +328,20 @@ def validate_candidates(
     def leverage_of(name: str) -> int:
         return leverage_factor(sizing, name) or 1
 
+    # Large slots count every book (Run 2 foundations Task 10, R-B4): the value book's stock and the
+    # LES book's shares (``leverage_of`` weights a leveraged ETF); manual shares are in *positions*.
+    # An unreadable LES book adds nothing here (the envelope already fails closed on it).
+    extra = dict(vx.by_name)
+    lx = les_exposure()
+    if lx.readable:
+        for sym, value in lx.by_name.items():
+            extra[sym] = extra.get(sym, 0.0) + value
     budgets: Budgets = seed_budgets(
         positions,
         sector_of_fn,
         iv_by_symbol.get if iv_by_symbol else None,
         caps=caps,
-        extra_exposure=vx.by_name,
+        extra_exposure=extra,
         leverage_of=leverage_of,
     )
     combined_cap = net_liq * float(portfolio.get("max_combined_name_pct", 15.0)) / 100.0

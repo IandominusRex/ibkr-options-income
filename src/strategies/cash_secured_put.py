@@ -11,7 +11,7 @@ from src.analytics.liquidity import (
     score_liquidity,
     volume_gate_active,
 )
-from src.common.books import value_exposure
+from src.common.books import les_exposure, value_exposure
 from src.common.config import get_config, get_envelope_cfg
 from src.common.envelope_types import EnvelopeRoom, ShockInputs
 from src.common.schemas import (
@@ -185,11 +185,18 @@ def screen_csp_candidates(
     def leverage_of(name: str) -> int:
         return leverage_factor(sizing, name) or 1
 
+    # ...and the LES book's shares (Run 2 foundations Task 10, R-B4), as the gate counts them, so a
+    # held TQQQ/SOXL position takes a large slot in both; an unreadable LES book adds nothing.
+    extra = dict(vx.by_name)
+    lx = les_exposure()
+    if lx.readable:
+        for name, value in lx.by_name.items():
+            extra[name] = extra.get(name, 0.0) + value
     budgets: Budgets = seed_budgets(
         positions or [],
         sector_of,
         caps=caps,
-        extra_exposure=vx.by_name,
+        extra_exposure=extra,
         leverage_of=leverage_of,
     )
     sector = sector_of(symbol)
