@@ -74,6 +74,8 @@ DETERMINISTIC = sorted(
         SRC / "engine" / "regime_limits.py",
         # Run 2 foundations Task 1: the run boundary store
         SRC / "storage" / "run_boundary.py",
+        # Run 2 foundations Task 11: share origin (read by the reporting tier and the budget)
+        SRC / "storage" / "share_origin.py",
     }
 )
 
