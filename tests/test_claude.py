@@ -337,14 +337,15 @@ def test_summary_guide_asks_the_model_to_address_the_zone():
 
 
 def test_build_prompt_injects_scan_time_spot_prices():
-    """N17: scan-time spot prices are injected and flagged authoritative; static block warns stale."""
+    """N17: scan-time spot prices are injected and flagged authoritative; the static universe
+    block carries no prices of its own (Run 2 foundations Task 25) and says where to look."""
     account = _make_account()
     candidates = [_make_candidate()]  # underlying AAPL
     prompt = build_prompt(candidates, account, spot_prices={"AAPL": 211.42})
 
     assert "SCAN-TIME SPOT PRICES" in prompt
     assert "211.42" in prompt
-    assert "STALE" in prompt  # the static universe block now carries the staleness banner
+    assert "carries NO prices" in prompt  # the static block points at the spot block instead
 
 
 def test_build_prompt_without_spot_prices_has_no_block():

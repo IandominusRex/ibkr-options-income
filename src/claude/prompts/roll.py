@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from src.common.schemas import OptionQuote, PositionSnapshot, RollAlert
 
+# Prompt version, bumped by hand with any edit to the prompt below (a test pins the format:
+# ``YYYY-MM-DD.N``).
+PROMPT_VERSION = "2026-11-19.1"
+
 
 def build_roll_prompt(
     alert: RollAlert,

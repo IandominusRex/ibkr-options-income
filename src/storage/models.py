@@ -100,6 +100,11 @@ class ClaudeReviewRow(Base):
     priority: Mapped[int] = mapped_column(Integer, default=0)
     recommendation: Mapped[str] = mapped_column(String(20))
     payload: Mapped[dict] = mapped_column(JSON)  # full ClaudeReview
+    # What produced the review (Run 2 foundations Task 25): the backend's model id
+    # (``ollama:<model>`` for the local model) and the prompt module's ``PROMPT_VERSION``.
+    # Null on a row written before 2026-11-19. A record only: nothing reads it for a decision.
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
 

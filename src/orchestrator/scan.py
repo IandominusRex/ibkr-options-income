@@ -39,6 +39,7 @@ from src.analytics.technicals import _fetch_last_price, get_technical_stats
 from src.claude.book_context import build_book_block
 from src.claude.dossier_context import dossier_block, load_dossiers, prose_key
 from src.claude.picture_context import load_picture, picture_key, render_picture_block
+from src.claude.prompts.strategist import PROMPT_VERSION
 from src.claude.runner import review_candidates
 from src.common.books import les_by_name_for_envelope, value_exposure
 from src.common.config import Config, get_config
@@ -244,7 +245,10 @@ def _persist_memory(
     buy_cands: list[BuyCandidate],
     reviews: list[ClaudeReview],
 ) -> None:
-    """Upsert one ClaudeMemoryRow per (symbol, strategy, day). Outcomes start as None.
+    """Unused since 2026-11-19 (Mastermind Phase 0): the scan no longer calls it, the table is
+    read by nothing new, and the function stays for one release.
+
+    Upsert one ClaudeMemoryRow per (symbol, strategy, day). Outcomes start as None.
 
     Deduped per (underlying, strategy_type, scan_date) (N9): the 15-min loop re-surfaces the
     same names ~26×/day, so a naive insert wrote hundreds of near-identical rows daily. Keeping
@@ -634,6 +638,16 @@ def _persist_ledger(
     record_verdicts(records)
 
 
+def _review_model(review: ClaudeReview) -> str:
+    """The model id behind a stored review: the local model as ``ollama:<model>`` when the runner
+    stamped ``backend="ollama"``, else the review model the CLI was asked for (``cli-default``
+    when none is pinned). A record for the row only."""
+    cfg = get_config().claude
+    if review.backend == "ollama":
+        return f"ollama:{cfg.ollama_model}"[:64]
+    return (cfg.model_for("review") or "cli-default")[:64]
+
+
 def _persist_candidates(
     candidates: list[TradeCandidate],
     reviews: list[ClaudeReview],
@@ -679,6 +693,8 @@ def _persist_candidates(
                         priority=review.priority,
                         recommendation=review.recommendation,
                         payload=review.model_dump(mode="json"),
+                        model=_review_model(review),
+                        prompt_version=PROMPT_VERSION,
                     )
                 )
 
@@ -2066,7 +2082,7 @@ async def _run_scan_body(
 
     # --- 9. Persist ---
     _persist_candidates(top, result.reviews, result.run_id)
-    _persist_memory(top, result.buy_candidates, result.reviews)
+    # (`_persist_memory` is no longer called: write-only since 2026-11-19, Mastermind Phase 0.)
     # Outcome ledger: verdict + signals + deterministic baseline (outcomes back-filled later).
     _persist_ledger(top, result.reviews, result.market_conditions, result.run_id)
     # Assessment audit trail: every contract priced this run and why it was or wasn't

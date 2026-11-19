@@ -1,0 +1,89 @@
+"""Run 2 foundations Task 25: the reviewer prompt and record cleanups (R-F2).
+
+No stale figure in the universe block, no default verdict in the rubric, no write-only memory,
+and every stored review carries the model and the prompt version that produced it.
+"""
+
+from __future__ import annotations
+
+import re
+from unittest.mock import MagicMock
+
+import pytest
+from sqlalchemy import func, select
+
+import src.claude.prompts.roll as roll_prompt
+import src.claude.prompts.strategist as strat
+from src.storage.models import ClaudeMemoryRow, ClaudeReviewRow
+from tests.test_scan_review_reuse import (
+    _candidate,
+    _db_setup,
+    _make_account,
+    _review,
+    _stub_pipeline,
+)
+
+VERSION = re.compile(r"^\d{4}-\d{2}-\d{2}\.\d+$")
+
+
+def test_the_universe_block_carries_no_stale_figures() -> None:
+    ctx = strat._UNIVERSE_CONTEXT
+    assert not re.search(r"\$\d", ctx)
+    assert "iv rank" not in ctx.lower()
+    assert "Jun-2026" not in ctx
+    assert "HACK" in ctx and "IGV" in ctx
+    assert "overlaps CRWD and PANW-style names" in ctx
+    assert "overlaps MSFT/ORCL/CRM" in ctx
+
+
+@pytest.mark.parametrize("single", [False, True])
+def test_the_rubric_has_no_default_verdict(single: bool) -> None:
+    prompt = strat.build_prompt([_candidate()], _make_account(), single_ticker=single)
+    assert "Default to" not in prompt
+    assert 'Default "' not in prompt
+    assert "citing a specific FACT" in prompt
+
+
+def test_prompt_versions_have_the_pinned_format() -> None:
+    assert VERSION.match(strat.PROMPT_VERSION)
+    assert VERSION.match(roll_prompt.PROMPT_VERSION)
+
+
+@pytest.mark.asyncio
+async def test_a_scan_writes_no_memory_and_stamps_the_review(tmp_path, monkeypatch) -> None:
+    _db_setup(tmp_path, monkeypatch)
+    import src.orchestrator.scan as scanmod
+    from src.common.config import get_config
+    from src.storage.db import session_scope
+
+    monkeypatch.setattr(get_config(), "universe", {"would_own": ["AAPL"], "sectors": {"AAPL": "t"}})
+    _stub_pipeline(scanmod, monkeypatch, {"n": 0})
+    spy = MagicMock()
+    monkeypatch.setattr(scanmod, "_persist_memory", spy)
+    # the real writer, so a row would exist if the scan still called it
+    await scanmod.run_scan(MagicMock(), bot=object(), chat_id="1")
+    spy.assert_not_called()
+    with session_scope() as s:
+        assert s.execute(select(func.count()).select_from(ClaudeMemoryRow)).scalar_one() == 0
+        row = s.execute(select(ClaudeReviewRow)).scalars().one()
+        assert row.prompt_version == strat.PROMPT_VERSION
+        assert VERSION.match(row.prompt_version)
+        assert row.model
+
+
+def test_the_stored_model_is_the_backends(tmp_path, monkeypatch) -> None:
+    _db_setup(tmp_path, monkeypatch)
+    import src.orchestrator.scan as scanmod
+    from src.common.config import get_config
+    from src.storage.db import session_scope
+
+    cfg = get_config().claude
+    monkeypatch.setattr(cfg, "ollama_model", "qwen3.5:4b")
+    monkeypatch.setattr(cfg, "model", "")
+    monkeypatch.setattr(cfg, "review_model", "claude-sonnet-5-5")
+    cli = _review("c-1").model_copy(update={"backend": "cli"})
+    local = _review("c-2").model_copy(update={"backend": "ollama"})
+    scanmod._persist_candidates([_candidate("c-1"), _candidate("c-2")], [cli, local], "run-1")
+    with session_scope() as s:
+        rows = {r.candidate_id: r.model for r in s.execute(select(ClaudeReviewRow)).scalars()}
+    assert rows == {"c-1": "claude-sonnet-5-5", "c-2": "ollama:qwen3.5:4b"}

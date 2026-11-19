@@ -19,14 +19,20 @@ from src.common.schemas import (
 # reasoning layer. Threaded through `review_candidates` from the scan's `analytics_map`.
 AnalyticsMap = dict[str, tuple[IVStats, TechnicalStats, FundamentalStats]]
 
-# Compact universe knowledge injected into every review prompt.
-# Full research with sources lives in UNIVERSE_RESEARCH.md at the project root.
+# Prompt version, bumped by hand with any edit to the prompts in this module (a test pins the
+# format: ``YYYY-MM-DD.N``). Stored on every review row beside the model that produced it.
+PROMPT_VERSION = "2026-11-19.1"
+
+# Compact universe knowledge injected into every review prompt: tiers and structural rules only
+# (no price, no IV rank, no dated research banner: a figure written once goes stale, and the
+# model quoted such figures as live). Current levels come from the SCAN-TIME SPOT PRICES block and
+# the per-candidate FACTS. Full research with sources lives in UNIVERSE_RESEARCH.md.
 _UNIVERSE_CONTEXT = """
 === UNIVERSE CONTEXT (ticker knowledge — use when writing risks/tradeoffs) ===
 
-⚠ PRICES & IV RANKS BELOW WERE RESEARCHED Jun-2026 AND ARE STALE. They are coarse anchors for
-qualitative judgement (tier, liquidity, CC-vs-CSP suitability, structural risks) ONLY. For any
-current price level, use the SCAN-TIME SPOT PRICES block — never quote these figures as live.
+This block carries each name's tier, whether it suits covered calls (CC) or cash-secured puts
+(CSP), and its structural risks. It deliberately carries NO prices, IV levels or yields: for any
+current level use the SCAN-TIME SPOT PRICES block and the candidate's FACTS, never this block.
 
 Risk tiers: SAFE_BETS (core, fund-manager grade), MODERATE (elevated IV, real fundamentals),
 RISKY (speculative / high-IV, assignment is a risk event). Orthogonal to that: `would_own`
@@ -36,66 +42,68 @@ a CSP entry signal for them, so don't treat a DIP-WATCH name's price rise as a r
 a CSP candidate on it.
 
 SAFE_BETS — Core income (fund-manager grade, stable assignment):
-  QQQ  ~$470  IVR 18-40  CC+CSP  1.0-2.5%/mo   index; tech-heavy; ACTIVELY_WHEELING (since 2026-11-14)
-  SMH  ~$220  IVR 28-55  CC+CSP  2.0-4.0%/mo   semi sector ETF; diversified; DIP-WATCH
-  SOXX ~unk   IVR unk    CC+CSP  unk           semi ETF, SOXL's unlevered twin; no option history here yet; DIP-WATCH
-  MAGS ~$55   IVR unk    CC+CSP  unk           Roundhill Magnificent Seven ETF; equal-weight
-                                                AAPL/MSFT/GOOGL/AMZN/META/NVDA/TSLA — heavily
-                                                overlaps other tech names below; ACTIVELY_WHEELING
-  AAPL ~$211  IVR 18-40  CC+CSP  0.8-1.2%/mo   most liquid chain; low IV; DIP-WATCH
-  MSFT ~$413  IVR 15-35  CC+CSP  0.7-1.0%/mo   structurally low IV (~7-8% avg); DIP-WATCH
-  GOOGL~$165  IVR 22-45  CC+CSP  1.0-2.0%/mo   diversified revenue; ACTIVELY_WHEELING
-  NVDA ~$224  IVR 32-64  CC+CSP  2.0-4.0%/mo   AI leader; IV compressed from 50%+ highs; ACTIVELY_WHEELING
-  AMZN ~$205  IVR 25-45  CC+CSP  1.5-3.0%/mo   AWS + retail + ads; ACTIVELY_WHEELING
-  V    ~$324  IVR 12-28  CC+CSP  0.6-1.0%/mo   payments moat; LOW IV, ~$32k collateral; DIP-WATCH
-  AMD  held   IVR 30-55  CC      1.5-3.0%/mo   semis; held 300sh — CC income on existing shares
-  BAC  held   IVR 20-40  CC+CSP  0.8-1.5%/mo   money-centre bank; held 1000sh — CC income; ACTIVELY_WHEELING
-  AVGO ~unk   IV 30-50%  CC+CSP  unk           Broadcom; AI networking/custom silicon + VMware; LARGE CSP
-                                                collateral; overlaps NVDA/SMH/SOXL semis exposure; ACTIVELY_WHEELING
+  QQQ   CC+CSP  index; tech-heavy; ACTIVELY_WHEELING
+  SMH   CC+CSP  semiconductor sector ETF; diversified; DIP-WATCH
+  SOXX  CC+CSP  semiconductor ETF, SOXL's unlevered twin; little option history here; DIP-WATCH
+  MAGS  CC+CSP  Roundhill Magnificent Seven ETF; equal-weight AAPL/MSFT/GOOGL/AMZN/META/NVDA/TSLA —
+                heavily overlaps the other tech names below; ACTIVELY_WHEELING
+  AAPL  CC+CSP  most liquid chain; structurally low IV; DIP-WATCH
+  MSFT  CC+CSP  structurally low IV; DIP-WATCH
+  GOOGL CC+CSP  diversified revenue; ACTIVELY_WHEELING
+  NVDA  CC+CSP  AI leader; ACTIVELY_WHEELING
+  AMZN  CC+CSP  AWS + retail + ads; ACTIVELY_WHEELING
+  V     CC+CSP  payments moat; structurally low IV; large collateral per share; DIP-WATCH
+  AMD   CC      semiconductors; CC income on existing shares
+  BAC   CC+CSP  money-centre bank; CC income on existing shares; ACTIVELY_WHEELING
+  AVGO  CC+CSP  Broadcom; AI networking/custom silicon + VMware; LARGE CSP collateral; overlaps
+                NVDA/SMH/SOXL semiconductor exposure; ACTIVELY_WHEELING
 
 DIVERSIFIER ETFs (broaden away from the tech/crypto tilt; defensives are LOW-IV → few signals;
 NOT in would_own — never a CSP candidate; only reach a scan as a CC if shares are held):
-  XLV  ~$154  healthcare; defensive, low IV — thin premium even when it does fetch
-  XLP  ~$85   consumer staples; very low IV — rarely clears the IV gate
-  TLT  ~$86   long Treasuries; very low IV — hedge sleeve
+  XLV   healthcare; defensive, low IV — thin premium even when it does fetch
+  XLP   consumer staples; very low IV — rarely clears the IV gate
+  TLT   long Treasuries; very low IV — hedge sleeve
+  HACK  cybersecurity ETF: diversified, liquid; overlaps CRWD and PANW-style names — not
+        independent of a held cyber name
+  IGV   software ETF: overlaps MSFT/ORCL/CRM and the AI-software trade; correlated with QQQ
 
 MODERATE — Active income (elevated IV, real fundamentals):
-  META ~$640  IVR 28-55  CC+CSP  2.0-4.0%/mo   strong FCF since 2023; large CSP collateral; ACTIVELY_WHEELING
-  PLTR ~$158  IVR 47     CC+CSP  3.0-5.0%/mo   AI/defence; IV rank 46.73 verified Jun-2026; ACTIVELY_WHEELING
-  SOFI ~$18   IVR 27     CC+CSP  3.0-6.0%/mo   IVR currently ~27 (below ideal 30+); up 32% YTD; ACTIVELY_WHEELING
-  HOOD ~$90   IVR 45-80  CC+CSP  3.0-6.0%/mo   retail brokerage; crypto-correlated IV; ACTIVELY_WHEELING
-  HIMS ~$35   IVR 55-90  CC+CSP  4.0-8.0%/mo   telehealth; ±16% earnings move; FDA binary risk; ACTIVELY_WHEELING
-  BABA ~$133  IVR 35-55  CC+CSP* 2.0-4.0%/mo   *ADR delisting/geopolitical risk — size small; DIP-WATCH
-  NBIS ~unk   IVR unk    CC+CSP  unk           Nebius Group; AI infrastructure/cloud; elevated IV; ACTIVELY_WHEELING
-  CRWD ~unk   IV 35-55%  CC+CSP  unk           CrowdStrike; cybersecurity leader; LARGE CSP collateral;
-                                                overlaps HACK; ACTIVELY_WHEELING
-  VST  ~unk   IV 45-65%  CC+CSP  unk           Vistra; power generation / AI-datacenter power demand;
-                                                correlated with BE (same AI-power thesis); ACTIVELY_WHEELING
+  META  CC+CSP  strong free cash flow since 2023; large CSP collateral; ACTIVELY_WHEELING
+  PLTR  CC+CSP  AI/defence; ACTIVELY_WHEELING
+  SOFI  CC+CSP  fintech; ACTIVELY_WHEELING
+  HOOD  CC+CSP  retail brokerage; crypto-correlated IV; ACTIVELY_WHEELING
+  HIMS  CC+CSP  telehealth; large earnings moves; FDA binary risk; ACTIVELY_WHEELING
+  BABA  CC+CSP* *ADR delisting/geopolitical risk — size small; DIP-WATCH
+  NBIS  CC+CSP  Nebius Group; AI infrastructure/cloud; elevated IV; ACTIVELY_WHEELING
+  CRWD  CC+CSP  CrowdStrike; cybersecurity leader; LARGE CSP collateral; overlaps HACK;
+                ACTIVELY_WHEELING
+  VST   CC+CSP  Vistra; power generation / AI-datacenter power demand; correlated with BE (same
+                AI-power thesis); ACTIVELY_WHEELING
   TEM is watchlist/CC-only, not in would_own.
 
 RISKY — leveraged, would_own but DIP-WATCH (TQQQ/SOXL confirmed 2026-08-27 — decay risk on assignment is
 accepted for these two specifically). Since 2026-11-14 a CSP on either opens ONLY through the drawdown
 sleeve, so expect no leveraged CSP candidate outside it; UPRO and DPST were removed from the universe:
-  TQQQ ~unk   IV high    CC+CSP  high          3× Nasdaq-100
-  SOXL ~$25   IV 80-140% CC+CSP 182-534% ann   3× semi; -85% in 2022; decay accepted for this account
+  TQQQ  CC+CSP  3× Nasdaq-100
+  SOXL  CC+CSP  3× semiconductors; fell ~85% in 2022; decay accepted for this account
 
 RISKY — CC-only leveraged ETFs (NEVER would_own — no exception for these):
-  LABU ~$20   IV 90-160% CC ONLY extreme       3× biotech + FDA binary risk; never assign
-  TSLL ~$15   IV 90-130% CC ONLY very high     2× TSLA; affordable entry; leverage decay
+  LABU  CC ONLY  3× biotech + FDA binary risk; never assign
+  TSLL  CC ONLY  2× TSLA; leverage decay
 
 RISKY — Speculative stocks (in would_own, ACTIVELY_WHEELING, hard position limits):
-  MARA ~$15   IV 90-130% CC+CSP* 6-12%/mo     *BTC proxy; can lose 70%+ in bear cycle
-  RGTI ~$10   IV ~86%    CC+CSP* speculative   *quantum computing; IVR 9.52% (LOW) — wait for IVR>40
-  RKLB ~$25   IV 70-110% CC+CSP* speculative   *space launch; pre-profit; cap sizing
-  ASTS ~$40   IV 80-120% CC ONLY* speculative  *satellite comms; pre-revenue; now ACTIVELY_WHEELING
-  BE   ~unk   IV 70-110% CC+CSP* speculative   *Bloom Energy; fuel-cell datacenter power; violent
-                                                momentum swings; correlated with VST; ACTIVELY_WHEELING
-  IONQ ~$40   IV 80-120% CC ONLY speculative   quantum (same thesis as RGTI); not in would_own
+  MARA  CC+CSP*  *bitcoin proxy; can lose most of its value in a bear cycle
+  RGTI  CC+CSP*  *quantum computing; speculative
+  RKLB  CC+CSP*  *space launch; pre-profit; cap sizing
+  ASTS  CC ONLY* *satellite comms; pre-revenue; ACTIVELY_WHEELING
+  BE    CC+CSP*  *Bloom Energy; fuel-cell datacenter power; violent momentum swings; correlated
+                 with VST; ACTIVELY_WHEELING
+  IONQ  CC ONLY  quantum (same thesis as RGTI); not in would_own
 
 KEY RULES FOR REVIEW:
-- Flag any candidate with IVR < 30 as "thin premium environment"
+- Flag any candidate whose FACTS show IVR < 30 as "thin premium environment"
 - Ideal sell zone: IVR ≥ 50 (TastyTrade standard); IVR 30-49 = acceptable
-- AAPL/MSFT premiums rarely exceed 1.2%/month — sanity-check yield claims
+- AAPL/MSFT/V are structurally low-IV: sanity-check any yield claim for them
 - Defensive names (V and XLP/XLV/TLT) are LOW-IV — expect few signals; never inflate yield claims for them
 - Crypto cluster (MARA) is BTC-correlated
 - Leveraged ETFs: every review must note "assignment risk is NAV decay" — even for TQQQ/SOXL,
@@ -104,6 +112,7 @@ KEY RULES FOR REVIEW:
 - MARA/RGTI/RKLB/ASTS/BE and other RISKY names: every review must note speculative nature and cap sizing reminder
 - VST/BE: one AI-power thesis — flag the correlation if both are open or proposed together
 - AVGO/CRWD: large per-share price → large CSP collateral; check it against the per-ticker cap
+- HACK/CRWD and IGV/MSFT/QQQ: overlapping exposure, not independent — flag it when more than one is open or proposed
 - HIMS: flag FDA calendar risk near any earnings or regulatory announcement date
 - MAGS: flag the overlap with GOOGL/NVDA/AMZN when sizing — it's not independent exposure
 """.strip()
@@ -134,8 +143,8 @@ def _spot_prices_block(
 ) -> list[str]:
     """Render scan-time spot prices for the candidates' underlyings (N17).
 
-    These are the *current* levels; the static universe block's prices are stale Jun-2026
-    anchors. Only symbols actually under review are listed, deduped, in candidate order.
+    These are the *current* levels (the static universe block carries no prices since
+    2026-11-19). Only symbols actually under review are listed, deduped, in candidate order.
     """
     if not spot_prices:
         return []
@@ -151,7 +160,7 @@ def _spot_prices_block(
     if not rows:
         return []
     return [
-        "=== SCAN-TIME SPOT PRICES (authoritative — use these, NOT the stale figures above) ===",
+        "=== SCAN-TIME SPOT PRICES (authoritative — use these for any price level) ===",
         *rows,
         "",
     ]
@@ -463,7 +472,7 @@ def build_prompt(
     market_conditions: optional macro snapshot (VIX) so the reasoning layer can weigh the
         vol regime. Enrichment only — it never changes the deterministic gates.
     spot_prices: optional scan-time {symbol: spot} so the model reasons from current levels
-        rather than the stale Jun-2026 anchors baked into the static universe block (N17).
+        rather than any price figure (the static universe block carries none since 2026-11-19; N17).
     sector_context: optional pre-rendered SECTOR & MARKET BACKDROP block (single-ticker scans
         only) so the model can place the name against its industry and the broad market.
     single_ticker: when True, this is a `/scan TICKER` deep-dive — the task asks for a plain-
@@ -706,14 +715,15 @@ def build_prompt(
     if single_ticker:
         rubric_intro = [
             "These candidates may not have passed every deterministic gate; judge them on the "
-            'FACTS and NEWS below rather than assuming a pass. Default to "sell" only when '
-            "nothing here argues against it — cite a specific FACT (F#) or NEWS item (N#):",
+            "FACTS and NEWS below rather than assuming a pass. Judge each candidate on the FACTS "
+            "and NEWS: sell, wait or skip, citing a specific FACT (F#) or NEWS item (N#) for any "
+            "wait or skip, and for a sell when the facts are mixed:",
         ]
     else:
         rubric_intro = [
-            "Every candidate below already PASSED the deterministic Rules Engine (F7). Default "
-            'to "sell"',
-            "unless you can cite a specific FACT (F#) or NEWS item (N#) that argues otherwise:",
+            "Every candidate below already PASSED the deterministic Rules Engine (F7). Judge "
+            "each candidate on the FACTS and NEWS: sell, wait or skip, citing a specific FACT "
+            "(F#) or NEWS item (N#) for any wait or skip, and for a sell when the facts are mixed:",
         ]
     # Claude's one lever on size (spec section 9): a smaller contract count for a cash-secured
     # put. Asked for only on the full-universe path: nothing consumes a cut from /scan TICKER.
