@@ -10,6 +10,7 @@ Public API:
   load_campaigns           — read-side for /campaigns Telegram command
   adjusted_cost_basis_for  — read-side for the covered-call gate (D5)
   repair_assigned_bases    — init_db: rebuild bases the per-100 formula wrote (2026-10-13)
+  close_flat_campaigns     — EOD / ``scripts.campaigns close-flat``: close campaigns with nothing held
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from datetime import UTC, date, datetime
 
 from sqlalchemy import select
 
+from src.common.schemas import PositionSnapshot
 from src.storage.db import session_scope
 from src.storage.models import CampaignRow, CandidateRow, FillRow
 
@@ -235,6 +237,48 @@ def mark_campaign_assigned(
                     )
     except Exception:
         log.warning("mark_campaign_assigned failed for %s", symbol, exc_info=True)
+
+
+def close_flat_campaigns(
+    positions: list[PositionSnapshot], *, today: date, dry_run: bool = False
+) -> list[str]:
+    """Close every open campaign whose symbol has no open short option and no shares in
+    *positions* (Run 2 foundations Task 3, R-A4). A campaign that outlives its position keeps an
+    assigned flag and a stale basis alive on a name the book no longer holds: the Run 1 GOOGL
+    campaign stayed open across the whole account's liquidation.
+
+    *positions* is the wheel view (``get_positions()``, manual shares included). Returns the
+    campaign ids closed, or that would be under *dry_run*. Never raises (logs and returns what
+    was closed): a campaign that stays open for a day is harmless, a failed EOD is not.
+    """
+    held = {
+        (p.underlying or p.symbol).upper()
+        for p in positions
+        if (p.sec_type == "STK" and p.position != 0) or (p.sec_type == "OPT" and p.position < 0)
+    }
+    closed: list[str] = []
+    try:
+        with session_scope() as session:
+            rows = (
+                session.execute(select(CampaignRow).where(CampaignRow.status == "open"))
+                .scalars()
+                .all()
+            )
+            for row in rows:
+                if row.symbol.upper() in held:
+                    continue
+                closed.append(row.campaign_id)
+                if dry_run:
+                    continue
+                row.status = "closed"
+                row.closed_date = today
+                row.payload = {
+                    **(row.payload or {}),
+                    "closed_by": f"close_flat:{today.isoformat()}",
+                }
+    except Exception:
+        log.warning("close_flat_campaigns failed", exc_info=True)
+    return closed
 
 
 def repair_assigned_bases() -> int:

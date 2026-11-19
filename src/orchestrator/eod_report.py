@@ -56,7 +56,7 @@ from src.orchestrator.eod_facts import (
     todays_trades,
     watch_items,
 )
-from src.storage.campaigns import mark_campaign_assigned
+from src.storage.campaigns import close_flat_campaigns, mark_campaign_assigned
 from src.storage.db import init_db, session_scope
 from src.storage.models import FillRow, JournalRow
 from src.storage.portfolio_snapshots import load_latest_portfolio_snapshot
@@ -731,6 +731,9 @@ async def run() -> None:
                 right=sh.right,
                 candidate_id=sh.candidate_id,
             )
+        # Run 2 foundations Task 3: a campaign whose name holds no short and no shares is over
+        # (a put assigned and called away leaves its assigned flag and basis behind otherwise).
+        close_flat_campaigns(positions, today=today)
         save_position_snapshot(today, positions)
     except Exception:
         logger.exception("EOD: ledger reconciliation failed — continuing")
