@@ -351,6 +351,18 @@ Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_
 
 ---
 
+## Built (2026-11-19 — Run 2 foundations, Section A: run tooling)
+
+Run boundaries, the glide reset and anchor, the slow re-window, close-flat, the assignment backstop and run-scoped
+retention: built (Plan A Section A, `docs/superpowers/plans/2026-11-19-run-2-foundations.md` Tasks 1-6). It adds no
+authority and changes no gate.
+
+- **Run boundaries** (`src/storage/run_boundary.py`, `scripts/run_boundary.py`): one `run_boundaries` row per run start, never rewritten. SETUP §21 is the procedure.
+- **The glide** starts at the boundary's ET date; `scripts.envelope reset-glide` (refuses above target without a flag) and `rewindow-slow-breaker` re-anchor it and the slow window.
+- **Campaigns**: `close-flat` (also nightly in the EOD) closes campaigns with nothing held; the assignment **backstop** reads the broker ledger, because the position-diff detector cannot see a rolled leg or one the external-close reconcile already booked flat (the GOOGL Oct 26 assignments, diagnosed in the plan's Progress log).
+- **Retention** is run-scoped: nothing at or after the previous run's start is pruned from `portfolio_snapshots` or non-generator `risk_verdicts`; generator rows keep 14 days; a permanent `risk_verdict_daily` rollup keeps every count.
+- **Known limits**: the backstop applies an assignment only to the open campaign of its underlying and never to one opened after it; a second assignment inside one open campaign accumulates until `close-flat` closes the campaign; none of this has run against the live daemons yet (restart owed after merge).
+
 ## Built (2026-11-18 — the risk envelope as a whole: what is built, what is deferred, what is not yet verified)
 
 The index to the risk-envelope entries below (Sections B-J, newest first), written by the Section K doc sweep.

@@ -2281,6 +2281,8 @@ the new `envelope_snapshots` table, so restart the trading service before the AP
 | `python -m scripts.envelope switch NAME VALUE` | Set one by hand (refused if the value is outside the switch's set); sends a Telegram notice. Reverse a report's change with the default it prints, e.g. `python -m scripts.envelope switch slow_breaker off`. |
 | `python -m scripts.envelope apply-reports` | Apply the PASSed result files in `data/envelope_reports/` now. The EOD run does this every evening. |
 | `python -m scripts.envelope reset-slow-breaker` | The human reset of the slow drawdown breaker (below): clears the trip, sends a notice, and restarts the drawdown window from today's high. Nothing else clears it. |
+| `python -m scripts.envelope reset-glide --yes [--allow-above-target]` | Delete the glide record so the next live measurement starts a fresh one, anchored at the run boundary's date (§21). Prints the record it would delete and needs `--yes`; **refuses when the latest live S10_gross is above `s10_target_pct`** unless you add `--allow-above-target` (a reset with a full book would re-anchor L(t) above the target). |
+| `python -m scripts.envelope rewindow-slow-breaker [--at ISO]` | Restart the slow drawdown window at an instant (default now) **without** a trip (`reset-slow-breaker` is for a trip). Refused while the breaker is tripped. Used at a run boundary (§21). |
 
 ### The slow drawdown breaker (Task 22, 2026-11-15)
 
@@ -2527,6 +2529,69 @@ values visible and the first two are required.
 should be watched: a tapped trim or de-lever, the first LES buy once `leveraged_entry` is `on` (does its
 `orderRef` reach the ledger as `book="les"`), and the first bridge hedge order (the BAG sign of a vertical,
 XND's tick sizes). Run `python -m scripts.hedge_capture_report --probe` first.
+
+## 21. Starting a run: the boundary procedure (Run 2 foundations, 2026-11-19)
+
+A **run** is one labelled stretch of the paper (or live) account under one rule set. Run 1 ended with the
+liquidation of 2026-11-18; Run 2 starts from cash. Every Run 2 report (the scoreboard, the glide's start, the slow
+drawdown window, retention) reads the **run boundary**: one row in `run_boundaries` holding the run number, the UTC
+instant, the ET session date and the account's net liquidation then. A boundary is history and is never rewritten
+(`mark` refuses a run number or instant that does not strictly follow the last one). `mark` does **not** touch the
+glide or the slow window: each re-anchor is its own command so it shows in the log, and `show` prints all three states.
+
+**The procedure** (Mastermind spec §6A P9). Do it in order; stop at any step that does not look right.
+
+1. **Stop new openings.** `/halt` (or `/autonomy observe`); cancel any open approvals; reject any open repair proposal.
+2. **Close in one RTH session**, with limit orders at or near mid: buy back every short put, then sell every share
+   line. Never let a short expire into assignment.
+3. **Let the ledger and the reconciler book it.** `python -m scripts.healthcheck` must show no position, and no open
+   approval or repair proposal may refer to a closed position.
+4. **Close the campaigns.** `python -m scripts.campaigns close-flat --dry-run`, read the list, then without `--dry-run`.
+   It closes every open campaign whose name holds no short option and no shares (it reads the newest stored portfolio
+   snapshot and refuses when there is none). The EOD run does the same every night.
+5. **Mark the boundary.** `python -m scripts.run_boundary mark --run N --at <the last liquidation execution, UTC> --nlv <the first flat snapshot's NLV> --yes`
+   (without `--yes` it prints the row and writes nothing).
+6. **Re-anchor.** `python -m scripts.envelope reset-glide --yes` (only if a glide record exists; it refuses above the
+   target without `--allow-above-target`), then `python -m scripts.envelope rewindow-slow-breaker --at <the same instant>`.
+   The next live envelope measurement writes a new glide dated from the boundary, starting at the target on a flat book.
+7. **Check.** `python -m scripts.run_boundary show` prints the boundary, "glide: not started" (or a record dated from
+   the boundary at the target) and the slow window's start; then `/resume`.
+
+**Worked example (Run 2).** The Run 1 liquidation finished at 2026-11-18T18:53:54Z with net liquidation $588,867:
+
+```bash
+python -m scripts.campaigns close-flat --dry-run
+python -m scripts.campaigns close-flat
+python -m scripts.run_boundary mark --run 2 --at 2026-11-18T18:53:54Z --nlv 588867 --note "Run 1 liquidated" --yes
+python -m scripts.envelope reset-glide --yes
+python -m scripts.envelope rewindow-slow-breaker --at 2026-11-18T18:53:54Z
+python -m scripts.run_boundary show
+```
+
+Run 1's start may be marked as well (`--run 1 --at 2026-06-22T20:00:00Z --nlv 787576`) so reports can label it; mark
+run 1 first, since runs and instants must increase together.
+
+### What a boundary changes
+
+- **The glide** starts at the boundary's ET date (not the day of the first measurement), so it is measured from the
+  run boundary.
+- **Retention is run-scoped.** The EOD run no longer deletes any `portfolio_snapshots` row, or any non-generator
+  `risk_verdicts` row, at or after the previous run's start (the current run plus one is always kept); before a
+  boundary exists the day rules stand. `risk_verdicts` rows of stage `generator` (99% of the table) keep 14 days, and
+  before pruning the EOD writes a permanent per-day count by stage and reason into `risk_verdict_daily`, so "did this
+  reason ever fire?" stays answerable. `envelope_snapshots` are never pruned.
+- **The assignment backstop.** Besides the position-diff detector, the EOD run reads the broker ledger: an
+  assignment execution marks the open campaign of its underlying assigned, once per execution (this is what catches a
+  rolled leg the detector cannot see, the GOOGL Oct 26 case).
+
+### Scripts
+
+| Command | What it does |
+|---|---|
+| `python -m scripts.run_boundary show` | Every boundary (`run N <UTC instant> (ET date) NLV $X <note>`), then the glide record and the slow window's start. Reads only. |
+| `python -m scripts.run_boundary mark --run N --at ISO --nlv X [--note TEXT] [--yes]` | Mark run N's start. Without `--yes` it prints the row and returns 1; with it, writes the row, prints it and sends a Telegram notice. A trailing `Z` means UTC. |
+| `python -m scripts.campaigns close-flat [--dry-run]` | Close every open campaign with no short option and no shares held (newest `portfolio_snapshots` row). Connects to nothing. |
+| `python -m scripts.envelope reset-glide --yes [--allow-above-target]` and `rewindow-slow-breaker [--at ISO]` | The two re-anchors of step 6 (see §20's scripts table). |
 
 ## Troubleshooting
 
