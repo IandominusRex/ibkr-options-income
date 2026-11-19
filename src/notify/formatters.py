@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING
 
 from src.common.envelope_types import EnvelopeSnapshot, ShockResult
 from src.common.market_hours import today_et
@@ -42,6 +43,10 @@ from src.common.schemas import (
     TechnicalStats,
     TradeCandidate,
 )
+
+if TYPE_CHECKING:
+    from src.reporting.scoreboard import Scoreboard
+    from src.storage.envelope_switches import ProtectionStatus
 from src.engine.regime_limits import claude_cut
 
 # M5 Task 5.3: the trigger-code → human-label mapping moved to src/monitor/triggers.py (beside
@@ -1816,12 +1821,24 @@ def format_positions(
     return text
 
 
-def format_account(account: AccountSnapshot) -> str:
-    """Format account balances for Telegram."""
+def format_account(
+    account: AccountSnapshot,
+    scoreboard: list[str] | None = None,
+    protection: str | None = None,
+) -> str:
+    """Format account balances for Telegram. With *scoreboard* (``format_scoreboard_lines``) and
+    *protection* (``format_protection_status``) the R6 headline and the protection line lead, above
+    the balances (Run 2 foundations Task 14)."""
     ts = _md(account.captured_at.strftime("%b %d %H:%M UTC"))
+    lead: list[str] = []
+    if scoreboard:
+        lead += [_md(line) for line in scoreboard[:3]]
+    if protection:
+        lead += ["", protection]
     parts = [
         "*Account Summary*",
         "",
+        *([*lead, ""] if lead else []),
         f"💼 Net Liq      \\${_md(f'{account.net_liquidation:,.0f}')}",
         f"💵 Cash          \\${_md(f'{account.total_cash:,.0f}')}",
         f"⚡ Buying Power  \\${_md(f'{account.buying_power:,.0f}')}",
@@ -2008,7 +2025,87 @@ def _eod_trade_line(t: EODTrade) -> str:
     return f"{_EOD_TRADE_ICON.get(t.action, '•')} {_md(body)}"
 
 
-def format_eod_summary(summary: EODSummary, narrative: str | None) -> str:
+_MINUS = "\u2212"
+
+
+def _signed_pct(value: float) -> str:
+    rounded = round(value, 1)
+    return f"{_MINUS}{abs(rounded):.1f}%" if rounded < 0 else f"+{rounded:.1f}%"
+
+
+def _signed_pts(value: float) -> str:
+    rounded = round(value, 1)
+    return f"{_MINUS}{abs(rounded):.1f} pts" if rounded < 0 else f"+{rounded:.1f} pts"
+
+
+def format_scoreboard_lines(sb: Scoreboard) -> list[str]:
+    """The R6 headline in plain text (Run 2 foundations Task 14): the NLV return against the 50/50
+    with the excess, the drawdown against the benchmark's, the mandate state; then the excess by
+    market leg and the Run 1 line when there is one. Unknown is said, never zero."""
+    from src.common.config import get_config
+
+    cfg = get_config().scoreboard
+    if sb.return_pct is None or sb.bench_return_pct is None:
+        first = "NLV not measured yet (no full session in this run)"
+    else:
+        excess = f" (excess {_signed_pts(sb.excess_pct)})" if sb.excess_pct is not None else ""
+        first = (
+            f"NLV {_signed_pct(sb.return_pct)} vs 50/50 {_signed_pct(sb.bench_return_pct)}{excess}"
+        )
+    if sb.drawdown_pct is None or sb.bench_drawdown_pct is None:
+        second = "Drawdown not measured yet"
+    else:
+        second = f"Drawdown {sb.drawdown_pct:.1f}% (benchmark {sb.bench_drawdown_pct:.1f}%)"
+    m = sb.mandate
+    if m.state == "unmeasured":
+        third = "Mandate: not measured"
+    elif m.state == "breach" and m.leg == "beta":
+        third = f"Mandate: BREACH (beta {m.beta:.2f} over {m.beta_window} sessions, above {cfg.beta_max:.1f})"
+    elif m.state == "breach":
+        third = (
+            f"Mandate: BREACH (drawdown {m.dd_account:.1f}% vs {cfg.dd_multiple:.1f} x "
+            f"{m.dd_benchmark:.1f}% + {cfg.dd_abs_tolerance_pts:.1f})"
+        )
+    elif m.beta is not None:
+        third = f"Mandate: in (beta {m.beta:.2f} over {m.beta_window} sessions)"
+    else:
+        third = "Mandate: in (beta not measured)"
+    lines = [first, second, third]
+    if sb.legs:
+        lines.append(
+            "Excess by market: "
+            + ", ".join(f"{k} {_signed_pts(sb.legs.get(k, 0.0))}" for k in ("up", "calm", "down"))
+        )
+    if sb.run1_line:
+        lines.append(sb.run1_line)
+    return lines
+
+
+def _protection_day(day: date | None) -> str:
+    return f"{day:%b} {day.day}" if day is not None else "never"
+
+
+def format_protection_status(items: list[ProtectionStatus]) -> str:
+    """The protection-status block (MarkdownV2): each protection, its state, the day its switch
+    last changed and the day it last fired (``never`` when none is recorded)."""
+    rows = ["*Protections*"]
+    for i in items:
+        changed = _protection_day(i.changed_at.date()) if i.changed_at is not None else "default"
+        rows.append(
+            _md(
+                f"{i.name}: {i.value} (changed {changed}, last fired {_protection_day(i.last_fired)})"
+            )
+        )
+    return "\n".join(rows)
+
+
+def format_eod_summary(
+    summary: EODSummary,
+    narrative: str | None,
+    *,
+    scoreboard: list[str] | None = None,
+    protection: str | None = None,
+) -> str:
     """Build the EOD report Telegram MarkdownV2 message (2026-10-14 rebuild).
 
     Four parts, all from deterministic facts: the account block (NLV and unrealised change
@@ -2035,11 +2132,16 @@ def format_eod_summary(summary: EODSummary, narrative: str | None) -> str:
             f"Unrealised  {_pnl(summary.unrealized_pnl):>12}  "
             + (f"Δ {_pnl(summary.unrealized_pnl_delta)}" if have_base else "")
         ).rstrip(),
-        f"Premium     {_pnl(summary.realized_pnl):>12}  cashflow",
+        f"premium booked (assignments book zero): {_pnl(summary.realized_pnl)}",
         f"BP ${acct.buying_power:,.0f} · {summary.open_positions} positions"
         f" · net Δ {summary.net_delta_exposure:+,.0f}",
     ]
-    parts: list[str] = [f"*EOD · {date_str}*", "```", *metrics, "```"]
+    parts: list[str] = [f"*EOD · {date_str}*"]
+    if scoreboard:
+        parts += [_md(line) for line in scoreboard]
+    if protection:
+        parts += ["", protection, ""]
+    parts += ["```", *metrics, "```"]
     if not have_base:
         parts.append(_md("No previous close on record — changes not shown."))
     elif summary.next_session is not None and summary.baseline_date is not None:

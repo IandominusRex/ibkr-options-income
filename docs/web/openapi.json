@@ -4049,6 +4049,32 @@
         ]
       }
     },
+    "/scoreboard": {
+      "get": {
+        "tags": [
+          "scoreboard"
+        ],
+        "summary": "Get Scoreboard",
+        "operationId": "get_scoreboard_scoreboard_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoreboardOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/commands": {
       "post": {
         "tags": [
@@ -10367,6 +10393,83 @@
         "title": "LineItemValue",
         "description": "One normalised line item for one period, traceable to its filing."
       },
+      "MandateStateOut": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "in",
+              "breach",
+              "unmeasured"
+            ],
+            "title": "State"
+          },
+          "leg": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "beta",
+                  "drawdown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leg"
+          },
+          "beta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beta"
+          },
+          "beta_window": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beta Window"
+          },
+          "dd_account": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dd Account"
+          },
+          "dd_benchmark": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dd Benchmark"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "MandateStateOut"
+      },
       "MarketPicture": {
         "properties": {
           "version": {
@@ -12378,6 +12481,48 @@
         ],
         "title": "PositionsResponse"
       },
+      "ProtectionStatusOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "changed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "last_fired": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Fired"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "ProtectionStatusOut"
+      },
       "RealisedCalendarResponse": {
         "properties": {
           "as_of": {
@@ -13380,6 +13525,205 @@
         ],
         "title": "ScoreOutcomeReport",
         "description": "Score-vs-outcome evidence (N22): does the blended score / its components predict P&L?\n\nClosed trades only (executed + settled). Read-only analysis that informs whether\n`scoring_weights.yaml` should change \u2014 it never feeds the engine."
+      },
+      "ScoreboardOut": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "title": "Today"
+          },
+          "nlv_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nlv Usd"
+          },
+          "return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Pct"
+          },
+          "bench_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench Return Pct"
+          },
+          "excess_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Pct"
+          },
+          "drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown Pct"
+          },
+          "bench_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bench Drawdown Pct"
+          },
+          "mandate": {
+            "$ref": "#/components/schemas/MandateStateOut"
+          },
+          "beta20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beta20"
+          },
+          "beta60": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beta60"
+          },
+          "by_book": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "By Book"
+          },
+          "legs": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Legs"
+          },
+          "put_write_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Put Write Pct"
+          },
+          "funds": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Funds"
+          },
+          "run1_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run1 Line"
+          },
+          "gaps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Gaps"
+          },
+          "protections": {
+            "items": {
+              "$ref": "#/components/schemas/ProtectionStatusOut"
+            },
+            "type": "array",
+            "title": "Protections"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "today",
+          "mandate"
+        ],
+        "title": "ScoreboardOut"
       },
       "SearchHit": {
         "properties": {

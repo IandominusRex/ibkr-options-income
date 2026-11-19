@@ -220,6 +220,19 @@ def hedge_underlyings_open() -> frozenset[str] | None:
     return frozenset(h.instrument for h in book)
 
 
+def last_order_day() -> date | None:
+    """The ET day of the newest hedge order (the protection-status line's "last fired"); None
+    when there is none or the database cannot be read."""
+
+    def run(con: sqlite3.Connection | None) -> date | None:
+        if con is None:
+            return None
+        row = con.execute("SELECT MAX(created_at) FROM hedge_orders").fetchone()
+        return _et_day(row[0]) if row else None
+
+    return _read(run)
+
+
 def spend() -> float | None:
     """Premium paid less premium received (sales, settlements) over every hedge fill, dollars."""
 

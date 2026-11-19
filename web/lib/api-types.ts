@@ -1376,6 +1376,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scoreboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Scoreboard */
+        get: operations["get_scoreboard_scoreboard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/commands": {
         parameters: {
             query?: never;
@@ -3815,6 +3832,24 @@ export interface components {
             /** Form */
             form?: string | null;
         };
+        /** MandateStateOut */
+        MandateStateOut: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "in" | "breach" | "unmeasured";
+            /** Leg */
+            leg?: ("beta" | "drawdown") | null;
+            /** Beta */
+            beta?: number | null;
+            /** Beta Window */
+            beta_window?: number | null;
+            /** Dd Account */
+            dd_account?: number | null;
+            /** Dd Benchmark */
+            dd_benchmark?: number | null;
+        };
         /**
          * MarketPicture
          * @description The shared, persistent picture of the market every ``claude -p`` call reads.
@@ -4665,6 +4700,17 @@ export interface components {
             /** Groups */
             groups: components["schemas"]["PositionGroup"][];
         };
+        /** ProtectionStatusOut */
+        ProtectionStatusOut: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
+            /** Changed At */
+            changed_at?: string | null;
+            /** Last Fired */
+            last_fired?: string | null;
+        };
         /**
          * RealisedCalendarResponse
          * @description A month of daily realised P&L.
@@ -5047,6 +5093,60 @@ export interface components {
             signal_correlations?: components["schemas"]["SignalCorrelation"][];
             /** Notes */
             notes?: string[];
+        };
+        /** ScoreboardOut */
+        ScoreboardOut: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Run */
+            run?: number | null;
+            /** Start */
+            start?: string | null;
+            /**
+             * Today
+             * Format: date
+             */
+            today: string;
+            /** Nlv Usd */
+            nlv_usd?: number | null;
+            /** Return Pct */
+            return_pct?: number | null;
+            /** Bench Return Pct */
+            bench_return_pct?: number | null;
+            /** Excess Pct */
+            excess_pct?: number | null;
+            /** Drawdown Pct */
+            drawdown_pct?: number | null;
+            /** Bench Drawdown Pct */
+            bench_drawdown_pct?: number | null;
+            mandate: components["schemas"]["MandateStateOut"];
+            /** Beta20 */
+            beta20?: number | null;
+            /** Beta60 */
+            beta60?: number | null;
+            /** By Book */
+            by_book?: {
+                [key: string]: number;
+            };
+            /** Legs */
+            legs?: {
+                [key: string]: number;
+            };
+            /** Put Write Pct */
+            put_write_pct?: number | null;
+            /** Funds */
+            funds?: {
+                [key: string]: number | null;
+            };
+            /** Run1 Line */
+            run1_line?: string | null;
+            /** Gaps */
+            gaps?: string[];
+            /** Protections */
+            protections?: components["schemas"]["ProtectionStatusOut"][];
         };
         /** SearchHit */
         SearchHit: {
@@ -8498,6 +8598,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RiskEnvelopeResponse"];
+                };
+            };
+        };
+    };
+    get_scoreboard_scoreboard_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoreboardOut"];
                 };
             };
         };

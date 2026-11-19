@@ -1794,6 +1794,25 @@ For a `claude_cut` row the `reason` carries Claude's stated reason. An empty day
 
 ## Risk envelope (risk-envelope plan, Task 14)
 
+### `GET /scoreboard`
+
+The R6 scoreboard and the protection statuses (Run 2 foundations Tasks 13-14). Read-only and owner-only
+(`src/api/routers/scoreboard.py`): `build_scoreboard(today)` reads the trading DB (the journal, the portfolio
+snapshots, the ledger, the run boundary) and the benchmark closes, and nothing is written (the EOD run stores the
+daily mandate state). It reads through the storage engine's session, as `routers/universe.py`'s one documented read does,
+because the builders are shared with the EOD run. Unknown is `null`, never `0`.
+
+**Response — `ScoreboardOut`:** `as_of`; `run` and `start` (`null` with no run boundary marked, then every figure is
+`null` and `gaps` says so); `today`; `nlv_usd`; `return_pct`, `bench_return_pct` (the 50/50 SPY/QQQ, rebalanced monthly),
+`excess_pct`; `drawdown_pct`, `bench_drawdown_pct` (positive points from each series' own run high); `mandate`
+(`{ state: in | breach | unmeasured, leg: beta | drawdown | null, beta, beta_window, dd_account, dd_benchmark }`);
+`beta20`, `beta60`; `by_book` (`wheel`, `manual`, `spreads`, `les`, `hedge`, `value` in dollars; every system figure
+excludes `manual`; an unreadable book is left out and named in `gaps`); `legs` (excess points by market leg `up`,
+`calm`, `down`); `put_write_pct` (the put-write diagnostic, `[M]`, omits the roll policy); `funds` (JEPI, JEPQ, XYLD,
+QYLD return over the run, `null` unmeasured); `run1_line` (the one labelled Run 1 line, never mixed into Run 2 figures);
+`gaps`; `protections` (`{ name, value, changed_at, last_fired }` for the eight protections: envelope enforce, slow
+breaker, stacking rule, group cap, leveraged sleeve, repair proposals, hedge bridge, LES; `last_fired` `null` = never).
+
 ### `GET /envelope`
 
 The risk envelope as the trading process last measured it. Read-only and owner-only

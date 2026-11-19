@@ -23,6 +23,7 @@ from src.api.routers import (
     pnl,
     portfolio,
     research,
+    scoreboard,
     spreads,
     system,
     universe,
@@ -70,5 +71,6 @@ def create_app() -> FastAPI:
     app.include_router(universe.router)
     app.include_router(watchlist.router)
     app.include_router(envelope.router)
+    app.include_router(scoreboard.router)
     app.include_router(commands.router)
     return app

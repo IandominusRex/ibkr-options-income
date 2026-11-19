@@ -1100,6 +1100,31 @@ async def handle_positions_command(update: Update, context: ContextTypes.DEFAULT
         )
 
 
+def _scoreboard_headline() -> tuple[list[str] | None, str | None]:
+    """The R6 headline (when a run boundary is marked) and the protection block for ``/account``
+    (Run 2 foundations Task 14). Best-effort: a failure leaves the part out, never the balances."""
+    lines: list[str] | None = None
+    protection: str | None = None
+    try:
+        from src.common.market_hours import today_et
+        from src.notify.formatters import format_scoreboard_lines
+        from src.reporting.scoreboard import build_scoreboard
+
+        board = build_scoreboard(today_et())
+        if board.run is not None:
+            lines = format_scoreboard_lines(board)
+    except Exception:
+        logger.exception("/account: the scoreboard headline failed")
+    try:
+        from src.notify.formatters import format_protection_status
+        from src.storage.envelope_switches import protection_statuses
+
+        protection = format_protection_status(protection_statuses())
+    except Exception:
+        logger.exception("/account: the protection line failed")
+    return lines, protection
+
+
 async def handle_account_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Show account balances: buying power, net liq, margin."""
     if not _is_authorized(update) or update.message is None:
@@ -1120,7 +1145,10 @@ async def handle_account_command(update: Update, context: ContextTypes.DEFAULT_T
         from src.notify.formatters import format_account
 
         account = await get_account_snapshot_async(ib, cfg.secrets.ibkr_account)
-        await update.message.reply_text(format_account(account), parse_mode="MarkdownV2")
+        lines, protection = _scoreboard_headline()
+        await update.message.reply_text(
+            format_account(account, lines, protection), parse_mode="MarkdownV2"
+        )
     except Exception:
         logger.exception("/account command failed")
         await update.message.reply_text(

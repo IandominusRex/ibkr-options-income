@@ -645,12 +645,13 @@ def test_format_eod_summary_contains_date() -> None:
     assert "EOD · Tue 13 Oct 2026" in text
 
 
-def test_format_eod_summary_labels_figure_as_premium_cashflow() -> None:
-    # N13: the figure is option premium cashflow, not a paired realized P&L.
+def test_format_eod_summary_labels_figure_as_premium_booked() -> None:
+    # N13: the figure is option premium cashflow, not a paired realized P&L; Run 2 foundations
+    # Task 14 labels it "premium booked (assignments book zero)".
     from src.notify.formatters import format_eod_summary
 
     text = format_eod_summary(_make_eod_summary(realized_pnl=142.50), None)
-    assert "Premium" in text and "+$142" in text and "cashflow" in text
+    assert "premium booked (assignments book zero)" in text and "+$142" in text
 
 
 def test_format_eod_summary_contains_narrative() -> None:

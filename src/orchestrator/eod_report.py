@@ -447,6 +447,31 @@ def _store_mandate_state(today: date) -> None:
         logger.exception("EOD: the mandate state could not be stored — continuing")
 
 
+def _scoreboard_blocks(today: date) -> tuple[list[str] | None, str | None]:
+    """The R6 headline lines (None with no run boundary marked) and the MarkdownV2 protection block
+    for the EOD message (Run 2 foundations Task 14). Each is best-effort: a failure leaves its part
+    out and the report goes out as it was."""
+    lines: list[str] | None = None
+    protection: str | None = None
+    try:
+        from src.notify.formatters import format_scoreboard_lines
+        from src.reporting.scoreboard import build_scoreboard
+
+        board = build_scoreboard(today)
+        if board.run is not None:
+            lines = format_scoreboard_lines(board)
+    except Exception:
+        logger.exception("EOD: the scoreboard lines failed — sending the report without them")
+    try:
+        from src.notify.formatters import format_protection_status
+        from src.storage.envelope_switches import protection_statuses
+
+        protection = format_protection_status(protection_statuses())
+    except Exception:
+        logger.exception("EOD: the protection line failed — sending the report without it")
+    return lines, protection
+
+
 def _envelope_section() -> str:
     """The risk envelope's EOD lines (risk-envelope Task 14): the day's latest snapshot (the
     live-IV one when it is from the same ET day as the latest stored-IV one, else the stored one,
@@ -489,7 +514,8 @@ async def _send_eod_telegram(summary: EODSummary, narrative: str | None) -> None
     from src.notify.sender import thread_id
 
     thread_id_val = thread_id(cfg.secrets.telegram_thread_account)
-    text = format_eod_summary(summary, narrative)
+    lines, protection = _scoreboard_blocks(summary.date)
+    text = format_eod_summary(summary, narrative, scoreboard=lines, protection=protection)
     section = _envelope_section()
     if section:
         text = f"{text}\n\n{section}"

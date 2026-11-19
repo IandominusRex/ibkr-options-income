@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from src.common.config import ROOT, get_config
 from src.common.schemas import EnvelopeReportResult
@@ -224,3 +226,131 @@ def apply_reports(directory: Path | None = None) -> list[str]:
             f"python -m scripts.envelope switch {result.switch} {default}"
         )
     return notices
+
+
+# ---------------------------------------------------------------- the protection-status line
+
+_ET = ZoneInfo("America/New_York")
+_SLOW_BREAKER_KEY = "slow_breaker_tripped"  # src.storage.slow_breaker.KEY (it imports this module)
+
+
+@dataclass(frozen=True, slots=True)
+class ProtectionStatus:
+    """One protection as the EOD line and ``GET /scoreboard`` show it: its state, when its switch
+    last changed and the day it last fired (None: never, or not recorded)."""
+
+    name: str
+    value: str
+    changed_at: datetime | None
+    last_fired: date | None
+
+
+def _changed_at(name: str) -> datetime | None:
+    rec = switch_record(name)
+    raw = rec.get("set_at") if rec else None
+    try:
+        return datetime.fromisoformat(str(raw)) if raw else None
+    except ValueError:
+        return None
+
+
+def _et_day(value: datetime) -> date:
+    stamp = value if value.tzinfo else value.replace(tzinfo=UTC)
+    return stamp.astimezone(_ET).date()
+
+
+def _reason_fired(*patterns: str) -> date | None:
+    """The newest ET day a gate reason matching any SQL LIKE *pattern* (``\\`` escapes) fired: the
+    permanent daily counts (``risk_verdict_daily``) and the rows not yet rolled up."""
+    from sqlalchemy import String, cast, or_, select
+
+    from src.storage.db import session_scope
+    from src.storage.models import RiskVerdictDailyRow, RiskVerdictRow
+
+    best: date | None = None
+    with session_scope() as s:
+        day = s.scalar(
+            select(RiskVerdictDailyRow.day)
+            .where(or_(*[RiskVerdictDailyRow.reason.like(p, escape="\\") for p in patterns]))
+            .order_by(RiskVerdictDailyRow.day.desc())
+            .limit(1)
+        )
+        recent = s.scalar(
+            select(RiskVerdictRow.created_at)
+            .where(
+                or_(
+                    *[
+                        cast(RiskVerdictRow.reasons, String).like('%"' + p + "%", escape="\\")
+                        for p in patterns
+                    ]
+                )
+            )
+            .order_by(RiskVerdictRow.created_at.desc())
+            .limit(1)
+        )
+    if day is not None:
+        best = day
+    if recent is not None:
+        d = _et_day(recent)
+        best = d if best is None or d > best else best
+    return best
+
+
+def _slow_breaker_fired() -> date | None:
+    raw = get_setting(_SLOW_BREAKER_KEY, "")
+    rec = parse_record(raw)
+    at = rec.get("at") if rec else None
+    try:
+        return _et_day(datetime.fromisoformat(str(at))) if at else None
+    except ValueError:
+        return None
+
+
+def _newest_day(column: Any) -> date | None:
+    from sqlalchemy import select
+
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        value = s.scalar(select(column).order_by(column.desc()).limit(1))
+    if value is None:
+        return None
+    return _et_day(value) if isinstance(value, datetime) else value
+
+
+def protection_statuses() -> list[ProtectionStatus]:
+    """The eight protections in the order the EOD line names them (Run 2 foundations Task 14).
+    State is what each reads now (``get_switch``: the default in live); ``changed_at`` is the
+    switch record's ``set_at``; ``last_fired`` is the newest day its gate reason, trip, proposal,
+    hedge order or signal was recorded. Reads only."""
+    from src.common import hedge_view
+    from src.storage.models import LesSignalRow, RepairProposalRow
+
+    def switch(name: str, label: str, fired: date | None) -> ProtectionStatus:
+        return ProtectionStatus(label, get_switch(name), _changed_at(name), fired)
+
+    slow = get_switch("slow_breaker")
+    return [
+        switch(
+            "envelope_enforce",
+            "envelope enforce",
+            _reason_fired("shock\\_budget", "gross\\_budget", "s20\\_budget"),
+        ),
+        ProtectionStatus(
+            "slow breaker",
+            "off" if slow == "off" else f"on ({slow}%)",
+            _changed_at("slow_breaker"),
+            _slow_breaker_fired(),
+        ),
+        switch("stacking_rule", "stacking rule", _reason_fired("stacking\\_%")),
+        switch("tech_cap", "group cap", _reason_fired("tech\\_linked\\_cap")),
+        switch(
+            "leveraged_sleeve",
+            "leveraged sleeve",
+            _reason_fired("leveraged\\_%", "sleeve\\_%"),
+        ),
+        # repair proposals are always built (tap-only): there is no switch to read or to have changed
+        ProtectionStatus("repair proposals", "on", None, _newest_day(RepairProposalRow.day)),
+        switch("bridge", "hedge bridge", hedge_view.last_order_day()),
+        switch("leveraged_entry", "LES", _newest_day(LesSignalRow.asof)),
+    ]
