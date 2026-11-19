@@ -33,7 +33,7 @@ from src.common.value_ai_types import (
     Range,
 )
 from src.common.value_types import FilingEvent, ValueFinancials
-from src.value.claude_valuation import bounds_for
+from src.value.claude_valuation import build_menu, menu_view
 from src.value.claude_verdicts import accept
 from src.value.schemas import LISTS, ValueScorecard
 from src.value.store import (
@@ -141,7 +141,7 @@ def build_request(
         reason=row.reason,
         lists=lists,
         card_text=render_card(card),
-        bounds=[b for n in lists if (b := bounds_for(card, n, cfg.rules)) is not None],
+        menus=[menu_view(m) for n in lists if (m := build_menu(card, n, cfg.rules)) is not None],
         kill_menu=kill_menu(cfg),
         max_kill_triggers=cfg.rules.claude.max_kill_triggers,
         trigger_text=trigger_text,

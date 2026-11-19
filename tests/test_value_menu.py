@@ -159,3 +159,22 @@ def test_x_is_not_an_item_and_the_menu_is_plain_data() -> None:
 def test_the_menu_does_not_read_a_config_switch() -> None:
     off = ValueCfg(**{"claude": {"enabled": False}})
     assert _menu(STEADY, rules=off.rules).items[2].value == _menu(STEADY).items[2].value
+
+
+def test_menu_view_is_plain_data_for_the_prompt() -> None:
+    from src.common.value_ai_types import MenuView
+    from src.value.claude_valuation import menu_view
+
+    tight = RULES.model_copy(
+        update={"valuation": RULES.valuation.model_copy(update={"terminal_value_max_share": 0.55})}
+    )
+    menu = _menu(STEADY, "deep_value", tight)
+    view = menu_view(menu)
+    assert isinstance(view, MenuView) and view.list_name == "deep_value"
+    assert view.python_fair_value == menu.python_fair_value
+    assert [i.letter for i in view.items] == ["A", "B", "C", "D", "E"]
+    assert view.items[4].value is None  # E was dropped: shown as unavailable, not choosable
+    assert view.items[2].value == menu.items[2].value
+    assert set(view.items[2].drivers) == {"growth", "terminal", "discount", "margin"}
+    bank = menu_view(_menu(HBR))
+    assert set(bank.items[0].drivers) == {"rote", "terminal", "discount"}  # no unknowns carried

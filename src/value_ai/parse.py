@@ -1,22 +1,26 @@
 """Strict parsing of the analyst's replies (spec §8.1: "validated name by name; a malformed or
-missing reply means no notes, never a guess"). Shape only: whether a driver is inside its bound,
-whether a fact is grounded, whether a verdict may apply, is ``src/value/``'s check.
+missing reply means no notes, never a guess"). Shape only: whether a fact is grounded and whether a
+verdict may apply is ``src/value/``'s check.
+
+The reply carries a menu letter per list and no number (Run 2 Track V): a letter that is not on the
+list's menu, a number, a bool or anything else in its place reads as ``X`` ("no view": Python's
+baseline), and a ``drivers`` object is never read.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, cast
 
 from src.common.value_ai_types import (
     FACT_KINDS,
     KILL_KINDS,
     AnalystReply,
     AnalystRequest,
-    Drivers,
     KillTrigger,
     ListCall,
+    MenuLetter,
     ProposedFact,
 )
 
@@ -49,19 +53,31 @@ def _number(v: object) -> float | None:
     return float(v)
 
 
-def _drivers(raw: object) -> Drivers:
-    d = raw if isinstance(raw, dict) else {}
-    return Drivers(**{k: _number(d.get(k)) for k in Drivers.model_fields})
+def _letter(raw: object, allowed: set[str]) -> MenuLetter:
+    """The chosen menu letter, or X: exactly an uppercase letter the list's menu offers (an item
+    Python dropped is not offered)."""
+    return cast(MenuLetter, raw) if isinstance(raw, str) and raw in allowed else "X"
 
 
-def _lists(raw: object, wanted: list[str]) -> list[ListCall]:
+def _reasons(raw: object) -> list[str]:
+    """Short ids, one line each, six at most. They are recorded and never checked."""
+    out: list[str] = []
+    for r in raw if isinstance(raw, list) else []:
+        text = clean(r, 60)
+        if text and text not in out:
+            out.append(text)
+    return out[:6]
+
+
+def _lists(raw: object, req: AnalystRequest) -> list[ListCall]:
+    offered = {m.list_name: {i.letter for i in m.items if i.value is not None} for m in req.menus}
     out: list[ListCall] = []
     seen: set[str] = set()
     for item in raw if isinstance(raw, list) else []:
         if not isinstance(item, dict):
             continue
         name, verdict = item.get("list"), item.get("verdict")
-        if name not in wanted or name in seen or verdict not in _VERDICTS:
+        if name not in req.lists or name in seen or verdict not in _VERDICTS:
             continue
         seen.add(name)
         out.append(
@@ -69,7 +85,8 @@ def _lists(raw: object, wanted: list[str]) -> list[ListCall]:
                 list_name=name,
                 verdict=verdict,
                 why=clean(item.get("why"), 300),
-                drivers=_drivers(item.get("drivers")),
+                letter=_letter(item.get("letter"), offered.get(name, set())),
+                reasons=_reasons(item.get("reasons")),
             )
         )
     return out
@@ -116,7 +133,7 @@ def parse_reply(text: str | None, req: AnalystRequest) -> AnalystReply | None:
     obj = extract_json(text or "")
     if obj is None:
         return None
-    lists = _lists(obj.get("lists"), req.lists)
+    lists = _lists(obj.get("lists"), req)
     state = obj.get("review_state")
     reply = AnalystReply(
         lists=lists if req.kind != "filing" else [],

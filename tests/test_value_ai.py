@@ -8,7 +8,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from src.claude.cli import CliResult, OllamaSettings
-from src.common.value_ai_types import AnalystRequest, DriverBounds, FilingSection, Range
+from src.common.value_ai_types import (
+    AnalystRequest,
+    FilingSection,
+    MenuItemView,
+    MenuView,
+    Range,
+)
 from src.value_ai.analyst import Analyst
 from src.value_ai.context import AnalystContext, gather
 from src.value_ai.parse import parse_reply
@@ -22,14 +28,38 @@ REQ = AnalystRequest(
     reason="top",
     lists=["deep_value", "quality_growth"],
     card_text="STDY · price 30.00",
-    bounds=[
-        DriverBounds(
+    menus=[
+        MenuView(
             list_name="deep_value",
-            method="dcf",
-            growth=Range(lo=-0.1, hi=0.197),
-            terminal=Range(lo=0.0, hi=0.025),
-            discount=Range(lo=0.09, hi=0.12),
-            margin=Range(lo=0.106, hi=0.1625),
+            python_fair_value=46.85,
+            items=[
+                MenuItemView(
+                    letter="A",
+                    value=10.68,
+                    drivers={"growth": 0.02, "terminal": 0.0, "discount": 0.117, "margin": 0.114},
+                ),
+                MenuItemView(
+                    letter="B",
+                    value=16.75,
+                    drivers={"growth": 0.05, "terminal": 0.0, "discount": 0.111, "margin": 0.123},
+                ),
+                MenuItemView(
+                    letter="C",
+                    value=28.52,
+                    drivers={
+                        "growth": 0.049,
+                        "terminal": 0.0125,
+                        "discount": 0.105,
+                        "margin": 0.134,
+                    },
+                ),
+                MenuItemView(
+                    letter="D",
+                    value=50.94,
+                    drivers={"growth": 0.13, "terminal": 0.025, "discount": 0.099, "margin": 0.146},
+                ),
+                MenuItemView(letter="E", value=None, drivers={"growth": 0.17, "margin": 0.16}),
+            ],
         )
     ],
     kill_menu={"dilution_above": Range(lo=1.0, hi=10.0), "guidance_cut": None},
@@ -39,12 +69,13 @@ GOOD = {
     "lists": [
         {
             "list": "deep_value",
+            "letter": "C",
             "verdict": "READY",
             "why": "cheap\nand healthy",
-            "drivers": {"growth": 0.08, "terminal": 0.02, "discount": 0.1, "margin": 0.15},
+            "reasons": ["Item 7", "fcf_ttm", "fcf_ttm"],
         },
-        {"list": "quality_growth", "verdict": "MAYBE", "why": "", "drivers": {}},
-        {"list": "made_up", "verdict": "READY", "why": "", "drivers": {}},
+        {"list": "quality_growth", "verdict": "MAYBE", "why": ""},
+        {"list": "made_up", "letter": "A", "verdict": "READY", "why": ""},
     ],
     "profile": "Makes software.",
     "thesis": "Margins hold.",
@@ -61,9 +92,11 @@ GOOD = {
 def test_a_good_reply_parses_name_by_name() -> None:
     reply = parse_reply("```json\n" + json.dumps(GOOD) + "\n```", REQ)
     assert reply is not None
-    assert [(c.list_name, c.verdict) for c in reply.lists] == [("deep_value", "READY")]
+    assert [(c.list_name, c.letter, c.verdict) for c in reply.lists] == [
+        ("deep_value", "C", "READY")
+    ]
     assert reply.lists[0].why == "cheap and healthy"  # one line
-    assert reply.lists[0].drivers.margin == 0.15
+    assert reply.lists[0].reasons == ["Item 7", "fcf_ttm"]  # short ids, once each
     assert [(t.kind, t.threshold) for t in reply.kill_triggers] == [
         ("dilution_above", 4.0),
         ("guidance_cut", None),
@@ -74,20 +107,53 @@ def test_a_good_reply_parses_name_by_name() -> None:
 def test_a_malformed_or_verdictless_reply_means_no_notes() -> None:
     assert parse_reply("not json", REQ) is None
     assert parse_reply(json.dumps({"lists": []}), REQ) is None
-    bad = {"lists": [{"list": "deep_value", "verdict": "BUY", "drivers": {}}]}
+    bad = {"lists": [{"list": "deep_value", "letter": "C", "verdict": "BUY"}]}
     assert parse_reply(json.dumps(bad), REQ) is None
 
 
-def test_text_and_bools_are_not_numbers() -> None:
+def _letter(raw: object, **extra: object):
+    body = {"list": "deep_value", "verdict": "WAIT", "why": "", **extra}
+    if raw is not _MISSING:
+        body["letter"] = raw
+    reply = parse_reply(json.dumps({"lists": [body]}), REQ)
+    assert reply is not None
+    return reply.lists[0].letter
+
+
+_MISSING = object()
+
+
+def test_a_letter_on_the_menu_is_kept_and_anything_else_is_x() -> None:
+    for ok in ("A", "B", "C", "D", "X"):
+        assert _letter(ok) == ok
+    # E is on the menu but Python dropped it (no value), so it cannot be chosen
+    assert _letter("E") == "X"
+    # outside the menu, a number in place of a letter, text, a bool, a list, lower case, a missing
+    # letter and a letter on a list with no menu at all: every one is X (Python's baseline)
+    for bad in ("F", "Z", "d", " D", "DD", "", 12.5, 3, 0, True, None, ["D"], {"letter": "D"}):
+        assert _letter(bad) == "X", bad
+    assert _letter(_MISSING) == "X"
+    nomenu = parse_reply(
+        json.dumps({"lists": [{"list": "quality_growth", "letter": "C", "verdict": "WAIT"}]}), REQ
+    )
+    assert nomenu is not None and nomenu.lists[0].letter == "X"
+
+
+def test_a_number_in_the_reply_is_never_read() -> None:
+    """The reply has no numeric field for a list: a ``drivers`` object, a ``fair_value`` and a
+    ``value`` are ignored, and nothing on the parsed ``ListCall`` can hold one."""
     reply = parse_reply(
         json.dumps(
             {
                 "lists": [
                     {
                         "list": "deep_value",
-                        "verdict": "WAIT",
+                        "letter": "B",
+                        "verdict": "READY",
                         "why": "",
-                        "drivers": {"growth": "8%", "terminal": True, "discount": 0.1},
+                        "drivers": {"growth": 9.9, "terminal": 0.5, "discount": 0.01, "margin": 7},
+                        "fair_value": 999.0,
+                        "value": 999.0,
                     }
                 ]
             }
@@ -95,8 +161,10 @@ def test_text_and_bools_are_not_numbers() -> None:
         REQ,
     )
     assert reply is not None
-    d = reply.lists[0].drivers
-    assert (d.growth, d.terminal, d.discount, d.margin) == (None, None, 0.1, None)
+    call = reply.lists[0]
+    assert call.letter == "B"
+    assert set(type(call).model_fields) == {"list_name", "verdict", "why", "letter", "reasons"}
+    assert "9.9" not in call.model_dump_json() and "999" not in call.model_dump_json()
 
 
 def test_a_review_needs_a_state_and_a_filing_read_keeps_only_facts() -> None:
@@ -110,15 +178,35 @@ def test_a_review_needs_a_state_and_a_filing_read_keeps_only_facts() -> None:
     assert [(f.kind, f.value) for f in facts.facts] == [("one_off", 5.0)]
 
 
-def test_the_prompt_shows_the_bounds_and_the_menu_and_asks_for_no_price() -> None:
+def test_the_prompt_shows_the_menu_and_the_kill_menu_and_asks_for_no_number() -> None:
     text = build_prompt(REQ, AnalystContext(headlines=["2026-10-30 · a story · 3 source(s)"]))
-    assert "growth -0.100..0.197" in text and "margin 0.106..0.163" in text
+    # each item with its letter, drivers and Python's value; the dropped one marked; X explained
+    assert "deep_value: Python's baseline fair value $46.85 a share" in text
+    assert (
+        "A bear: $10.68 a share · growth 0.020 · terminal 0.000 · discount 0.117 · margin 0.114"
+        in text
+    )
+    assert "D constructive: $50.94 a share" in text
+    assert "E bull: not available (Python dropped it)" in text
+    assert "X no view: Python's baseline" in text
+    assert "drivers (fractions" not in text.lower() and "DRIVER BOUNDS" not in text
+    assert "inside its bound" not in text and "clamped" not in text
+    assert "you choose a" in text and "letter from the scenario menu" in text
+    assert "A|B|C|D|E|X" in text
     assert "dilution_above: threshold in 1..10" in text and "guidance_cut (no threshold" in text
     assert "a story" in text and "(no dossier for this name)" in text
     fields = set(OUTPUT_SCHEMA["properties"]) | set(
         OUTPUT_SCHEMA["properties"]["lists"]["items"]["properties"]
     )
-    assert not fields & {"fair_value", "price", "strike", "size", "limit"}
+    assert not fields & {"fair_value", "price", "strike", "size", "limit", "drivers", "value"}
+    assert OUTPUT_SCHEMA["properties"]["lists"]["items"]["properties"]["letter"]["enum"] == [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "X",
+    ]
     filing = REQ.model_copy(
         update={
             "kind": "filing",
@@ -159,7 +247,7 @@ def test_a_cli_read_is_labelled_cli_and_runs_slim_from_the_workdir() -> None:
     analyst, calls = _analyst(lambda: CliResult(json.dumps(GOOD), None, 900, 0.01))
     out = asyncio.run(analyst.read(REQ, NOW))
     assert out.reply is not None and out.call.backend == "cli" and out.call.error is None
-    assert out.call.prompt_version == "value-v1" and out.call.cost_usd == 0.01
+    assert out.call.prompt_version == "value-v2" and out.call.cost_usd == 0.01
     (call,) = calls
     assert call["cwd"] == Path("/tmp/value-ai-test") and call["slim"] is True
     assert call["usage_kind"] == "value_standard" and call["model"] == "claude-sonnet-4-6"
@@ -170,6 +258,8 @@ def test_a_failed_cli_falls_back_to_ollama_labelled_and_a_timeout_does_not() -> 
     out = asyncio.run(analyst.read(REQ, NOW))
     assert out.reply is not None and out.call.backend == "ollama"
     assert out.call.model == "ollama:qwen3.5:4b"
+    # a local model's reply is stored and never effective: it chooses no scenario either
+    assert [c.letter for c in out.reply.lists] == ["X"]
     slow, calls = _analyst(lambda: CliResult(None, "timeout", 240000), ollama=True)
     out = asyncio.run(slow.read(REQ, NOW))
     assert out.reply is None and out.call.error == "timeout" and len(calls) == 1

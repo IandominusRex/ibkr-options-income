@@ -2,10 +2,12 @@
 they share with the interactive skill (``.claude/skills/value/reference/output-schema.json`` is
 generated from :data:`OUTPUT_SCHEMA`, spec §8.6, and a test keeps the two equal).
 
-Three call kinds, one shape: a ``standard`` read writes the verdict per list, the drivers, the
+Three call kinds, one shape: a ``standard`` read writes the verdict and a menu letter per list, the
 prose and the kill-trigger picks; a ``review`` (a held name's re-evaluation, spec §7.1 step 3)
 adds the review state; a ``filing`` read proposes grounded facts from the sliced sections only.
-Claude never returns a fair value, a price, a strike or a size: the schema has no field for one.
+Claude never returns a fair value, a price, a strike, a size or a driver: the schema has no numeric
+field for one. It chooses a letter from the scenario menu Python built (Run 2 Track V, Mastermind
+spec §10.9), or X for "no view".
 """
 
 from __future__ import annotations
@@ -16,18 +18,10 @@ from typing import Any
 from src.common.value_ai_types import FACT_KINDS, FACT_UNITS, KILL_KINDS, AnalystRequest
 from src.value_ai.context import AnalystContext
 
-PROMPT_VERSION = "value-v1"
+PROMPT_VERSION = "value-v2"
 
-_DRIVERS = {
-    "type": "object",
-    "properties": {
-        "growth": {"type": ["number", "null"]},
-        "terminal": {"type": ["number", "null"]},
-        "discount": {"type": ["number", "null"]},
-        "margin": {"type": ["number", "null"]},
-        "rote": {"type": ["number", "null"]},
-    },
-}
+LETTERS = ["A", "B", "C", "D", "E", "X"]
+_SCENARIOS = {"A": "bear", "B": "cautious", "C": "base", "D": "constructive", "E": "bull"}
 OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -37,11 +31,12 @@ OUTPUT_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "properties": {
                     "list": {"type": "string", "enum": ["deep_value", "quality_growth"]},
+                    "letter": {"type": "string", "enum": LETTERS},
                     "verdict": {"type": "string", "enum": ["READY", "WATCH", "WAIT", "NO"]},
                     "why": {"type": "string"},
-                    "drivers": _DRIVERS,
+                    "reasons": {"type": "array", "items": {"type": "string"}},
                 },
-                "required": ["list", "verdict", "why", "drivers"],
+                "required": ["list", "letter", "verdict", "why"],
             },
         },
         "profile": {"type": "string"},
@@ -86,8 +81,8 @@ OUTPUT_SCHEMA: dict[str, Any] = {
 _RULES = """You are the analyst of a long-only value book. You judge healthy companies only:
 Python has already checked health, earnings quality and dilution, and those checks are final.
 Use only the numbers and text below. Do not invent figures. Every number you write in prose must
-appear below. You never set a price, a fair value, a strike or a size: you choose assumptions
-inside the bounds given, and Python does all the arithmetic and caps the result.
+appear below. You never set a price, a fair value, a strike, a size or an assumption: you choose a
+letter from the scenario menu below, and Python has already done all the arithmetic.
 Return ONE JSON object and nothing else."""
 
 _VERDICTS = """Verdicts, per list the name is on:
@@ -96,27 +91,33 @@ _VERDICTS = """Verdicts, per list the name is on:
 - WAIT: the right company at the wrong price.
 - NO: not a company to own on this list."""
 
-_DRIVER_HELP = """Drivers (fractions: 0.08 means 8%), one set per list, each inside its bound:
-- growth: FCF per share growth for years 1-5 (years 6-10 fade to terminal);
-- terminal: terminal growth; discount: the discount rate;
-- margin: the normalised free-cash-flow margin on revenue;
-- rote (banks and insurers, instead of growth and margin): sustainable return on tangible equity.
-A driver outside its bound is clamped and the clamp is recorded against you."""
+_MENU_HELP = """Scenario menu: for each list, Python built five scenarios from this company's own filed
+history (each assumption sits at a fixed point of the range its history allows; every value is
+Python's arithmetic). Choose the ONE letter whose scenario you believe, A (bear) to E (bull), or X
+if you have no view: X means Python's own baseline fair value. A letter that is not on the menu,
+or a number, is read as X. You return the letter and a verdict; never a number."""
 
 
-def _bounds(req: AnalystRequest) -> str:
-    lines = []
-    for b in req.bounds:
-        parts = [f"terminal {b.terminal.lo:.3f}..{b.terminal.hi:.3f}"]
-        parts.append(f"discount {b.discount.lo:.3f}..{b.discount.hi:.3f}")
-        if b.growth is not None:
-            parts.append(f"growth {b.growth.lo:.3f}..{b.growth.hi:.3f}")
-        if b.margin is not None:
-            parts.append(f"margin {b.margin.lo:.3f}..{b.margin.hi:.3f}")
-        if b.rote is not None:
-            parts.append(f"rote {b.rote.lo:.3f}..{b.rote.hi:.3f}")
-        lines.append(f"- {b.list_name} ({b.method}): " + ", ".join(parts))
-    return "\n".join(lines) or "(none: give a verdict only)"
+def _money(v: float | None) -> str:
+    return "n/a" if v is None else f"${v:,.2f}"
+
+
+def _menus(req: AnalystRequest) -> str:
+    blocks = []
+    for m in req.menus:
+        lines = [
+            f"{m.list_name}: Python's baseline fair value {_money(m.python_fair_value)} a share"
+        ]
+        for item in m.items:
+            drivers = " · ".join(f"{k} {v:.3f}" for k, v in item.drivers.items())
+            name = _SCENARIOS.get(item.letter, "")
+            if item.value is None:
+                lines.append(f"  {item.letter} {name}: not available (Python dropped it)")
+            else:
+                lines.append(f"  {item.letter} {name}: {_money(item.value)} a share · {drivers}")
+        lines.append("  X no view: Python's baseline")
+        blocks.append("\n".join(lines))
+    return "\n".join(blocks) or "(no menu: choose X for every list)"
 
 
 def _menu(req: AnalystRequest) -> str:
@@ -144,9 +145,10 @@ def _shape(req: AnalystRequest) -> dict[str, Any]:
     lists = [
         {
             "list": name,
+            "letter": "A|B|C|D|E|X",
             "verdict": "READY|WATCH|WAIT|NO",
             "why": "one line",
-            "drivers": {"growth": 0.0, "terminal": 0.0, "discount": 0.0, "margin": 0.0},
+            "reasons": ["a short id for each fact the call rests on"],
         }
         for name in req.lists
     ]
@@ -188,9 +190,9 @@ def build_prompt(req: AnalystRequest, ctx: AnalystContext) -> str:
     blocks = [
         _RULES,
         _VERDICTS,
-        _DRIVER_HELP,
+        _MENU_HELP,
         f"=== {req.symbol}: SCORECARD (Python's numbers) ===\n{req.card_text}",
-        f"=== DRIVER BOUNDS ===\n{_bounds(req)}",
+        f"=== SCENARIO MENU ===\n{_menus(req)}",
         f"=== KILL-TRIGGER MENU (pick up to {req.max_kill_triggers}) ===\n{_menu(req)}",
         f"=== WHAT THE NEWS SAYS ===\n{_context(ctx)}",
     ]

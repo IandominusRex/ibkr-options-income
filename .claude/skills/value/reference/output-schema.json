@@ -13,6 +13,17 @@
               "quality_growth"
             ]
           },
+          "letter": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D",
+              "E",
+              "X"
+            ]
+          },
           "verdict": {
             "type": "string",
             "enum": [
@@ -25,47 +36,18 @@
           "why": {
             "type": "string"
           },
-          "drivers": {
-            "type": "object",
-            "properties": {
-              "growth": {
-                "type": [
-                  "number",
-                  "null"
-                ]
-              },
-              "terminal": {
-                "type": [
-                  "number",
-                  "null"
-                ]
-              },
-              "discount": {
-                "type": [
-                  "number",
-                  "null"
-                ]
-              },
-              "margin": {
-                "type": [
-                  "number",
-                  "null"
-                ]
-              },
-              "rote": {
-                "type": [
-                  "number",
-                  "null"
-                ]
-              }
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         },
         "required": [
           "list",
+          "letter",
           "verdict",
-          "why",
-          "drivers"
+          "why"
         ]
       }
     },

@@ -17,14 +17,14 @@ re-implement a calculator. Two valuations that disagree are worse than none.
    and Claude's latest verdicts, notes and kill triggers, each labelled with its source.
    `"error": "no ticker file"` means the value process has not scored the name: say so, and
    suggest `python -m scripts.value_claude --read SYMBOL` once it is in a universe or looked up.
-2. Read `config/value.yaml` (`rules`, `claude`) for the bars and the driver bounds. Do not ask the
+2. Read `config/value.yaml` (`rules`, `claude`) for the bars and the scenario menu's bounds. Do not ask the
    operator for anything that file answers.
 
 ## Modes
 
 | Mode | What you do | Reference |
 |---|---|---|
-| `explain` (default) | A plain-English reading of the scorecard: is the business healthy (the gates), what is it worth (Python's methods and median, Claude's drivers and the 1.5x cap), how much and when (timing, the regime's margin) | `reference/reverse-dcf-reading.md`, `reference/sector-rules.md` |
+| `explain` (default) | A plain-English reading of the scorecard: is the business healthy (the gates), what is it worth (Python's methods and median, the five-scenario menu Python builds and the letter Claude chose), how much and when (timing, the regime's margin) | `reference/reverse-dcf-reading.md`, `reference/sector-rules.md` |
 | `deep-dive` | Read the newest 10-K/10-Q the operator points you at and propose facts in `reference/output-schema.json`'s `facts` shape: each with the accession and a verbatim quote containing its number | `reference/forensic-checklist.md` |
 | `bear` | The strongest case against, in a short seller's voice, from the numbers in the ticker file | |
 | `thesis` | What has to be true for the price to reach fair value, and up to five kill triggers from the menu, with thresholds inside their ranges | `reference/trigger-vocabulary.md` |

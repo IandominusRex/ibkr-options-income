@@ -112,6 +112,12 @@ class Analyst:
                 )
                 backend, model = "ollama", f"ollama:{self.ollama.model}"
             reply = parse_reply(res.text, req) if res.text is not None else None
+            if reply is not None and backend == "ollama":
+                # a local model's verdict is stored and never effective; it chooses no scenario
+                # either: every list reads X (spec §10.9, the claude_cut rule)
+                reply = reply.model_copy(
+                    update={"lists": [c.model_copy(update={"letter": "X"}) for c in reply.lists]}
+                )
             error = res.error or (None if reply is not None else "unparseable")
             return AnalystResult(
                 read_id=req.read_id,

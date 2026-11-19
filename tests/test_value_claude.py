@@ -17,7 +17,6 @@ from src.common.value_ai_types import (
     AnalystReply,
     AnalystRequest,
     AnalystResult,
-    Drivers,
     KillTrigger,
     ListCall,
 )
@@ -30,6 +29,7 @@ from src.value.claude_reads import (
     render_card,
     run_queue,
 )
+from src.value.claude_valuation import build_menu
 from src.value.scorecard import build_scorecard
 from src.value.store import (
     ValueClaudeNoteRow,
@@ -50,7 +50,9 @@ ON = CFG.model_copy(update={"claude": CFG.claude.model_copy(update={"enabled": T
 NOW = datetime(2026, 11, 2, 15, 0)  # naive UTC, 10:00 ET
 CHEAP = build_scorecard(inputs(close=30.0), CFG)  # deep: Python FV 46.85, READY
 DEAR = build_scorecard(inputs(close=40.0), CFG)  # deep: Python WAIT
-GOOD_DRIVERS = Drivers(growth=0.08, terminal=0.02, discount=0.10, margin=0.15)
+# Python's deep-value menu for Steady Co (A bear .. E bull): C 28.52, D 50.94 and E 83.09 against
+# Python's own 46.85; the old 1.5x cap (70.28) still applies until Task 32.
+MENU = {i.letter: i for i in build_menu(CHEAP, "deep_value", CFG.rules).items}  # type: ignore[union-attr]
 
 
 @pytest.fixture()
@@ -77,11 +79,11 @@ def _file(card, *, universe: str = "trading", rank: float = 0.9) -> None:
         )
 
 
-def _result(read_id: int, *, verdict="READY", drivers=GOOD_DRIVERS, backend="cli", **reply):
+def _result(read_id: int, *, verdict="READY", letter="C", backend="cli", **reply):
     return AnalystResult(
         read_id=read_id,
         reply=AnalystReply(
-            lists=[ListCall(list_name="deep_value", verdict=verdict, why="w", drivers=drivers)],
+            lists=[ListCall(list_name="deep_value", verdict=verdict, why="w", letter=letter)],
             profile="p",
             **reply,
         ),
@@ -111,20 +113,24 @@ def _verdicts():
         return list(s.scalars(select(ValueClaudeVerdictRow).order_by(ValueClaudeVerdictRow.id)))
 
 
-def test_a_read_stores_the_bounded_drivers_and_pythons_capped_value(value_db) -> None:
-    wild = Drivers(growth=0.40, terminal=0.03, discount=0.07, margin=0.30)
-    out = _accept(CHEAP, _result(0, drivers=wild))
+def test_a_read_stores_the_chosen_scenarios_drivers_and_value(value_db) -> None:
+    out = _accept(CHEAP, _result(0, letter="E"))
     assert out.verdicts == 1
     (v,) = _verdicts()
     assert v.verdict == "READY" and v.backend == "cli" and v.superseded is False
+    # E's value is Python's arithmetic on drivers Python built; the 1.5x cap (70.28) still binds
+    assert v.uncapped == pytest.approx(MENU["E"].value)
     assert v.fair_value == pytest.approx(1.5 * 46.853626592284414) and v.clamp_bound is True
-    assert v.uncapped == pytest.approx(106.19430864505932)
-    assert len(json.loads(v.clamps_json)) == 4  # every driver out of bounds, recorded
+    assert json.loads(v.drivers_json)["growth"] == pytest.approx(MENU["E"].drivers.growth)
+    assert json.loads(v.clamps_json) == []  # a menu's drivers are inside their bounds by build
     assert v.accn == "0000000001-26-000001"
     with value_session() as s:
         read = s.scalars(select(ValueClaudeReadRow)).one()
         assert (read.status, read.model, read.prompt, read.raw) == ("done", "sonnet", "P", "R")
         assert s.scalars(select(ValueClaudeNoteRow)).one().profile == "p"
+    # C is below Python's own value, so no cap: the value is the scenario's
+    _accept(CHEAP, _result(0, letter="C"))
+    assert _verdicts()[-1].fair_value == pytest.approx(MENU["C"].value)
 
 
 def test_a_malformed_reply_stores_the_call_and_nothing_else(value_db) -> None:
@@ -137,22 +143,16 @@ def test_a_malformed_reply_stores_the_call_and_nothing_else(value_db) -> None:
 
 
 def test_between_filings_a_reread_can_lower_but_never_raise(value_db) -> None:
-    _accept(
-        CHEAP, _result(0, drivers=Drivers(growth=0.05, terminal=0.02, discount=0.10, margin=0.14))
-    )
+    _accept(CHEAP, _result(0, letter="B"))
     low = _verdicts()[0].fair_value
-    out = _accept(
-        CHEAP, _result(0, drivers=Drivers(growth=0.12, terminal=0.025, discount=0.09, margin=0.16))
-    )
+    out = _accept(CHEAP, _result(0, letter="D"))
     assert out.kept_earlier == 1
     first, second = _verdicts()
     assert first.superseded is True and second.fair_value == pytest.approx(low)
     assert "raised between filings" in second.clamps_json
-    # a new 10-Q (a new accession) lets the drivers move either way
+    # a new 10-Q (a new accession) lets the choice move either way
     filed = build_scorecard(inputs(close=30.0, fin=financials(accn="0000000001-26-000002")), CFG)
-    _accept(
-        filed, _result(0, drivers=Drivers(growth=0.12, terminal=0.025, discount=0.09, margin=0.16))
-    )
+    _accept(filed, _result(0, letter="D"))
     assert _verdicts()[-1].fair_value > low
 
 
@@ -213,14 +213,13 @@ def test_a_review_writes_its_state_on_the_reevaluation(value_db) -> None:
 
 
 def test_opinions_recompute_on_tonights_card_and_the_effective_verdict_is_written(value_db) -> None:
-    _accept(
-        DEAR, _result(0, drivers=Drivers(growth=0.12, terminal=0.025, discount=0.09, margin=0.16))
-    )
+    _accept(DEAR, _result(0, letter="E"))
     with value_session() as s:
         ops = cv.opinions(s, [DEAR], CFG.rules)
         opinion, value = ops[("STDY", "deep_value")]
-        # 16% x $16 of revenue a share, 12% for five years: 68.72, under the 70.28 cap
-        assert opinion.fair_value == value.fair_value == pytest.approx(68.71811198864627)
+        # scenario E is $83.09 a share: the 1.5x cap (70.28) is the value that is used
+        assert opinion.fair_value == value.fair_value == pytest.approx(1.5 * 46.853626592284414)
+        assert value.uncapped == pytest.approx(MENU["E"].value)
         eff = cv.persist_effective(
             s, [DEAR], ops, applied=True, as_of=DEAR.as_of, now=NOW, review_above_pct=60.0
         )
@@ -372,7 +371,7 @@ def test_the_daily_caps_and_a_disabled_switch(value_db) -> None:
     }
     assert run_queue(reader, now=NOW, cfg=tight)["done"] == 1
     (req,) = seen
-    assert req.lists == ["deep_value", "quality_growth"] and req.bounds
+    assert req.lists == ["deep_value", "quality_growth"] and req.menus
     assert req.kill_menu["guidance_cut"] is None and req.model == get_config().claude.model
     with value_session() as s:
         assert reads_left(s, NOW, tight) == (0, 3)
@@ -382,7 +381,7 @@ def test_the_daily_caps_and_a_disabled_switch(value_db) -> None:
         assert reads_left(s, NOW + timedelta(days=1), tight) == (1, 3)  # a new ET day
 
 
-def test_the_request_carries_the_card_the_bounds_and_the_kind_model(value_db) -> None:
+def test_the_request_carries_the_card_the_menu_and_the_kind_model(value_db) -> None:
     models = ValueCfg(
         ruleset_version="v4", claude={"models": {"verdict": "claude-opus-4-7"}}
     ).model_copy(update={"rules": CFG.rules})
@@ -391,6 +390,12 @@ def test_the_request_carries_the_card_the_bounds_and_the_kind_model(value_db) ->
     assert req.model == "claude-opus-4-7" and req.read_id == 9
     assert "deep_value: Python READY · fair value 46.85" in req.card_text
     assert render_card(CHEAP).count("\n") >= 6
+    # the menu travels as plain data built by Python: five scenarios a list and Python's baseline
+    menus = {m.list_name: m for m in req.menus}
+    assert [i.letter for i in menus["deep_value"].items] == ["A", "B", "C", "D", "E"]
+    assert menus["deep_value"].python_fair_value == pytest.approx(46.853626592284414)
+    assert menus["deep_value"].items[2].value == pytest.approx(MENU["C"].value)
+    assert menus["deep_value"].items[2].drivers["margin"] == pytest.approx(MENU["C"].drivers.margin)
 
 
 def test_the_operator_script_queues_a_read_and_resets_the_breaker(value_db, capsys) -> None:
@@ -528,23 +533,20 @@ def test_the_ready_guard_counts_distinct_names_not_name_nights(value_db) -> None
 
 def test_night_counts_lists_the_names_behind_the_ready_count(value_db) -> None:
     _file(DEAR)
-    _accept(
-        DEAR, _result(0, drivers=Drivers(growth=0.12, terminal=0.025, discount=0.09, margin=0.16))
-    )
+    _accept(DEAR, _result(0, letter="E"))
     with value_session() as s:
         ops = cv.opinions(s, [DEAR], CFG.rules)
         counts = cv.night_counts([DEAR], {"STDY": "trading"}, ops, 60.0)
     assert counts["ready"] == 1 and counts["ready_names"] == ["STDY"]
 
 
-def test_a_same_filing_reread_with_unusable_drivers_keeps_the_earlier_opinion(value_db) -> None:
-    """Review I2: a re-read on the same accession that cannot be valued must not wipe out the
-    earlier usable value (which would hand the name back to Python's higher one)."""
-    _accept(CHEAP, _result(0, drivers=GOOD_DRIVERS))
+def test_a_same_filing_reread_with_no_usable_scenario_keeps_the_earlier_opinion(value_db) -> None:
+    """Review I2: a re-read on the same accession that gives no usable scenario (X) must not wipe
+    out the earlier usable value (which would hand the name back to Python's higher one)."""
+    _accept(CHEAP, _result(0, letter="C"))
     (first,) = _verdicts()
     assert first.fair_value is not None
-    broken = Drivers(growth=0.08, terminal=0.02, discount=0.10, margin=None)
-    out = _accept(CHEAP, _result(0, drivers=broken))
+    out = _accept(CHEAP, _result(0, letter="X"))
     assert out.kept_earlier == 1 and out.verdicts == 0
     assert out.refused and "earlier" in out.refused[0]
     rows = _verdicts()
@@ -552,9 +554,9 @@ def test_a_same_filing_reread_with_unusable_drivers_keeps_the_earlier_opinion(va
     with value_session() as s:
         _, value = cv.opinions(s, [CHEAP], CFG.rules)[("STDY", "deep_value")]
         assert value.fair_value == pytest.approx(first.fair_value)
-    # on a new filing the unusable read is stored as it is
+    # on a new filing the X read is stored as it is: no value, so Python's baseline applies
     filed = build_scorecard(inputs(close=30.0, fin=financials(accn="0000000001-26-000002")), CFG)
-    _accept(filed, _result(0, drivers=broken))
+    _accept(filed, _result(0, letter="X"))
     assert _verdicts()[-1].fair_value is None
 
 

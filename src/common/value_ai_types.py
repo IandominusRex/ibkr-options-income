@@ -88,7 +88,11 @@ class DriverBounds(BaseModel):
 
 
 class Drivers(BaseModel):
-    """Claude's assumptions for one list. Fractions (0.12 = 12%). Unknown is None."""
+    """One scenario's assumptions for one list, fractions (0.12 = 12%), unknown None. Python builds
+    them (``src/value/claude_valuation.py::build_menu`` puts each at a fixed quantile of a
+    filed-history bound) and reads them back from v4 rows; **Claude never returns one**: the
+    analyst's reply carries a menu letter (``ListCall.letter``) and nothing numeric, and
+    ``src/value_ai/`` never names this class (``tests/test_value_fence.py``)."""
 
     growth: float | None = None  # FCF/share growth, years 1-5
     terminal: float | None = None
@@ -106,6 +110,24 @@ class FilingSection(BaseModel):
     text: str
 
 
+class MenuItemView(BaseModel):
+    """One scenario of a menu as the prompt shows it: the letter, Python's value per share for it
+    (None when Python dropped it, so it cannot be chosen) and its drivers by name."""
+
+    letter: str
+    value: float | None = None
+    drivers: dict[str, float] = Field(default_factory=dict)
+
+
+class MenuView(BaseModel):
+    """One list's scenario menu (Run 2 Track V; Mastermind spec §10.9), built by ``src/value/``
+    and sent as plain data. ``python_fair_value`` is what the letter X ("no view") means."""
+
+    list_name: str
+    items: list[MenuItemView] = Field(default_factory=list)
+    python_fair_value: float | None = None
+
+
 class AnalystRequest(BaseModel):
     """One read, as the value process hands it to ``src/value_ai/``."""
 
@@ -115,7 +137,7 @@ class AnalystRequest(BaseModel):
     reason: str  # request | review | filing | top | stale
     lists: list[str]
     card_text: str  # the scorecard, rendered by src/value as labelled numbers
-    bounds: list[DriverBounds] = Field(default_factory=list)
+    menus: list[MenuView] = Field(default_factory=list)
     kill_menu: dict[str, Range | None] = Field(default_factory=dict)
     max_kill_triggers: int = 5
     trigger_text: str = ""  # a review: what fired, the plan before and after
@@ -125,11 +147,18 @@ class AnalystRequest(BaseModel):
     timeout_seconds: float = 240.0
 
 
+MenuLetter = Literal["A", "B", "C", "D", "E", "X"]
+
+
 class ListCall(BaseModel):
+    """Claude's call on one list: a verdict from the fixed enum and a menu letter (X, the default,
+    is "no view" and means Python's baseline). Nothing numeric: a number in the reply is not read."""
+
     list_name: str
     verdict: ClaudeVerdict
     why: str = ""
-    drivers: Drivers = Field(default_factory=Drivers)
+    letter: MenuLetter = "X"
+    reasons: list[str] = Field(default_factory=list)  # short fact ids, recorded and never checked
 
 
 class KillTrigger(BaseModel):

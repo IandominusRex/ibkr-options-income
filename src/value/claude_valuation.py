@@ -21,7 +21,13 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from src.common.config import ValueRulesCfg
-from src.common.value_ai_types import DriverBounds, Drivers, Range
+from src.common.value_ai_types import (
+    DriverBounds,
+    Drivers,
+    MenuItemView,
+    MenuView,
+    Range,
+)
 from src.value.schemas import ValueScorecard
 from src.value.valuation import Dcf
 
@@ -275,3 +281,21 @@ def build_menu(card: ValueScorecard, list_name: str, rules: ValueRulesCfg) -> Me
             )
         )
     return Menu(list_name=list_name, items=tuple(items), python_fair_value=python_fv)
+
+
+def menu_view(menu: Menu) -> MenuView:
+    """The menu as plain data for the analyst's prompt (``src/value_ai/`` never imports this
+    package): each item's letter, Python's value and its drivers by name, and the baseline X
+    stands for."""
+    return MenuView(
+        list_name=menu.list_name,
+        items=[
+            MenuItemView(
+                letter=i.letter,
+                value=i.value,
+                drivers={k: v for k, v in i.drivers.model_dump().items() if v is not None},
+            )
+            for i in menu.items
+        ],
+        python_fair_value=menu.python_fair_value,
+    )

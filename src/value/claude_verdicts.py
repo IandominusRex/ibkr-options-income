@@ -27,7 +27,7 @@ from src.common.config import ValueCfg, ValueRulesCfg
 from src.common.value_ai_types import AnalystResult, Drivers, FilingSection, KillTrigger
 from src.common.value_types import ValueFinancials
 from src.value import grounding, kill_triggers
-from src.value.claude_valuation import ClaudeValue, claude_fair_value
+from src.value.claude_valuation import ClaudeValue, Menu, build_menu, claude_fair_value
 from src.value.effective import ClaudeOpinion, Effective, effective
 from src.value.schemas import LISTS, ValueScorecard
 from src.value.store import (
@@ -68,6 +68,14 @@ def _latest_verdict(vs: Session, symbol: str, list_name: str) -> ValueClaudeVerd
         .order_by(ValueClaudeVerdictRow.id.desc())
         .limit(1)
     ).first()
+
+
+def _scenario_drivers(menu: Menu | None, letter: str) -> Drivers:
+    """The drivers of the menu item *letter* names; none for X, a dropped item or no menu."""
+    for item in menu.items if menu is not None else ():
+        if item.letter == letter:
+            return item.drivers
+    return Drivers()
 
 
 def bounded_trigger(t: KillTrigger, rules: ValueRulesCfg) -> KillTrigger | None:
@@ -111,7 +119,12 @@ def accept(
         if call_list.list_name not in card.lists:
             out.refused = [*(out.refused or []), f"{call_list.list_name}: not on this list"]
             continue
-        value = claude_fair_value(card, call_list.list_name, call_list.drivers, rules)
+        # The letter picks one of the scenarios Python built; its drivers are Python's, never
+        # Claude's. X (or a letter whose scenario Python dropped) has no drivers: no value.
+        menu = build_menu(card, call_list.list_name, rules)
+        value = claude_fair_value(
+            card, call_list.list_name, _scenario_drivers(menu, call_list.letter), rules
+        )
         drivers = value.drivers
         prev = (
             _latest_verdict(vs, read.symbol, call_list.list_name) if call.backend == "cli" else None
@@ -134,12 +147,12 @@ def accept(
             ).fair_value
             is not None
         ):
-            # between filings a re-read that cannot be valued (a driver missing, unreliable)
+            # between filings a re-read that cannot be valued (X, a dropped scenario)
             # never wipes out the earlier usable opinion: the earlier row stands
             out.refused = [
                 *(out.refused or []),
-                f"{call_list.list_name}: unusable drivers on the same filing; the earlier "
-                "ones stand",
+                f"{call_list.list_name}: no usable scenario on the same filing; the earlier "
+                "one stands",
             ]
             out.kept_earlier += 1
             continue
