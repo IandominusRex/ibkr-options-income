@@ -294,6 +294,22 @@ class LesSignalRow(Base):
     reasons: Mapped[list] = mapped_column(JSON, default=list)
 
 
+class RiskVerdictDailyRow(Base):
+    """A permanent per-day count of ``risk_verdicts`` by stage and reason (Run 2 foundations Task
+    5, R-A6): written by ``risk_verdicts.rollup_daily`` before the per-candidate rows are pruned,
+    so "did this reason ever fire?" stays answerable after ~3 MB/day of generator JSON is gone.
+    A rejected row counts each of its reasons once; a passed row counts reason ``pass``."""
+
+    __tablename__ = "risk_verdict_daily"
+    __table_args__ = (UniqueConstraint("day", "stage", "reason", name="uq_risk_verdict_daily"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    day: Mapped[date] = mapped_column(Date, index=True)  # the ET date of the verdict
+    stage: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(String(48))
+    n: Mapped[int] = mapped_column(Integer)
+
+
 class EnvelopeSnapshotRow(Base):
     """One measurement of the risk envelope (risk-envelope Task 13): every scenario loss, gross
     (no long option) and net, as percent of NLV, U_ew, the limits it was compared with, the

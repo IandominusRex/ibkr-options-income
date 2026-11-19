@@ -609,6 +609,19 @@ async def _fetch_account_snapshot(ib, account: str) -> AccountSnapshot:
         return snap.account
 
 
+def _retention_step(today: date) -> None:
+    """EOD step 8: roll the day's verdict counts up permanently, then prune. Run-scoped (Run 2
+    foundations Task 5): nothing at or after the run-boundary retention floor is deleted from
+    ``portfolio_snapshots`` or the non-generator ``risk_verdicts``; ``envelope_snapshots`` are
+    never pruned."""
+    from src.storage.portfolio_snapshots import prune_portfolio_snapshots
+    from src.storage.risk_verdicts import purge_old_risk_verdicts, rollup_daily
+
+    rollup_daily(today)
+    purge_old_risk_verdicts()
+    prune_portfolio_snapshots(get_config().storage.portfolio_snapshot_retention_days)
+
+
 async def run() -> None:
     init_db()
     cfg = get_config()
@@ -787,11 +800,8 @@ async def run() -> None:
     # Also prune the intraday portfolio snapshots to the configured retention (P3-P4 M1)
     # — the web portfolio needs days of history, not years (a year needs a rollup).
     from src.storage.maintenance import backup_database
-    from src.storage.portfolio_snapshots import prune_portfolio_snapshots
-    from src.storage.risk_verdicts import purge_old_risk_verdicts
 
-    purge_old_risk_verdicts()
-    prune_portfolio_snapshots(get_config().storage.portfolio_snapshot_retention_days)
+    _retention_step(today)
 
     # 9. Nightly backup of the system of record (orders, fills, learning history).
     backup_database()

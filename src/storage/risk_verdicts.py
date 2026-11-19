@@ -17,13 +17,18 @@ never abort a scan.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import or_, select
 
 from src.common.schemas import AssessedContract
 from src.storage.db import session_scope
-from src.storage.models import RiskVerdictRow
+from src.storage.models import RiskVerdictDailyRow, RiskVerdictRow
 
 log = logging.getLogger(__name__)
+
+_ET = ZoneInfo("America/New_York")
 
 
 def record_assessments(run_id: str, assessed: list[AssessedContract]) -> int:
@@ -40,22 +45,81 @@ def record_assessments(run_id: str, assessed: list[AssessedContract]) -> int:
         return 0
 
 
-def purge_old_risk_verdicts(days: int = 14) -> int:
-    """Delete assessment rows older than *days*. Returns the number deleted.
+def rollup_daily(upto: date) -> int:
+    """Count every ET day before *upto* that has ``risk_verdicts`` rows and no rollup yet into
+    ``risk_verdict_daily`` (stage, reason, n); returns the rows written (Run 2 foundations Task 5,
+    R-A6). A rejected verdict counts each of its reasons once, a passed one counts ``pass``. A day
+    already rolled up is never touched, and *upto*'s own day (still filling) is never rolled up.
+    Never raises (logs, returns 0): the EOD runs it before pruning, and a failure must stop
+    nothing."""
+    try:
+        with session_scope() as s:
+            done = {d for (d,) in s.execute(select(RiskVerdictDailyRow.day).distinct()).all()}
+            counts: dict[tuple[date, str, str], int] = {}
+            for at, stage, verdict, reasons in s.execute(
+                select(
+                    RiskVerdictRow.created_at,
+                    RiskVerdictRow.stage,
+                    RiskVerdictRow.verdict,
+                    RiskVerdictRow.reasons,
+                )
+            ).all():
+                day = at.replace(tzinfo=UTC).astimezone(_ET).date()
+                if day >= upto or day in done:
+                    continue
+                labels = ["pass"] if (verdict or "").lower() == "pass" else list(reasons or [])
+                for reason in labels:
+                    key = (day, stage or "", str(reason)[:48])
+                    counts[key] = counts.get(key, 0) + 1
+            s.add_all(
+                RiskVerdictDailyRow(day=d, stage=st, reason=r, n=n)
+                for (d, st, r), n in counts.items()
+            )
+        return len(counts)
+    except Exception:
+        log.exception("risk_verdicts daily rollup failed")
+        return 0
 
-    A scan writes hundreds of rows per run and ~26 runs a day, so without pruning this table
-    would dominate the database.
+
+def purge_old_risk_verdicts(days: int = 14, *, now: datetime | None = None) -> int:
+    """Delete assessment rows past their retention. Returns the number deleted.
+
+    ``stage = 'generator'`` rows (99% of the table, ~3 MB a day of JSON) keep *days* days. Every
+    other stage keeps *days* days too unless a run boundary exists, in which case none at or
+    after the retention floor (the previous run's start) is deleted (Run 2 foundations Task 5,
+    R-A6). An unreadable boundary table keeps those stages whole. A scan writes hundreds of rows
+    per run and ~26 runs a day, so without pruning this table would dominate the database.
     """
-    cutoff = datetime.now(UTC) - timedelta(days=days)
+    now = now or datetime.now(UTC)
+    cutoff = (now - timedelta(days=days)).replace(tzinfo=None)
+    try:
+        from src.storage.run_boundary import retention_floor
+
+        floor = retention_floor()
+        other_cutoff: datetime | None = (
+            cutoff if floor is None else min(cutoff, floor.replace(tzinfo=None))
+        )
+    except Exception:
+        log.warning("run boundary unreadable: keeping every non-generator verdict", exc_info=True)
+        other_cutoff = None
     try:
         with session_scope() as s:
             deleted = (
                 s.query(RiskVerdictRow)
-                .filter(RiskVerdictRow.created_at < cutoff)
+                .filter(RiskVerdictRow.stage == "generator", RiskVerdictRow.created_at < cutoff)
                 .delete(synchronize_session=False)
             )
+            if other_cutoff is not None:
+                deleted += (
+                    s.query(RiskVerdictRow)
+                    .filter(
+                        or_(RiskVerdictRow.stage != "generator", RiskVerdictRow.stage.is_(None)),
+                        RiskVerdictRow.created_at < other_cutoff,
+                    )
+                    .delete(synchronize_session=False)
+                )
         if deleted:
-            log.info("Pruned %d risk_verdicts row(s) older than %d days", deleted, days)
+            log.info("Pruned %d risk_verdicts row(s) past retention (%d days)", deleted, days)
         return int(deleted or 0)
     except Exception:
         log.exception("risk_verdicts purge failed")

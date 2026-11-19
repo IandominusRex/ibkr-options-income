@@ -135,18 +135,31 @@ def window_high_net_liq(
     return max((best[d] for d in days), default=0.0)
 
 
-def prune_portfolio_snapshots(days: int) -> int:
-    """Delete rows older than `days`. Returns how many were deleted. Never raises."""
-    cutoff = datetime.now(UTC) - timedelta(days=days)
+def prune_portfolio_snapshots(days: int, *, now: datetime | None = None) -> int:
+    """Delete rows older than `days`, except that no row at or after the run-boundary retention
+    floor (the previous run's start) is deleted (Run 2 foundations Task 5, R-A6); before any
+    boundary exists the day rule stands. An unreadable boundary table prunes nothing. Returns how
+    many were deleted. Never raises."""
+    now = now or datetime.now(UTC)
+    cutoff = now - timedelta(days=days)
+    try:
+        from src.storage.run_boundary import retention_floor
+
+        floor = retention_floor()
+        if floor is not None:
+            cutoff = min(cutoff, floor)
+    except Exception:
+        log.warning("run boundary unreadable: portfolio_snapshots pruning skipped", exc_info=True)
+        return 0
     try:
         with session_scope() as s:
             deleted = (
                 s.query(PortfolioSnapshotRow)
-                .filter(PortfolioSnapshotRow.captured_at < cutoff)
+                .filter(PortfolioSnapshotRow.captured_at < cutoff.replace(tzinfo=None))
                 .delete(synchronize_session=False)
             )
         if deleted:
-            log.info("Pruned %d portfolio_snapshots row(s) older than %d days", deleted, days)
+            log.info("Pruned %d portfolio_snapshots row(s) past retention", deleted)
         return int(deleted or 0)
     except Exception:
         log.exception("portfolio_snapshots purge failed")
