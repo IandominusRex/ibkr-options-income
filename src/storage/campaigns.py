@@ -10,6 +10,7 @@ Public API:
   load_campaigns           — read-side for /campaigns Telegram command
   adjusted_cost_basis_for  — read-side for the covered-call gate (D5)
   repair_assigned_bases    — init_db: rebuild bases the per-100 formula wrote (2026-10-13)
+  mark_assignments_from_ledger — EOD backstop: the broker ledger marks every assignment, once
   close_flat_campaigns     — EOD / ``scripts.campaigns close-flat``: close campaigns with nothing held
 """
 
@@ -23,7 +24,7 @@ from sqlalchemy import select
 
 from src.common.schemas import PositionSnapshot
 from src.storage.db import session_scope
-from src.storage.models import CampaignRow, CandidateRow, FillRow
+from src.storage.models import BrokerExecutionRow, CampaignRow, CandidateRow, FillRow
 
 log = logging.getLogger(__name__)
 
@@ -162,36 +163,66 @@ def _leg_totals(session, candidate_id: str) -> tuple[float, float]:
 
 
 def _record_assignment(
-    session, row: CampaignRow, candidate_id: str | None, strike: float | None
+    session,
+    row: CampaignRow,
+    candidate_id: str | None,
+    strike: float | None,
+    *,
+    contracts: float | None = None,
 ) -> bool:
-    """Freeze the assignment on *row*: the assigned leg's shares, its strike, and the premium
-    of the legs before it. Returns False (row untouched) when the leg can't be found.
+    """Freeze one assigned leg on *row*: its shares, its strike and its premium, then rebuild the
+    campaign's totals from every assigned leg. Returns False (row untouched) when the leg can't
+    be found.
 
-    adjusted_cost_basis = strike − (premium of the legs up to and including the assigned one)
-    / assigned shares. ``prior_legs_premium`` is the part IBKR's own average cost does not
-    already net: IBKR books assigned shares at the strike less the assigned put's premium."""
+    Per leg: adjusted basis = strike − (premium of the legs before it, other than the assigned
+    legs themselves, plus its own premium) / its shares. ``prior_legs_premium`` is the part IBKR's
+    own average cost does not already net: IBKR books assigned shares at the strike less the
+    assigned put's premium, so an assigned leg's premium is never counted again in another
+    assigned leg's "prior". The record is keyed by the leg's candidate id
+    (``payload["assigned_legs"]``): two puts assigned together add their shares (200), and
+    recording the same leg again changes nothing (Run 2 foundations Task 4).
+
+    *contracts* overrides the leg's net short contracts from its fills: the ledger backstop passes
+    the executed quantity, because the external-close reconcile books an assignment as a $0 buy
+    that nets the leg to zero (the GOOGL Oct 26 case)."""
     legs = list(row.leg_candidate_ids or [])
     if candidate_id is None:
         # The newest leg still short is the one that was assigned.
         candidate_id = next((c for c in reversed(legs) if _leg_totals(session, c)[0] > 0), None)
     if candidate_id is None or candidate_id not in legs:
         return False
-    contracts, leg_premium = _leg_totals(session, candidate_id)
+    net_contracts, leg_premium = _leg_totals(session, candidate_id)
+    contracts = net_contracts if contracts is None else contracts
     if strike is None:
         strike = session.execute(
             select(CandidateRow.strike).where(CandidateRow.candidate_id == candidate_id)
         ).scalar()
     if contracts <= 0 or strike is None:
         return False
-    prior = sum(_leg_totals(session, c)[1] for c in legs[: legs.index(candidate_id)])
-    shares = contracts * 100
-    row.adjusted_cost_basis = round(float(strike) - (prior + leg_premium) / shares, 4)
+    payload = dict(row.payload or {})
+    recorded = dict(payload.get("assigned_legs") or {})
+    recorded[candidate_id] = {
+        "shares": contracts * 100,
+        "strike": float(strike),
+        "premium": round(leg_premium, 2),
+    }
+    cost = shares = prior_total = 0.0
+    for cid, rec in recorded.items():
+        before = [c for c in legs[: legs.index(cid)] if c not in recorded] if cid in legs else []
+        prior = sum(_leg_totals(session, c)[1] for c in before)
+        shares += rec["shares"]
+        cost += rec["strike"] * rec["shares"] - (prior + rec["premium"])
+        prior_total += prior
+    row.adjusted_cost_basis = round(cost / shares, 4)
     row.payload = {
-        **(row.payload or {}),
+        **payload,
         "assigned_candidate_id": candidate_id,
-        "assignment_price": float(strike),
+        "assignment_price": round(
+            sum(r["strike"] * r["shares"] for r in recorded.values()) / shares, 4
+        ),
         "assigned_shares": shares,
-        "prior_legs_premium": round(prior, 2),
+        "prior_legs_premium": round(prior_total, 2),
+        "assigned_legs": recorded,
     }
     return True
 
@@ -237,6 +268,87 @@ def mark_campaign_assigned(
                     )
     except Exception:
         log.warning("mark_campaign_assigned failed for %s", symbol, exc_info=True)
+
+
+def _matching_leg(session, row: CampaignRow, ex: BrokerExecutionRow) -> str | None:
+    """The campaign leg whose contract is the one *ex* closed (underlying, right, strike, expiry)."""
+    for cid in reversed(list(row.leg_candidate_ids or [])):
+        cand = session.execute(
+            select(CandidateRow).where(CandidateRow.candidate_id == cid)
+        ).scalar_one_or_none()
+        if (
+            cand is not None
+            and cand.underlying == ex.underlying
+            and cand.right == ex.right
+            and ex.strike is not None
+            and abs(cand.strike - ex.strike) < 1e-3
+            and cand.expiry == ex.expiry
+        ):
+            return cid
+    return None
+
+
+def mark_assignments_from_ledger(since: date) -> int:
+    """The assignment backstop (Run 2 foundations Task 4, R-A5): every live-ledger option
+    execution coded ``A`` (the short leg closed by assignment: ``quantity > 0``, not superseded,
+    trade date on or after *since*) marks the open campaign of its underlying assigned, once per
+    execution (``payload["assignment_keys"]`` holds the ``dedupe_key``s). A put assignment records
+    the matching leg's shares and basis; a call assignment only flags the campaign.
+
+    The EOD position-diff detector (``src/claude/eval/assignment.py``) is blind to a leg that is
+    not in the verdict ledger (every rolled leg) or that the external-close reconcile already
+    booked flat with a $0 buy; this reads the broker's own record instead. An assignment dated
+    before the campaign opened is not that campaign's. Returns the executions newly recorded.
+    Never raises."""
+    recorded = 0
+    try:
+        with session_scope() as session:
+            executions = (
+                session.execute(
+                    select(BrokerExecutionRow)
+                    .where(
+                        BrokerExecutionRow.sec_type == "OPT",
+                        BrokerExecutionRow.quantity > 0,
+                        BrokerExecutionRow.superseded_by.is_(None),
+                        BrokerExecutionRow.trade_date >= since,
+                    )
+                    .order_by(BrokerExecutionRow.trade_time, BrokerExecutionRow.id)
+                )
+                .scalars()
+                .all()
+            )
+            for ex in executions:
+                if "A" not in (ex.codes or "").split(";"):
+                    continue
+                row = session.execute(
+                    select(CampaignRow)
+                    .where(CampaignRow.symbol == ex.underlying, CampaignRow.status == "open")
+                    .order_by(CampaignRow.opened_date.desc())
+                    .limit(1)
+                ).scalar_one_or_none()
+                if row is None or ex.trade_date < row.opened_date:
+                    continue
+                keys = list((row.payload or {}).get("assignment_keys") or [])
+                if ex.dedupe_key in keys:
+                    continue
+                row.assigned = True
+                if (ex.right or "P").upper() != "C":
+                    leg = _matching_leg(session, row, ex)
+                    if leg is None or not _record_assignment(
+                        session, row, leg, ex.strike, contracts=ex.quantity
+                    ):
+                        log.warning(
+                            "assignment backstop: no campaign leg for %s %s %s — flagged, basis not set",
+                            ex.underlying,
+                            ex.right,
+                            ex.strike,
+                        )
+                row.payload = {**(row.payload or {}), "assignment_keys": [*keys, ex.dedupe_key]}
+                session.flush()
+                recorded += 1
+    except Exception:
+        log.warning("mark_assignments_from_ledger failed", exc_info=True)
+    return recorded
 
 
 def close_flat_campaigns(

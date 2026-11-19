@@ -56,7 +56,11 @@ from src.orchestrator.eod_facts import (
     todays_trades,
     watch_items,
 )
-from src.storage.campaigns import close_flat_campaigns, mark_campaign_assigned
+from src.storage.campaigns import (
+    close_flat_campaigns,
+    mark_assignments_from_ledger,
+    mark_campaign_assigned,
+)
 from src.storage.db import init_db, session_scope
 from src.storage.models import FillRow, JournalRow
 from src.storage.portfolio_snapshots import load_latest_portfolio_snapshot
@@ -731,6 +735,10 @@ async def run() -> None:
                 right=sh.right,
                 candidate_id=sh.candidate_id,
             )
+        # Run 2 foundations Task 4: the broker ledger as a second, idempotent source. The diff
+        # detector above never sees a rolled leg or one already booked flat (the GOOGL Oct 26
+        # assignments); the window covers a Gateway outage of a week.
+        mark_assignments_from_ledger(today - timedelta(days=10))
         # Run 2 foundations Task 3: a campaign whose name holds no short and no shares is over
         # (a put assigned and called away leaves its assigned flag and basis behind otherwise).
         close_flat_campaigns(positions, today=today)
