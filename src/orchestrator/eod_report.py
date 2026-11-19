@@ -544,6 +544,24 @@ async def _evaluate_escalation_step(account: AccountSnapshot) -> float | None:
         return None
 
 
+async def _run_position_audit_step(ib: Any) -> None:
+    """EOD: audit the broker's positions against the books (P8) and alert on anything they do not
+    explain, once per ET day per contract (an incident the intraday loop already sent is not sent
+    again). Reads and alerts only. Never raises."""
+    try:
+        from src.execution.position_audit import run_position_audit
+
+        cfg = get_config()
+        token, chat_id = cfg.secrets.telegram_bot_token, cfg.secrets.telegram_chat_id
+        if not token or not chat_id:
+            logger.warning("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set — position audit skipped")
+            return
+        async with Bot(token=token) as bot:
+            await run_position_audit(ib, bot, chat_id)
+    except Exception:
+        logger.exception("EOD: the position audit failed — continuing")
+
+
 def _gate_line(today: date) -> str | None:
     """The P7 stabilisation gate for the EOD (Run 2 foundations Task 18): computed from the stored
     canaries, mandate states and envelope snapshots, stored as the day's ``stabilisation_days`` row,
@@ -818,6 +836,8 @@ async def run() -> None:
         suppress_account_summary_on_reconnect(ib)
         positions = get_positions(ib)
         account = await _fetch_account_snapshot(ib, cfg.secrets.ibkr_account)
+        # The unintended-position alarm (P8, Run 2 foundations Task 20), with the connection open.
+        await _run_position_audit_step(ib)
         try:
             await enrich_positions_with_greeks_async(ib, positions)
         except Exception:

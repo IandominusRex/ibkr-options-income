@@ -89,6 +89,8 @@ DETERMINISTIC = sorted(
         SRC / "engine" / "stabilisation.py",
         # Task 19: the P5 (b) escalation's state
         SRC / "storage" / "escalation.py",
+        # Task 20: the unintended-position alarm (P8)
+        SRC / "execution" / "position_audit.py",
     }
 )
 

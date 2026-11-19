@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -23,6 +24,18 @@ log = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
 REAL_MODES = ("paper", "live")
+
+
+@dataclass(frozen=True, slots=True)
+class OpenSpreadLeg:
+    """One leg of a spread the book holds at the broker: ``qty`` is signed contracts, negative for the
+    short leg and positive for the long wing (Run 2 foundations Task 20, the P8 position audit)."""
+
+    underlying: str
+    right: str  # "P" or "C"
+    strike: float
+    expiry: date
+    qty: float
 
 
 def _path() -> Path | None:
@@ -132,3 +145,44 @@ def pnl_between(start: date, end: date) -> float | None:
         if last is not None:
             total += (float(credit) - float(last)) * 100.0 * int(contracts)
     return total
+
+
+def open_legs() -> list[OpenSpreadLeg] | None:
+    """Every leg the spreads book holds open in its real modes (``paper`` / ``live``; a simulated row
+    never reaches the account): the short leg at ``-contracts`` and the long wing at ``+contracts``
+    of every spread still ``open`` or ``expiring``, on ``spreads.underlying``. ``[]`` when the file
+    or its table does not exist (nothing ever traded); None when it cannot be read. The position
+    audit (``src/execution/position_audit.py``) reads it to explain the book's legs at the broker."""
+    try:
+        con = connect()
+    except sqlite3.Error:
+        log.warning("spreads_view: spreads.db could not be opened", exc_info=True)
+        return None
+    if con is None:
+        return []
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(spread_positions)")}
+        if not cols:
+            return []
+        rows = con.execute(
+            "SELECT side, expiry, short_strike, long_strike, contracts FROM spread_positions "
+            "WHERE mode IN (?, ?) AND status IN ('open', 'expiring') AND contracts > 0",
+            REAL_MODES,
+        ).fetchall()
+    except sqlite3.Error:
+        log.warning("spreads_view: spreads.db could not be read", exc_info=True)
+        return None
+    finally:
+        con.close()
+    underlying = str(get_config().spreads.underlying).upper()
+    out: list[OpenSpreadLeg] = []
+    for side, expiry, short_strike, long_strike, contracts in rows:
+        try:
+            day = date.fromisoformat(str(expiry)[:10])
+        except ValueError:
+            return None  # a row that cannot be dated: the audit must not guess
+        right = "P" if str(side).lower().startswith("p") else "C"
+        n = float(contracts)
+        out.append(OpenSpreadLeg(underlying, right, float(short_strike), day, -n))
+        out.append(OpenSpreadLeg(underlying, right, float(long_strike), day, n))
+    return out

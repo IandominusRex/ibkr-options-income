@@ -2149,6 +2149,15 @@ async def _intraday_scan_loop(
                     await reconcile_external_closes(ib_exec, bot, chat_id)
                 except Exception:
                     logger.exception("Intraday loop: periodic fill reconciliation failed")
+                # 1b'. The unintended-position alarm (P8, Run 2 foundations Task 20): what the broker
+                #      holds against what the books explain; an incident is sent once per ET day
+                #      per contract. It reads and alerts only; it never raises.
+                try:
+                    from src.execution.position_audit import run_position_audit
+
+                    await run_position_audit(ib_exec, bot, chat_id)
+                except Exception:
+                    logger.exception("Intraday loop: position audit failed")
 
             # 2. Fresh scan — skipped while halted or after entry_cutoff (profit-takes
             #    above still run; closing risk is always allowed). (SYSTEM_REVIEW Phase 2)
