@@ -91,6 +91,16 @@ def set_setting(key: str, value: str, *, session: Session | None = None) -> None
         log.warning("set_setting(%s=%s) failed", key, value, exc_info=True)
 
 
+def delete_setting(key: str) -> bool:
+    """Delete *key*; True when a row was removed. Raises when the table cannot be written."""
+    with session_scope() as s:
+        row = s.query(SystemSettingRow).filter_by(key=key).first()
+        if row is None:
+            return False
+        s.delete(row)
+        return True
+
+
 def get_autonomy_level() -> AutonomyLevel:
     """Current autonomy rung. Defaults to OBSERVE — the safe rung for a fresh install."""
     raw = get_setting(AUTONOMY_LEVEL_KEY, AutonomyLevel.OBSERVE.value).lower()

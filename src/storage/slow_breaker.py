@@ -130,3 +130,18 @@ def reset() -> dict[str, Any] | None:
     stamp = datetime.now(UTC).isoformat()
     set_setting(KEY, json.dumps({"tripped": False, "reset_at": stamp, "cleared": state}))
     return state
+
+
+def rewindow(at: datetime | None = None) -> datetime:
+    """Restart the drawdown window at *at* (default now) without a trip (Run 2 foundations Task 2):
+    a run boundary, or any operator-chosen point, becomes the window's start exactly as a human
+    reset does. ``ValueError`` while tripped (that is ``reset``'s job, and it records what it
+    cleared); an unreadable row raises, never overwritten."""
+    state = read_state()
+    if state and state.get("tripped"):
+        raise ValueError("the slow breaker is tripped: use reset-slow-breaker")
+    stamp = (at or datetime.now(UTC)).astimezone(UTC)
+    set_setting(
+        KEY, json.dumps({"tripped": False, "reset_at": stamp.isoformat(), "rewindow": True})
+    )
+    return stamp

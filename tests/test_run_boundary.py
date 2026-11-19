@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from src.common.envelope_types import ShockResult
+from src.storage import envelope_state as st
+from src.storage import envelope_switches as sw
 from src.storage import run_boundary as rb
+from src.storage import slow_breaker
+from src.storage.system_settings import get_setting_strict, set_setting
 
 RUN2_AT = datetime(2026, 11, 18, 18, 53, 54, tzinfo=UTC)
 
@@ -58,3 +64,66 @@ def test_the_cli_marks_only_with_yes_and_show_prints_every_row(capsys) -> None:
     assert cli.main(["show"]) == 0
     out = capsys.readouterr().out
     assert "run 2" in out and "2026-11-18" in out and "588,867" in out
+
+
+def _flat(s10: float = 0.0, uew: float = 0.0) -> ShockResult:
+    return ShockResult(
+        s10=s10, s20=2 * s10, g10=s10, p20=2 * s10, t20=s10, s_smh=s10, s10_vol10=s10,
+        s10_net=s10, s20_net=2 * s10, g10_net=s10, p20_net=2 * s10, t20_net=s10, s_smh_net=s10,
+        s10_vol10_net=s10, uew=uew,
+    )  # fmt: skip
+
+
+def test_the_glide_starts_at_the_run_boundary_flat_at_the_target() -> None:
+    rb.mark_boundary(2, RUN2_AT, 588_867.0)
+    sw.set_switch("envelope_enforce", "on", source="cli")
+    rec = st.start_glide(_flat(0.3, 0.05), date(2026, 11, 20))
+    assert rec.start_date == date(2026, 11, 18)
+    assert (rec.s10_start, rec.uew_start) == (15.0, 1.25)
+
+
+def test_reset_glide_removes_the_record_and_the_next_start_rewrites_it() -> None:
+    sw.set_switch("envelope_enforce", "on", source="cli")
+    old = st.start_glide(_flat(24.0, 1.4), date(2026, 11, 17))
+    assert old.s10_start == 24.0
+    assert st.reset_glide() == old
+    assert st.load_glide() is None and get_setting_strict(st.GLIDE_KEY) is None
+    rb.mark_boundary(2, RUN2_AT, 588_867.0)
+    assert st.start_glide(_flat(0.0), date(2026, 11, 19)).s10_start == 15.0
+    assert st.reset_glide() is not None and st.reset_glide() is None
+
+
+def test_reset_glide_refuses_above_target_without_the_flag(monkeypatch, capsys) -> None:
+    from scripts import envelope as cli
+
+    sw.set_switch("envelope_enforce", "on", source="cli")
+    st.start_glide(_flat(24.0, 1.4), date(2026, 11, 17))
+    st.save_snapshot(_flat(23.0, 1.3), source="live", enforce="on", measured=True,
+                     s10_limit=24.0, uew_limit=1.4, t20_limit=None)  # fmt: skip
+    assert cli.main(["reset-glide"]) == 1  # no --yes
+    assert cli.main(["reset-glide", "--yes"]) == 1  # live S10 23% > 15% target
+    assert st.load_glide() is not None
+    assert cli.main(["reset-glide", "--yes", "--allow-above-target"]) == 0
+    assert st.load_glide() is None
+
+
+def test_rewindow_restarts_the_window_without_a_trip() -> None:
+    stamp = slow_breaker.rewindow(RUN2_AT)
+    assert stamp == RUN2_AT and slow_breaker.reset_at() == RUN2_AT
+    assert not slow_breaker.is_tripped()
+    state = json.loads(get_setting_strict(slow_breaker.KEY) or "{}")
+    assert state["rewindow"] is True
+
+
+def test_rewindow_refuses_while_tripped() -> None:
+    set_setting(slow_breaker.KEY, json.dumps({"tripped": True, "at": "x"}))
+    with pytest.raises(ValueError):
+        slow_breaker.rewindow(RUN2_AT)
+    assert slow_breaker.is_tripped()
+
+
+def test_the_cli_rewindow_takes_an_instant(capsys) -> None:
+    from scripts import envelope as cli
+
+    assert cli.main(["rewindow-slow-breaker", "--at", "2026-11-18T18:53:54Z"]) == 0
+    assert slow_breaker.reset_at() == RUN2_AT

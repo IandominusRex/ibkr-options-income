@@ -3,7 +3,8 @@
 * **The glide record.** JSON in ``system_settings`` key ``envelope_glide``:
   ``{start_date, s10_start, uew_start, weeks, s10_target, uew_target}``. Written once, on the
   first session the ``envelope_enforce`` switch reads ``on`` and the book is fully measured
-  (``start_glide`` is idempotent), from S10_gross rounded **up** to a whole percent and U_ew
+  (``start_glide`` is idempotent), dated from the run boundary (``glide_anchor``) and deleted
+  only by ``reset_glide`` (``scripts.envelope reset-glide``), from S10_gross rounded **up** to a whole percent and U_ew
   rounded up to 0.01 (never below the targets). ``limits_on`` steps the limit down linearly each
   week: ``k = min(weeks, days // 7)``, ``L = start - (start - target) x k / weeks``.
 * **The measurement record.** One ``envelope_snapshots`` row per measurement (``save_snapshot``),
@@ -114,7 +115,9 @@ def start_glide(result: ShockResult, today: date) -> GlideRecord:
 
     cfg = get_envelope_cfg()
     s10, uew = start_levels(result, s10_target=cfg.s10_target_pct, uew_target=cfg.uew_target)
-    rec = GlideRecord(today, s10, uew, cfg.glide_weeks, cfg.s10_target_pct, cfg.uew_target)
+    rec = GlideRecord(
+        glide_anchor(today), s10, uew, cfg.glide_weeks, cfg.s10_target_pct, cfg.uew_target
+    )
     set_setting(GLIDE_KEY, _dump(rec))
     if load_glide() != rec:
         raise RuntimeError("the envelope glide record did not persist")
@@ -128,6 +131,27 @@ def start_glide(result: ShockResult, today: date) -> GlideRecord:
         rec.weeks,
     )
     return rec
+
+
+def glide_anchor(today: date) -> date:
+    """The glide's start date: the current run boundary's ET date when one exists on or before
+    *today* (R7: "measured from the run boundary"), else *today*. A boundary that cannot be read
+    raises (the caller fails closed)."""
+    from src.storage.run_boundary import current
+
+    b = current()
+    return b.day if b is not None and b.day <= today else today
+
+
+def reset_glide() -> GlideRecord | None:
+    """Delete the glide record (``python -m scripts.envelope reset-glide``; Run 2 foundations
+    Task 2). Returns the record removed, or None when there was none. The next live measurement
+    while ``envelope_enforce`` is ``on`` writes a fresh one from that measurement."""
+    from src.storage.system_settings import delete_setting
+
+    old = load_glide()
+    delete_setting(GLIDE_KEY)
+    return old
 
 
 def _step(rec: GlideRecord, day: date) -> int:

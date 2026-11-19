@@ -10,6 +10,8 @@ Usage:
     python -m scripts.envelope switch NAME VALUE     # set one (source "cli"), with a Telegram notice
     python -m scripts.envelope apply-reports         # apply the PASSed files in data/envelope_reports/
     python -m scripts.envelope reset-slow-breaker    # the human reset of the 20-session drawdown breaker
+    python -m scripts.envelope reset-glide --yes [--allow-above-target]   # delete the glide record (a run boundary)
+    python -m scripts.envelope rewindow-slow-breaker [--at ISO]   # restart the slow window without a trip
 
 In live every switch reads its default whatever is stored (``spxw_ready`` excepted), so a value
 set here takes effect in paper only.
@@ -20,6 +22,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from src.common.envelope_types import EnvelopeSnapshot
@@ -29,7 +32,13 @@ from src.common.schemas import EnvelopeReportResult
 from src.notify.notices import send_notice
 from src.storage import slow_breaker
 from src.storage.db import init_db
-from src.storage.envelope_state import glide_span, latest_snapshot, limits_on, load_glide
+from src.storage.envelope_state import (
+    glide_span,
+    latest_snapshot,
+    limits_on,
+    load_glide,
+    reset_glide,
+)
 from src.storage.envelope_switches import (
     REPORTS_DIR,
     SWITCHES,
@@ -192,6 +201,62 @@ def _reset_slow_breaker() -> int:
     return 0
 
 
+def _reset_glide(yes: bool, allow_above_target: bool) -> int:
+    """Delete the glide record so the next live measurement starts a fresh one anchored at the
+    run boundary (Run 2 foundations Task 2, R-A2). Refuses above target without the flag: a reset
+    with a full book would re-anchor L(t) above the target (the P9 failure)."""
+    from src.common.config import get_envelope_cfg
+
+    try:
+        rec = load_glide()
+    except Exception as exc:
+        print(f"error: the glide record could not be read ({exc})", file=sys.stderr)
+        return 1
+    if rec is None:
+        print("no glide record: nothing to reset")
+        return 0
+    print(f"would delete: {_glide_text()}")
+    if not yes:
+        print("not deleted: re-run with --yes")
+        return 1
+    target = get_envelope_cfg().s10_target_pct
+    snap = latest_snapshot("live")
+    if snap is not None and snap.result.s10 > target and not allow_above_target:
+        print(
+            f"refused: the latest live S10_gross is {snap.result.s10:.1f}% above the {target:.1f}% "
+            "target; a new glide would start above it (use --allow-above-target to do it anyway)"
+        )
+        return 1
+    removed = reset_glide()
+    text = (
+        "Envelope glide reset by hand"
+        + (f" (it started {removed.start_date})" if removed else "")
+        + ". The next live measurement starts a new one from the run boundary."
+    )
+    print(text)
+    asyncio.run(send_notice(text))
+    return 0
+
+
+def _rewindow_slow_breaker(at: str | None) -> int:
+    """Restart the slow drawdown window at *at* (default now) without a trip (R-A3)."""
+    try:
+        instant = datetime.fromisoformat(at.replace("Z", "+00:00")) if at else None
+        if instant is not None and instant.tzinfo is None:
+            raise ValueError("--at needs a timezone (end it with Z or +00:00)")
+        stamp = slow_breaker.rewindow(instant)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"error: the slow breaker state could not be read ({exc})", file=sys.stderr)
+        return 1
+    text = f"Slow breaker window restarted at {stamp.isoformat()} (no trip cleared)."
+    print(text)
+    asyncio.run(send_notice(text))
+    return 0
+
+
 def _apply_reports() -> int:
     messages = apply_reports()
     if not messages:
@@ -214,6 +279,13 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "reset-slow-breaker", help="clear a tripped slow drawdown breaker (a human reset)"
     )
+    g = sub.add_parser("reset-glide", help="delete the glide record (a run boundary)")
+    g.add_argument("--yes", action="store_true")
+    g.add_argument("--allow-above-target", action="store_true")
+    w = sub.add_parser(
+        "rewindow-slow-breaker", help="restart the slow drawdown window without a trip"
+    )
+    w.add_argument("--at", default=None, help="ISO instant, a trailing Z means UTC (default now)")
     a = p.parse_args(argv)
 
     init_db()
@@ -225,6 +297,10 @@ def main(argv: list[str] | None = None) -> int:
         return _switch(a.name, a.value)
     if a.cmd == "reset-slow-breaker":
         return _reset_slow_breaker()
+    if a.cmd == "reset-glide":
+        return _reset_glide(a.yes, a.allow_above_target)
+    if a.cmd == "rewindow-slow-breaker":
+        return _rewindow_slow_breaker(a.at)
     return _apply_reports()
 
 
