@@ -63,21 +63,56 @@ def per_share_count(inputs: ValueInputs, years: list[Year]) -> float | None:
     return years[0].shares if years else None
 
 
+def _median_margin_base(
+    inputs: ValueInputs, years: list[Year], sbc_share: float
+) -> tuple[float | None, float | None]:
+    """The cyclical path's base and the median margin it is built from: the 5-year median of
+    (FCF less *sbc_share* of SBC) / revenue, times TTM revenue. ``(None, None)`` without a
+    margin or a TTM revenue."""
+    margins = [
+        (y.fcf - sbc_share * (y.sbc or 0.0)) / y.revenue
+        for y in years[:5]
+        if y.fcf is not None and y.revenue
+    ]
+    revenue = _ttm(inputs, "revenue")
+    if not margins or revenue is None:
+        return None, None
+    med = median(margins)
+    return med * revenue, med
+
+
+def _ttm_trough(
+    inputs: ValueInputs, sbc_share: float, median_margin: float | None, min_share: float
+) -> bool:
+    """True when the TTM FCF margin, on the same SBC basis as the base, is under *min_share* of
+    the 5-year median margin (Run 2 Task 29, operator ruling R-G1): a capex-ramp trough. It needs
+    a positive median and a TTM FCF and revenue; anything else reads as no trough."""
+    if min_share <= 0.0 or median_margin is None or median_margin <= 0.0:
+        return False
+    fcf, revenue = gates.ttm_fcf(inputs), _ttm(inputs, "revenue")
+    if fcf is None or not revenue or revenue <= 0.0:
+        return False
+    ttm_margin = (fcf - sbc_share * (_ttm(inputs, "sbc") or 0.0)) / revenue
+    return ttm_margin < min_share * median_margin
+
+
 def normalised_fcf(
-    inputs: ValueInputs, years: list[Year], company_class: CompanyClass, sbc_share: float
+    inputs: ValueInputs,
+    years: list[Year],
+    company_class: CompanyClass,
+    sbc_share: float,
+    ttm_margin_min_share: float = 0.0,
 ) -> float | None:
     """TTM FCF less *sbc_share* of TTM SBC; for a cyclical, the 5-year median of that margin
-    times TTM revenue. Untagged SBC counts as zero."""
+    times TTM revenue. Untagged SBC counts as zero. An operating name whose TTM margin is under
+    *ttm_margin_min_share* of its own 5-year median takes the cyclical base too (a capex-ramp
+    trough is not the steady state; 0, the default, never resets)."""
     if company_class == "cyclical":
-        margins = [
-            (y.fcf - sbc_share * (y.sbc or 0.0)) / y.revenue
-            for y in years[:5]
-            if y.fcf is not None and y.revenue
-        ]
-        revenue = _ttm(inputs, "revenue")
-        if not margins or revenue is None:
-            return None
-        return median(margins) * revenue
+        return _median_margin_base(inputs, years, sbc_share)[0]
+    if company_class == "operating" and ttm_margin_min_share > 0.0:
+        base, med = _median_margin_base(inputs, years, sbc_share)
+        if base is not None and _ttm_trough(inputs, sbc_share, med, ttm_margin_min_share):
+            return base
     fcf = gates.ttm_fcf(inputs)
     if fcf is None:
         return None
@@ -265,8 +300,8 @@ def build_scorecard(inputs: ValueInputs, cfg: ValueCfg) -> ValueScorecard:
     assert inputs.price is not None
 
     v = rules.valuation
-    nfcf = normalised_fcf(inputs, years, company_class, 1.0)
-    gfcf = normalised_fcf(inputs, years, company_class, v.growth_sbc_share)
+    nfcf = normalised_fcf(inputs, years, company_class, 1.0, v.ttm_margin_min_share)
+    gfcf = normalised_fcf(inputs, years, company_class, v.growth_sbc_share, v.ttm_margin_min_share)
     per_share = per_share_count(inputs, years)
     nfcf_ps = None if nfcf is None or not per_share else nfcf / per_share
     gfcf_ps = None if gfcf is None or not per_share else gfcf / per_share

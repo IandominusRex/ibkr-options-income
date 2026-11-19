@@ -1660,6 +1660,10 @@ class ValueValuationCfg(_ValueModel):
     realised_cap_growth: float = 0.20
     growth_sbc_share: float = 0.5
     terminal_value_max_share: float = 0.75
+    # Run 2 Task 29 (operator ruling R-G1, 2026-11-19): an operating name whose TTM FCF margin (on
+    # the list's SBC basis) is under this share of its own 5-year median margin takes the cyclical
+    # path's base (the median margin x TTM revenue); 0 turns the reset off.
+    ttm_margin_min_share: float = 0.5
 
     @model_validator(mode="after")
     def _rates_above_growth(self) -> ValueValuationCfg:
@@ -1670,6 +1674,8 @@ class ValueValuationCfg(_ValueModel):
             raise ValueError("value valuation.discount_rate_deep must exceed g_floor")
         if self.dcf_years < 2:
             raise ValueError("value valuation.dcf_years must be at least 2")
+        if not 0.0 <= self.ttm_margin_min_share <= 1.0:
+            raise ValueError("value valuation.ttm_margin_min_share must be between 0 and 1")
         return self
 
 
@@ -2098,7 +2104,7 @@ class ValueCfg(_ValueModel):
     """The value book (config/value.yaml). Parts 1-4: the scorecard, the shadow record, its
     re-evaluations and Claude as the analyst; nothing that trades."""
 
-    ruleset_version: str = "v4"
+    ruleset_version: str = "v5"
     db_url: str = "sqlite:///data/value.db"
     universe: ValueUniverseCfg = Field(default_factory=ValueUniverseCfg)
     ticker_file: ValueTickerFileCfg = Field(default_factory=ValueTickerFileCfg)

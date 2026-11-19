@@ -26,7 +26,7 @@ from pathlib import Path
 
 from src.common.config import get_config
 from src.common.value_commands import proposal_fingerprint
-from src.common.value_text import ListNote, ValueNoteView
+from src.common.value_text import ListNote, ValueNoteView, sanity_quarantined
 
 log = logging.getLogger(__name__)
 
@@ -479,14 +479,15 @@ def read_notes(symbols: list[str]) -> dict[str, ValueNoteView] | None:
                 f"margin_of_safety FROM value_effective WHERE symbol IN ({marks})",
                 names,
             ).fetchall()
-            py_fv = {
-                str(sym): {"deep_value": d, "quality_growth": g}
-                for sym, d, g in con.execute(
-                    "SELECT symbol, fair_value_deep, fair_value_growth FROM value_ticker_files "
-                    f"WHERE symbol IN ({marks})",
-                    names,
-                )
-            }
+            py_fv: dict[str, dict[str, float | None]] = {}
+            prices: dict[str, float | None] = {}
+            for sym, d, g, px in con.execute(
+                "SELECT symbol, fair_value_deep, fair_value_growth, price FROM value_ticker_files "
+                f"WHERE symbol IN ({marks})",
+                names,
+            ):
+                py_fv[str(sym)] = {"deep_value": d, "quality_growth": g}
+                prices[str(sym)] = px
             held = {
                 str(sym): float(sh or 0.0)
                 for sym, sh in con.execute(
@@ -521,6 +522,7 @@ def read_notes(symbols: list[str]) -> dict[str, ValueNoteView] | None:
     for sym, ln, verdict, by, fair, ceiling, mos in eff:
         symbol = str(sym).upper()
         python_fair = py_fv.get(symbol, {}).get(str(ln))
+        price = prices.get(symbol)
         by_symbol.setdefault(symbol, []).append(
             ListNote(
                 list_name=str(ln),
@@ -530,6 +532,7 @@ def read_notes(symbols: list[str]) -> dict[str, ValueNoteView] | None:
                 effective_fair_value=fair,
                 margin=mos,
                 put_ceiling=ceiling,
+                withheld=sanity_quarantined(python_fair, price) or sanity_quarantined(fair, price),
             )
         )
     out: dict[str, ValueNoteView] = {}

@@ -10,9 +10,11 @@
 # calibration dry run; v2 (Part 2) adds `rules.exits` before the shadow ledger's first row and
 # changes no entry rule; v3 (Part 3) adds `rules.reevaluation` (spec §7.1) and the exit engine's
 # Part 3 rules (shock stops, the 8-K and going-concern thesis exits), and changes no entry rule;
-# v4 (Part 4) adds `rules.claude` (spec §8.2, §8.4) and changes nothing else.
+# v4 (Part 4) adds `rules.claude` (spec §8.2, §8.4) and changes nothing else. v5 (Run 2 Track V,
+# the Mastermind spec §10.9) adds `rules.valuation.ttm_margin_min_share` (the base reset for a
+# capex-ramp trough, operator ruling 2026-11-19).
 
-ruleset_version: v4
+ruleset_version: v5
 db_url: sqlite:///data/value.db
 
 universe:
@@ -139,6 +141,7 @@ rules:
     realised_cap_growth: 0.20
     growth_sbc_share: 0.5
     terminal_value_max_share: 0.75
+    ttm_margin_min_share: 0.5   # TTM FCF margin under this share of its 5-year median: the median base (cyclical path); 0 = off
 
   quality_growth:            # spec §6.0, the entry rule
     revenue_cagr_min_pct: 10.0

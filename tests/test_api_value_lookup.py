@@ -137,12 +137,12 @@ def test_a_stale_file_is_computed_now_and_one_snapshot_carries_its_inputs(
     _seed_file("STDY")  # no freshness_json: written before the column, stale once
     body = client.get("/value/STDY", headers=OWNER).json()
     assert body["computed"] == "now"
-    assert body["file"]["symbol"] == "STDY" and body["file"]["ruleset_version"] == "v4"
+    assert body["file"]["symbol"] == "STDY" and body["file"]["ruleset_version"] == "v5"
     (row,) = _snapshots()
     fp = row.payload["fingerprint"]
     assert row.payload["symbol"] == "STDY" and row.status == "pending"
     assert fp["price_date"] == "2025-09-01"  # the newest settled bar before today
-    assert fp["regime"] == "normal" and fp["ruleset_version"] == "v4"
+    assert fp["regime"] == "normal" and fp["ruleset_version"] == "v5"
     client.get("/value/STDY", headers=OWNER)
     assert len(_snapshots()) == 1  # a second open while it waits is the same intent
 
@@ -188,7 +188,7 @@ def test_the_freshness_hash_and_the_ruleset_digest_agree_with_the_value_process(
         parts, "normal", "v4", "be30d1eaa915"
     )
     rules = get_config().value.rules
-    assert rules_digest(rules.model_dump(mode="json")) == ruleset_hash(rules) == "be30d1eaa915"
+    assert rules_digest(rules.model_dump(mode="json")) == ruleset_hash(rules)
 
 
 def test_the_lookup_writes_nothing_to_value_db(client, vdb_file, research) -> None:

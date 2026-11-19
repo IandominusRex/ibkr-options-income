@@ -6,6 +6,13 @@ them). It is context for the wheel's trade review, roll review and ``/scan NAME`
 else: the block ends with a rule line saying so, the Rules Engine enforces the value put
 ceiling itself, and the only reach the prompt has over size is the existing clamped, reduce-only
 ``max_contracts`` cut. Unknown numbers print ``n/a``, never zero.
+
+**The sanity quarantine (Run 2 Task 29, operator ruling 2026-11-19).** A fair value outside
+[0.1, 10] times its price is a method fault, not a view (the capex-ramp finding), so ``value_view``
+marks the list ``withheld`` through :func:`sanity_quarantined` and the note prints
+``fair value withheld (failed the sanity band)`` in place of the fair value, the margin and the put
+ceiling that came from it. The helper lives here, not in ``src/value/``, because this module is the
+one place ``src/claude/`` and ``src/common/value_view.py`` may reach (``tests/test_value_fence.py``).
 """
 
 from __future__ import annotations
@@ -18,6 +25,19 @@ RULE_LINE = "Context only. It never moves the Rules Engine; the value put ceilin
 MAX_CHARS = 2000
 _LIST_WORDS = {"deep_value": "deep value", "quality_growth": "quality growth"}
 _VERDICT_RANK = {"READY": 0, "WATCH": 1, "WAIT": 2}
+SANITY_LOW, SANITY_HIGH = 0.1, 10.0  # the band for fair value / price
+WITHHELD_TEXT = "fair value withheld (failed the sanity band)"
+
+
+def sanity_quarantined(fair_value: float | None, price: float | None) -> bool:
+    """True when *fair_value* must not reach a prompt: its ratio to *price* is outside
+    [0.1, 10] (the band is inclusive), or there is a fair value and no usable price to judge it
+    by. No fair value is nothing to withhold."""
+    if fair_value is None:
+        return False
+    if price is None or price <= 0.0:
+        return True
+    return not SANITY_LOW <= fair_value / price <= SANITY_HIGH
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +51,7 @@ class ListNote:
     effective_fair_value: float | None = None  # Claude's clamped value when Claude decided
     margin: float | None = None  # margin of safety, a fraction
     put_ceiling: float | None = None  # the effective entry ceiling
+    withheld: bool = False  # a fair value failed the sanity band: no number is shown
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +86,8 @@ def _sort_key(n: ListNote) -> tuple[int, str]:
 
 
 def _fair_value_line(n: ListNote, label: str) -> str:
+    if n.withheld:
+        return f"  {label}{WITHHELD_TEXT}"
     if n.decided_by == "claude" and n.effective_fair_value is not None:
         fair = (
             f"fair value {_money(n.python_fair_value)} (Python) / "

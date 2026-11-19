@@ -195,6 +195,53 @@ def test_read_notes_reads_the_effective_verdicts_holding_exit_and_reevaluation(
     assert "quality growth: READY (Claude)" in text and "sell half at $180.00" in text
 
 
+def test_a_fair_value_outside_the_sanity_band_is_withheld_from_the_note(value_book_db) -> None:
+    """Run 2 Task 29 (operator ruling): GOOGL's Python fair value of $10.86 against $281 is a method
+    fault, not a view. The note keeps the verdict and says the number was withheld; the margin and
+    the put ceiling that came from it go too. A sane list on the same name is shown."""
+    ticker_file(
+        "GOOGL",
+        fair_value_deep=10.86,
+        price=281.45,
+        effective={"deep_value": ("WAIT", "python"), "quality_growth": ("WATCH", "python")},
+    )
+    with value_session() as s:
+        row = s.get(ValueTickerFileRow, "GOOGL")
+        row.fair_value_growth = 200.0
+        for name, fair, ceiling, margin in (
+            ("deep_value", 10.86, 7.06, -24.9),
+            ("quality_growth", 200.0, 130.0, -0.41),
+        ):
+            eff = s.get(ValueEffectiveRow, ("GOOGL", name))
+            eff.fair_value, eff.entry_ceiling, eff.margin_of_safety = fair, ceiling, margin
+    notes = vv.read_notes(["GOOGL"])
+    assert notes is not None
+    by = {x.list_name: x for x in notes["GOOGL"].lists}
+    assert by["deep_value"].withheld is True and by["quality_growth"].withheld is False
+    text = vt.render_value_notes(["GOOGL"], notes)
+    assert "  deep value: fair value withheld (failed the sanity band)" in text
+    assert "10.86" not in text and "7.06" not in text and "-2490%" not in text
+    assert "deep value: WAIT (Python)" in text  # the verdict is not a number: it stays
+    assert (
+        "  quality growth: fair value $200.00 (Python) · margin -41% · value put ceiling $130.00"
+        in text
+    )
+    block = value_context.load_value_block(["GOOGL"], NOW_AWARE)
+    assert block is not None and "withheld (failed the sanity band)" in block
+
+
+def test_a_claude_fair_value_outside_the_band_is_withheld_too(value_book_db) -> None:
+    ticker_file(
+        "GOOGL", fair_value_deep=140.0, price=98.0, effective={"deep_value": ("READY", "claude")}
+    )
+    with value_session() as s:
+        eff = s.get(ValueEffectiveRow, ("GOOGL", "deep_value"))
+        eff.fair_value = 2000.0  # 20x the price
+    notes = vv.read_notes(["GOOGL"])
+    assert notes is not None and notes["GOOGL"].lists[0].withheld is True
+    assert "2,000" not in vt.render_value_notes(["GOOGL"], notes)
+
+
 def test_read_notes_on_a_missing_file_is_none_and_the_block_is_absent(
     tmp_path, monkeypatch
 ) -> None:

@@ -26,7 +26,7 @@ def test_the_example_spells_out_exactly_the_model_defaults() -> None:
 
 def test_get_config_loads_the_value_block() -> None:
     cfg = get_config().value
-    assert cfg.ruleset_version == "v4"
+    assert cfg.ruleset_version == "v5"
     assert cfg.rules.margin_of_safety.deep_value[MarketRegime.NORMAL] == 25.0
     assert cfg.rules.margin_of_safety.quality_growth[MarketRegime.CRISIS] == 25.0
     assert cfg.rules.valuation.discount_rate_growth == 0.08
@@ -65,32 +65,52 @@ def test_a_frozen_version_refuses_rules_that_no_longer_match(monkeypatch) -> Non
     monkeypatch.setitem(FROZEN, "v9", "000000000000")
     with pytest.raises(ValueError, match="frozen"):
         ruleset_id(ValueCfg(ruleset_version="v9"))
-    assert ruleset_id(ValueCfg()) == ("v4", ruleset_hash(ValueCfg().rules))
+    assert ruleset_id(ValueCfg()) == ("v5", ruleset_hash(ValueCfg().rules))
 
 
-def _hash_without(*blocks: str) -> str:
+def _hash_without(*blocks: str, base_reset: bool = False) -> str:
     rules = ValueCfg().rules.model_dump(mode="json")
     for block in blocks:
         del rules[block]
+    if base_reset:  # v5's one valuation key (Run 2 Task 29): take it out to compare with v1-v4
+        del rules["valuation"]["ttm_margin_min_share"]
     blob = json.dumps(rules, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
 
-def test_v1_to_v3_stay_pinned_and_v4_is_frozen() -> None:
+def test_v1_to_v4_stay_pinned_and_v5_is_the_example_version() -> None:
     """Part 1 froze v1 (the entry rules), Part 2 v2 (+ exits), Part 3 v3 (+ re-evaluation);
-    Part 4 froze v4 = v3 + Claude's bounds, before Claude's first read (spec §8.2)."""
+    Part 4 froze v4 = v3 + Claude's bounds, before Claude's first read (spec §8.2). v5 (Run 2
+    Track V) is the example version; its pin lands with Task 33, once the rules are final."""
     assert FROZEN["v1"] == "e1a1b3b096b1" and FROZEN["v2"] == "d07717fe5348"
-    assert FROZEN["v3"] == "ad8841127029"
-    assert FROZEN["v4"] == ruleset_hash(ValueCfg().rules)
-    assert ruleset_id(get_config().value) == ("v4", FROZEN["v4"])
+    assert FROZEN["v3"] == "ad8841127029" and FROZEN["v4"] == "be30d1eaa915"
+    assert ruleset_id(get_config().value)[0] == "v5"
+    assert ruleset_id(get_config().value)[1] != FROZEN["v4"]
+
+
+def test_v5_differs_from_v4_only_by_the_base_reset_key() -> None:
+    """Run 2 Task 29: take the one new valuation key out and the rules hash exactly as v4's."""
+    assert _hash_without(base_reset=True) == FROZEN["v4"]
+
+
+def test_the_base_reset_key_is_a_rule_and_bounded() -> None:
+    cfg = ValueCfg()
+    assert cfg.rules.valuation.ttm_margin_min_share == 0.5
+    moved = ValueCfg(**{"rules": {"valuation": {"ttm_margin_min_share": 0.6}}})
+    assert ruleset_hash(moved.rules) != ruleset_hash(cfg.rules)
+    off = ValueCfg(**{"rules": {"valuation": {"ttm_margin_min_share": 0.0}}})
+    assert off.rules.valuation.ttm_margin_min_share == 0.0
+    for bad in (-0.1, 1.5):
+        with pytest.raises(ValidationError):
+            ValueCfg(**{"rules": {"valuation": {"ttm_margin_min_share": bad}}})
 
 
 def test_v4_changes_no_python_rule() -> None:
     """Without the claude block the rules hash exactly as v3's, and so on down: no Python
     verdict, exit threshold or re-evaluation threshold moves."""
-    assert _hash_without("claude") == FROZEN["v3"]
-    assert _hash_without("claude", "reevaluation") == FROZEN["v2"]
-    assert _hash_without("claude", "reevaluation", "exits") == FROZEN["v1"]
+    assert _hash_without("claude", base_reset=True) == FROZEN["v3"]
+    assert _hash_without("claude", "reevaluation", base_reset=True) == FROZEN["v2"]
+    assert _hash_without("claude", "reevaluation", "exits", base_reset=True) == FROZEN["v1"]
 
 
 def test_claudes_bounds_are_in_the_ruleset_and_its_switches_are_not() -> None:
@@ -178,7 +198,9 @@ def test_the_book_is_off_and_holds_no_cash_back_by_default() -> None:
     assert (book.name_cap_pct, book.max_positions, book.max_list_share_pct) == (8.0, 20, 70.0)
     assert book.release.min_profit_pct == 0.0 and book.release.preferred_profit_pct == 25.0
     assert book.tiers.deep_value == [(25.0, 3.0), (35.0, 5.0), (45.0, 8.0)]
-    assert ruleset_hash(ValueCfg(**{"book": {"enabled": True}}).rules) == FROZEN["v4"]
+    assert ruleset_hash(ValueCfg(**{"book": {"enabled": True}}).rules) == ruleset_hash(
+        ValueCfg().rules
+    )
 
 
 def test_nonsense_book_keys_are_refused() -> None:
