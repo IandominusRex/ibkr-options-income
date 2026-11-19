@@ -1376,6 +1376,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/discretionary/intents/{intent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Intent */
+        get: operations["get_intent_discretionary_intents__intent_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discretionary/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Budget */
+        get: operations["get_budget_discretionary_budget_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scoreboard": {
         parameters: {
             query?: never;
@@ -2750,6 +2784,78 @@ export interface components {
             next_day?: string | null;
         };
         /**
+         * DiscretionaryBudget
+         * @description The 5-point budget (``envelope.discretionary_budget_points``) and how much of it the manual
+         *     shares used when the newest intent was measured: the API cannot measure the book itself, so
+         *     ``used_points`` is the value the drain stored then, labelled with its time.
+         */
+        DiscretionaryBudget: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Budget Points */
+            budget_points: number;
+            /** Used Points */
+            used_points?: number | null;
+            /** Left Points */
+            left_points?: number | null;
+            /** Measured At */
+            measured_at?: string | null;
+            /** Intent Id */
+            intent_id?: number | null;
+            /** S10 Target2 Pct */
+            s10_target2_pct: number;
+        };
+        /** DiscretionaryIntent */
+        DiscretionaryIntent: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Id */
+            id: number;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /** Symbol */
+            symbol: string;
+            /** Qty */
+            qty: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "sent" | "refused" | "cancelled" | "expired";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Requested By */
+            requested_by: string;
+            /** Reason */
+            reason?: string | null;
+            numbers?: components["schemas"]["IntentNumbers"] | null;
+            /** Order Ref */
+            order_ref?: string | null;
+            /** Result */
+            result?: string | null;
+            /** Reasons */
+            reasons?: string[];
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
+        /**
          * DossierEvent
          * @description An upcoming dated catalyst (not earnings) that the model proposed and Python verified.
          *
@@ -3158,6 +3264,56 @@ export interface components {
             /** Bottoming Cancelled On */
             bottoming_cancelled_on?: string | null;
             inputs?: components["schemas"]["RegimeInputs"];
+        };
+        /**
+         * IntentNumbers
+         * @description The decision-time measurement the drain stored on the intent (``numbers``). A sell, which
+         *     lowers risk and meets no budget, carries only ``over_budget`` and nothing else.
+         */
+        IntentNumbers: {
+            /**
+             * Over Budget
+             * @default false
+             */
+            over_budget: boolean;
+            /** S10 Before */
+            s10_before?: number | null;
+            /** S10 After */
+            s10_after?: number | null;
+            /** S20 Before */
+            s20_before?: number | null;
+            /** S20 After */
+            s20_after?: number | null;
+            /** Uew Before */
+            uew_before?: number | null;
+            /** Uew After */
+            uew_after?: number | null;
+            /** T20 Before */
+            t20_before?: number | null;
+            /** T20 After */
+            t20_after?: number | null;
+            /** S10 Limit */
+            s10_limit?: number | null;
+            /** S20 Limit */
+            s20_limit?: number | null;
+            /** Uew Limit */
+            uew_limit?: number | null;
+            /** T20 Limit */
+            t20_limit?: number | null;
+            /** Budget */
+            budget?: number | null;
+            /** Budget Used Before */
+            budget_used_before?: number | null;
+            /** Budget Used After */
+            budget_used_after?: number | null;
+            /** Budget Left Before */
+            budget_left_before?: number | null;
+            /** Budget Left After */
+            budget_left_after?: number | null;
+            /** Mid */
+            mid?: number | null;
+            /** Measured At */
+            measured_at?: string | null;
         };
         /** LedgerBasisPoint */
         LedgerBasisPoint: {
@@ -8598,6 +8754,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RiskEnvelopeResponse"];
+                };
+            };
+        };
+    };
+    get_intent_discretionary_intents__intent_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                intent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscretionaryIntent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_budget_discretionary_budget_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscretionaryBudget"];
                 };
             };
         };

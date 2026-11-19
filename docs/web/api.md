@@ -1813,6 +1813,23 @@ QYLD return over the run, `null` unmeasured); `run1_line` (the one labelled Run 
 `gaps`; `protections` (`{ name, value, changed_at, last_fired }` for the eight protections: envelope enforce, slow
 breaker, stacking rule, group cap, leveraged sleeve, repair proposals, hedge bridge, LES; `last_fired` `null` = never).
 
+### `GET /discretionary/intents/{id}` and `GET /discretionary/budget`
+
+The manual order form's two reads (Run 2 foundations Task 23). Read-only and owner-only
+(`src/api/routers/discretionary.py`), through the API's read-only session on the trading DB; nothing is written
+(the form's writes are the `discretionary_order` and `discretionary_confirm` commands, `docs/web/commands.md`).
+
+`GET /discretionary/intents/{id}` -> `DiscretionaryIntent`: `id`, `side`, `symbol`, `qty`, `status` (`pending`,
+`sent`, `refused`, `cancelled`, `expired`; a pending intent older than ten minutes reads `expired` here too),
+`created_at`, `decided_at`, `requested_by`, `reason` (the typed reason over the budget), `numbers`
+(`IntentNumbers`: `s10`, `s20`, `uew` and `t20` before and after, each limit, `budget`, `budget_used_*`,
+`budget_left_*`, `mid`, `measured_at`, `over_budget`; a sale carries only `over_budget`), `order_ref`
+(`manual:<id>`), `result`, `reasons` (the gate's reason codes when refused) and `expires_at`. `404` for an unknown id.
+
+`GET /discretionary/budget` -> `DiscretionaryBudget`: `budget_points` (`envelope.discretionary_budget_points`),
+`s10_target2_pct`, and `used_points`, `left_points`, `measured_at`, `intent_id` read from the newest buy intent that
+carries a stored measurement (the API cannot measure the book itself). All four are `null` before the first check.
+
 ### `GET /envelope`
 
 The risk envelope as the trading process last measured it. Read-only and owner-only

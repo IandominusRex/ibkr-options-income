@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { AssessedBrowser } from "@/components/options/AssessedBrowser";
 import { DrainWarning } from "@/components/shell/DrainWarning";
 import { useControls } from "@/components/shell/BotCard";
@@ -61,7 +62,15 @@ export function TradesPage() {
     <div className={SHELL}>
       <div className="flex items-center justify-between gap-3">
         {heading}
-        <RefreshButton label="Refresh trades" className="-mr-2" />
+        <div className="flex items-center gap-1">
+          <Link
+            href="/trades/manual"
+            className="inline-flex min-h-11 items-center rounded-full px-3 text-[0.8125rem] font-semibold text-muted hover:bg-sunk hover:text-content"
+          >
+            Manual order
+          </Link>
+          <RefreshButton label="Refresh trades" className="-mr-2" />
+        </div>
       </div>
       {/* One null-rendering watcher per Approve in flight, so a failed or expired one comes back
           from any view (hooks cannot be looped, hence a component per id). */}

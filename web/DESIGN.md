@@ -909,6 +909,20 @@ Operate. Dials as the project default. Built in web overhaul Part 2
   the day (not today) and the strategy (not All) it was opened from, and Back to Trades on the proposal's page
   returns to them; opened from Home or a bare link it goes to plain Trades. Credit spreads keeps its day in `?day=`
   as History does. No new token, colour, font, radius or elevation.
+- **Manual order (2026-11-19, Run 2 foundations Task 23):** a quiet "Manual order" link beside Refresh in the
+  Trades title row opens `/trades/manual`, under a Trades back link. One card to fill (Buy or Sell, symbol, whole
+  shares, "Check the order" secondary; Start over replaces it once an order is checked) and the discretionary
+  budget beneath it (used of 5 points as last measured, with the time, a hatched n/a before the first check, and
+  the sentence "At the 10% second target the budget stays 5 points, so the system's own room shrinks to 5."). The
+  checked order is a second card: title, a status word (Ready to send, Over the budget, Sent, Refused, Expired),
+  one sentence on the limit price, then a stub in the stub face: S10, S20, U_ew and T20 before and after, each
+  with its limit (L(t) for S10 and U_ew, "no limit" when T20 is not on), and the budget left before and after as the
+  total line. Over the budget a labelled reason field (at least 10 characters, a count of what is missing) must
+  be filled before the one lime Send enables; a sale shows no stub and no reason ("A sale lowers risk, so there is
+  no budget test"). A refusal is the flag word with each reason in words; in live a second lime "Confirm in live"
+  replaces Send. Every figure is Python's (the form computes nothing). Built from Card, Stub's perforation and
+  line type, StatusWord, SegmentedControl, Button and the Field classes; no new token, colour, font, radius or
+  elevation. Not inspected in a browser and not sent to the finish reviewer (built without a browser tool).
 
 ### Portfolio
 Operate. Dials as the project default. Built in web overhaul Part 3
@@ -1271,6 +1285,12 @@ sibling keys; re-run the check after edits.
   legacy pages that Parts 2-4 have yet to restyle.
 
 ## Decision Log
+
+- 2026-11-19: **The manual order form on Trades** (Run 2 foundations Task 23). Added `ManualOrder` (a form card and an
+  order card, Surfaces, Trades) at `/trades/manual`, reached by a quiet link in the Trades title row. It reuses the
+  stub's perforation and figure face for the envelope before and after, so a quote never reads as a fill and an
+  unknown is a hatched n/a. Lime stays on the single Send (or the live Confirm); a refusal is a flag word with its
+  reasons in words, never red. No new token, colour, font, radius or elevation.
 
 - 2026-11-19: **The mandate card and the protection strip on Home** (Run 2 foundations Task 15). Added the two cards
   (Surfaces, Home). A breach is a flag word with the leg named, not red, because the figures are percents and the

@@ -19,6 +19,7 @@ import { metadata as ledgerTrades } from "./ledger/trades/page";
 import { metadata as news } from "./news/page";
 import { metadata as portfolio } from "./portfolio/page";
 import { metadata as trades } from "./trades/page";
+import { metadata as manualOrder } from "./trades/manual/page";
 import * as home from "./page";
 import { metadata as more } from "./more/layout";
 import { metadata as claude } from "./more/claude/layout";
@@ -41,6 +42,7 @@ describe("route titles (web overhaul Part 4, ruling 23)", () => {
 
   it.each([
     ["Trades", trades],
+    ["Manual order", manualOrder],
     ["Portfolio", portfolio],
     ["Activity", activity],
     ["How it works", explain],
@@ -97,7 +99,7 @@ describe("route titles (web overhaul Part 4, ruling 23)", () => {
   );
 
   it("no title carries an em dash", async () => {
-    const all = [activity, explain, ledgerImport, ledgerTrades, news, portfolio, trades, more, claude, research, universe];
+    const all = [activity, explain, ledgerImport, ledgerTrades, news, portfolio, trades, manualOrder, more, claude, research, universe];
     for (const m of all) expect(String(m.title)).not.toContain("—");
   });
 });
