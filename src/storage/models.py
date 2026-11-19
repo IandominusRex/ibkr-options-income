@@ -1114,3 +1114,29 @@ class StabilisationDayRow(Base):
     reasons: Mapped[list] = mapped_column(JSON, default=list)
     inputs: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class DiscretionaryIntentRow(Base):
+    """One operator ``/buy`` or ``/sell`` request (Run 2 foundations Task 21; rulings R-E1 to R-E3).
+
+    ``pending`` until it is sent, refused (a gate said no), cancelled (the Cancel tap) or expired
+    (ten minutes), after which it can never be sent. ``numbers`` is the decision-time measurement
+    (S10, S20, U_ew, T20 and L(t) before and after, the budget used before and after), ``reason``
+    the typed reason over the budget, ``order_ref`` the ``manual:<id>`` the order carries and
+    ``result`` what the stock order did. Written only by ``src/storage/discretionary.py``; the
+    API reads it and writes nothing."""
+
+    __tablename__ = "discretionary_intents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    side: Mapped[str] = mapped_column(String(4))  # BUY | SELL
+    symbol: Mapped[str] = mapped_column(String(16), index=True)
+    qty: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12), default="pending", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    requested_by: Mapped[str] = mapped_column(String(12), default="telegram")  # telegram | web
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    numbers: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    order_ref: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    result: Mapped[str | None] = mapped_column(Text, nullable=True)

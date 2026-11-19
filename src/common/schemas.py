@@ -900,19 +900,23 @@ class StockOrderIntent(BaseModel):
     """One stock order the stock order path may send (risk-envelope Task 31; rulings P10, L5-L7).
 
     ``source`` is ``repair`` (a trim or a de-lever leg, which needs ``tapped``: a human tap, at
-    every autonomy level) or ``les`` (the Leveraged Entry Signal's share buys and trend-break
-    sells, paper only). ``ref_id`` names the order: ``orderRef = "<source>:<ref_id>"`` (a repair
-    proposal id and leg); None for an LES order, whose ref is ``les:<order row id>``. Gated by
-    ``risk_engine.validate_stock_order`` at decision time and again at send time.
+    every autonomy level), ``les`` (the Leveraged Entry Signal's share buys and trend-break
+    sells, paper only) or ``manual`` (the operator's ``/buy`` and ``/sell``, Run 2 foundations
+    Task 21: tapped by construction; a buy inside the 5-point discretionary budget, or over it
+    with ``override_reason``, a typed reason). ``ref_id`` names the order: ``orderRef =
+    "<source>:<ref_id>"`` (a repair proposal id and leg; a manual intent id); None for an LES
+    order, whose ref is ``les:<order row id>``. Gated by ``risk_engine.validate_stock_order`` at
+    decision time and again at send time.
     """
 
     side: Literal["BUY", "SELL"]
     symbol: str
     qty: int = Field(ge=0)
-    source: Literal["repair", "les"]
+    source: Literal["repair", "les", "manual"]
     ref_id: str | None = None
     tapped: bool = False
     reason: str = ""
+    override_reason: str | None = None
 
     @property
     def strategy(self) -> Strategy:

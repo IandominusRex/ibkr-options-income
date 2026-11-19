@@ -91,6 +91,8 @@ DETERMINISTIC = sorted(
         SRC / "storage" / "escalation.py",
         # Task 20: the unintended-position alarm (P8)
         SRC / "execution" / "position_audit.py",
+        # Task 21: the discretionary intents' table (the manual stock source's state)
+        SRC / "storage" / "discretionary.py",
     }
 )
 

@@ -19,7 +19,17 @@ from src.engine.canaries import CanaryResult, run_canaries, session_outcome
 
 DAY = date(2026, 11, 19)
 NLV = 600_000.0
-NAMES = ["s10", "uew", "s20", "per_name", "group_cap", "stacking", "underwater", "sleeve"]
+NAMES = [
+    "s10",
+    "uew",
+    "s20",
+    "per_name",
+    "group_cap",
+    "stacking",
+    "underwater",
+    "sleeve",
+    "discretionary_budget",
+]
 
 
 @pytest.fixture(autouse=True)

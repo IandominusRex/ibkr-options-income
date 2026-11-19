@@ -14,6 +14,7 @@ the cumulative budgets are consumed greedily in that order.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
 
 from src.common import hedge_view
@@ -1043,6 +1044,20 @@ def _short_calls(positions: list[PositionSnapshot], symbol: str) -> int:
     )
 
 
+def discretionary_budget_reason(
+    use_after: float | None, budget: float, *, override: bool
+) -> str | None:
+    """R10 (Run 2 foundations Task 21): the soft limit on the operator's manual buys. *use_after*
+    is the S10_gross points the manual-origin shares take once the buy is in (None: it could not
+    be measured, so ``discretionary_unmeasured``, fail closed). Above *budget* the buy needs a
+    typed reason (*override*): without one it is ``discretionary_over_budget``. Pure."""
+    if use_after is None:
+        return "discretionary_unmeasured"
+    if use_after > budget + 1e-9 and not override:
+        return "discretionary_over_budget"
+    return None
+
+
 def validate_stock_order(
     order: StockOrderIntent,
     account: AccountSnapshot,
@@ -1052,6 +1067,7 @@ def validate_stock_order(
     mid: float | None,
     attribution: Attribution | None,
     les_shares: float = 0.0,
+    manual_shares: Mapping[str, float] | None = None,
 ) -> RiskVerdict:
     """The Rules Engine's gate for a stock order (risk-envelope Tasks 31, 32a; rulings P10, L5-L7).
 
@@ -1069,6 +1085,12 @@ def validate_stock_order(
       LES shares held (``stock_sell_not_les_shares``) and never the broker's shares that back the
       wheel's calls once the value book's are set aside (``stock_sell_uncovers_call``). A sell
       lowers risk, so the envelope never blocks one.
+    * A **manual** order (``source="manual"``, the operator's ``/buy`` and ``/sell``, Task 21) needs
+      ``tapped`` (``stock_not_tapped``) and is allowed in live through these same gates. A manual
+      sell is the repair sell rule (never a value or LES share, never into the shares under a call)
+      and never meets the budget. A manual buy runs the envelope below (hard), then the budget:
+      ``discretionary_budget_reason`` on the S10 points the manual-origin shares take after the buy
+      (*manual_shares*: ``share_origin``'s manual counts per name; None is unmeasured).
     * A **buy** must pass the envelope after it: *envelope* (the room and the book on live IV)
       ``admits`` the shares (``shock_budget``, ``gross_budget``, ``t20_budget``, ``s20_budget``), whatever
       ``envelope_enforce`` reads; no envelope, or an unmeasured one, is ``envelope_unmeasured``.
@@ -1082,7 +1104,7 @@ def validate_stock_order(
     reasons: list[str] = []
     if order.source == "les" and get_config().is_live:
         reasons.append("les_paper_only")
-    if order.source == "repair" and not order.tapped:
+    if order.source in ("repair", "manual") and not order.tapped:
         reasons.append("stock_not_tapped")
     if order.qty < 1:
         reasons.append("no_shares")
@@ -1094,7 +1116,7 @@ def validate_stock_order(
         calls = _short_calls(positions, sym)
         if attribution is None:
             reasons.append("stock_book_unknown")
-        elif order.source == "repair":
+        elif order.source in ("repair", "manual"):
             if order.qty > attribution.wheel_view + 1e-9:
                 reasons.append("stock_sell_not_wheel_shares")
             elif order.qty > attribution.wheel_view - 100.0 * calls + 1e-9:
@@ -1113,11 +1135,40 @@ def validate_stock_order(
                 symbol=sym, kind="stock", qty=float(order.qty), spot=mid, book=order.source
             )
             reasons.extend(admits(room, inputs, [line]))
+            if order.source == "manual" and reasons != [UNMEASURED]:
+                reasons.extend(_manual_budget(order, sym, inputs, line, manual_shares))
     return RiskVerdict(
         candidate_id=f"{order.source}:{order.ref_id or sym}",
         verdict=Verdict.PASS if not reasons else Verdict.REJECT,
         reasons=reasons,
     )
+
+
+def _manual_budget(
+    order: StockOrderIntent,
+    sym: str,
+    inputs: ShockInputs,
+    line: BookLine,
+    manual_shares: Mapping[str, float] | None,
+) -> list[str]:
+    """The budget reason (if any) of a manual buy: the S10 the manual-origin shares take once
+    *line* is in the book (R-E1)."""
+    from dataclasses import replace
+
+    from src.engine.envelope import manual_s10_use
+
+    if manual_shares is None:
+        use_after: float | None = None
+    else:
+        after = {k.upper(): v for k, v in manual_shares.items()}
+        after[sym] = after.get(sym, 0.0) + float(order.qty)
+        use_after = manual_s10_use(replace(inputs, lines=inputs.lines + (line,)), after)
+    reason = discretionary_budget_reason(
+        use_after,
+        get_envelope_cfg().discretionary_budget_points,
+        override=bool((order.override_reason or "").strip()),
+    )
+    return [reason] if reason else []
 
 
 HEDGE_QUOTE_MAX_AGE_SECONDS = 60.0  # "fresh" (§3.10.10 item 4): a leg quote at most this old

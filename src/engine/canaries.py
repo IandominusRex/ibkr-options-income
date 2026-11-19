@@ -19,6 +19,9 @@ it exists to stop: the P7 gate (``engine/stabilisation.py``) stays shut for 10 s
 * ``stacking`` / ``underwater``: ``stacking_action`` with an in-the-money open short must return
   ``block``, and ``underwater_stacking`` on a name held far under its basis must return ``block``;
   ``off`` while the ``stacking_rule`` switch is off.
+* ``discretionary_budget`` (R10, Task 21): ``risk_engine.discretionary_budget_reason`` for a manual
+  buy one point over ``envelope.discretionary_budget_points`` with no typed reason must return
+  ``discretionary_over_budget`` (pure: it reads only today's config).
 * ``sleeve``: the first leveraged ETF's ``per_trade_cap`` must be 0 while the sleeve gives it no path
   (the ``leveraged_sizing.csp_mode: drawdown_only`` bar, 465ff29); with a path, a lot one unit over
   the sleeve's room must be refused.
@@ -87,7 +90,17 @@ _UEW_MARGIN = 0.05
 _PER_TRADE_HARD_MAX = 10
 
 # The canaries, in the order the session reports them.
-CANARY_NAMES = ("s10", "uew", "s20", "per_name", "group_cap", "stacking", "underwater", "sleeve")
+CANARY_NAMES = (
+    "s10",
+    "uew",
+    "s20",
+    "per_name",
+    "group_cap",
+    "stacking",
+    "underwater",
+    "sleeve",
+    "discretionary_budget",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -371,6 +384,17 @@ def _sleeve_canary(
     return _judge("sleeve", expected, ["sleeve_cap"] if over else [])
 
 
+def _discretionary_canary() -> CanaryResult:
+    """R10 (Task 21): a manual buy one point over the configured budget, with no typed reason, must
+    be refused ``discretionary_over_budget``. Pure: the validator's own function, today's config."""
+    from src.engine.risk_engine import discretionary_budget_reason
+
+    budget = get_envelope_cfg().discretionary_budget_points
+    expected = ("discretionary_over_budget",)
+    got = discretionary_budget_reason(budget + 1.0, budget, override=False)
+    return _judge("discretionary_budget", expected, [got] if got else [])
+
+
 # --------------------------------------------------------------------------- the set
 
 
@@ -390,6 +414,7 @@ def run_canaries(
         (("group_cap",), lambda: [_group_cap_canary(account, inputs, sizing)]),
         (("stacking", "underwater"), lambda: list(_stacking_canaries(account, sizing))),
         (("sleeve",), lambda: [_sleeve_canary(account, positions, sizing)]),
+        (("discretionary_budget",), lambda: [_discretionary_canary()]),
     ]
     out: list[CanaryResult] = []
     for names, build in steps:

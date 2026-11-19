@@ -21,6 +21,9 @@ and ``max_contracts_under`` a count that a generator or the Rules Engine applies
   reason that binds the next contract.
 * ``record_snapshot`` writes the measurement record; ``check_t20_trigger`` is H8's one-time
   switch.
+* ``manual_s10_use`` (R10, Run 2 foundations Task 21): the S10 points the operator's manual-origin
+  shares take, S10_gross(book) less S10_gross(book without those shares); ``None`` when either
+  side cannot be valued. The discretionary budget reads it (``risk_engine``).
 * ``candidate_line`` turns an opening cash-secured put into the ``BookLine`` the admission test
   adds; ``with_added`` returns the room and inputs with an accepted lot in them, so the next
   candidate of a batch is measured against a book that already holds it (Task 18).
@@ -31,6 +34,7 @@ Deterministic tier: imports no enrichment (``tests/test_regime_fence.py``).
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import date
 from typing import Literal
@@ -94,6 +98,24 @@ def admits(room: EnvelopeRoom, inputs: ShockInputs, add: list[BookLine]) -> list
     if room.s20_limit is not None and _above(after.s20, room.s20_limit, room.s20_gross):
         reasons.append(S20_BUDGET)
     return reasons
+
+
+def manual_s10_use(inputs: ShockInputs, manual_shares: Mapping[str, float]) -> float | None:
+    """R10: the S10_gross points the manual-origin shares take: S10_gross(book) less S10_gross of
+    the book without *manual_shares* (the counts ``share_origin`` gives, plus a buy's own shares
+    when the caller measures the book after it). None when either side is unmeasured. Manual shares
+    the book holds no stock line for take no S10 (they are not in the book)."""
+    base = measure(inputs)
+    stripped = inputs
+    for sym, qty in sorted(manual_shares.items()):
+        if qty > 0:  # the book's own wheel/manual stock lines; value and LES lines stay (E13)
+            stripped = without_shares(stripped, sym, qty)
+    if not base.measured:
+        return None
+    rest = measure(stripped)
+    if not rest.measured:
+        return None
+    return base.s10 - rest.s10
 
 
 def max_contracts_under(

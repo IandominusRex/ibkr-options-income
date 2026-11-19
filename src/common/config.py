@@ -2856,6 +2856,7 @@ class RiskEnvelopeCfg(_KeyedCfg):
         "s10_target2_pct",
         "glide2_end_week",
         "s20_limit_pct",
+        "discretionary_budget_points",
         "beta_sessions",
         "beta_min_sessions",
         "beta_fallback",
@@ -2904,6 +2905,9 @@ class RiskEnvelopeCfg(_KeyedCfg):
     # (paper only) no new cash-secured put opens unless S10_gross is at or under L(t), and every
     # pending repair proposal is posted daily as a must-answer card.
     escalation_pct: float = Field(default=15.0, gt=0, lt=100)
+    # R10 (Run 2 foundations Task 21): the S10 points the operator's manual buys (``/buy``) may use;
+    # over it a buy needs a second tap and a typed reason. The envelope stays hard inside it.
+    discretionary_budget_points: float = Field(default=5.0, gt=0, lt=100)
 
     @model_validator(mode="after")
     def _second_glide(self) -> RiskEnvelopeCfg:

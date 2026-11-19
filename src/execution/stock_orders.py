@@ -1,7 +1,8 @@
 """The stock order path (risk-envelope Task 31; spec §3.7 item 2, rulings P10, L5-L7).
 
-The wheel's only way to buy or sell shares: a tapped trim or de-lever (``source="repair"``) and the
-Leveraged Entry Signal's share buys and trend-break sells (``source="les"``, Task 32a, paper only).
+The wheel's only way to buy or sell shares: a tapped trim or de-lever (``source="repair"``), the
+Leveraged Entry Signal's share buys and trend-break sells (``source="les"``, Task 32a, paper only)
+and the operator's tapped ``/buy`` and ``/sell`` (``source="manual"``, Run 2 foundations Task 21).
 Every order:
 
 1. is gated by ``risk_engine.validate_stock_order`` at decision time (the caller's
@@ -47,13 +48,13 @@ from src.storage.models import OrderRow
 log = logging.getLogger(__name__)
 _ET = ZoneInfo("America/New_York")
 
-STOCK_REF_PREFIXES = ("repair:", "les:")
+STOCK_REF_PREFIXES = ("repair:", "les:", "manual:")
 QUOTE_SECONDS = 5.0
 CANCEL_CONFIRM_SECONDS = 10.0
 
 
 def is_stock_order_id(candidate_id: str | None) -> bool:
-    """True for a stock order's ``orders.candidate_id`` (``repair:`` or ``les:``)."""
+    """True for a stock order's ``orders.candidate_id`` (``repair:``, ``les:`` or ``manual:``)."""
     return bool(candidate_id) and str(candidate_id).startswith(STOCK_REF_PREFIXES)
 
 
@@ -165,6 +166,7 @@ def _snapshot(intent: StockOrderIntent) -> dict[str, Any]:
         "ref_id": intent.ref_id,
         "tapped": intent.tapped,
         "reason": intent.reason,
+        "override_reason": intent.override_reason,
     }
 
 
@@ -376,13 +378,30 @@ async def book_for(ib: Any, intent: StockOrderIntent, mid: float) -> dict[str, A
     envelope = None
     if intent.side == "BUY":
         envelope = await buy_envelope(ib, positions, account, sym)
+    manual_shares: dict[str, float] | None = None
+    if intent.source == "manual" and intent.side == "BUY":
+        manual_shares = await asyncio.to_thread(manual_origin_shares)
     return {
         "account": account,
         "positions": positions,
         "attribution": attribution,
         "envelope": envelope,
         "les_shares": les_book.shares.get(sym, 0.0),
+        "manual_shares": manual_shares,
     }
+
+
+def manual_origin_shares() -> dict[str, float] | None:
+    """Every name's manual-origin open shares (``share_origin``), for the discretionary budget;
+    None when the ledger cannot be read (the budget is then unmeasured and a buy is refused)."""
+    from src.storage.share_origin import shares_by_origin
+
+    try:
+        by_name = shares_by_origin()
+    except Exception:
+        log.exception("manual buy: the share-origin book could not be read (refused)")
+        return None
+    return {sym: by.get("manual", 0.0) for sym, by in by_name.items() if by.get("manual", 0.0) > 0}
 
 
 async def buy_envelope(ib: Any, positions: list[Any], account: Any, symbol: str) -> Any:
@@ -437,6 +456,7 @@ async def send_time_gate(ib: Any, intent: StockOrderIntent, mid: float) -> RiskV
         mid=mid,
         attribution=book["attribution"],
         les_shares=book.get("les_shares", 0.0),
+        manual_shares=book.get("manual_shares"),
     )
 
 
