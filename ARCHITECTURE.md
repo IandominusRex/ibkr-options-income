@@ -280,12 +280,22 @@ signal, keep it from freezing completely.
 the whole book: if the market fell 10% in a single step (and a few other pre-set shocks: a 20% fall, a one-day
 gap, a ten-day slide, a tech-only drop), how much of the account would go? It measures that (S10, and a leverage-weighted
 count of the stock and put strikes, U_ew) from stored and live implied vol, counting no long option as help, and
-sets a limit that glides down over thirteen weeks. A new put that would push the book past the limit is trimmed to
+sets a limit that glides down over thirteen weeks to 15% and, since Run 2, on to 10% by week 26, with a fixed 20%-fall limit of 25% beside it. A new put that would push the book past the limit is trimmed to
 the contracts that fit or refused. It ships in *record* mode: every check runs and writes what it would have
 refused, and nothing is refused until a replay passes and the switch is turned on, in paper only. Beside it sit the
 tap-only book repairs (covered-call overlays, trims, a de-lever of leveraged ETFs), the slow drawdown breaker, a
 paper-only index-put bridge hedge, and the Leveraged Entry Signal that buys and sells TQQQ/SOXL shares in paper.
 Every number is Python's; no LLM output reaches any of it.
+
+**Run 2 foundations, in plain English (2026-11-20).** A run is a stretch of the account under one rule set, and its
+boundary is a row the operator marks. From it the system keeps score: the account's return and drawdown against a
+50/50 SPY/QQQ, whether it is inside its mandate (beta at most 1.0, drawdown within 1.1 times the benchmark's), and its
+P&L by book. Every night it also tests its own limits with synthetic orders (the canaries); a stabilisation gate that
+reads those canaries, the mandate and the envelope decides when the operator may switch on the risk-adding controls
+(`leveraged_entry`, `leveraged_sleeve`, `spreads_paper`, `index_1x`). A 15% drawdown stops new puts above the glide
+and turns every unanswered repair proposal into a must-answer card. A position no book can explain raises an alarm.
+The operator's own share orders go through a gated `/buy` and `/sell` with a 5-point budget inside the envelope.
+Nothing in this paragraph lets an LLM size, price or gate an order.
 
 ### Claude's second opinion
 
@@ -429,6 +439,13 @@ restate the numbers), and sends a summary to Telegram. It also appends today's v
 to the historical IV record (keeping IV rank calculations current), reconciles the outcome ledger
 (matching closed trades to what actually happened), and saves a snapshot of positions used the next
 day to auto-detect assignments.
+
+**Run 2 foundations additions (2026-11-20).** The same run also, every step non-fatal (logged and skipped on a failure, never failing the report):
+rolls up and prunes retention by run (`risk_verdict_daily`), closes campaigns that hold nothing and applies the
+ledger assignment backstop, stores the daily mandate state (`mandate_days`), runs the gate canaries (`canary_days`),
+computes the P7 gate (`stabilisation_days`), evaluates the escalation and re-posts must-answer repair cards while it is
+active, runs the position alarm, and ends the message with the scoreboard lines, the protection block, the gate line
+and the activation ledger's one-line summary.
 
 **In plain English.** This is the nightly wrap-up: what happened today, in dollars and in words, plus
 some quiet housekeeping so tomorrow's numbers stay accurate.
@@ -2150,7 +2167,10 @@ Telegram renderer and the web page draw from.
     on a fresh quote at send time, a `LimitOrder` at mid, the `orderRef` written to `orders.order_ref` before
     `placeOrder`. A repair proposal, a trim and a de-lever are tap-only at every autonomy level; the LES share buys
     and trend-break sells (`src/execution/les.py`, `les:<id>` -> ledger `book="les"`, outside the wheel's count W)
-    are paper only and behind the `leveraged_entry` switch. No LLM output reaches any of it.
+    are paper only and behind the `leveraged_entry` switch. The operator's own `/buy` and `/sell` are a third source,
+    `manual:<intent id>` (Run 2 foundations): tap-only, gated twice, and over the 5-point discretionary budget they
+    need a second tap and a typed reason (`discretionary_over_budget`); the shares stay in W. No LLM output reaches
+    any of it.
 14. **The hedge fence.** `src/hedge/` is deterministic and paper only: `risk_engine.validate_hedge` is the only gate
     in front of a `hedge:<id>` order (decision time and send time), orders go through `execution/order_builder.py`
     and `src/hedge/executor.py` alone on clientId 32, the book has its own tables written only by `src/hedge/`,
@@ -2160,7 +2180,11 @@ Telegram renderer and the web page draw from.
     (`src/storage/envelope_switches.py`), turns on only from a PASSed result file (or by hand with
     `python -m scripts.envelope switch`), never turns off by itself, and reads its default in live
     (`spxw_ready`, which only records a verdict, excepted). `envelope_enforce` ships `record`: every test runs
-    and writes what it would have refused to `sizing_actions`, and refuses nothing.
+    and writes what it would have refused to `sizing_actions`, and refuses nothing. **While the P7 stabilisation gate
+    is shut, `set_switch` and `apply_reports` refuse the risk-adding value** of `leveraged_entry`,
+    `leveraged_sleeve`, `spreads_paper` and `index_1x` (`GATED_SWITCH_VALUES`; hard line 12's mechanism).
+    `src/storage/stabilisation.py::gate_open()` reads shut in live, with no run boundary, and on a stale or
+    unreadable row.
 
 ---
 
@@ -2175,6 +2199,8 @@ mitigations:
 | **Market-data line limit (~100)** | Option chains are requested in batches and cancelled between batches; only one symbol's chain is fetched at a time. |
 | **clientId conflicts** | Central registry in `settings.yaml`; one id per concurrent process (see the process table above). On a fast restart, where Gateway still holds the prior session's id (`Error 326`), the daemons connect via `connect_with_retry` (backoff until the id frees) and the launcher waits `STARTUP_GRACE_SECONDS` first. |
 | **A falling market keeps feeding new puts (2026-10-22)** | The deterministic regime shrinks new cash-secured puts (budgets, per-trade size, a daily count; a guaranteed floor keeps one small lot possible), the scale-in ladder makes a name wait for a lower price and blocks it for the day after a loss exit, and leveraged ETFs carry a smaller ceiling in every regime. Missing or stale market data never reads as calm. Closes, profit-takes, loss exits and rolls are never limited. `/regime off` suspends the regime limits for a day. The held-stock risk of shares already owned is out of scope. |
+| **A position no book explains (2026-10-23, the duplicate HIMS order)** | The position audit (`src/execution/position_audit.py`) compares the broker's positions with the wheel's open shorts and the spreads and hedge books' legs after each reconcile and at the EOD, and sends one alert per contract per day for a stray long option, a short stock or a short option larger than any book's; it changes nothing. |
+| **A daemon runs code older than the checkout (2026-10-15)** | Every `run_*.py` daemon records its start (process, pid, git head) in `system_settings`; the activation ledger marks a control `blocked_stale` when its daemon's head differs from the checkout in `src` or `config/examples`, and `unknown` when it cannot tell. |
 | **Claude unavailable / unparseable** | Strict JSON validation + graceful fallback — the Rules-Engine-approved list still ships to Telegram. Claude never blocks the pipeline. |
 | **Approval→execution timing gap** | Orders queue in the DB; the executor re-validates against a fresh live quote + the Rules Engine at send time; off-hours orders wait for RTH; stale approvals expire (TTL). |
 | **Order rejects / partial fills / wrong contract** | `qualifyContracts` before every order; LimitOrder at mid (never market); fill monitoring with timeout/cancel; rejects alert back to Telegram. |

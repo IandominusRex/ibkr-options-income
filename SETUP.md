@@ -2296,6 +2296,26 @@ account) with S10 and U_ew before and after and the headroom against tomorrow's 
 a manual order. The web API serves the same through `GET /envelope` (`docs/web/api.md`); the API reads
 the new `envelope_snapshots` table, so restart the trading service before the API.
 
+**The second glide and the S20 limit (Run 2 foundations Tasks 7-8).** L(t) now has two phases: it steps down weekly to
+`envelope.s10_target_pct` (15%) at week 13, then to `envelope.s10_target2_pct` (10%) by `envelope.glide2_end_week`
+(26) and stays; U_ew keeps its single phase. A glide record written before this reads one-phase, so a running glide
+is unchanged until you reset it (`python -m scripts.envelope reset-glide`, §21). A **fixed** S20 limit,
+`envelope.s20_limit_pct` (25%, not glided), is tested beside S10 under the same `envelope_enforce` switch: an opening
+whose S20_gross after the trade is above it, and which raises S20, is refused `s20_budget`. The bridge hedge still ends
+with the first phase (week 13). The three new keys are in `config/examples/risk_limits.yaml`; the code defaults
+match, so your private copy loads without them.
+
+**The P7 stabilisation gate and the switches it guards (Run 2 foundations Task 18; hard line 12).** Each EOD run
+computes and stores one gate row (`open` or `shut` with its reasons) after the canaries and the mandate state. The gate is shut while
+`envelope_enforce` is not `on` or the process is live (`envelope_not_on`), S10_gross sat above L(t) on more than 5
+consecutive measured sessions (`over_limit_streak`), the account's mandate state was `breach` on any of the last 20
+sessions (`mandate_breach`), a gate canary failed in the last 10 (`canary_failed`), or the current run has fewer than 10
+canary sessions (`canary_history_short`); a missing, unreadable or more-than-4-day-old row reads shut. While it is shut,
+**setting `leveraged_entry`, `leveraged_sleeve`, `spreads_paper` or `index_1x` to `on` is refused**, whether by
+`python -m scripts.envelope switch` or by a PASSed replay report (the report is named in the EOD notice, not applied).
+Every limit switch and every `off` / `record` value is exempt. `python -m scripts.envelope gate` shows the rows. Keep
+`leveraged_entry` at `record` until it reads open.
+
 ### Scripts
 
 | Command | What it does |
@@ -2610,6 +2630,51 @@ run 1 first, since runs and instants must increase together.
 - **The assignment backstop.** Besides the position-diff detector, the EOD run reads the broker ledger: an
   assignment execution marks the open campaign of its underlying assigned, once per execution (this is what catches a
   rolled leg the detector cannot see, the GOOGL Oct 26 case).
+
+### What the EOD report and the gates show in Run 2
+
+- **The scoreboard (Task 14).** With a run boundary marked, the EOD summary opens with the account's return since the
+  boundary against the 50/50 SPY/QQQ benchmark and the excess, its drawdown against the benchmark's, and the **mandate
+  state** (`in`, `breach` naming the leg, or `unmeasured`): the beta leg breaches above 1.0 (60-session beta, else 20),
+  the drawdown leg above 1.1 times the benchmark's drawdown plus 1 point. The mandate state is an alert and a P7 gate
+  input; it gates and sizes nothing. A protection-status block follows (each protection, its value and when it last
+  fired), and `/account` carries the same lines. Home shows them as the Mandate card and the Protections strip;
+  `GET /scoreboard` serves them. The tunables are the new `scoreboard:` block in `config/examples/settings.yaml`.
+  The old realised headline is relabelled "premium booked (assignments book zero)". Benchmark closes (SPY, QQQ, JEPI,
+  JEPQ, XYLD, QYLD) come from a nightly research-worker job (`research.benchmarks`, `research.benchmark_hour_et`).
+- **Gate canaries (Task 16).** Every session the EOD builds a synthetic opening for each control (S10, U_ew, S20, the
+  per-name cap, the tech-linked group cap, the two stacking rules, the leveraged sleeve, the discretionary budget) and
+  checks the pure validator refuses it with the right reason. A failing or unmeasured canary sends one main-chat alert
+  (paper only) and shuts the P7 gate for 10 sessions. Canaries test the validators and today's config, not the wiring.
+- **The activation ledger (Task 17).** The EOD message ends with one line (`Activation: ...`) listing controls
+  present, pending, overdue, blocked by a stale daemon or unknown. `python -m scripts.activation show` lists them; the
+  target dates live in `config/activation_ledger.yaml`. Every daemon records its start (process, pid, git head); one
+  that started on code older than the checkout is `blocked_stale`, and until a daemon has restarted after the merge it
+  reads `unknown`.
+- **The unintended-position alarm (Task 20).** After each reconcile and at the EOD, a broker position that no book explains
+  (a long option outside the hedge book, a short stock position, a short option larger than the wheel's, the
+  spreads' and the hedge's shorts on that contract) is sent once a day per contract to the main chat. It changes nothing.
+
+### After the merge: your checklist (Run 2 foundations)
+
+The daemons do not hot-reload and your private configs are git-ignored, so none of this happens by itself.
+
+1. **Private config** (every key has a code default matching the example; copying makes the values visible):
+   `config/risk_limits.yaml` gets `envelope.s10_target2_pct`, `glide2_end_week`, `s20_limit_pct`,
+   `discretionary_budget_points`, `escalation_pct` and `stacking.underwater_block_pct` / `underwater_atr`;
+   `config/settings.yaml` gets `scoreboard:` and `research.benchmarks` / `benchmark_hour_et`; `config/news.yaml` gets
+   `actuals_lookback_days`; `config/value.yaml` gets `ruleset_version: v5`, loses `rules.claude.clamp_multiple` and gains
+   `claude.breaker.extreme_share_max` (§19 item 9). **A private `value.yaml` still on v4 will not start the value
+   process on this code.**
+2. **Mark the Run 2 boundary** with the procedure above if you have not (Section A is already on `main`).
+3. **Restart:** `./ibkr restart` (trading service before the API: the API reads the new tables and `GET /scoreboard`).
+4. **Watch ten sessions:** the EOD's scoreboard lines, the canary outcomes, the activation line and the P7 gate line.
+   `python -m scripts.envelope gate` and `python -m scripts.activation show` read them.
+5. **Run `python -m scripts.universe_report`** and edit `config/universe.yaml` by hand if you rule so (the report changes
+   nothing); then `python -m scripts.capacity_report`, rule on `max_risk_units_per_ticker_pct` and `..._sector_pct`, and
+   `python -m scripts.activation mark calibration_ruled --note "<ruling>"`.
+6. **Browse `/trades/manual` once at desktop and phone width** before relying on it: the form has had lint and the design
+   pre-flight but no browser review.
 
 ### Scripts
 

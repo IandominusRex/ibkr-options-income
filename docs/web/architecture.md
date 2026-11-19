@@ -22,6 +22,14 @@ The API uses two SQLAlchemy engines on the same trading database
    `app_commands`, naming the offending table. `tests/test_web_fence.py` asserts no
    other module imports `get_command_engine`.
 
+**Two documented exceptions to "every route reads through this engine"** (design invariant §4.2): the
+universe composer (`routers/universe.py`) and, since Run 2 foundations (orchestrator ruling O-C1, 2026-11-19),
+`GET /scoreboard` (`routers/scoreboard.py`). The scoreboard route calls `build_scoreboard` and
+`protection_statuses`, which the EOD run shares and which read through the storage engine's `session_scope`: a
+second read-write handle on the trading database used read-only (`src/reporting/` cannot write: it is fenced by
+`tests/test_web_fence.py::test_reporting_never_writes_anything`). The follow-up that would remove the exception is a
+session parameter on the builders (see STATUS.md).
+
 The asymmetry is deliberate: **reads go through the read-only engine even for
 commands** (`get_status` reads through `trading_session`, not `command_session`). The
 write handle is used for inserts and nothing else.

@@ -504,6 +504,15 @@ and labels it.
   taps. For scale: selling the SOXL shares is about 2.6 points; AMD alone is 7.0 points of S10.
 - Until then, no new CSP opens. The operator rules on that knowing it (E4).
 
+> **Note, 2026-11-20 (E4, amended by Mastermind R7, built in Run 2 foundations Plan A Tasks 7-8).** The glide now has a
+> second phase: L(t) steps down from 15% at week 13 to **10% by week 26** (`envelope.s10_target2_pct`,
+> `glide2_end_week`) and stays; U_ew keeps its one phase. A glide record without the second phase reads one-phase.
+> A **fixed S20 limit of 25%** (`envelope.s20_limit_pct`, not glided) joins the admission tests as reason
+> `s20_budget` under the same `envelope_enforce` switch, on S20_gross (no long option counted). The bridge hedge
+> still ends with the **first** phase (week 13, §3.10), not week 26. The glide is measured from the run boundary's
+> ET date (Task 2), which is where "the day the rule goes live" now reads on a Run 2 flat book. The 5-point
+> discretionary budget (Task 21) sits inside L(t): at the 10% target the system's own room shrinks to 5 points.
+
 #### 3.4.2 Backstop: exposure-weighted gross, unconditional (OR3; E5)
 
 - **Definition.** U_ew = (stock MV × leverage factor + Σ short-put strike × 100 × leverage factor +
@@ -552,6 +561,14 @@ binding limit** (H8).
 - **Backtest both against the 10 `claude_cut` rows and the ledger first.** If they reproduce most of
   the cuts, build them, and measure Claude on the residual.
 - **A standing rule-harvest report,** human-read and never auto-applied.
+
+> **Note, 2026-11-20 (E15, amended by Mastermind R11, built in Run 2 foundations Plan A Tasks 9-10).** The stacking
+> rule now reads **every book**: a name held across the wheel's, the value book's and the LES book's shares (plus its
+> open short-put strikes) at 10% of NLV or more while its spot is more than 2 ATR(14) below its basis blocks a new
+> put (`stacking_underwater_block`); a smaller holding that far under halves it (`stacking_underwater_halve`).
+> Shares held with no price, basis or ATR block (fail closed). Same `stacking_rule` switch, same record-only
+> behaviour while it is off. The large-position slots (`max_large_positions`) also count the LES book's shares
+> (`large_position_slot_full`), as they already counted the value book's.
 
 #### 3.4.5 A slow drawdown breaker spanning books (moved from Mastermind §6.3)
 

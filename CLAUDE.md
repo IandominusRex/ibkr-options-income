@@ -164,6 +164,19 @@ refuses it in live, tapped or not) and behind the `leveraged_entry` switch (ship
 nothing sent); each of its orders still goes through `stock_orders.py`, so its envelope check and both gates run.
 `tests/test_regime_fence.py` keeps `stock_orders.py` and `les.py` on the deterministic list.
 
+**The `manual:` source (Run 2 foundations Tasks 21-22; rulings R-E1 to R-E3).** The operator's own `/buy` and `/sell`
+(Telegram, and the web form `/trades/manual` through the `discretionary_order` / `discretionary_confirm` commands)
+are a third source on the same path: `orderRef = "manual:<intent id>"`, one `discretionary_intents` row per request
+(it expires in 10 minutes), the same `stock_orders.py` limit order at mid and the same two gates
+(`validate_stock_order` refuses a manual order with `discretionary_*` reasons). **It is tap-only at every autonomy
+level; over the 5-point discretionary budget (`envelope.discretionary_budget_points`: the S10 points the
+manual-origin shares may use) it needs a second tap and a typed reason.** The envelope stays hard inside the
+budget: a buy that breaches S10, S20, U_ew or T20 on live IV is refused whatever the operator types. A `/sell`
+meets no budget but may sell only the wheel view's shares less 100 per open short call, never a value or LES share.
+No LLM output selects, sizes, prices or gates it, and the shares stay in the wheel's count W (the ledger tags the
+fills `manual`; TWS orders stay ungated, as before). `discretionary_orders.py` and `src/storage/discretionary.py`
+are on the deterministic list.
+
 ## The fence — the enrichment learning loop may not touch the deterministic layer
 
 `src/claude/eval/` closes a read-only feedback loop around Claude's reviews: an **outcome ledger**
@@ -277,10 +290,25 @@ record) with `src/storage/envelope_state.py`, `src/engine/repair.py` with `src/s
 `src/execution/stock_orders.py` and `les.py`, every `src/hedge/` module and `src/common/hedge_view.py`. The
 envelope's data-gated switches (`src/storage/envelope_switches.py`; in live every switch reads its default) are
 read by the gate and set only by `python -m scripts.envelope switch` and the EOD run applying a replay's result
-file, never by the engine. **Gross
+file, never by the engine. **The P7 stabilisation gate (Run 2 foundations Task 18; hard line 12's mechanism, the
+line's own text waits for Plan B):** while `src/storage/stabilisation.py::gate_open()` reads shut, `set_switch`
+(and so `apply_reports`) refuses a risk-adding value (`GATED_SWITCH_VALUES`: `leveraged_entry`, `leveraged_sleeve`,
+`spreads_paper` and `index_1x` set `on`); every limit switch and every `off` / `record` value is exempt. The gate is
+pure (`src/engine/stabilisation.py`), computed and stored once a session by the EOD run from the envelope's glide,
+the mandate state and the gate canaries, and reads shut in live, with no boundary marked, or on a stale or
+unreadable row. **Gross
 (S10_gross) and U_ew skip every `book="hedge"` line** (H1, H10) — `shock_inputs.hedge_lines` hands the hedge book's
 open legs back as lines for the **net** measures only, `shock.py` leaves them out of the gross sums — so the hedge
 earns no headroom credit. A new envelope module must be added to that list.
+
+**Run 2 foundations (plan 2026-11-19-run-2-foundations.md Tasks 1-22) adds Plan A's modules to the same list**,
+so none of them may import enrichment either: `src/storage/run_boundary.py`, `share_origin.py` (the neutral
+read-only share-origin reader that the reporting tier and the discretionary budget both read), `stabilisation.py`,
+`activation.py`, `process_starts.py`, `escalation.py` and `discretionary.py`; `src/common/scoreboard_types.py`;
+`src/engine/canaries.py` and `src/engine/stabilisation.py`; `src/execution/position_audit.py` and
+`discretionary_orders.py`. The canaries, the gate, the activation ledger and the position alarm only measure, store
+and alert: none sizes, prices or places an order. The P5 (b) escalation adds one Rules Engine reason,
+`escalation_csp_stop`, paper only. `tests/test_regime_fence.py` holds the list; a new Plan A module goes on it.
 
 ### The third, read-only tier — `src/reporting/`
 
@@ -325,7 +353,12 @@ The risk envelope added three more under the same rules (plan 2026-11-14-risk-en
 Run 2 foundations (Task 13) added `scoreboard.py` under the same rules: the R6 scoreboard (the account's USD
 series, its time-weighted return and drawdown against the 50/50 SPY/QQQ, the mandate state, the P&L by book with
 every "system" figure excluding `manual`, the `[M]` put-write diagnostic). The EOD run stores only its daily
-mandate state, through `src/storage/stabilisation.py`; the trading path never imports the scoreboard.
+mandate state, through `src/storage/stabilisation.py`; the trading path never imports the scoreboard. Two more
+read-only builders sit beside it under the same rules (Tasks 24 and 28): `universe_review.py` (the universe review
+report behind `scripts/universe_report.py`: IV/RV, betas, correlation with the book, liquidity, the wheel's record,
+flags; a human reads it and edits `universe.yaml` by hand) and `free_streams.py` (the read-only scoring of the
+spreads day plans and the news verdicts, behind `scripts/score_spreads_plans.py` and `scripts/score_news_verdicts.py`,
+pre-registered in `docs/runs/run-2/preregistration-free-streams.md`). Neither feeds a gate, a weight or a size.
 
 The tier reads the whole book, including enrichment-side tables, which is why it stays on the
 read side of the tier line exactly as `src/api/` and `src/research/` do:

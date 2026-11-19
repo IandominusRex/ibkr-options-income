@@ -344,12 +344,65 @@ MCP so the headless `claude -p` subprocess can do ad-hoc lookups (`ib_portfolio`
 | **E3: the spreads book to SPXW/XSP and SPY to the wheel (risk-envelope plan Task 39)** | **Deferred until its PASS notice.** Runs only after Task 17's cost report sets `spxw_ready` and the SPXW/XSP exchange fees are filled, from a fresh worktree off `main`, with the spreads book flat in SPY. Until then `SPY` stays reserved for the spreads book and `config/universe.yaml` may not hold it. |
 | **Research sessions E10 and H5** | **Not built as scripts, on purpose.** The wheel-faithful index-class replay (switch `index_1x`) and the hedge monetisation replay (switch `hedge_monetisation`) are Claude Code research sessions that write an `EnvelopeReportResult` to `data/envelope_reports/`; until they do those switches stay `off` / `none`. |
 | **Live trading for the bridge hedge** | **Deliberately not built.** `validate_hedge` refuses every `hedge:` order in live and the manager idles; going live needs its own plan and ruling. Claude's hedge roles and the `hedge:claude:` budget are reserved for the Mastermind and refused here. |
-| **Stock orders without a tap** | **Deliberately not built (P10).** Repair proposals, trims and de-levers are tap-only at every autonomy level; the one automatic stock path is the Leveraged Entry Signal's TQQQ/SOXL buys and sells (`src/execution/les.py`), paper only, behind `leveraged_entry`. |
+| **Stock orders without a tap** | **Deliberately not built (P10).** Repair proposals, trims and de-levers are tap-only at every autonomy level; the one automatic stock path is the Leveraged Entry Signal's TQQQ/SOXL buys and sells (`src/execution/les.py`), paper only, behind `leveraged_entry`. The operator's own `/buy` and `/sell` (the `manual:` source, Run 2 foundations) are tap-only too, and over the 5-point discretionary budget need a second tap and a typed reason. |
+| **P5 (c), the live escalation; Plan B (the Mastermind knowledge layer)** | **Deferred (Run 2 foundations).** The 15% escalation is paper only and reads `off` in live; P5 (c) is a live precondition with its own plan. Plan B (the fact layer, the brief and 08:45 check, record-only R0, the structured roll review, the hedge roles, Track D shadow, HP, R1) is written after Plan A merges and runs; hard line 12's CLAUDE.md text waits for it. |
 | **Trade ledger web dashboard** (`/ledger`, `/ledger/trades`, `/ledger/ticker/[symbol]`, `/ledger/import`) | **Built (Tasks 13-16 of docs/superpowers/plans/2026-10-05-trade-ledger.md, on `feat/trade-ledger`).** Overview (tiles, cumulative-P&L curve, monthly bars, ticker table), the filterable trades table with CSV export and a trade panel that edits annotations (`ledger_annotate`), the per-ticker drill-down (wheel cost-basis walk, lots, dividends, every trade) and the import page (CSV upload via `ledger_import`, feed status, corporate actions with a mark-reviewed button, import history). All reads go through `GET /ledger/*`; all writes through the command queue. See `web/CLAUDE.md`/`ARCHITECTURE.md` `web/`. |
 | **Trade ledger fence test** (`tests/test_web_fence.py::test_the_trading_path_never_imports_the_ledger`, `::test_the_ledger_never_imports_the_enrichment_layer`, `::test_only_the_ledger_package_writes_the_ledger_tables`) | **Built (Task 17 Step 1).** Asserts `engine/`/`execution/`/`strategies/` never import `src.ledger` or `trade_ledger`, `src/ledger/` imports nothing from `src.claude`, and only `src/ledger/` (plus the ORM definitions in `models.py`) constructs the six ledger-table rows. `test_reporting_never_writes_anything` separately covers `trade_ledger.py`'s no-writes rule. |
 Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_note:` blocks and `config/examples/settings.yaml`'s `watchdog.value_grace_hours` into the private copies (the defaults load without them), then `./ibkr restart` (trading service before the API). |
 
 ---
+
+## Built (2026-11-20 — Run 2 foundations as a whole: what is built, what is deferred, what is not yet verified)
+
+The index to the Run 2 foundations entries below (Sections A and G have their own), written by the Task 34 doc sweep.
+Plan `docs/superpowers/plans/2026-11-19-run-2-foundations.md` (Plan A) Tasks 1-33 on `feat/run-2-foundations`.
+Section A is already on `main` (e3934ec) and restarted; Sections B-G are **unmerged**: the daemons run none of them until a
+merge and `./ibkr restart` (trading service first, then the API). Spec: Mastermind `docs/superpowers/specs/2026-11-12-mastermind-design.md`
+revision 5 (§6A P1-P9, §15 Phase 0, §10.9); it amends the risk-envelope spec §3.4.1 (E4) and §3.4.4 (E15) (dated notes there).
+
+- **Built.** A: run boundaries, the glide anchor and reset, the slow re-window, close-flat, the assignment backstop, run-scoped
+  retention (the Section A entry below). B: R7's second glide (L(t) to 10% by week 26) and the fixed S20 limit of 25% (`s20_budget`);
+  R11's underwater stacking across every book (`stacking_underwater_block` / `_halve`, behind `stacking_rule`); large-position slots that
+  count LES shares. C: share origin (`src/storage/share_origin.py`: wheel, manual, value, les, hedge from the broker ledger), the nightly
+  benchmark closes, the R6 scoreboard (the account against a 50/50 SPY/QQQ, the mandate state, P&L by book, the `[M]` put-write diagnostic),
+  `GET /scoreboard`, the EOD headline and protection-status lines, and the Home Mandate card and Protections strip. D: the daily gate
+  canaries, the activation ledger with process-start records, the P7 stabilisation gate (it shuts the `on` value of `leveraged_entry`,
+  `leveraged_sleeve`, `spreads_paper` and `index_1x`), P5 (b) escalation at a 15% drawdown (paper only: no new put unless S10 is at or under
+  L(t); repair proposals become must-answer cards; `/hold <id> <reason>`) and the unintended-position alarm. E: the `manual:` stock source,
+  `/buy`, `/sell` and `/buyreason`, the 5-point discretionary budget and the `/trades/manual` web form. F: the universe review report
+  (`python -m scripts.universe_report`), the reviewer-prompt, news and roll-prompt cleanups (the "Default to" wording gone, `claude_reviews`
+  gains `model` and `prompt_version`), and the read-only scoring of the spreads plans and the news verdicts. G: Track V, below.
+- **Deferred, on purpose.** (1) **P5 (c)**, the live version of the escalation: a live precondition, out of Plan A; every escalation path reads
+  `off` in live. (2) **Plan B**, the Mastermind knowledge layer (the fact layer, the post-close brief and 08:45 check, record-only R0, the
+  structured roll review, the hedge roles, Track D shadow, HP and R1 applied in paper): written after Plan A merges and runs, and waits on the
+  activation ledger showing its signals, the P7 gate computed for 10 sessions and the mandate state posted for 10. Hard line 12's CLAUDE.md
+  text waits with it (D10); only its mechanism, the switch refusal, is built. (3) The hedge capture faults (XND error 354, the QQQ menu) and E3
+  stay as the risk-envelope entries list them.
+- **Known limitations and open items.**
+  1. **The canaries test validators and today's config, not the wiring**, and the group-cap and underwater canaries size their synthetic line
+     from the same config value they test, so a loosened `tech_cap_pct` would not fail its canary (R-16b); only S10, U_ew and S20 read the
+     live limit.
+  2. **The put-write diagnostic omits rolls** (it says so on its label). R-C1's MARA classification differs from the Run 1 record: the Jun 24 put
+     is a system fill, so its shares are wheel here and were kept manual there.
+  3. **`GET /scoreboard` reads the trading DB through the storage engine's read-write `session_scope`**, a second documented exception beside the
+     universe composer to design invariant §4.2 (orchestrator ruling O-C1). The follow-up is a session parameter on the builders.
+  4. **The manual-order web form (`/trades/manual`) got lint and the da-vinci pre-flight only**: no browser check at 1440 and 390 px and no
+     finish reviewer (R-23d). It should get that pass before the operator relies on it.
+  5. **`close_flat_campaigns` would close every open campaign if `get_positions` returned an empty list** instead of raising; it raises on a
+     failed fetch, so this is theoretical (R-3b).
+  6. **The strategist rubric still says "Most gate-passing trades are sell"** (`src/claude/prompts/strategist.py`), which anchors toward a
+     default verdict; the plan named only the "Default to" wording (R-25b).
+  7. **P1's 50% threshold resets only GOOGL and META in the trading universe.** MSFT (TTM-to-median 0.58-0.60) stays outside the [0.3, 3] band;
+     a 0.6 threshold would catch it, an operator rule change (R-29e).
+  8. **The API and the web still word Claude's value as "clamped drivers and a cap"** though `menu_v1` rows carry no clamp (R-32f): a wording
+     lag only.
+  9. **The P3 d calibration note stays** in `config/examples/risk_limits.yaml` (the `max_risk_units_per_*` comment, "Re-derive ... before
+     trusting them") until the operator rules (Operator to-do 6, `python -m scripts.activation mark calibration_ruled`); it is an open defect.
+  10. **Not yet verified live.** Section D's activation ledger reads `unknown` per daemon until that daemon restarts after the merge (no start
+     record); the P7 gate stays shut until the run boundary is marked and 10 clean canary sessions exist; the escalation, the position alarm,
+     `/buy` and `/sell` and the second glide have run on mocks only.
+- **Operator to-dos** are the plan's list: mark the Run 2 boundary (SETUP §21), copy the new keys into the private configs, rule on the
+  universe edit (R12) after the first `universe_report`, and keep `leveraged_entry` at `record` until `python -m scripts.envelope gate` reads open.
 
 ## Built (2026-11-19 — Run 2 foundations, Section G: Track V, the value verdict as a scenario menu)
 

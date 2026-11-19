@@ -55,7 +55,8 @@ A wrong-shaped `payload` returns `422` with the validation errors.
 ### The live-mode flow, as an ordered list
 
 When `LIVE_TRADING=true` and the kind can reach an order (`approve`, `promote`,
-`roll_request`), one click is not enough. Follow these steps:
+`roll_request`, `discretionary_confirm`, `value_approve`, `value_trim`; the API's
+`_LIVE_CONFIRM_KINDS`), one click is not enough. Follow these steps:
 
 1. Click **Approve** (or the equivalent action) in the console. A first
    confirmation dialog opens showing the exact contract and contract count.
