@@ -1321,8 +1321,10 @@ async def test_paper_config_trades_shadow_until_the_switch(
 
 async def test_the_switch_on_lets_paper_trade(tmp_path, spreads_db, db, monkeypatch) -> None:
     from src.storage.envelope_switches import set_switch
+    from tests.conftest import open_gate
 
     monkeypatch.setattr(_service_mod, "_paper_switch_on", REAL_PAPER_SWITCH)
+    open_gate()
     set_switch("spreads_paper", "on", source="cli")
     svc, _, _ = _paper(tmp_path, [T0945], RecordingExecutor())
     assert svc.effective_mode() == "paper" and svc.configured_mode == "paper"
@@ -1331,8 +1333,10 @@ async def test_the_switch_on_lets_paper_trade(tmp_path, spreads_db, db, monkeypa
 
 async def test_shadow_config_never_trades_paper(tmp_path, spreads_db, db, monkeypatch) -> None:
     from src.storage.envelope_switches import set_switch
+    from tests.conftest import open_gate
 
     monkeypatch.setattr(_service_mod, "_paper_switch_on", REAL_PAPER_SWITCH)
+    open_gate()
     set_switch("spreads_paper", "on", source="cli")
     svc, _, _ = make(tmp_path, [T0945], ONE_A_DAY)  # mode: shadow
     assert svc.effective_mode() == "shadow"

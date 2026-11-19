@@ -522,6 +522,22 @@ async def _run_canaries_step(
         return None
 
 
+def _gate_line(today: date) -> str | None:
+    """The P7 stabilisation gate for the EOD (Run 2 foundations Task 18): computed from the stored
+    canaries, mandate states and envelope snapshots, stored as the day's ``stabilisation_days`` row,
+    and worded as one line, ``P7 gate: open`` or ``P7 gate: shut (<reasons>)``. None when it could
+    not even be stored; never raises."""
+    try:
+        from src.storage.stabilisation import compute_and_save_gate
+
+        state = compute_and_save_gate(today)
+        logger.info("EOD: P7 gate %s %s", "open" if state.open else "shut", state.reasons)
+        return "P7 gate: open" if state.open else f"P7 gate: shut ({', '.join(state.reasons)})"
+    except Exception:
+        logger.exception("EOD: the P7 gate failed — continuing")
+        return None
+
+
 def _activation_line(today: date) -> str | None:
     """The activation ledger's one EOD line (Run 2 foundations Task 17): ``Activation: 6/10 present ·
     overdue: ... · stale: ...``. Evaluating the ledger also stores the first day each signal was seen.
@@ -873,7 +889,13 @@ async def run() -> None:
     await _run_canaries_step(positions, account, today)
     gate_lines: list[str] = []
 
-    # 6a'''. The activation ledger (Task 17): each control and the live signal that shows it works.
+    # 6a'''. The P7 stabilisation gate (Task 18), after the canaries and the mandate state: stored
+    #         once a day; the risk-adding switches and Plan B's HP application read it.
+    gate_line = await asyncio.to_thread(_gate_line, today)
+    if gate_line:
+        gate_lines.append(gate_line)
+
+    # 6a''''. The activation ledger (Task 17): each control and the live signal that shows it works.
     activation_line = await asyncio.to_thread(_activation_line, today)
     if activation_line:
         gate_lines.append(activation_line)

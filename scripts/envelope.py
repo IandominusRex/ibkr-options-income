@@ -7,6 +7,7 @@ this CLI, and a FAIL never turns anything off: only this CLI does.
 Usage:
     python -m scripts.envelope show                  # every switch, the latest snapshot, the glide
     python -m scripts.envelope stabilisation         # the three conditions for raising a limit (spec §3.8)
+    python -m scripts.envelope gate                  # the P7 gate: its last 20 daily rows and whether it is open now
     python -m scripts.envelope switch NAME VALUE     # set one (source "cli"), with a Telegram notice
     python -m scripts.envelope apply-reports         # apply the PASSed files in data/envelope_reports/
     python -m scripts.envelope reset-slow-breaker    # the human reset of the 20-session drawdown breaker
@@ -172,6 +173,36 @@ def _stabilisation() -> int:
     return 0
 
 
+def _gate() -> int:
+    """The P7 stabilisation gate (Mastermind §6A P7, hard line 12): the last 20 stored days, newest
+    first, and what ``gate_open()`` reads now. Reads only."""
+    from sqlalchemy import select
+
+    from src.storage.db import session_scope
+    from src.storage.models import StabilisationDayRow
+    from src.storage.stabilisation import gate_status
+
+    try:
+        with session_scope() as s:
+            rows = s.execute(
+                select(
+                    StabilisationDayRow.day, StabilisationDayRow.open, StabilisationDayRow.reasons
+                )
+                .order_by(StabilisationDayRow.day.desc())
+                .limit(20)
+            ).all()
+    except Exception as exc:
+        print(f"error: the gate rows could not be read ({exc})", file=sys.stderr)
+        return 1
+    if not rows:
+        print("no gate row yet (the EOD run stores one a session)")
+    for day, is_open, reasons in rows:
+        print(f"{day}  {'open' if is_open else 'shut':<5} {', '.join(reasons or [])}".rstrip())
+    is_open, reasons = gate_status()
+    print(f"gate open now: {is_open}" + (f" ({', '.join(reasons)})" if reasons else ""))
+    return 0
+
+
 def _switch(name: str, value: str) -> int:
     old = get_switch(name) if name in SWITCHES else None
     try:
@@ -275,6 +306,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("show", help="every switch, the latest envelope snapshot and the glide")
     sub.add_parser("stabilisation", help="the three conditions for raising a limit (reads only)")
+    sub.add_parser("gate", help="the P7 stabilisation gate: its last 20 daily rows (reads only)")
     s = sub.add_parser("switch", help="set a switch by hand")
     s.add_argument("name")
     s.add_argument("value")
@@ -296,6 +328,8 @@ def main(argv: list[str] | None = None) -> int:
         return _show()
     if a.cmd == "stabilisation":
         return _stabilisation()
+    if a.cmd == "gate":
+        return _gate()
     if a.cmd == "switch":
         return _switch(a.name, a.value)
     if a.cmd == "reset-slow-breaker":

@@ -10,6 +10,9 @@ Each switch is one ``system_settings`` row, ``envelope_switch:<name>``, holding 
 * **Who sets one.** ``set_switch`` (the ``scripts.envelope`` CLI, ``source="cli"``) or a PASSed
   result file (``apply_reports``, ``source="report:<id>"``). A report never overwrites a value the
   CLI set (ruling P11), and a FAIL never turns anything off: only the CLI does.
+* **The P7 gate (hard line 12).** A risk-adding value (``GATED_SWITCH_VALUES``: ``leveraged_entry``,
+  ``leveraged_sleeve``, ``spreads_paper`` and ``index_1x`` set ``on``) is refused by ``set_switch``,
+  and so by ``apply_reports``, while ``stabilisation.gate_open()`` reads shut.
 
 Deterministic tier: reads and writes ``system_settings`` only; imports nothing from enrichment.
 """
@@ -56,6 +59,17 @@ SWITCHES: dict[str, tuple[str, frozenset[str]]] = {
 
 # The one switch that reads its stored value in live (it records the E3 verdict, nothing more).
 LIVE_EXEMPT = frozenset({"spxw_ready"})
+
+# Hard line 12 (Run 2 foundations Task 18, R-D4): a switch value that adds risk waits for the P7
+# stabilisation gate (``src/storage/stabilisation.gate_open``). ``set_switch`` refuses it while the gate
+# is shut, and ``apply_reports`` obeys the same refusal. Every other value is exempt: risk-reducing
+# (the hedge switches, ``slow_breaker``, ``tech_cap``, ``stacking_rule``, ``envelope_enforce`` ...).
+GATED_SWITCH_VALUES: dict[str, frozenset[str]] = {
+    "leveraged_entry": frozenset({"on"}),
+    "leveraged_sleeve": frozenset({"on"}),
+    "spreads_paper": frozenset({"on"}),
+    "index_1x": frozenset({"on"}),
+}
 
 
 def _key(name: str) -> str:
@@ -147,8 +161,18 @@ def enforce_mode() -> str:
 
 
 def set_switch(name: str, value: str, *, source: str, report: str | None = None) -> None:
-    """Store a switch. Raises ``ValueError`` on an unknown name or a value outside its set."""
+    """Store a switch. Raises ``ValueError`` on an unknown name or a value outside its set, and on a
+    risk-adding value (``GATED_SWITCH_VALUES``) while the P7 stabilisation gate is shut (hard line 12)."""
     _check(name, value)
+    if value in GATED_SWITCH_VALUES.get(name, ()):
+        from src.storage.stabilisation import gate_status
+
+        is_open, reasons = gate_status()
+        if not is_open:
+            raise ValueError(
+                f"the P7 stabilisation gate is shut ({', '.join(reasons)}): "
+                f"{name}={value} waits for it (hard line 12)"
+            )
     rec = {
         "value": value,
         "source": source,
@@ -192,12 +216,18 @@ def apply_reports(directory: Path | None = None) -> list[str]:
             source = str(rec.get("source", ""))
             if not source.startswith("report:") or rec.get("value") == result.value_on_pass:
                 continue
-        set_switch(
-            result.switch,
-            result.value_on_pass,
-            source=f"report:{result.id}",
-            report=result.id,
-        )
+        try:
+            set_switch(
+                result.switch,
+                result.value_on_pass,
+                source=f"report:{result.id}",
+                report=result.id,
+            )
+        except ValueError as exc:  # the P7 gate is shut: the PASS stands, nothing changes
+            notices.append(
+                f"{result.id} PASS: {result.switch} -> {result.value_on_pass} not applied: {exc}"
+            )
+            continue
         if result.switch == "spxw_ready":
             # E3 only notifies: this records the verdict and gates nothing (Task 17, ruling E3).
             notices.append(

@@ -168,6 +168,10 @@ def test_writes_the_les_result_file(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(dbmod, "_SessionLocal", None)
     monkeypatch.setattr(Config, "db_url_abs", lambda self: f"sqlite:///{tmp_path / 't.db'}")
     dbmod.init_db()
+    assert len(sw.apply_reports(tmp_path)) == 1 and sw.get_switch("leveraged_entry") == "record"
+    from tests.conftest import open_gate
+
+    open_gate()  # LES on is risk-adding: a PASS applies only once the P7 gate is open
     assert len(sw.apply_reports(tmp_path)) == 1 and sw.get_switch("leveraged_entry") == "on"
 
 

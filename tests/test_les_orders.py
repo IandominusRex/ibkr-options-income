@@ -196,6 +196,7 @@ def cycle(db, monkeypatch):
     """Run ``les.run_les_cycle`` on fakes: one governing pair (TQQQ -> QQQ), a quote, a book
     whose envelope admits or refuses, and a broker that fills every order."""
     from src.storage.envelope_switches import set_switch
+    from tests.conftest import open_gate
 
     monkeypatch.setattr(
         les,
@@ -251,8 +252,10 @@ def cycle(db, monkeypatch):
         h = state["held"]
         return LesExposure(by_name={"TQQQ": h * 60.0} if h else {}, shares={"TQQQ": h} if h else {})
 
-    async def run(mode: str = "on", **kw: Any) -> list[les.LesAction]:
-        set_switch("leveraged_entry", mode, source="cli")
+    async def run(mode: str = "on", *, store: bool = True, **kw: Any) -> list[les.LesAction]:
+        if store:  # False: the switch was stored earlier (in paper), e.g. before the test went live
+            open_gate()
+            set_switch("leveraged_entry", mode, source="cli")
         return await les.run_les_cycle(
             object(),
             ACCOUNT,
@@ -349,13 +352,18 @@ async def test_record_mode_writes_les_record_and_sends_nothing(cycle, db, monkey
 
 async def test_refused_in_live_even_with_a_tap(cycle, db, monkeypatch) -> None:
     from src.common.config import Config
-    from src.storage.envelope_switches import get_switch
+    from src.storage.envelope_switches import get_switch, set_switch
+    from tests.conftest import open_gate
 
     tapped = StockOrderIntent(side="BUY", symbol="TQQQ", qty=1, source="les", tapped=True)
+    open_gate()
+    set_switch(
+        "leveraged_entry", "on", source="cli"
+    )  # stored in paper; the P7 gate also refuses it live
     monkeypatch.setattr(Config, "is_live", property(lambda self: True))
     v = validate_stock_order(tapped, ACCOUNT, [], envelope=None, mid=60.0, attribution=None)
     assert "les_paper_only" in v.reasons
-    await cycle["run"]("on")  # stored "on" reads its default, record, in live
+    await cycle["run"](store=False)  # stored "on" reads its default, record, in live
     assert get_switch("leveraged_entry") == "record"
     assert cycle["sent"] == []
     assert all("les_paper_only" in r[4] for r in _rows(db, "les_record"))

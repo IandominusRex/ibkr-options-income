@@ -232,7 +232,9 @@ def test_every_switch_is_off_in_live_so_the_sleeve_is_closed(db, monkeypatch):
     from src.storage.db import session_scope
     from src.storage.envelope_switches import set_switch
     from src.storage.les_state import record_signal
+    from tests.conftest import open_gate
 
+    open_gate()
     set_switch("leveraged_sleeve", "on", source="cli")
     record_signal(les())
     with session_scope() as s:
@@ -251,7 +253,9 @@ def test_a_missing_or_stale_signal_fails_closed(db):
     from src.storage.db import session_scope
     from src.storage.envelope_switches import set_switch
     from src.storage.les_state import record_signal
+    from tests.conftest import open_gate
 
+    open_gate()
     set_switch("leveraged_sleeve", "on", source="cli")
     with session_scope() as s:
         none_yet = build_sizing_context(now=datetime.now(UTC), session=s, for_send=True)

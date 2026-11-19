@@ -639,6 +639,20 @@ def stock(
 # ---------------------------------------------------------------------------
 
 
+def open_gate(day: date | None = None) -> None:
+    """Store an open P7 gate row for *day* (today by default; Run 2 foundations Task 18).
+
+    ``set_switch`` refuses the risk-adding values (``leveraged_entry``, ``leveraged_sleeve``,
+    ``spreads_paper`` and ``index_1x`` set ``on``) while the stabilisation gate is shut, which is
+    the default in a fresh test database: a test that turns one of them on opens the gate first.
+    """
+    from src.common.market_hours import today_et
+    from src.engine.stabilisation import GateState
+    from src.storage.stabilisation import save_gate_day
+
+    save_gate_day(day or today_et(), GateState(True, ()), {})
+
+
 @pytest.fixture()
 def db(tmp_path, monkeypatch):
     """An isolated trading DB; yields a session-maker scoped to it.

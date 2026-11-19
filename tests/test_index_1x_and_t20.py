@@ -206,7 +206,9 @@ def test_the_index_1x_switch_is_off_in_live(db, monkeypatch):
     from src.regime.context import build_sizing_context
     from src.storage.db import session_scope
     from src.storage.envelope_switches import set_switch
+    from tests.conftest import open_gate
 
+    open_gate()
     set_switch("index_1x", "on", source="cli")
     with session_scope() as s:
         paper = build_sizing_context(now=datetime.now(UTC), session=s, for_send=True)

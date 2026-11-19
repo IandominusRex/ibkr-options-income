@@ -78,6 +78,9 @@ def test_set_switch_rejects_a_value_outside_its_set() -> None:
 
 
 def test_every_switch_reads_its_default_in_live(monkeypatch) -> None:
+    from tests.conftest import open_gate
+
+    open_gate()  # the P7 gate refuses the risk-adding values while shut
     for name, (default, allowed) in sw.SWITCHES.items():
         other = sorted(allowed - {default})[0]
         sw.set_switch(name, other, source="cli")
@@ -161,6 +164,9 @@ def test_the_notice_names_what_the_switch_does_in_live(tmp_path) -> None:
     _report(tmp_path, "E14", passed=True)
     (msg,) = sw.apply_reports(tmp_path)
     assert "(paper only; off in live)" in msg and "record-only" not in msg
+    from tests.conftest import open_gate
+
+    open_gate()  # leveraged_entry=on is risk-adding: the P7 gate must be open to apply it
     _report(tmp_path, "L1", passed=True, switch="leveraged_entry", value="on")
     (msg,) = sw.apply_reports(tmp_path)
     assert "(paper; record-only in live)" in msg  # its live default really is `record`
@@ -251,3 +257,94 @@ async def test_send_notice_without_credentials_is_false(monkeypatch) -> None:
     sec = get_config().secrets
     monkeypatch.setattr(sec, "telegram_bot_token", "", raising=False)
     assert await notices.send_notice("hello") is False
+
+
+# --------------------------------------------------------------------------- the P7 gate (Task 18)
+
+
+def _gate(open_: bool, *reasons: str) -> None:
+    from src.common.market_hours import today_et
+    from src.engine.stabilisation import GateState
+    from src.storage.stabilisation import save_gate_day
+
+    save_gate_day(today_et(), GateState(open_, tuple(reasons)), {})
+
+
+def test_a_shut_gate_refuses_risk_adding_switches() -> None:
+    _gate(False, "canary_history_short", "mandate_breach")
+    with pytest.raises(
+        ValueError, match=r"gate is shut \(canary_history_short, mandate_breach\)"
+    ) as e:
+        sw.set_switch("leveraged_entry", "on", source="cli")
+    assert "leveraged_entry=on" in str(e.value) and "hard line 12" in str(e.value)
+    for name in ("leveraged_sleeve", "spreads_paper", "index_1x"):
+        with pytest.raises(ValueError):
+            sw.set_switch(name, "on", source="cli")
+        assert sw.get_switch(name) == "off"
+    assert sw.get_switch("leveraged_entry") == "record"  # nothing was written
+    sw.set_switch("leveraged_entry", "record", source="cli")  # not risk-adding
+    sw.set_switch("leveraged_entry", "off", source="cli")
+    sw.set_switch("stacking_rule", "on", source="cli")  # a limit: risk-reducing, exempt
+    sw.set_switch("tech_cap", "on", source="cli")
+    sw.set_switch("envelope_enforce", "on", source="cli")
+    sw.set_switch("slow_breaker", "10", source="cli")
+    sw.set_switch("hedge_instrument", "XND", source="cli")
+    sw.set_switch("bridge", "on", source="hedge")
+    sw.set_switch("spreads_paper", "off", source="cli")
+
+
+def test_the_gated_values_are_exactly_the_four_risk_adding_ones() -> None:
+    assert sw.GATED_SWITCH_VALUES == {
+        "leveraged_entry": frozenset({"on"}),
+        "leveraged_sleeve": frozenset({"on"}),
+        "spreads_paper": frozenset({"on"}),
+        "index_1x": frozenset({"on"}),
+    }
+    for name, values in sw.GATED_SWITCH_VALUES.items():
+        assert values <= sw.SWITCHES[name][1]
+
+
+def test_an_open_gate_lets_them_through_and_a_missing_or_stale_one_does_not() -> None:
+    with pytest.raises(ValueError, match="no_gate_row"):
+        sw.set_switch("spreads_paper", "on", source="cli")
+    _gate(True)
+    sw.set_switch("spreads_paper", "on", source="cli")
+    assert sw.get_switch("spreads_paper") == "on"
+
+
+def test_apply_reports_respects_the_gate(tmp_path) -> None:
+    _gate(False, "canary_history_short")
+    _report(tmp_path, "S1", passed=True, switch="spreads_paper", value="on")
+    _report(tmp_path, "E15", passed=True, switch="tech_cap", value="on")
+    msgs = sw.apply_reports(tmp_path)
+    assert sw.get_switch("spreads_paper") == "off"  # refused
+    assert sw.switch_record("spreads_paper") is None
+    assert sw.get_switch("tech_cap") == "on"  # exempt
+    refused = [m for m in msgs if m.startswith("S1")]
+    assert (
+        len(refused) == 1 and "not applied" in refused[0] and "canary_history_short" in refused[0]
+    )
+    assert any(m.startswith("E15 PASS") for m in msgs)
+    _gate(True)
+    msgs = sw.apply_reports(tmp_path)
+    assert sw.get_switch("spreads_paper") == "on"
+    assert any(m.startswith("S1 PASS: spreads_paper -> on (paper only") for m in msgs)
+
+
+def test_the_gate_still_refuses_in_live(monkeypatch) -> None:
+    _gate(True)
+    _live(monkeypatch)
+    with pytest.raises(ValueError, match="envelope_not_on"):
+        sw.set_switch("leveraged_entry", "on", source="cli")
+
+
+def test_the_cli_reports_the_refusal(monkeypatch, capsys) -> None:
+    from unittest.mock import AsyncMock
+
+    from scripts import envelope as cli
+
+    monkeypatch.setattr(cli, "send_notice", AsyncMock())
+    _gate(False, "mandate_breach")
+    assert cli.main(["switch", "index_1x", "on"]) == 1
+    assert "mandate_breach" in capsys.readouterr().err
+    cli.send_notice.assert_not_called()  # type: ignore[attr-defined]

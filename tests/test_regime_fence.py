@@ -85,6 +85,8 @@ DETERMINISTIC = sorted(
         # Task 17: the activation ledger and the process start records
         SRC / "storage" / "activation.py",
         SRC / "storage" / "process_starts.py",
+        # Task 18: the P7 stabilisation gate's pure rule
+        SRC / "engine" / "stabilisation.py",
     }
 )
 
