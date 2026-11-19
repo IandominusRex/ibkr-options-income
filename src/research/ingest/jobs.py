@@ -15,6 +15,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from src.common.config import get_config
+from src.research.ingest.benchmarks import refresh_benchmarks
 from src.research.ingest.materialize import drain_ingest_jobs
 from src.research.ingest.quotes import refresh_quotes, refresh_warm_tier
 from src.research.ingest.symbols import refresh_symbol_directory
@@ -100,6 +101,14 @@ def build_scheduler() -> BackgroundScheduler:
         lambda: run_job("warm_refresh", refresh_warm_tier),
         CronTrigger(hour=cfg.warm_refresh_hour_et, minute=0),
         id="warm_refresh",
+        replace_existing=True,
+    )
+    # The scoreboard's benchmark closes (Run 2 foundations Task 12, R-C2): adjusted daily closes
+    # after the close, so the EOD scoreboard reads a fresh session.
+    sched.add_job(
+        lambda: run_job("benchmarks", refresh_benchmarks),
+        CronTrigger(hour=get_config().research.benchmark_hour_et, minute=0),
+        id="benchmark_refresh",
         replace_existing=True,
     )
     sweep = get_config().value.research_sweep

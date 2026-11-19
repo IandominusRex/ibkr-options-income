@@ -188,6 +188,15 @@ class BulkPriceProvider(Protocol):
         """
         ...
 
+    def adjusted_closes(
+        self, symbols: list[str], period: str
+    ) -> dict[str, dict[date, tuple[float, float | None]]]:
+        """Dividend- and split-adjusted daily closes (R-C2): ``{symbol: {session date:
+        (adjusted close, unadjusted close or None)}}`` over a yfinance-style *period* (``"1mo"``,
+        ``"2y"``). A symbol with no usable rows is absent; ``{}`` when unavailable. Never raises.
+        """
+        ...
+
 
 class FeedFetch(BaseModel):
     """One conditional-GET of a feed. ``not_modified`` = HTTP 304 (keep the stored validators)."""

@@ -559,6 +559,11 @@ ledger:
   # are never written; credit_spreads, when listed, takes the spreads book's legs out of options. Empty ({}) = legacy mode: create and own three "(auto)" tabs instead.
   sheets_tabs: {}
 
+# Research worker (src/research/). Run 2 foundations Task 12: the scoreboard's benchmark closes.
+research:
+  benchmarks: [SPY, QQQ, JEPI, JEPQ, XYLD, QYLD]  # adjusted daily closes fetched nightly into benchmark_closes
+  benchmark_hour_et: 18                           # hour (ET) of the nightly benchmark_refresh job
+
 # Web console (web/). Display-only: nothing here reaches the trading path.
 web:
   # Monthly income target, as a percent of the account's month-start net liquidation value

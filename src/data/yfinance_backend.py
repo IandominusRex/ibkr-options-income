@@ -135,6 +135,11 @@ class YFinanceBulkPriceProvider:
         df.index.name = "Date"
         return df
 
+    def adjusted_closes(
+        self, symbols: list[str], period: str
+    ) -> dict[str, dict[date, tuple[float, float | None]]]:
+        return adjusted_closes(symbols, period)
+
 
 class YFinanceNewsProvider:
     """``NewsProvider`` backed by yfinance's ``Ticker.news``."""
@@ -186,6 +191,64 @@ def _download_closes(symbols: list[str], period: str) -> pd.DataFrame:
         group_by="column",
         threads=True,
     )
+
+
+def _download_adjusted(symbols: list[str], period: str) -> pd.DataFrame:
+    """One batched yfinance download carrying both ``Close`` and ``Adj Close`` (the seam tests
+    replace). ``Adj Close`` is what ``auto_adjust=True`` would call ``Close``."""
+    return yf.download(
+        symbols,
+        period=period,
+        interval="1d",
+        auto_adjust=False,
+        progress=False,
+        group_by="column",
+        threads=True,
+    )
+
+
+def adjusted_closes(
+    symbols: list[str], period: str
+) -> dict[str, dict[date, tuple[float, float | None]]]:
+    """``{symbol: {session date: (adjusted close, unadjusted close)}}`` from one batched download.
+
+    A NaN, non-finite or non-positive value is a missing row. ``{}`` when the breaker is open,
+    the download fails or returns nothing. Never raises. The benchmark job's input (Run 2
+    foundations Task 12, R-C2).
+    """
+    if not symbols:
+        return {}
+    breaker = get_breaker("yfinance_prices")
+    if not breaker.allow():
+        return {}
+    try:
+        frame = _download_adjusted(symbols, period)
+    except Exception:
+        log.warning("yfinance_backend: adjusted closes download failed", exc_info=True)
+        breaker.record_failure()
+        return {}
+    if frame is None or frame.empty:
+        breaker.record_failure()
+        return {}
+    breaker.record_success()
+    try:
+        adj, raw = frame["Adj Close"], frame["Close"]
+    except KeyError:
+        return {}
+    if isinstance(adj, pd.Series):
+        adj, raw = adj.to_frame(symbols[0]), raw.to_frame(symbols[0])
+    out: dict[str, dict[date, tuple[float, float | None]]] = {}
+    for sym in adj.columns:
+        rows: dict[date, tuple[float, float | None]] = {}
+        for idx in adj.index:
+            a, c = adj.at[idx, sym], raw.at[idx, sym] if sym in raw.columns else float("nan")
+            if pd.isna(a) or float(a) <= 0.0 or float(a) == float("inf"):
+                continue
+            day = idx.date() if hasattr(idx, "date") else idx
+            rows[day] = (float(a), float(c) if pd.notna(c) and float(c) > 0.0 else None)
+        if rows:
+            out[str(sym)] = rows
+    return out
 
 
 def closes(symbols: list[str], days: int = 3) -> dict[date, dict[str, float]]:

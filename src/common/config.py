@@ -565,6 +565,11 @@ class ResearchCfg(BaseModel):
     tiers: ResearchTiersCfg = Field(default_factory=ResearchTiersCfg)
     providers: ResearchProvidersCfg = Field(default_factory=ResearchProvidersCfg)
     summary: ResearchSummaryCfg = Field(default_factory=ResearchSummaryCfg)
+    # Run 2 foundations Task 12 (R-C2): the scoreboard's benchmarks (adjusted closes, nightly)
+    benchmarks: list[str] = Field(
+        default_factory=lambda: ["SPY", "QQQ", "JEPI", "JEPQ", "XYLD", "QYLD"]
+    )
+    benchmark_hour_et: int = 18
 
 
 class StorageCfg(BaseModel):

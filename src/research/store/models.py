@@ -23,6 +23,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -92,6 +93,22 @@ class DailyBarRow(Base):
     low: Mapped[float | None] = mapped_column(Float)
     close: Mapped[float | None] = mapped_column(Float)
     volume: Mapped[float | None] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(String(16), default="yfinance")
+
+
+class BenchmarkCloseRow(Base):
+    """A benchmark's daily close, dividend- and split-adjusted (``adj_close``) and as traded
+    (``close``): the scoreboard's 50/50 index and the income funds it is read against (Run 2
+    foundations Task 12, R-C2). One row per symbol and session."""
+
+    __tablename__ = "benchmark_closes"
+    __table_args__ = (UniqueConstraint("symbol", "obs_date", name="uq_benchmark_closes"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    symbol: Mapped[str] = mapped_column(String(16), index=True)
+    obs_date: Mapped[date] = mapped_column(Date)
+    adj_close: Mapped[float] = mapped_column(Float)
+    close: Mapped[float | None] = mapped_column(Float)
     source: Mapped[str] = mapped_column(String(16), default="yfinance")
 
 
