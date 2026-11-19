@@ -38,6 +38,15 @@ def test_the_second_glide_steps_from_week_13_to_10_percent_at_week_26() -> None:
     assert st.glide_span(rec, DAY + timedelta(days=400)).week == 26
 
 
+def test_the_first_glide_ends_at_week_13_whatever_the_second_does() -> None:
+    rec = _two_phase()
+    assert rec.weeks == 13  # `weeks` stays the first phase's length; `weeks2` is the last
+    assert st.first_glide_end(rec) == DAY + timedelta(days=91)
+    assert st.glide_end(rec) == DAY + timedelta(days=182)
+    one_phase = st.GlideRecord(DAY, 15.0, 1.25, 13, 15.0, 1.25)
+    assert st.first_glide_end(one_phase) == st.glide_end(one_phase) == DAY + timedelta(days=91)
+
+
 def test_a_first_phase_above_target_still_reaches_15_at_week_13() -> None:
     rec = _two_phase(24.0)
     assert st.limits_on(rec, DAY + timedelta(days=7 * 13))[0] == pytest.approx(15.0)

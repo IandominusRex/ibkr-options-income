@@ -251,6 +251,12 @@ def _last_week(record: GlideRecord) -> int:
     return record.weeks2 if record.weeks2 is not None else record.weeks
 
 
+def first_glide_end(record: GlideRecord) -> date:
+    """The day the first phase reaches its target (week ``weeks``, the 13-week glide). The bridge
+    hedge ends here (envelope spec §3.10, OR9), whatever R7's second glide does after it."""
+    return record.start_date + timedelta(days=7 * record.weeks)
+
+
 def glide_end(record: GlideRecord) -> date:
     """The day the last phase reaches its target (week ``weeks2`` with R7's second glide)."""
     return record.start_date + timedelta(days=7 * _last_week(record))

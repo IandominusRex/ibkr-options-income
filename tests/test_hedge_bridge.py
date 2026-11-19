@@ -198,6 +198,24 @@ async def test_the_bridge_starts_when_enforce_is_on_and_the_instrument_is_set(br
     assert [a.kind for a in bridge_env] == ["buy"] and ib.disconnected
 
 
+async def test_the_bridge_ends_with_the_first_glide_not_the_second(bridge_env) -> None:
+    """Envelope spec §3.10 (OR9) ties the bridge to the 13-week glide: R7's second glide (to week
+    26) must not stretch it."""
+    from src.storage.envelope_state import GLIDE_KEY, GlideRecord, _dump, glide_end
+    from src.storage.system_settings import set_setting
+
+    rec = GlideRecord(TODAY, 15.0, 1.25, 13, 15.0, 1.25, 10.0, 26)
+    set_setting(GLIDE_KEY, _dump(rec))
+    _set("envelope_enforce", "on")
+    _set("hedge_instrument", "QQQ")
+    out, said, _ = await _cycle()
+    prog = store.load_programme()
+    assert out.status == "ran" and prog is not None
+    assert prog.glide_end == TODAY + timedelta(days=7 * 13)
+    assert glide_end(rec) == TODAY + timedelta(days=7 * 26)
+    assert str(prog.glide_end) in said[0] and "first glide" in said[0]
+
+
 async def test_nlv0_is_fixed_on_day_one(bridge_env, monkeypatch) -> None:
     _set("envelope_enforce", "on")
     _set("hedge_instrument", "XND")

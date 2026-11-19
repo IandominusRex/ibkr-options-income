@@ -403,7 +403,7 @@ async def _cycle(
     start: bool,
 ) -> HedgeCycle:
     from src.ibkr.portfolio import get_account_snapshot_async
-    from src.storage.envelope_state import glide_end, load_glide
+    from src.storage.envelope_state import first_glide_end, load_glide
     from src.storage.envelope_switches import get_switch, set_switch
 
     out = HedgeCycle("ran")
@@ -415,14 +415,14 @@ async def _cycle(
             instrument=instrument,
             started_on=today,
             nlv0=account.net_liquidation,
-            glide_end=glide_end(glide) if glide is not None else None,
+            glide_end=first_glide_end(glide) if glide is not None else None,
         )
         set_switch("bridge", "on", source="hedge")
         bridge = "on"
         text = (
             f"Bridge hedge started ({programme.instrument}): NLV0 ${programme.nlv0:,.0f}, "
             f"budget {hcfg.budget.net_pct_nlv0:.2f}% of NLV0 net, paper only. "
-            f"Ends at the glide end ({programme.glide_end or 'not yet set'})."
+            f"Ends at the first glide's end ({programme.glide_end or 'not yet set'})."
         )
         out.notices.append(text)
         await say(text)
