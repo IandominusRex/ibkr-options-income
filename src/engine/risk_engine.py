@@ -79,7 +79,7 @@ from src.engine.regime_limits import (
     sleeve_path,
     sleeve_room_usd,
     sleeve_window_reason,
-    stacking_for,
+    stacking_detail,
     switch_on,
     tech_cap_reason,
     tech_exposure,
@@ -525,18 +525,23 @@ def validate_candidates(
         # ceiling), which the sizer's halving of its own smaller size can never exceed.
         if sizing is not None and cand.strategy == Strategy.CASH_SECURED_PUT:
             spot = cand.underlying_price or (cand.ideal.spot if cand.ideal is not None else None)
-            stack = stacking_for(
-                sizing, cand.underlying, expiry=cand.expiry, spot=spot, positions=positions
+            stack, stack_reason = stacking_detail(
+                sizing,
+                cand.underlying,
+                expiry=cand.expiry,
+                spot=spot,
+                positions=positions,
+                net_liq=net_liq,
             )
             found_stack: str | None = None
             if stack == "block":
-                found_stack = "stacking_block"
+                found_stack = stack_reason or "stacking_block"
             elif stack == "halve":
                 hard = int(limits.get("max_contracts", 10)) if limits else 10
                 pre = cand.sizing.pre_regime_contracts if cand.sizing is not None else hard
                 base = min(pre, per_trade_cap(sizing, cand.underlying, hard, cand.sizing))
                 if cand.contracts > base // 2:
-                    found_stack = "stacking_halve"
+                    found_stack = stack_reason or "stacking_halve"
             if found_stack is not None:
                 if switch_on(sizing, "stacking_rule"):
                     reasons.append(found_stack)

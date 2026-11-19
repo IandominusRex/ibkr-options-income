@@ -50,7 +50,7 @@ from src.engine.regime_limits import (
     sleeve_path,
     sleeve_room_usd,
     sleeve_window_reason,
-    stacking_for,
+    stacking_detail,
     switch_on,
     tech_cap_contracts,
     tech_exposure,
@@ -322,27 +322,35 @@ def screen_csp_candidates(
         limit_from, limit_binding = sleeve_from, (REASON_SLEEVE_CAP if sleeve_from else None)
         would_limits: list[tuple[str, str, int]] = []  # (sizing_actions kind, what, would-be lots)
         if sizing is not None and contracts >= 1:
-            action = stacking_for(
+            action, action_reason = stacking_detail(
                 sizing,
                 symbol,
                 expiry=quote.expiry,
                 spot=tech_stats.price,
                 positions=positions or [],
+                net_liq=account.net_liquidation,
             )
             if action == "block":
+                block_reason = action_reason or REASON_STACKING_BLOCK
                 if stack_on:
-                    reasons.append(REASON_STACKING_BLOCK)
+                    reasons.append(block_reason)
                 else:
-                    would_limits.append(("stacking_record", "block", 0))
+                    # the record names the rule: "block" or, for R11, "underwater_block"
+                    would_limits.append(
+                        ("stacking_record", block_reason.removeprefix("stacking_"), 0)
+                    )
             elif action == "halve":
                 half = contracts // 2
+                halve_reason = action_reason or REASON_STACKING_HALVE
                 if not stack_on:
-                    would_limits.append(("stacking_record", "halve", half))
+                    would_limits.append(
+                        ("stacking_record", halve_reason.removeprefix("stacking_"), half)
+                    )
                 elif half < 1:
-                    reasons.append(REASON_STACKING_HALVE)
+                    reasons.append(halve_reason)
                 else:
                     limit_from = limit_from or contracts
-                    limit_binding, contracts = REASON_STACKING_HALVE, half
+                    limit_binding, contracts = halve_reason, half
             tech_lots = tech_cap_contracts(
                 sizing,
                 symbol,

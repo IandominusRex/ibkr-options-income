@@ -737,6 +737,13 @@ _REJECT_REASON_LABELS: dict[str, str] = {
     "tech_linked_cap": "tech-linked exposure would pass its cap",
     "stacking_block": "this name already has an in-the-money short or too many fills today",
     "stacking_halve": "this name already has a short near the same expiry: half size only",
+    "stacking_underwater_block": (
+        "the account already holds this name across its books, more than 2 ATR under its basis"
+    ),
+    "stacking_underwater_halve": (
+        "the account already holds this name across its books, more than 2 ATR under its basis: "
+        "half size only"
+    ),
     "regime_daily_limit": "the market regime's new-CSP limit for today is used up",
     # Scale-in ladder codes (engine/regime_limits.py): the next lot waits for a lower price.
     "scale_in_zone_not_reached": "the price has not reached the next lower entry zone",

@@ -84,6 +84,7 @@ from src.common.schemas import (
     SizingNote,
     Strategy,
     TradeCandidate,
+    UnderwaterFacts,
 )
 from src.engine.capital import max_contracts, resolve_caps, scale_caps, seed_budgets
 from src.storage.slow_breaker import csp_budget_fraction as slow_breaker_fraction
@@ -509,6 +510,131 @@ def stacking_action(
     return "none"
 
 
+REASON_UNDERWATER_BLOCK = "stacking_underwater_block"
+REASON_UNDERWATER_HALVE = "stacking_underwater_halve"
+_SEVERITY: dict[str, int] = {"none": 0, "halve": 1, "block": 2}
+
+
+def underwater_stacking(
+    *,
+    shares: float,
+    held_usd: float,
+    nlv: float,
+    spot: float | None,
+    basis: float | None,
+    atr14: float | None,
+    block_pct: float,
+    underwater_atr: float,
+) -> Stacking:
+    """R11 (Mastermind §6A P4 d), pure. *shares* is the name's share count across every book;
+    *held_usd* is those shares at *spot* plus the strike x 100 x contracts of its open short puts.
+    No shares held: ``"none"`` (the per-name rule above judges a puts-only name). Shares held but
+    no usable spot, basis, ATR or NLV: ``"block"`` (fail closed). Otherwise, when the spot is more
+    than *underwater_atr* x *atr14* below *basis*: ``"block"`` at *held_usd* >= *block_pct* of
+    *nlv*, else ``"halve"``; not that far under: ``"none"``."""
+    if shares <= 0:
+        return "none"
+    if spot is None or basis is None or atr14 is None or not (spot > 0 and atr14 > 0 and nlv > 0):
+        return "block"
+    if basis - spot <= underwater_atr * atr14 + 1e-9:
+        return "none"
+    return "block" if held_usd >= block_pct / 100.0 * nlv - 1e-6 else "halve"
+
+
+def _wheel_view_shares(positions: list[PositionSnapshot], symbol: str) -> float:
+    return sum(
+        p.position
+        for p in positions
+        if p.sec_type == "STK" and p.position > 0 and (p.underlying or p.symbol).upper() == symbol
+    )
+
+
+def _short_put_strike_usd(positions: list[PositionSnapshot], symbol: str) -> float:
+    """strike x 100 x contracts of every open short put on *symbol*."""
+    return sum(
+        p.strike * 100.0 * abs(p.position)
+        for p in positions
+        if p.sec_type == "OPT"
+        and p.right == OptionRight.PUT
+        and p.position < 0
+        and p.strike is not None
+        and (p.underlying or p.symbol).upper() == symbol
+    )
+
+
+def _blended_basis(wheel: float, facts: UnderwaterFacts | None) -> float | None:
+    """The share-weighted basis of the wheel-view shares (``facts.basis``) and the other books'
+    shares (``facts.other_cost``); None when a part that holds shares has no basis."""
+    other = facts.other_shares if facts is not None else 0.0
+    total = wheel + other
+    if total <= 0:
+        return None
+    cost = 0.0
+    if wheel > 0:
+        if facts is None or facts.basis is None:
+            return None
+        cost += wheel * facts.basis
+    if other > 0:
+        if facts is None or facts.other_cost is None:
+            return None
+        cost += other * facts.other_cost
+    return cost / total
+
+
+def stacking_detail(
+    ctx: SizingContext | None,
+    symbol: str,
+    *,
+    expiry: date,
+    spot: float | None,
+    positions: list[PositionSnapshot],
+    net_liq: float,
+) -> tuple[Stacking, str | None]:
+    """The stacking action for a new put on *symbol* and the reason name that carries it, or
+    ``("none", None)``. The per-name rule (`stacking_action`: ``stacking_block`` /
+    ``stacking_halve``) and, when *net_liq* is above zero, R11's underwater rule across books
+    (``stacking_underwater_block`` / ``stacking_underwater_halve``): the more severe action wins
+    and a tie keeps the per-name reason. ``net_liq=0.0`` means no underwater test.
+
+    Held across books: the wheel-view shares in *positions* plus ``ctx.underwater[symbol]``'s
+    other-book shares, at *spot*, plus the open short puts' strikes x 100 x contracts. A name
+    with shares and no facts entry has no basis or ATR, so it blocks (fail closed)."""
+    if ctx is None:
+        return "none", None
+    cfg = get_envelope_cfg().stacking
+    sym = symbol.upper()
+    per_name = stacking_action(
+        expiry=expiry,
+        spot=spot,
+        shorts=open_short_puts(positions, symbol),
+        same_day_fills=ctx.csp_fills_by_name.get(sym, 0),
+        overlap_days=cfg.overlap_days,
+        fills_limit=cfg.same_day_fills,
+    )
+    reason = {"block": REASON_STACKING_BLOCK, "halve": REASON_STACKING_HALVE}.get(per_name)
+    if net_liq <= 0:
+        return per_name, reason
+    facts = ctx.underwater.get(sym)
+    wheel = _wheel_view_shares(positions, sym)
+    shares = wheel + (facts.other_shares if facts is not None else 0.0)
+    held = (shares * spot if spot is not None and spot > 0 else 0.0) + _short_put_strike_usd(
+        positions, sym
+    )
+    deep = underwater_stacking(
+        shares=shares,
+        held_usd=held,
+        nlv=net_liq,
+        spot=spot,
+        basis=_blended_basis(wheel, facts),
+        atr14=facts.atr14 if facts is not None else None,
+        block_pct=cfg.underwater_block_pct,
+        underwater_atr=cfg.underwater_atr,
+    )
+    if _SEVERITY[deep] > _SEVERITY[per_name]:
+        return deep, REASON_UNDERWATER_BLOCK if deep == "block" else REASON_UNDERWATER_HALVE
+    return per_name, reason
+
+
 def stacking_for(
     ctx: SizingContext | None,
     symbol: str,
@@ -518,18 +644,11 @@ def stacking_for(
     positions: list[PositionSnapshot],
 ) -> Stacking:
     """`stacking_action` for *symbol* with the book's open shorts, today's sent puts on the name
-    (``ctx.csp_fills_by_name``) and the thresholds of ``envelope.stacking``."""
-    if ctx is None:
-        return "none"
-    cfg = get_envelope_cfg().stacking
-    return stacking_action(
-        expiry=expiry,
-        spot=spot,
-        shorts=open_short_puts(positions, symbol),
-        same_day_fills=ctx.csp_fills_by_name.get(symbol.upper(), 0),
-        overlap_days=cfg.overlap_days,
-        fills_limit=cfg.same_day_fills,
-    )
+    (``ctx.csp_fills_by_name``) and the thresholds of ``envelope.stacking`` (no underwater test:
+    `stacking_detail` with ``net_liq`` is the gate's and the generator's call)."""
+    return stacking_detail(ctx, symbol, expiry=expiry, spot=spot, positions=positions, net_liq=0.0)[
+        0
+    ]
 
 
 def ceiling_kind(

@@ -14,6 +14,7 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 _ET = ZoneInfo("America/New_York")
 
@@ -718,6 +719,19 @@ class CcBreakout(BaseModel):
     sessions_left: int
 
 
+@pydantic_dataclass(frozen=True)
+class UnderwaterFacts:
+    """What R11's underwater rule needs to know of one name beyond the wheel-view positions
+    (Run 2 foundations Task 9): the shares held in the other books (the value and LES books) and
+    their average cost, the wheel-adjusted basis of the wheel-view shares and the 14-day ATR from
+    the stored bars. A missing figure is ``None`` (the rule then fails closed on a held name)."""
+
+    other_shares: float
+    other_cost: float | None
+    basis: float | None
+    atr14: float | None
+
+
 class SizingContext(BaseModel):
     """Everything the sizer and the gate need to apply the regime, built once per scan / send.
 
@@ -763,6 +777,8 @@ class SizingContext(BaseModel):
     # Today's sent (submitted, partial or filled) cash-secured put opens per underlying: the
     # stacking rule's "same-day fills".
     csp_fills_by_name: dict[str, int] = Field(default_factory=dict)
+    # R11 (Run 2 foundations Task 9): per name held in any book, the facts the underwater rule reads.
+    underwater: dict[str, UnderwaterFacts] = Field(default_factory=dict)
 
 
 class TradeCandidate(BaseModel):

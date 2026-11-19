@@ -10,6 +10,7 @@ network. A scan builds it after the regime refresh, so it sees the regime that s
 from __future__ import annotations
 
 import logging
+import math
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -29,7 +30,8 @@ from src.analytics.scale_in import (
     recovered,
 )
 from src.analytics.support_levels import support_levels
-from src.analytics.technicals import _atr14, _sma
+from src.analytics.technicals import _atr14, _sma, atr14_series
+from src.common.books import value_exposure
 from src.common.config import (
     CcBreakoutCfg,
     RegimeBottomingCfg,
@@ -50,13 +52,17 @@ from src.common.schemas import (
     ScaleInZone,
     SizingContext,
     Strategy,
+    UnderwaterFacts,
 )
 from src.engine.regime_limits import active, governing_index, les_index, name_regime
 from src.regime.anchors import latest_anchor, loss_exits_today, recent_loss_exit_names
+from src.storage.campaigns import adjusted_cost_basis_for
 from src.storage.envelope_switches import get_switch
 from src.storage.les_state import latest_signal
 from src.storage.models import OrderRow, SizingActionRow
+from src.storage.price_history import load_bars
 from src.storage.regime_state import load_regime_state, regime_suspended
+from src.storage.wheel_shares import book_shares, les_shares
 
 log = logging.getLogger(__name__)
 
@@ -485,6 +491,71 @@ def _cc_breakouts(
     return out
 
 
+def _atr14_from_bars(symbol: str) -> float | None:
+    """ATR(14) from the last 30 stored daily bars (R11); None with fewer than 15 bars or a
+    non-finite value."""
+    bars = load_bars(symbol, limit=30)
+    if len(bars) < 15:
+        return None
+    series = atr14_series(
+        pd.Series([b.high for b in bars]),
+        pd.Series([b.low for b in bars]),
+        pd.Series([b.close for b in bars]),
+    )
+    value = float(series.iloc[-1])
+    return value if math.isfinite(value) and value > 0 else None
+
+
+def _other_books(names: list[str], active_value: bool) -> dict[str, tuple[float, float | None]]:
+    """Per name: shares held in the value and LES books and their share-weighted average cost
+    (None when a part that holds shares has no recorded cost). The value book counts only while
+    ``value_exposure().active``."""
+    value = book_shares("value", names) if active_value else {}
+    les = book_shares("les", names)
+    out: dict[str, tuple[float, float | None]] = {}
+    for name in names:
+        parts = [b[name] for b in (value, les) if name in b and b[name].shares > 1e-9]
+        shares = sum(p.shares for p in parts)
+        if any(p.avg_cost is None for p in parts):
+            out[name] = (shares, None)
+        else:
+            cost = sum(p.shares * (p.avg_cost or 0.0) for p in parts)
+            out[name] = (shares, cost / shares if shares > 0 else None)
+    return out
+
+
+def _underwater_facts(positions: list[PositionSnapshot]) -> dict[str, UnderwaterFacts]:
+    """What R11's underwater rule needs for every name held in any book (Run 2 foundations Task 9):
+    the other books' shares and cost, the wheel-adjusted basis of the wheel-view shares (the
+    covered-call gate's own basis: ``adjusted_cost_basis_for``, else the position's average cost)
+    and the ATR(14). A figure that cannot be found is None; the rule then blocks the name. A
+    database failure propagates, like the rest of the context."""
+    wheel: dict[str, tuple[float, float]] = {}  # name -> (shares, cost)
+    for p in positions:
+        if p.sec_type == "STK" and p.position > 0:
+            name = (p.underlying or p.symbol).upper()
+            shares, cost = wheel.get(name, (0.0, 0.0))
+            wheel[name] = (shares + p.position, cost + p.position * p.avg_cost)
+    vx = value_exposure()
+    names = set(wheel) | {s for s, q in les_shares().items() if q > 1e-9}
+    if vx.active:
+        names |= set(vx.by_name)
+    ordered = sorted(names)
+    other = _other_books(ordered, vx.active) if ordered else {}
+    out: dict[str, UnderwaterFacts] = {}
+    for name in ordered:
+        shares, cost = wheel.get(name, (0.0, 0.0))
+        avg = cost / shares if shares > 0 else None
+        basis = (
+            (adjusted_cost_basis_for(name, shares_held=shares, avg_cost=avg) or avg) or None
+            if shares > 0
+            else None
+        )
+        o_shares, o_cost = other[name]
+        out[name] = UnderwaterFacts(o_shares, o_cost, basis, _atr14_from_bars(name))
+    return out
+
+
 def build_sizing_context(
     *,
     now: datetime,
@@ -561,7 +632,9 @@ def build_sizing_context(
                 sessions=get_leveraged_sizing_cfg().sleeve.every_sessions,
                 for_send=for_send,
                 leveraged=set(ctx.leverage),
-            )
+            ),
+            # R11: the underwater rule's facts, for a caller that passes the book it gates against
+            "underwater": _underwater_facts(positions) if positions is not None else {},
         }
     )
     if for_send:

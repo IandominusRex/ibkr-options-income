@@ -24,7 +24,9 @@ from src.common.schemas import (
     OptionRight,
     PositionSnapshot,
     SizingContext,
+    SizingNote,
     TechnicalStats,
+    UnderwaterFacts,
     Verdict,
 )
 from src.common.universe import invalidate_universe_cache
@@ -66,6 +68,9 @@ def ctx(*, tech_cap: str = "off", stacking: str = "off", fills: dict[str, int] |
         leverage={"TQQQ": 3},
         switches={"tech_cap": tech_cap, "stacking_rule": stacking},
         csp_fills_by_name=fills or {},
+        # R11 (Task 9): a held name with no facts blocks (fail closed). These tests are about the
+        # other limits, so every name carries benign facts: a $100 basis, far under the $160 spot.
+        underwater={n: UnderwaterFacts(0, None, basis=100.0, atr14=3.0) for n in TECH},
     )
 
 
@@ -378,3 +383,110 @@ def test_the_context_counts_todays_sent_csp_fills_per_name(db):
     with session_scope() as s:
         built = build_sizing_context(now=datetime.now(UTC), session=s, for_send=False)
     assert built is not None and built.csp_fills_by_name == {"NVDA": 2, "AMD": 1}
+
+
+# --------------------------------------------------------------------------- #
+# R11: a name held across every book and far under its basis (Run 2 foundations Task 9)
+# --------------------------------------------------------------------------- #
+
+BIG = 1_000_000.0  # the NLV the plan's examples use
+
+
+def uctx(*, stacking: str = "on", facts: dict[str, UnderwaterFacts] | None = None):
+    base = ctx(stacking=stacking)
+    return base.model_copy(
+        update={"underwater": facts or {"NVDA": UnderwaterFacts(0, None, basis=110.0, atr14=3.0)}}
+    )
+
+
+def gate_big(cards, sizing, positions):
+    acct = _account(net_liq=BIG, cash=800_000.0)
+    return {v.candidate_id: v for v in validate_candidates(cards, acct, positions, sizing=sizing)}
+
+
+def test_the_gate_blocks_a_put_on_a_large_underwater_holding():
+    book = [stock("NVDA", 120_000.0)]  # 1,200 shares at $100: 12% of NLV, 10 under a $110 basis
+    got = gate_big([card(1, underlying_price=100.0)], uctx(), book)["c1"]
+    assert "stacking_underwater_block" in got.reasons
+    # the same book a name that is not under its basis is untouched
+    fine = gate_big([card(1, underlying_price=112.0)], uctx(), book)["c1"]
+    assert "stacking_underwater_block" not in fine.reasons
+    assert "stacking_underwater_halve" not in fine.reasons
+
+
+def test_value_shares_count_toward_held():
+    c = uctx(facts={"NVDA": UnderwaterFacts(600, 110.0, basis=110.0, atr14=3.0)})
+    wheel = [stock("NVDA", 60_000.0)]  # 600 wheel-view shares at $100
+    got = rl.stacking_detail(c, "NVDA", expiry=EXPIRY, spot=100.0, positions=wheel, net_liq=BIG)
+    assert got == ("block", "stacking_underwater_block")  # 1,200 shares = $120k = 12%
+    c0 = uctx(facts={"NVDA": UnderwaterFacts(0, None, basis=110.0, atr14=3.0)})
+    got0 = rl.stacking_detail(c0, "NVDA", expiry=EXPIRY, spot=100.0, positions=wheel, net_liq=BIG)
+    assert got0 == ("halve", "stacking_underwater_halve")  # 600 shares = $60k = 6%
+    # open short-put strikes count toward what is held: 600 shares + one $100 put x 5 = $110k
+    puts = [*wheel, short_put("NVDA", 100.0, days=60, qty=5)]
+    got1 = rl.stacking_detail(c0, "NVDA", expiry=EXPIRY, spot=100.0, positions=puts, net_liq=BIG)
+    assert got1[0] == "block"
+
+
+def test_a_basis_blends_wheel_and_other_shares_and_a_gap_fails_closed():
+    wheel = [stock("NVDA", 60_000.0)]
+    # 600 at $110 and 600 at $90 blend to $100: not 2 ATR (6) under a $100 spot
+    mixed = uctx(facts={"NVDA": UnderwaterFacts(600, 90.0, basis=110.0, atr14=3.0)})
+    assert rl.stacking_detail(
+        mixed, "NVDA", expiry=EXPIRY, spot=100.0, positions=wheel, net_liq=BIG
+    ) == ("none", None)
+    # no cost known for the other shares, no entry at all, or no spot: block
+    no_cost = uctx(facts={"NVDA": UnderwaterFacts(600, None, basis=110.0, atr14=3.0)})
+    nothing = uctx(facts={"BAC": UnderwaterFacts(0, None, basis=10.0, atr14=1.0)})
+    for c, spot in ((no_cost, 100.0), (nothing, 100.0), (mixed, None)):
+        got = rl.stacking_detail(c, "NVDA", expiry=EXPIRY, spot=spot, positions=wheel, net_liq=BIG)
+        assert got == ("block", "stacking_underwater_block")
+    # net_liq 0 means no underwater test (stacking_for's unchanged contract)
+    assert rl.stacking_for(nothing, "NVDA", expiry=EXPIRY, spot=100.0, positions=wheel) == "none"
+
+
+def test_off_switch_records_and_does_not_refuse(db):
+    from src.storage.db import session_scope
+    from src.storage.models import SizingActionRow
+
+    c = uctx(stacking="off")
+    cards = [card(1, underlying_price=100.0)]
+    book = [stock("NVDA", 120_000.0)]
+    verdicts = validate_candidates(cards, _account(net_liq=BIG, cash=800_000.0), book, sizing=c)
+    assert "stacking_underwater_block" not in verdicts[0].reasons
+    assert "stacking_underwater_block" in verdicts[0].limits_would
+    assert record_envelope_verdicts(cards, verdicts, where="scan") >= 1
+    with session_scope() as s:
+        assert s.query(SizingActionRow).filter_by(kind="stacking_record").count() == 1
+
+
+def test_the_gate_halves_a_one_lot_base_to_a_block():
+    c = uctx()
+    book = [stock("NVDA", 40_000.0)]  # 400 shares: 4% of NLV, $10 under basis: halve
+    note = SizingNote(
+        pre_regime_contracts=1, regime=N, regime_index="QQQ", per_trade_cap=1, budget_multiplier=1.0
+    )
+    one = card(1, underlying_price=100.0, sizing=note)
+    assert "stacking_underwater_halve" in gate_big([one], c, book)["c1"].reasons  # base 1 // 2 = 0
+    big = card(1, underlying_price=100.0)  # a base of 10 halves to 5: one lot is inside it
+    assert "stacking_underwater_halve" not in gate_big([big], c, book)["c1"].reasons
+
+
+def test_the_generator_halves_or_blocks_like_the_gate():
+    book = [stock("NVDA", 40_000.0)]  # 400 shares at $100: 8% of $500k, $10 under a $110 basis
+    off = uctx(stacking="off")
+    on = uctx()
+    kw = {"strike": 90.0, "price": 100.0}
+    plain = screen("NVDA", off, book, **kw).passed[0].contracts
+    halved = screen("NVDA", on, book, **kw).passed[0]
+    assert plain >= 2 and halved.contracts == plain // 2
+    assert halved.sizing is not None and halved.sizing.limit_binding == "stacking_underwater_halve"
+    assert halved.sizing.limit_from == plain
+    # a gate that sees the same facts accepts the halved size
+    acct = _account(net_liq=NLV, cash=400_000.0)
+    got = validate_candidates([halved], acct, book, sizing=on)[0]
+    assert "stacking_underwater_halve" not in got.reasons
+    # a holding that large (>= 10% of NLV) is blocked outright, with its own reason
+    large = [stock("NVDA", 60_000.0)]
+    blocked = screen("NVDA", on, large, **kw)
+    assert blocked.passed == [] and "stacking_underwater_block" in blocked.rejected[0][1]

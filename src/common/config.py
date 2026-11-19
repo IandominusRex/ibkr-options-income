@@ -2794,12 +2794,23 @@ class StackingCfg(_KeyedCfg):
     """The stacking rule's thresholds (risk-envelope Task 25; spec §3.4.4, ruling E15): a new
     cash-secured put is halved when the name has an open short put whose expiry is within
     ``overlap_days`` of the new one, and blocked when the name has an in-the-money short put or
-    ``same_day_fills`` or more cash-secured puts sent today."""
+    ``same_day_fills`` or more cash-secured puts sent today. R11 (Run 2 foundations Task 9) adds the
+    underwater rule across books: ``underwater_block_pct`` and ``underwater_atr``."""
 
-    KEYS: ClassVar[tuple[str, ...]] = ("overlap_days", "same_day_fills")
+    KEYS: ClassVar[tuple[str, ...]] = (
+        "overlap_days",
+        "same_day_fills",
+        "underwater_block_pct",
+        "underwater_atr",
+    )
 
     overlap_days: int = Field(default=7, ge=0)
     same_day_fills: int = Field(default=2, ge=1)
+    # R11 (Mastermind §6A P4 d): a name held across every book (shares plus open short-put
+    # strikes) at >= underwater_block_pct of NLV and > underwater_atr x ATR(14) below its
+    # wheel-adjusted basis blocks a new wheel CSP; a smaller holding that far under halves it.
+    underwater_block_pct: float = Field(default=10.0, gt=0, le=100)
+    underwater_atr: float = Field(default=2.0, gt=0)
 
 
 class RiskEnvelopeCfg(_KeyedCfg):

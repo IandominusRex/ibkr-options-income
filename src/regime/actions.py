@@ -188,6 +188,8 @@ LIMIT_RECORD_KINDS: dict[str, str] = {
     "tech_linked_cap": "tech_cap_record",
     "stacking_block": "stacking_record",
     "stacking_halve": "stacking_record",
+    "stacking_underwater_block": "stacking_record",
+    "stacking_underwater_halve": "stacking_record",
 }
 
 

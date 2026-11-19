@@ -48,6 +48,17 @@ def wheel_shares(symbols: list[str]) -> dict[str, WheelShares]:
     )
 
 
+def book_shares(book: str, symbols: list[str]) -> dict[str, WheelShares]:
+    """One book's own share count and average cost per symbol (R11, Run 2 foundations Task 9):
+    every stock execution the ledger tagged ``book=<book>`` (``value`` or ``les``), split-adjusted
+    like W, zero shares with no cost for a symbol it holds none of."""
+    wanted = sorted({s.upper() for s in symbols})
+    out = {s: WheelShares(0.0, None) for s in wanted}
+    if not wanted:
+        return out
+    return _count(wanted, BrokerExecutionRow.book == book, out)
+
+
 def les_shares(symbols: list[str] | None = None) -> dict[str, float]:
     """The LES share book's count L per ETF (risk-envelope Task 32a): every stock execution the
     ledger tagged ``book="les"`` (an ``les:<id>`` orderRef), split-adjusted like W. Every ETF

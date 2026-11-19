@@ -2343,6 +2343,8 @@ the name has an in-the-money short put or 2 puts were already sent today. The `e
 code defaults match). While a switch is off, `python -m scripts.sizing_report` shows rows of kind `tech_cap_record` and
 `stacking_record`: what it would have done.
 
+**R11, the underwater rule (Run 2 foundations Task 9, behind the same `stacking_rule` switch).** A name held across every book (the wheel's shares, the value book's and the LES book's, at the spot, plus the strikes of its open short puts) at 10% of net liquidation or more (`envelope.stacking.underwater_block_pct`) while the spot is more than 2 ATR(14) (`underwater_atr`) below its basis blocks a new put (`stacking_underwater_block`); a smaller holding that far under halves it (`stacking_underwater_halve`, a one-lot put is refused). The basis is the wheel-adjusted basis for the wheel's shares and the ledger's average cost for the other books' shares. A held name with no price history, basis or ATR is blocked until the bars exist (fail closed). Both keys are in `config/examples/risk_limits.yaml`; your private copy needs them added by hand (the code defaults match).
+
 ### Quote capture (Section E, 2026-11-14)
 
 **Hedge-menu quotes (Task 16).** From the first restart on this code, the trading service quotes the index
