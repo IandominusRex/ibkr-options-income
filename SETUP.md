@@ -416,6 +416,14 @@ an order. Run it whenever you change a `portfolio.*` cap to make sure a clear ma
 `would_own` list is still reachable — a cap tight enough to quietly exclude most of the universe is
 exactly the kind of bug this report exists to catch.
 
+**Reviewing the universe itself:** `python -m scripts.universe_report` (read-only; `--date YYYY-MM-DD`)
+prints one row per name on the effective universe (IV/RV median over a year, beta to SPY and QQQ,
+correlation with the account's daily returns, the share of tight candidate quotes over 60 days, the
+wheel's closed trades and P&L) with flags (`iv_rv_below_1_05`, `liquidity_fail`, `unmeasured`), and
+the whole-list check that at least a third of `actively_wheeling` sits outside `regime.tech_linked`.
+It writes `data/reports/universe_review_<date>.md` and changes nothing: editing `universe.yaml` stays
+your decision.
+
 **Also re-run it whenever your account size changes materially**, not just when you edit a cap.
 Every `portfolio:` percentage is relative to net liq or deployable cash (D1, Task 9), so the same
 config can behave very differently at a different account size — `cash_reserve_absolute: 10000` in
