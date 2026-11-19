@@ -18,11 +18,18 @@ from src.common.value_freshness import rules_digest
 # going-concern thesis exits, review minors M1 M5 M6 M14), which the hash cannot see.
 # v4 (Part 4): v3 unchanged, plus `rules.claude` (spec §8.2 driver bounds and the 1.5x clamp,
 # §8.4 kill-trigger ranges, trigger 6's nearness), frozen before Claude's first read.
+# v5 (Plan A Track V): v4 less `rules.claude.clamp_multiple`; Claude chooses a scenario letter
+# (Mastermind §10.9, R14). It also adds `rules.valuation.ttm_margin_min_share` (0.5, operator
+# ruling 2026-11-19): an operating name whose TTM FCF margin is under half its own 5-year median
+# takes the median margin as its base, so Python's baseline (what X means) is no longer a
+# capex-ramp trough. The scenario menu code (`claude_valuation.build_menu`, quantiles and the
+# 75% terminal check) is outside the hash, so a change to it needs a `value_rules` bump too.
 FROZEN: dict[str, str] = {
     "v1": "e1a1b3b096b1",
     "v2": "d07717fe5348",
     "v3": "ad8841127029",
     "v4": "be30d1eaa915",
+    "v5": "4a6f404ef2f8",
 }
 
 

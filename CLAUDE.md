@@ -123,17 +123,22 @@ every Python health, earnings-quality, list-entry and data gate, Claude's valida
 the value book's effective verdict (READY / WATCH / WAIT / NO), bounded by Python's price and timing
 gates, and its fair value replaces Python's in the entry ceiling and the margin of safety, and from
 Part 5 the size tier and the wheel's value-suggested put ceiling. That fair value is never a number
-Claude typed: Claude returns drivers, Python clamps each into a bound taken from the company's own
-filed history, does the arithmetic and caps the result at 1.5x Python's own
-(`src/value/claude_valuation.py`). It is applied in paper and **record-only in live**
-(`value.claude.apply_live: false`) until the go-live review has read the Claude-vs-baseline record;
-a breaker stops it applying when Claude's READYs run away from the baseline's or the cap binds too
-often; an Ollama-produced verdict, a malformed reply or a missing driver means Python's baseline.
-Claude never lifts a name over a gate or the Rules Engine, sets a price, a strike or a size
-directly, moves a stop, or causes an automatic sale (an exit only Claude's value would fire waits for
-a tap). `value_claude_verdicts` holds each verdict with its clamped drivers and the fair value Python
-computed from them (beside Python's own); the verdict that decides, and the baseline it replaced,
-are in `value_effective`, and the `claude` shadow track measures it (`python -m scripts.value_report`).
+Claude typed: Claude chooses one of five scenarios Python builds from the company's filed history
+(bear to bull, each driver at a fixed quantile of its bound), or X for Python's baseline; Python
+computes each scenario's value (`src/value/claude_valuation.py::build_menu`). Python's baseline,
+which X means, takes the 5-year median FCF margin as its base for an operating name whose
+trailing-twelve-month margin is under half of it (a capex-ramp trough, not the steady state:
+`rules.valuation.ttm_margin_min_share`, operator ruling 2026-11-19). It is applied in paper and
+**record-only in live** (`value.claude.apply_live: false`) until the go-live review has read the
+Claude-vs-baseline record; a breaker stops it applying when Claude's READYs run away from the
+baseline's or its extreme letters (A or E) pass a set share of the month's calls; an Ollama-produced
+verdict, a malformed reply or a missing or out-of-menu letter means Python's baseline. Claude never
+lifts a name over a gate or the Rules Engine, sets a price, a strike or a size directly, moves a
+stop, or causes an automatic sale (an exit only Claude's value would fire waits for a tap).
+`value_claude_verdicts` holds each verdict with its letter, the whole menu Python built and the
+chosen scenario's value (beside Python's own); rows written before ruleset v5 are labelled
+`drivers_v1` and read as no opinion. The verdict that decides, and the baseline it replaced, are in
+`value_effective`, and the `claude` shadow track measures it (`python -m scripts.value_report`).
 
 **Said outright, because it is a consequence and not a side note:** a Claude-decided effective READY
 that Python's gate passes can make the value book *auto-buy* (the autonomy ladder allows it), and an
@@ -502,9 +507,11 @@ the value book. It is **deterministic tier**:
   analyst. It reaches Claude only through `src.claude.cli` (slim, from `value.claude.workdir`,
   outside the repo), reads `news.db` only through `src.news.store.readonly` and `queries`, and
   imports nothing from `src.value`, the trading path, `src.notify`, `src.ledger`, `src.storage` or
-  `src.research`. It returns plain data (`src/common/value_ai_types.py`, pydantic only); `src/value/`
-  bounds, computes, clamps, grounds (`grounding.py`) and stores it, and reads its reads' cost and
-  priority itself (`claude_reads.py`). Importing the analyst loads `src.claude.cli` alone from the
+  `src.research`. It returns plain data (`src/common/value_ai_types.py`, pydantic only): a menu
+  letter and a verdict enum per list, no number (`tests/test_value_fence.py::test_the_analyst_returns_no_number`
+  keeps `ListCall` free of a numeric field and `src/value_ai/` from naming `Drivers`); `src/value/`
+  builds the scenario menu it chooses from (`MenuView`), computes, grounds (`grounding.py`) and
+  stores it, and reads its reads' cost and priority itself (`claude_reads.py`). Importing the analyst loads `src.claude.cli` alone from the
   reasoning layer (a `sys.modules` test).
 - The exit engine (`src/value/exits.py`) is pure; every exit that would send reads Python's fair
   value (the half-sale target alone reads the effective one), and an exit only Claude's value would

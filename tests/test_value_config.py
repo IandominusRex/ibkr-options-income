@@ -78,14 +78,15 @@ def _hash_without(*blocks: str, base_reset: bool = False) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
 
-def test_v1_to_v4_stay_pinned_and_v5_is_the_example_version() -> None:
+def test_v1_to_v5_are_pinned_and_the_example_is_v5() -> None:
     """Part 1 froze v1 (the entry rules), Part 2 v2 (+ exits), Part 3 v3 (+ re-evaluation);
-    Part 4 froze v4 = v3 + Claude's bounds, before Claude's first read (spec §8.2). v5 (Run 2
-    Track V) is the example version; its pin lands with Task 33, once the rules are final."""
+    Part 4 froze v4 = v3 + Claude's bounds, before Claude's first read (spec §8.2). Run 2 Track V
+    froze v5 = v4 + the base reset, less the 1.5x cap: Claude chooses a scenario letter."""
     assert FROZEN["v1"] == "e1a1b3b096b1" and FROZEN["v2"] == "d07717fe5348"
     assert FROZEN["v3"] == "ad8841127029" and FROZEN["v4"] == "be30d1eaa915"
-    assert ruleset_id(get_config().value)[0] == "v5"
-    assert ruleset_id(get_config().value)[1] != FROZEN["v4"]
+    assert FROZEN["v5"] == "4a6f404ef2f8" == ruleset_hash(ValueCfg().rules)
+    assert ruleset_id(get_config().value) == ("v5", FROZEN["v5"])
+    assert ruleset_id(ValueCfg()) == ("v5", FROZEN["v5"])
 
 
 def test_v5_is_v4_plus_the_base_reset_key_less_the_clamp_multiple() -> None:

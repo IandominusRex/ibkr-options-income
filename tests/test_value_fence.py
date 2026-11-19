@@ -489,6 +489,32 @@ def test_value_ai_reaches_claude_only_through_the_cli_and_never_the_value_book()
     assert offenders == []
 
 
+def test_the_analyst_returns_no_number() -> None:
+    """Run 2 Track V (Mastermind spec §10.9; the second written exception): Claude chooses a menu
+    letter, never a number. ``ListCall`` has no numeric field, and ``src/value_ai/`` never names
+    ``Drivers`` (Python's own scenario shape) in code: a comment or a docstring may."""
+    types = ast.parse((ROOT / "src" / "common" / "value_ai_types.py").read_text(encoding="utf-8"))
+    (call,) = [n for n in ast.walk(types) if isinstance(n, ast.ClassDef) and n.name == "ListCall"]
+    fields = {
+        n.target.id: ast.unparse(n.annotation)
+        for n in call.body
+        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+    }
+    assert {"list_name", "verdict", "letter"} <= set(fields)
+    assert fields["letter"] == "MenuLetter"
+    numeric = {k: v for k, v in fields.items() if any(w in v for w in ("float", "int", "Drivers"))}
+    assert numeric == {}, numeric
+    offenders: list[str] = []
+    for p in sorted((ROOT / "src" / "value_ai").rglob("*.py")):
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        named = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        named |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        named |= {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
+        if "Drivers" in named:
+            offenders.append(str(p.relative_to(ROOT)))
+    assert offenders == []
+
+
 def test_the_analyst_loads_no_wheel_layer_and_no_value_code() -> None:
     """Importing the analyst (what scripts/run_value.py does) loads src.claude.cli alone from the
     reasoning layer: no runner, prompt stack or memory, no src.value, no IBKR client, and never
@@ -547,7 +573,8 @@ def test_the_wheel_reads_the_value_book_only_through_the_read_only_view() -> Non
 
 def test_the_money_modules_read_no_claude_prose_or_facts() -> None:
     """Spec §9.4, §16: the gate and the book read what an LLM produced only as the effective
-    verdict and fair value Python computed and clamped; never notes, kill triggers or facts."""
+    verdict and the fair value Python computed for the chosen scenario; never notes, kill
+    triggers or facts."""
     prose = ("ValueClaudeNoteRow", "ValueKillTriggerRow", "ValueClaudeFactRow", "src.value_ai")
     offenders = [
         f"{name}: {word}"

@@ -2147,12 +2147,17 @@ adds **re-evaluations** (spec §7.1) and **Stage 1b**, the point-in-time backtes
    read (and re-reads one of those top 15 when a new filing lands, Python's fair value moves more
    than 5%, or the verdict is a month old; a name outside a list's top 15 is not re-read), and a
    filing read of each READY name's newest 10-K/10-Q once the research
-   worker has sliced it. Claude picks a verdict and valuation drivers; Python bounds the drivers,
-   computes the fair value and caps it at 1.5x its own. On a healthy name Claude's verdict becomes
+   worker has sliced it. Claude picks a verdict and a **scenario letter** (A bear to E bull, or X for
+   "no view"); Python builds the five scenarios from the company's filed history, computes each one's
+   fair value and uses the chosen one's, with no cap (**ruleset v5**, Run 2: copy the new keys into
+   the private `config/value.yaml`: `ruleset_version: v5`, delete `rules.claude.clamp_multiple`,
+   add `claude.breaker.extreme_share_max: 0.35` and `rules.valuation.ttm_margin_min_share: 0.5`,
+   the base reset for a name in a capex ramp; X, a bad letter and every Ollama reply mean Python's
+   baseline, and a verdict from before v5 is no opinion until the name is read again). On a healthy name Claude's verdict becomes
    the **effective** verdict (in paper; in live only with `claude.apply_live: true`), recorded in
    `value_effective`, and a `claude` shadow track runs beside the baseline. A breaker stops Claude's
-   verdict applying if its READYs run past 3x the baseline's or the cap binds on more than 25% of its
-   values; `python -m scripts.value_claude` shows the breaker, today's budget and the queue,
+   verdict applying if its READYs run past 3x the baseline's or its extreme letters (A or E) are more
+   than 35% of its letters (at least 8 of them); `python -m scripts.value_claude` shows the breaker, today's budget and the queue,
    `--read SYMBOL` queues a read (run at the next poll) and `--reset-breaker` lets Claude's verdict
    apply again (only nights after the reset count toward the next trip, so the window that tripped
    it cannot trip it twice). `python -m scripts.value_report` prints Claude's track beside the baseline's. In

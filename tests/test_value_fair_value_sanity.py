@@ -25,8 +25,15 @@ CFG = get_config().value
 
 
 def _cfg(share: float) -> ValueCfg:
+    """The example rules with the base reset at *share*, under an unfrozen label (a changed rule
+    under the frozen ``v5`` would be refused, which is the point of the freeze)."""
     valuation = CFG.rules.valuation.model_copy(update={"ttm_margin_min_share": share})
-    return CFG.model_copy(update={"rules": CFG.rules.model_copy(update={"valuation": valuation})})
+    return CFG.model_copy(
+        update={
+            "rules": CFG.rules.model_copy(update={"valuation": valuation}),
+            "ruleset_version": f"v5-reset-{share}",
+        }
+    )
 
 
 # Six fiscal years, newest first, $ millions (the 10-K figures from the Task 29 diagnosis; the sixth

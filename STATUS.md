@@ -351,6 +351,26 @@ Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_
 
 ---
 
+## Built (2026-11-19 — Run 2 foundations, Section G: Track V, the value verdict as a scenario menu)
+
+Built (Plan A Section G, `docs/superpowers/plans/2026-11-19-run-2-foundations.md` Tasks 29-33), inside the second written
+exception: Claude's value verdict chooses a letter and never types a number.
+
+- **The GOOGL / META fair value** was a method fault, not a units or data fault: the base of every method was the trailing-twelve-month FCF
+  less SBC, a trough in the 2026 capex ramp (GOOGL TTM capex 89% of operating cash flow). Operator ruling R-G1 (2026-11-19): an operating name
+  whose TTM FCF margin is under 50% of its own 5-year median takes the median margin as its base (`rules.valuation.ttm_margin_min_share`). GOOGL
+  and META land at 0.34-1.43x price on both lists; MSFT (ratios 0.58 and 0.60) is not reset and stays at 0.19x and 0.285x.
+- **The sanity quarantine:** the VALUE NOTE prints `fair value withheld (failed the sanity band)` for a list whose fair value is outside 0.1-10
+  times the price (`value_text.sanity_quarantined`); the verdict stays.
+- **The scenario menu** (`claude_valuation.build_menu`): five scenarios A-E, each driver at a fixed quantile of its filed-history bound; Claude
+  returns a letter or X ("no view": Python's baseline), validated name by name (an out-of-menu letter, a number or an Ollama reply is X). The
+  effective value is the chosen scenario's, with no 1.5x cap; the breaker's cap-binding leg is replaced by an extreme-letter leg
+  (`claude.breaker.extreme_share_max` 0.35). `value_claude_verdicts` carries `method` (`menu_v1`; `drivers_v1` on every earlier row, which is no opinion),
+  `letter` and `menu_json`. Ruleset **v5** is pinned (`4a6f404ef2f8`).
+- **Known limits:** the API and the web still describe Claude's value as clamped drivers and a cap (a `menu_v1` row shows no clamp); the first v5
+  night starts Claude's effect afresh (v4 opinions lapse until a name is read again); the menu's C scenario is not Python's own value (growth sits at the
+  midpoint of its bound), so a chosen C can lower the effective value; X means the whole baseline (Claude's verdict does not apply with it).
+
 ## Built (2026-11-19 — Run 2 foundations, Section A: run tooling)
 
 Run boundaries, the glide reset and anchor, the slow re-window, close-flat, the assignment backstop and run-scoped
