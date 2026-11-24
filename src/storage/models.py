@@ -1057,6 +1057,35 @@ class RunBoundaryRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
 
+class RollAnswerRow(Base):
+    """The monitor's records about one short option (Mastermind B1 Task 5, ruling R-B2). Kind
+    ``mark``: its live spot, option mid, delta and IV and the roll trigger's state, written at most
+    once per ``claude.facts.roll_mark_minutes`` per short in RTH. Kind ``decision``: what
+    ``evaluate_roll`` answered (action, reason, detail), ``source`` ``policy`` (the live path, with
+    the approval it queued) or ``dry_run`` (the same decision, nothing queued). Written only by
+    ``src/storage/roll_answers.py``, from the monitor; read by the BOOK fact block. Nothing on the
+    trading path reads a row back to decide anything."""
+
+    __tablename__ = "roll_answers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)  # naive UTC
+    kind: Mapped[str] = mapped_column(String(8))  # "mark" | "decision"
+    position_symbol: Mapped[str] = mapped_column(String(32), index=True)
+    con_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    underlying: Mapped[str] = mapped_column(String(16), index=True)
+    spot: Mapped[float | None] = mapped_column(Float, nullable=True)
+    mid: Mapped[float | None] = mapped_column(Float, nullable=True)
+    delta: Mapped[float | None] = mapped_column(Float, nullable=True)
+    iv: Mapped[float | None] = mapped_column(Float, nullable=True)
+    trigger_state: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    action: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    detail: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str | None] = mapped_column(String(8), nullable=True)  # policy | dry_run
+    approval_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
 class MandateDayRow(Base):
     """The R6 mandate state as the EOD run stored it for one session (Run 2 foundations Task
     13): ``state`` is ``in`` / ``breach`` / ``unmeasured``, ``leg`` the breached leg, ``payload``

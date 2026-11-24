@@ -362,6 +362,17 @@ class MarketDataCfg(BaseModel):
         return self
 
 
+class ClaudeFactsCfg(BaseModel):
+    """The read-only fact layer in the review and roll prompts (Mastermind B1, spec §8)."""
+
+    enabled: bool = True  # false = the prompts as before B1 (no fact blocks)
+    # The monitor records each short's live mark at most this often (RTH only).
+    roll_mark_minutes: int = Field(default=5, ge=1)
+    # The most the fact blocks add to one candidate review / one roll review (characters / 4).
+    review_max_tokens: int = Field(default=3000, ge=0)
+    roll_max_tokens: int = Field(default=2000, ge=0)
+
+
 class ClaudeCfg(BaseModel):
     cli_command: str = "claude"
     timeout_seconds: float = 180.0
@@ -488,6 +499,9 @@ class ClaudeCfg(BaseModel):
     # is bounded by the deadline + this floor). See config/settings.yaml for the sizing.
     news_fetch_budget_seconds: float = 30.0
     review_min_call_seconds: float = 60.0
+
+    # --- Mastermind B1: the read-only fact layer in the review and roll prompts ---
+    facts: ClaudeFactsCfg = Field(default_factory=ClaudeFactsCfg)
 
 
 class DataCfg(BaseModel):

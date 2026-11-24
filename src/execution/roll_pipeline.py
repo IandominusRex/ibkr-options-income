@@ -277,6 +277,7 @@ async def evaluate_roll(
     ttl_minutes: int,
     manual: bool = False,
     on_no_roll: Literal["policy", "close"] = "policy",
+    dry_run: bool = False,
 ) -> tuple[RollDecision, int | None]:
     """Decide what to do with one breached short; queue an approval when the answer is a roll.
 
@@ -288,7 +289,8 @@ async def evaluate_roll(
     evaluation (web ``roll_request``) in the log; the policy is the same. *on_no_roll*
     ``"close"`` is the loss line's variant (``roll_policy.decide``): roll if one qualifies,
     otherwise close. On FULL autonomy with roll mode "auto" (``may_auto_roll``) a roll is approved and queued
-    without a tap. Never raises.
+    without a tap. *dry_run* (Mastermind B1 Task 5) computes the same decision, decision-time
+    gate included, and queues nothing: the approval id is always None. Never raises.
     """
     underlying = pos.underlying or pos.symbol
     existing = pending_roll_approval_for(pos)
@@ -298,7 +300,7 @@ async def evaluate_roll(
             reason="roll_pending",
             detail="A roll for this short is already awaiting approval or working.",
         )
-        return decision, existing
+        return decision, (None if dry_run else existing)
 
     if not manual and roll_declined_today(pos):
         decision = RollDecision(
@@ -421,7 +423,7 @@ async def evaluate_roll(
             decision = _gate_fallback(
                 decision, pos, cc_basis, list(verdict.reasons), on_no_roll=on_no_roll
             )
-        else:
+        elif not dry_run:
             approval_id = queue_roll_candidate(
                 cand,
                 chat_id=chat_id,

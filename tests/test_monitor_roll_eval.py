@@ -111,14 +111,36 @@ def _roll_decision() -> RollDecision:
     return RollDecision(action="assign", reason="net_below_floor", detail="No credit roll.")
 
 
-async def _handle(pos, quote, state, now, *, decision=None, approval_id=None):
+_WINDOW_OPEN = object()  # the default clock: the alert window is open, whatever the real time
+
+
+async def _handle(
+    pos,
+    quote,
+    state,
+    now,
+    *,
+    decision=None,
+    approval_id=None,
+    minutes=_WINDOW_OPEN,
+    ev=None,
+    bot=None,
+):
+    """Run ``handle_roll_trigger`` once. *minutes* is the session clock (``minutes_since_open``:
+    ``None`` = outside RTH, 5.0 = the alert window still closed); the default forces the window
+    open. Pass the same *ev* / *bot* across calls to count them over several ticks."""
     from src.common.config import get_config
     from src.monitor import intraday
 
-    bot = AsyncMock()
-    ev = AsyncMock(return_value=(decision or _roll_decision(), approval_id))
+    bot = bot or AsyncMock()
+    ev = ev or AsyncMock(return_value=(decision or _roll_decision(), approval_id))
+    clock = (
+        patch.object(intraday, "_alert_window_open", return_value=True)
+        if minutes is _WINDOW_OPEN
+        else patch.object(intraday, "minutes_since_open", return_value=minutes)
+    )
     with (
-        patch.object(intraday, "_alert_window_open", return_value=True),
+        clock,
         patch("src.execution.roll_pipeline.evaluate_roll", new=ev),
         patch.object(intraday, "review_roll", return_value=None),  # never shell out to claude
     ):
@@ -241,6 +263,142 @@ async def test_an_unbreached_short_is_not_evaluated(db) -> None:
     ev, bot = await _handle(_pos(), _quote(104.0, delta=-0.25), RollEvalState(), now=0.0)
     ev.assert_not_awaited()
     bot.send_message.assert_not_awaited()
+
+
+def _answers(kind: str):
+    from src.storage.db import session_scope
+    from src.storage.models import RollAnswerRow
+
+    with session_scope() as s:
+        return (
+            s.query(RollAnswerRow)
+            .filter(RollAnswerRow.kind == kind)
+            .order_by(RollAnswerRow.id)
+            .all()
+        )
+
+
+async def test_marks_are_written_at_most_once_per_window(db) -> None:
+    from src.monitor.intraday import RollEvalState
+
+    state = RollEvalState()
+    for i in range(10):  # ten ticks inside five minutes
+        await _handle(_pos(), _quote(104.0, delta=-0.25), state, now=float(i), minutes=60.0)
+    assert len(_answers("mark")) == 1
+    await _handle(_pos(), _quote(104.0, delta=-0.25), state, now=5 * 60.0, minutes=60.0)
+    assert len(_answers("mark")) == 2
+
+
+async def test_no_mark_outside_rth(db) -> None:
+    from src.monitor.intraday import RollEvalState
+
+    # a breach, but the market is shut
+    ev, bot = await _handle(_pos(), _quote(95.0), RollEvalState(), now=0.0, minutes=None)
+    assert _answers("mark") == [] and _answers("decision") == []
+    ev.assert_not_awaited()
+    bot.send_message.assert_not_awaited()
+
+
+async def test_an_untriggered_short_marks_no_trigger(db) -> None:
+    from src.monitor.intraday import RollEvalState
+
+    ev, _ = await _handle(
+        _pos(), _quote(104.0, delta=-0.25), RollEvalState(), now=0.0, minutes=60.0
+    )
+    ev.assert_not_awaited()
+    (mark,) = _answers("mark")
+    assert mark.trigger_state == "no_trigger"
+    assert (mark.con_id, mark.underlying, mark.spot, mark.mid, mark.delta) == (
+        9,
+        "X",
+        104.0,
+        5.5,
+        -0.25,
+    )
+
+
+async def test_a_breach_marks_its_trigger_and_a_standing_answer_marks_standing(db) -> None:
+    from src.monitor.intraday import RollEvalState
+
+    state = RollEvalState()
+    await _handle(_pos(), _quote(95.0), state, now=0.0, minutes=60.0)  # an assign card goes out
+    await _handle(_pos(), _quote(95.0), state, now=6 * 60.0, minutes=60.0)  # five minutes on
+    assert [m.trigger_state for m in _answers("mark")] == ["strike_breach", "standing:assign"]
+
+
+async def test_a_policy_decision_is_recorded(db) -> None:
+    from src.monitor.intraday import RollEvalState
+
+    roll = RollDecision(action="roll", reason="credit_roll", detail="Roll it.")
+    await _handle(
+        _pos(), _quote(95.0), RollEvalState(), now=0.0, decision=roll, approval_id=77, minutes=60.0
+    )
+    (row,) = _answers("decision")
+    assert (row.source, row.action, row.reason, row.approval_id) == (
+        "policy",
+        "roll",
+        "credit_roll",
+        77,
+    )
+    assert row.detail == "Roll it." and row.con_id == 9
+
+
+async def test_a_deferral_is_recorded_too(db) -> None:
+    from src.monitor.intraday import RollEvalState
+
+    defer = RollDecision(action="defer", reason="chain_unavailable", detail="No chain.")
+    _, bot = await _handle(
+        _pos(), _quote(95.0), RollEvalState(), now=0.0, decision=defer, minutes=60.0
+    )
+    (row,) = _answers("decision")
+    assert (row.source, row.action, row.approval_id) == ("policy", "defer", None)
+    bot.send_message.assert_not_awaited()
+
+
+async def test_a_dry_run_runs_once_per_reevaluate_window(db) -> None:
+    from src.monitor.intraday import RollEvalState
+    from src.storage.models import ApprovalRow
+
+    state = RollEvalState()
+    roll = RollDecision(action="roll", reason="credit_roll", detail="Roll it.")
+    ev = AsyncMock(return_value=(roll, None))  # what a real dry run returns: no approval id
+    bot = AsyncMock()
+    for i in range(10):  # the first minutes of the session: the alert window is still closed
+        await _handle(_pos(), _quote(95.0), state, now=float(i), minutes=5.0, ev=ev, bot=bot)
+    assert ev.await_count == 1
+    assert ev.await_args.kwargs["dry_run"] is True
+    bot.send_message.assert_not_awaited()  # no card, no Claude review
+    (row,) = _answers("decision")
+    assert (row.source, row.action, row.approval_id) == ("dry_run", "roll", None)
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        assert s.query(ApprovalRow).count() == 0
+    assert "strike_breach" in [m.trigger_state for m in _answers("mark")]
+
+
+async def test_no_dry_run_for_an_untriggered_short_or_with_the_window_open(db) -> None:
+    from src.monitor.intraday import RollEvalState
+
+    ev, _ = await _handle(_pos(), _quote(104.0, delta=-0.25), RollEvalState(), now=0.0, minutes=5.0)
+    ev.assert_not_awaited()  # nothing breached: nothing to answer
+    ev, _ = await _handle(_pos(), _quote(95.0), RollEvalState(), now=0.0, minutes=60.0)
+    assert "dry_run" not in {r.source for r in _answers("decision")}
+    assert ev.await_args.kwargs.get("dry_run", False) is False  # the live path
+
+
+async def test_a_dry_run_waits_for_a_recent_decision_in_the_table(db) -> None:
+    """A restarted monitor has no in-memory clock: the table says a decision is already fresh."""
+    from datetime import UTC
+
+    from src.monitor.intraday import RollEvalState
+    from src.storage import roll_answers
+
+    roll_answers.record_decision(
+        _pos(), _roll_decision(), source="policy", approval_id=None, now=datetime.now(UTC)
+    )
+    ev, _ = await _handle(_pos(), _quote(95.0), RollEvalState(), now=0.0, minutes=5.0)
+    ev.assert_not_awaited()
 
 
 @pytest.fixture(autouse=True)

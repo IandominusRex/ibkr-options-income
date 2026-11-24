@@ -221,6 +221,24 @@ async def test_a_cancelled_roll_order_today_counts_as_failed(wired, db) -> None:
     assert roll_failed_today(_pos())
 
 
+async def test_a_dry_run_decides_the_same_and_queues_nothing(wired, db) -> None:
+    from src.storage.models import ApprovalRow
+
+    decision, approval_id = await _evaluate(dry_run=True)
+    assert decision.action == "roll" and decision.candidate is not None
+    assert approval_id is None
+    with db() as s:
+        assert s.query(ApprovalRow).count() == 0
+    live, live_id = await _evaluate()  # the live path still queues after a dry run
+    assert live.action == "roll" and live_id is not None
+
+
+async def test_a_dry_run_never_returns_the_pending_id(wired, db) -> None:
+    _, live_id = await _evaluate()
+    decision, approval_id = await _evaluate(dry_run=True)
+    assert live_id is not None and decision.reason == "roll_pending" and approval_id is None
+
+
 @pytest.fixture(autouse=True)
 def _no_roll_down_rule(monkeypatch):
     """These tests predate the ITM roll-down rule (2026-11-12) and use same-strike rolls of an

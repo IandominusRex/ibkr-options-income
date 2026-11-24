@@ -825,6 +825,15 @@ def _retention_step(today: date) -> None:
     else:
         purge_old_risk_verdicts()
     prune_portfolio_snapshots(get_config().storage.portfolio_snapshot_retention_days)
+    # Mastermind B1 Task 5: the roll answers are run-scoped too (nothing at or after the floor goes).
+    try:
+        from src.storage import roll_answers, run_boundary
+
+        floor = run_boundary.retention_floor()
+        if floor is not None:
+            roll_answers.purge_before(floor)
+    except Exception:
+        logger.warning("EOD: roll_answers retention skipped", exc_info=True)
 
 
 async def run() -> None:

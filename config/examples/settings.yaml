@@ -372,6 +372,11 @@ claude:
   # batch (warm 99.6s / cold 110.4s) that reaches the fallback this late is simply lost
   # (fail-soft: the deterministic list ships without reviews).
   review_min_call_seconds: 60
+  facts:                     # Mastermind B1: the read-only fact layer in the review and roll prompts
+    enabled: true            # false = the prompts as before B1 (no fact blocks)
+    roll_mark_minutes: 5     # the monitor records each short's live mark at most this often (RTH)
+    review_max_tokens: 3000  # fact blocks added to a candidate review, at most (characters / 4)
+    roll_max_tokens: 2000    # fact blocks added to a roll review, at most
 
 storage:
   # SQLAlchemy URL. SQLite for v1; swap for postgresql://... later.

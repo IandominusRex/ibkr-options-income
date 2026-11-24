@@ -48,6 +48,7 @@ from src.ibkr.contracts import build_option, qualify_options_async
 from src.ibkr.market_data import req_fresh_mkt_data
 from src.ibkr.portfolio import get_account_snapshot_async, get_positions
 from src.monitor.triggers import check_all
+from src.storage import roll_answers
 from src.storage.db import init_db, session_scope
 from src.storage.models import CandidateRow, FillRow, RollAlertRow
 from src.storage.orders import entry_dte as _entry_dte
@@ -451,6 +452,9 @@ class RollEvalState:
     last_eval: dict[str, float] = field(default_factory=dict)  # position symbol → monotonic
     inflight: set[str] = field(default_factory=set)
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
+    # Mastermind B1 Task 5 (R-B2): the last mark written / dry run started, per position symbol
+    last_mark: dict[str, float] = field(default_factory=dict)  # monotonic seconds
+    last_dry: dict[str, float] = field(default_factory=dict)  # monotonic seconds
 
 
 # One card per position per action per ET day (2026-11-10: 58 decision cards for 8 shorts — the
@@ -534,6 +538,70 @@ def _decision_markup(
     return None
 
 
+async def _mark_and_dry_run(
+    pos: PositionSnapshot,
+    quote: OptionQuote,
+    trigger: str | None,
+    *,
+    ib: IB | None,
+    cfg: Config,
+    state: RollEvalState,
+    window_open: bool,
+    chat_id: str,
+    t: float,
+) -> None:
+    """Mastermind B1 Task 5 (ruling R-B2): write this short's live mark to ``roll_answers`` at
+    most once per ``claude.facts.roll_mark_minutes`` (RTH only: the caller returns before this
+    outside it), and, while the alert window is still closed (the first
+    ``roll.trigger.min_minutes_after_open`` minutes) and the short is triggered with no standing
+    answer, run the roll policy once per ``roll.trigger.reevaluate_minutes`` as a dry run: the
+    same decision and decision-time gate as ``evaluate_roll``, no approval queued, no card, no
+    review. Records only: nothing here reaches an order. Never raises."""
+    from src.execution.roll_pipeline import evaluate_roll
+
+    key = pos.symbol
+    try:
+        reeval = cfg.roll.trigger.reevaluate_minutes
+        mark_due = (
+            t - state.last_mark.get(key, -math.inf) >= cfg.claude.facts.roll_mark_minutes * 60
+        )
+        dry_due = (
+            not window_open
+            and trigger is not None
+            and t - state.last_dry.get(key, -math.inf) >= reeval * 60
+        )
+        if not (mark_due or dry_due):
+            return
+        standing = _decisions_sent_today(pos.symbol) & _STANDING
+        if mark_due:
+            state.last_mark[key] = t
+            if trigger is None:
+                trigger_state = "no_trigger"
+            else:
+                trigger_state = f"standing:{sorted(standing)[0]}" if standing else trigger
+            roll_answers.record_mark(pos, quote, trigger_state, now=datetime.now(UTC))
+        if not dry_due or standing or ib is None or key in state.inflight:
+            return
+        state.last_dry[key] = t
+        if pos.con_id is not None and roll_answers.decided_since(
+            pos.con_id, datetime.now(UTC) - timedelta(minutes=reeval)
+        ):
+            return
+        state.inflight.add(key)
+        try:
+            live = pos.model_copy(update={"delta": quote.delta}) if pos.delta is None else pos
+            decision, _ = await evaluate_roll(
+                ib, live, chat_id=chat_id, ttl_minutes=cfg.approval.ttl_minutes, dry_run=True
+            )
+            roll_answers.record_decision(
+                pos, decision, source="dry_run", approval_id=None, now=datetime.now(UTC)
+            )
+        finally:
+            state.inflight.discard(key)
+    except Exception:
+        log.exception("roll: mark or dry run failed for %s", pos.symbol)
+
+
 async def handle_roll_trigger(
     pos: PositionSnapshot,
     quote: OptionQuote,
@@ -553,19 +621,35 @@ async def handle_roll_trigger(
     holds rather than alerted once. ``defer`` decisions
     send nothing; any other decision is sent once per ET day per action/reason (a newly queued
     roll approval always gets its own card). Returns the decision, or None when nothing ran.
+
+    Mastermind B1 Task 5: every RTH tick may also write the short's live mark, and the first
+    minutes of the session run a card-less dry run (``_mark_and_dry_run``); every live evaluation
+    writes its decision to ``roll_answers`` (``source="policy"``), ``defer`` included.
     """
     from src.execution.roll_pipeline import evaluate_roll
     from src.notify.formatters import format_roll_decision
     from src.strategies.roll_policy import roll_trigger
 
-    if not _alert_window_open(cfg):
-        return None
+    window_open = _alert_window_open(cfg)
+    if not window_open and minutes_since_open() is None:
+        return None  # outside RTH: no mark and no evaluation, as before
     guard = bool(cfg.risk.get("events", {}).get("ex_dividend_assignment_guard", True))
     trigger = roll_trigger(pos, quote, fund, cfg.roll, ex_div_guard=guard, today=today_et())
-    if trigger is None:
-        return None
     key = pos.symbol
     t = time_monotonic() if now is None else now
+    await _mark_and_dry_run(
+        pos,
+        quote,
+        trigger,
+        ib=ib,
+        cfg=cfg,
+        state=state,
+        window_open=window_open,
+        chat_id=chat_id,
+        t=t,
+    )
+    if not window_open or trigger is None:
+        return None
     last = state.last_eval.get(key)
     if key in state.inflight or (
         last is not None and t - last < cfg.roll.trigger.reevaluate_minutes * 60
@@ -589,6 +673,9 @@ async def handle_roll_trigger(
         else:
             decision, approval_id = await evaluate_roll(
                 ib, live, chat_id=chat_id, ttl_minutes=cfg.approval.ttl_minutes
+            )
+            roll_answers.record_decision(
+                pos, decision, source="policy", approval_id=approval_id, now=datetime.now(UTC)
             )
         if decision.action == "defer":
             return decision
