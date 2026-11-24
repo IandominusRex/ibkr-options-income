@@ -687,7 +687,7 @@ def test_the_tiles_are_the_seven_calls_with_the_plans_blocks() -> None:
     got = {c.kind: [b.label for b in c.blocks] for c in CALLS}
     assert got["trade_review"] == [
         "Market picture",
-        "Your book",
+        "Facts",
         "Name notes",
         "News",
         "Candidates",
@@ -695,6 +695,7 @@ def test_the_tiles_are_the_seven_calls_with_the_plans_blocks() -> None:
     assert got["roll_review"] == [
         "Market picture",
         "Name notes",
+        "Facts",
         "Position",
         "Live quote",
         "System proposal",

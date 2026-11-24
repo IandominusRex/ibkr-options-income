@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from src.claude import cli, ollama_runner
+from src.claude import cli, fact_context, ollama_runner
 from src.claude.cli import is_usage_limit, log_usage, should_fall_back
 from src.claude.dossier_context import load_dossier_block
 from src.claude.parser import parse_claude_output, parse_journal_output, parse_roll_output
@@ -191,7 +191,6 @@ def review_candidates(
     single_ticker: bool = False,
     analytics: AnalyticsMap | None = None,
     picture_block: str | None = None,
-    book_block: str | None = None,
     dossier_block: str | None = None,
     value_block: str | None = None,
 ) -> list[ClaudeReview]:
@@ -204,9 +203,10 @@ def review_candidates(
     sector_context / single_ticker: forwarded to the prompt builder so a `/scan TICKER` deep-dive
     gets the sector backdrop and the extra plain-English ``summary`` (see strategist.build_prompt).
     analytics: per-symbol raw signals annotated onto each candidate in the prompt (enrichment).
-    picture_block / book_block / dossier_block: the shared market picture, the book around the
-    reviewed names and the reviewed names' dossier notes, pre-rendered by the scan
-    (``picture_context`` / ``book_context`` / ``dossier_context``); all prompt text only.
+    picture_block / dossier_block: the shared market picture and the reviewed names' dossier
+    notes, pre-rendered by the scan (``picture_context`` / ``dossier_context``); prompt text only.
+    The fact layer (book, market state, events, names, track record; ``fact_context``) is built
+    here for the CLI path only (``claude.facts.enabled``): the local reviewer gets none (R-E2).
     value_block: the VALUE NOTE on the reviewed names (``value_context``); when not given it is
     read here (value.db, read-only; behind ``value.prompt_note.enabled``; never raises) and shown
     to either backend. Prompt text only: it moves no gate.
@@ -228,7 +228,6 @@ def review_candidates(
         single_ticker=single_ticker,
         analytics=analytics,
         picture_block=picture_block,
-        book_block=book_block,
         dossier_block=dossier_block,
         value_block=value_block,
     )
@@ -236,11 +235,31 @@ def review_candidates(
     if cfg.backend == "ollama":
         return ollama_runner.review_candidates(**kwargs)  # type: ignore[arg-type]
 
-    reviews, error = _review_candidates_cli_outcome(**kwargs)  # type: ignore[arg-type]
+    fact_block = _review_fact_block(cfg, [c.underlying for c in candidates])
+    reviews, error = _review_candidates_cli_outcome(**kwargs, fact_block=fact_block)  # type: ignore[arg-type]
     if not reviews and cfg.backend == "cli_then_ollama" and should_fall_back(error):
         log.warning("claude unavailable (%s) — using ollama", error)
         return ollama_runner.review_candidates(**kwargs)  # type: ignore[arg-type]
     return reviews
+
+
+def _facts_enabled(cfg: object) -> bool:
+    """``claude.facts.enabled`` as an exact bool (a test double's config reads off)."""
+    return getattr(getattr(cfg, "facts", None), "enabled", False) is True
+
+
+def _review_fact_block(cfg: object, names: list[str]) -> str | None:
+    """The fact layer text for a candidate review of *names*; None when facts are off."""
+    if not _facts_enabled(cfg):
+        return None
+    return fact_context.review_context(names, datetime.now(UTC)).text or None
+
+
+def _roll_fact_block(cfg: object, underlying: str, now: datetime) -> str | None:
+    """The fact layer text for a roll review of *underlying*; None when facts are off."""
+    if not _facts_enabled(cfg):
+        return None
+    return fact_context.roll_context(underlying, now).text or None
 
 
 def _review_candidates_cli(*args: Any, **kwargs: Any) -> list[ClaudeReview]:
@@ -262,14 +281,14 @@ def _review_candidates_cli_outcome(
     single_ticker: bool = False,
     analytics: AnalyticsMap | None = None,
     picture_block: str | None = None,
-    book_block: str | None = None,
     dossier_block: str | None = None,
     value_block: str | None = None,
+    fact_block: str | None = None,
 ) -> tuple[list[ClaudeReview], str | None]:
     """Shell out to `claude -p`, parse output → (list[ClaudeReview], error). [] on any failure.
 
-    picture_block / book_block / dossier_block: the pre-rendered market picture, book and name
-    notes (enrichment, prompt text only). The reviews returned are stamped ``backend="cli"``.
+    picture_block / dossier_block / fact_block: the pre-rendered market picture, name notes and
+    fact layer (enrichment, prompt text only). The reviews returned are stamped ``backend="cli"``.
     market_conditions: optional macro snapshot (VIX) injected as enrichment context.
     spot_prices: optional scan-time {symbol: spot} so Claude reasons from current levels rather
     than the stale static universe anchors (N17).
@@ -294,7 +313,7 @@ def _review_candidates_cli_outcome(
         single_ticker=single_ticker,
         analytics=analytics,
         picture_block=picture_block,
-        book_block=book_block,
+        fact_block=fact_block,
         dossier_block=dossier_block,
         value_block=value_block,
     )
@@ -383,7 +402,8 @@ def review_roll(
     *dossier_block* is the rolled name's dossier note; when not given, the full note of the
     underlying is read the same way (an explicit empty string means none). *value_block* is the
     value book's note on the rolled underlying (``value_context``), read the same way and shown to
-    either backend; context only.
+    either backend; context only. The fact layer for the underlying (``fact_context``) is built
+    here for the CLI path only (``claude.facts.enabled``); the local reviewer gets none (R-E2).
     *spot* / *entry_credit* / *unrealised* / *basis* / *next_earnings* are the position facts the
     roll prompt shows (``n/a`` when None; the spot and P&L fall back to the quote's and the
     snapshot's); the caller passes what it has. Prompt text only: they move no gate.
@@ -419,6 +439,7 @@ def review_roll(
             **facts,
         )
 
+    fact_block = _roll_fact_block(cfg, alert.underlying or pos.underlying or pos.symbol, now)
     review, error = _review_roll_cli(
         alert,
         pos,
@@ -427,6 +448,7 @@ def review_roll(
         picture_block=picture_block,
         dossier_block=dossier_block,
         value_block=value_block,
+        fact_block=fact_block,
         **facts,
     )
     if review is None and cfg.backend == "cli_then_ollama" and should_fall_back(error):
@@ -453,6 +475,7 @@ def _review_roll_cli(
     picture_block: str | None = None,
     dossier_block: str | None = None,
     value_block: str | None = None,
+    fact_block: str | None = None,
     spot: float | None = None,
     entry_credit: float | None = None,
     unrealised: float | None = None,
@@ -476,6 +499,7 @@ def _review_roll_cli(
             picture_block=picture_block,
             dossier_block=dossier_block,
             value_block=value_block,
+            fact_block=fact_block,
             spot=spot,
             entry_credit=entry_credit,
             unrealised=unrealised,

@@ -21,7 +21,7 @@ AnalyticsMap = dict[str, tuple[IVStats, TechnicalStats, FundamentalStats]]
 
 # Prompt version, bumped by hand with any edit to the prompts in this module (a test pins the
 # format: ``YYYY-MM-DD.N``). Stored on every review row beside the model that produced it.
-PROMPT_VERSION = "2026-11-20.1"
+PROMPT_VERSION = "2026-11-25.1"
 
 # Compact universe knowledge injected into every review prompt: tiers and structural rules only
 # (no price, no IV rank, no dated research banner: a figure written once goes stale, and the
@@ -459,7 +459,7 @@ def build_prompt(
     analytics: AnalyticsMap | None = None,
     news_block: str | None = None,
     picture_block: str | None = None,
-    book_block: str | None = None,
+    fact_block: str | None = None,
     dossier_block: str | None = None,
     value_block: str | None = None,
 ) -> str:
@@ -468,7 +468,7 @@ def build_prompt(
     Returns an empty string if there are no candidates (caller skips the call).
     There is no memory of the model's own past recommendations in the prompt (spec decision 1):
     what it is given is the state of the market (``picture_block``) and of the book
-    (``book_block``), not a record of what it said before.
+    (``fact_block``), not a record of what it said before.
     market_conditions: optional macro snapshot (VIX) so the reasoning layer can weigh the
         vol regime. Enrichment only — it never changes the deterministic gates.
     spot_prices: optional scan-time {symbol: spot} so the model reasons from current levels
@@ -490,9 +490,11 @@ def build_prompt(
     picture_block: optional pre-rendered ``=== MARKET PICTURE ===`` block
         (:func:`src.claude.picture_context.load_picture_block`): the regimes, numbers and
         multi-week stories every Claude call reads. Enrichment only.
-    book_block: optional pre-rendered ``=== YOUR BOOK ===`` block
-        (:func:`src.claude.book_context.build_book_block`): the open positions and recent
-        stop-outs on the reviewed names and the names related to them. Enrichment only.
+    fact_block: optional pre-rendered fact layer (:func:`src.claude.fact_context.review_context`
+        ``.text``, Mastermind B1 Task 15): the BOOK, MARKET STATE, EVENTS, NAMES and TRACK RECORD
+        blocks with their ``BK#``/``MK#``/``EV#``/``NM#``/``TR#`` ids and the rules for citing them.
+        It replaces the old ``=== YOUR BOOK ===`` block. Enrichment only; empty (facts off, or the
+        local reviewer) leaves the prompt as it was.
     dossier_block: optional pre-rendered ``=== NAME NOTES ===`` block
         (:func:`src.claude.dossier_context.dossier_block`): each reviewed name's situation (kind,
         health, current story, dated events, key numbers; the full note adds a profile of
@@ -577,10 +579,11 @@ def build_prompt(
         "",
     ]
 
-    # What is already open on these names (and the ones that move with them), and what was just
-    # stopped out: without it every re-entry looks like a fresh, independent trade.
-    if book_block:
-        lines += [book_block, ""]
+    # The fact layer: what is already open on these names and what was just stopped out (without
+    # it every re-entry looks like a fresh, independent trade), the market's state, the dated
+    # events, the names' levels and the run's track record, each with an id Claude can cite.
+    if fact_block:
+        lines += [fact_block, ""]
 
     # Each reviewed name's situation (the news process keeps a dossier per name): after the
     # picture and the book, before the candidates it is about.
@@ -665,6 +668,22 @@ def build_prompt(
         if single_ticker
         else '  "summary": "<2-3 sentence plain-English synthesis>",'
     )
+    # With the fact layer in the prompt the model may also cite its ids; without it (facts off,
+    # or the local reviewer) the rubric reads exactly as it did before Mastermind B1.
+    if fact_block:
+        evidence_rule = [
+            'Put the F#/N#/BK#/MK#/EV#/NM#/TR# ids you relied on in "evidence". Do not restate '
+            "numbers that are not shown."
+        ]
+        evidence_schema_line = (
+            '  "evidence": ["<F#, N#, BK#, MK#, EV#, NM# or TR# id you relied on>", ...],'
+        )
+    else:
+        evidence_rule = [
+            'Put the F#/N# ids you relied on in "evidence". Do not restate numbers that are not in '
+            "FACTS."
+        ]
+        evidence_schema_line = '  "evidence": ["<F# or N# id you relied on>", ...],'
     summary_guide: list[str] = []
     if single_ticker:
         summary_guide = [
@@ -755,8 +774,7 @@ def build_prompt(
         "  skip — NEWS shows a thesis-breaking development (guidance cut, fraud, delisting, M&A) "
         "that",
         "         makes being assigned undesirable. Name it.",
-        'Put the F#/N# ids you relied on in "evidence". Do not restate numbers that are not in '
-        "FACTS.",
+        *evidence_rule,
         "Earnings dated AFTER expiry are NOT a risk to this trade.",
         "",
         "=== YOUR TASK ===",
@@ -774,7 +792,7 @@ def build_prompt(
         '  "assignment_considerations": "<2-3 sentences>",',
         '  "rolling_considerations": "<2-3 sentences or empty string>",',
         summary_schema_line,
-        '  "evidence": ["<F# or N# id you relied on>", ...],',
+        evidence_schema_line,
         *size_schema,
         '  "confidence": <float 0.0-1.0>',
         "}",

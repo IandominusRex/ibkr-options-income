@@ -208,7 +208,7 @@ def test_the_trade_prompt_places_the_notes_before_the_candidates_and_states_the_
         [csp("c-1", "QQQ")],
         _make_account(),
         picture_block="=== MARKET PICTURE ===\nSPY: normal",
-        book_block="=== YOUR BOOK ===\nnothing open",
+        fact_block="=== BOOK (as of 2026-10-22 15:00Z; snapshot) ===\nBK1 nothing open",
         dossier_block=BLOCK,
     )
     assert BLOCK in prompt

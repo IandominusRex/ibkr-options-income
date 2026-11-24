@@ -34,6 +34,7 @@ _STRATEGIST = "src/claude/prompts/strategist.py"
 _ROLL = "src/claude/prompts/roll.py"
 _SPREADS = "src/spreads_ai/prompts.py"
 _NEWS = "src/news/prompts.py"
+_FACTS = "src/claude/fact_context.py"
 
 CALLS: tuple[Call, ...] = (
     Call(
@@ -41,7 +42,7 @@ CALLS: tuple[Call, ...] = (
         "Trade review",
         (
             Block("Market picture", "MARKET PICTURE", _PICTURE),
-            Block("Your book", "YOUR BOOK", "src/claude/book_context.py"),
+            Block("Facts", "=== BOOK", _FACTS),
             Block("Name notes", "NAME NOTES", _NOTES),
             Block("News", "=== NEWS", "src/claude/news_context.py"),
             Block("Candidates", "TRADE CANDIDATES", _STRATEGIST),
@@ -53,6 +54,7 @@ CALLS: tuple[Call, ...] = (
         (
             Block("Market picture", "MARKET PICTURE", _PICTURE),
             Block("Name notes", "NAME NOTES", _NOTES),
+            Block("Facts", "=== BOOK", _FACTS),
             Block("Position", "POSITION", _ROLL),
             Block("Live quote", "LIVE QUOTE", _ROLL),
             Block("System proposal", "SYSTEM PROPOSAL", _ROLL),

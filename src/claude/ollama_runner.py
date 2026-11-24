@@ -293,11 +293,12 @@ def review_candidates(
     single_ticker: bool = False,
     analytics: AnalyticsMap | None = None,
     picture_block: str | None = None,
-    book_block: str | None = None,
     dossier_block: str | None = None,
     value_block: str | None = None,
 ) -> list[ClaudeReview]:
     """Local-model equivalent of `runner.review_candidates`. Returns [] on any failure.
+
+    The local model is given no fact block (Mastermind B1, ruling R-E2: a 4B model's window).
 
     Every review is stamped ``backend="ollama"`` (whatever the model's own output claimed), so a
     size suggestion from the local model is recognisable and never applied.
@@ -363,7 +364,6 @@ def review_candidates(
         analytics=analytics,
         news_block=news_block or None,
         picture_block=picture_block,
-        book_block=book_block,
         dossier_block=dossier_block,
         value_block=value_block,
     )

@@ -132,6 +132,8 @@ _ENRICHMENT_ONLY = (
     # The VALUE NOTE in the wheel's review prompts (Part 6 ruling 9): prompt text only
     "src.claude.value_context",
     "src.common.value_text",
+    # The fact layer as prompt text (Mastermind B1 Task 15): prompt text only
+    "src.claude.fact_context",
 )
 
 

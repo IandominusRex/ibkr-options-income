@@ -119,18 +119,20 @@ def _save(picture: MarketPicture, *, stale: bool = False) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_prompt_has_picture_and_book_and_no_prior_recommendations() -> None:
+def test_prompt_has_picture_and_facts_and_no_prior_recommendations() -> None:
     prompt = build_prompt(
         [_csp()],
         _make_account(),
         picture_block="=== MARKET PICTURE ===\nQQQ: stressed\nS3 Tariff escalation (since Oct 12)",
-        book_block="=== YOUR BOOK ===\nTQQQ: short 10 78P",
+        fact_block="=== BOOK (as of 2026-10-22 15:00Z; snapshot) ===\nBK1 TQQQ: short 10 78P",
     )
     assert "=== MARKET PICTURE ===" in prompt and "S3 Tariff escalation" in prompt
-    assert "=== YOUR BOOK ===" in prompt and "TQQQ: short 10 78P" in prompt
-    # The picture sits with the other market context, the book just above the candidates.
+    assert "=== BOOK (as of" in prompt and "BK1 TQQQ: short 10 78P" in prompt
+    # The picture sits with the other market context, the facts just above the candidates.
     assert prompt.index("=== MARKET PICTURE ===") < prompt.index("=== PORTFOLIO SUMMARY ===")
-    assert prompt.index("=== YOUR BOOK ===") < prompt.index("=== TRADE CANDIDATES ===")
+    assert prompt.index("=== PORTFOLIO SUMMARY ===") < prompt.index("=== BOOK (as of")
+    assert prompt.index("=== BOOK (as of") < prompt.index("=== TRADE CANDIDATES ===")
+    assert "=== YOUR BOOK ===" not in prompt
     assert "PRIOR RECOMMENDATIONS" not in prompt
     # The old block is gone for good: no `history` parameter anywhere on the review path.
     assert "history" not in inspect.signature(build_prompt).parameters
@@ -141,7 +143,7 @@ def test_prompt_has_picture_and_book_and_no_prior_recommendations() -> None:
 
 def test_a_prompt_without_the_blocks_has_neither_header() -> None:
     prompt = build_prompt([_csp()], _make_account())
-    assert "=== MARKET PICTURE ===" not in prompt and "=== YOUR BOOK ===" not in prompt
+    assert "=== MARKET PICTURE ===" not in prompt and "=== BOOK" not in prompt
 
 
 def test_ticker_scan_prompt_has_the_picture() -> None:
@@ -150,9 +152,9 @@ def test_ticker_scan_prompt_has_the_picture() -> None:
         _make_account(),
         single_ticker=True,
         picture_block="=== MARKET PICTURE ===\nQQQ: stressed",
-        book_block="=== YOUR BOOK ===\nnothing open",
+        fact_block="=== BOOK (as of 2026-10-22 15:00Z; snapshot) ===\nBK1 nothing open",
     )
-    assert "=== MARKET PICTURE ===" in prompt and "=== YOUR BOOK ===" in prompt
+    assert "=== MARKET PICTURE ===" in prompt and "=== BOOK (as of" in prompt
 
 
 def test_prompt_states_the_size_and_the_cut_rule() -> None:
@@ -318,7 +320,7 @@ def test_runner_stamps_the_backend() -> None:
     assert review.backend == "ollama"
 
 
-def test_the_runners_pass_the_picture_and_book_blocks_into_the_prompt() -> None:
+def test_the_runners_pass_the_picture_block_and_the_fact_block_into_the_prompt() -> None:
     seen: dict = {}
 
     def _fake_build(*args, **kwargs):
@@ -335,9 +337,9 @@ def test_the_runners_pass_the_picture_and_book_blocks_into_the_prompt() -> None:
             [_make_candidate("test-001")],
             _make_account(),
             picture_block="PIC",
-            book_block="BOOK",
         )
-    assert seen["picture_block"] == "PIC" and seen["book_block"] == "BOOK"
+    assert seen["picture_block"] == "PIC" and seen["fact_block"] is None  # facts off here
+    assert "book_block" not in seen
     assert "history" not in seen
 
 
@@ -394,7 +396,7 @@ def test_the_picture_key_tracks_the_version_and_staleness(news_db) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# The book
+# Positions (the old YOUR BOOK block's renderers moved to the fact layer: see test_fact_context.py)
 # --------------------------------------------------------------------------- #
 
 
@@ -419,126 +421,8 @@ def _opt(
     )
 
 
-def _stock(symbol: str, qty: float, cost: float) -> PositionSnapshot:
-    return PositionSnapshot(symbol=symbol, sec_type="STK", position=qty, avg_cost=cost)
-
-
-def test_book_lists_related_names_and_stopouts(monkeypatch) -> None:
-    from src.claude.book_context import render_book
-    from src.common.config import get_config
-
-    monkeypatch.setattr(
-        get_config(),
-        "universe",
-        {"sectors": {"TQQQ": "index", "UPRO": "index", "QQQ": "index", "BAC": "financials"}},
-    )
-    positions = [
-        _opt("TQQQ", OptionRight.PUT, 78.0, -10, delta=-0.45),  # reviewed name, in the money
-        _opt("TQQQ", OptionRight.PUT, 60.0, -3, date(2026, 11, 20), delta=-0.1),
-        _opt("UPRO", OptionRight.PUT, 90.0, -2, delta=-0.2),  # same sector tag: related
-        _stock("SOXL", 300, 21.4),  # tech-linked and TQQQ is tech-linked: related
-        _stock("BAC", 1000, 41.0),  # unrelated
-        _opt("BAC", OptionRight.CALL, 45.0, -10),  # unrelated
-    ]
-    text = render_book(
-        [_csp("c1", "TQQQ")],
-        positions,
-        stopouts={"TQQQ": ["Oct 15: 78P Oct 16 x10 stopped out (sold $1.20, bought back $3.10)"]},
-        tech_linked=["TQQQ", "SOXL", "QQQ"],
-        net_delta=-1234.0,
-        spots={"TQQQ": 76.1},
-    )
-    assert text.startswith("=== YOUR BOOK ===")
-    assert "TQQQ" in text and "78P" in text and "ITM" in text  # 76.10 spot < 78 strike
-    assert "60P" in text and "OTM" in text
-    assert "UPRO" in text  # related by sector tag
-    assert "SOXL" in text and "300 shares" in text and "$21.40" in text  # related: both tech-linked
-    assert "stopped out" in text and "Oct 15" in text
-    assert "BAC" not in text  # neither reviewed nor related
-    assert "-1,234" in text  # the book's net delta
-
-
-def test_book_with_nothing_to_show_says_so() -> None:
-    from src.claude.book_context import render_book
-
-    text = render_book([_csp("c1", "TQQQ")], [], stopouts={}, tech_linked=["TQQQ"], net_delta=None)
-    assert text.startswith("=== YOUR BOOK ===")
-    assert "no open positions" in text.lower()
-
-
-def test_book_is_bounded() -> None:
-    from src.claude.book_context import render_book
-
-    positions = [_opt("TQQQ", OptionRight.PUT, 40.0 + i, -1) for i in range(80)]
-    text = render_book(
-        [_csp("c1", "TQQQ")], positions, stopouts={}, tech_linked=["TQQQ"], net_delta=None
-    )
-    assert len(text.splitlines()) <= 45 and "more" in text
-
-
-def test_stopouts_come_from_loss_exit_fills(tmp_path, monkeypatch) -> None:
-    import src.storage.db as dbmod
-    from src.claude.book_context import load_stopouts
-    from src.common.config import Config
-    from src.storage.db import init_db, session_scope
-    from src.storage.models import FillRow, OrderRow
-
-    monkeypatch.setattr(dbmod, "_engine", None)
-    monkeypatch.setattr(dbmod, "_SessionLocal", None)
-    monkeypatch.setattr(Config, "db_url_abs", lambda self: f"sqlite:///{tmp_path / 't.db'}")
-    init_db()
-    today = date(2026, 10, 22)
-    snap = {
-        "underlying": "TQQQ",
-        "strategy": "cash_secured_put",
-        "right": "P",
-        "strike": 78.0,
-        "expiry": "2026-10-23",
-        "premium": 1.2,
-    }
-    with session_scope() as s:
-        s.add(OrderRow(candidate_id="open-1", state="filled", snapshot=snap, filled_qty=10))
-        s.add(
-            FillRow(
-                order_id=2,
-                candidate_id="open-1",
-                action="BUY",
-                filled_qty=10,
-                avg_price=3.1,
-                close_reason="loss_exit",
-                filled_at=datetime(2026, 10, 21, 18, 0),
-            )
-        )
-        # An old stop-out and a profit take are not shown.
-        s.add(
-            FillRow(
-                order_id=3,
-                candidate_id="open-1",
-                action="BUY",
-                filled_qty=1,
-                avg_price=0.2,
-                close_reason="profit_take",
-                filled_at=datetime(2026, 10, 21, 18, 5),
-            )
-        )
-        s.add(
-            FillRow(
-                order_id=4,
-                candidate_id="open-1",
-                action="BUY",
-                filled_qty=1,
-                avg_price=3.0,
-                close_reason="loss_exit",
-                filled_at=datetime(2026, 10, 1, 18, 0),
-            )
-        )
-    out = load_stopouts(days=5, today=today)
-    assert list(out) == ["TQQQ"] and len(out["TQQQ"]) == 1
-    assert "Oct 21" in out["TQQQ"][0] and "78P" in out["TQQQ"][0] and "x10" in out["TQQQ"][0]
-
-
 # --------------------------------------------------------------------------- #
-# The scans hand both blocks to the reviewer (and no history)
+# The scans hand the picture and the name notes to the reviewer (and no history)
 # --------------------------------------------------------------------------- #
 
 
@@ -570,7 +454,7 @@ async def test_full_scan_passes_the_picture_and_the_book(tmp_path, monkeypatch, 
 
     assert "=== MARKET PICTURE ===" in seen["picture_block"]
     assert "Tariff escalation" in seen["picture_block"]
-    assert "=== YOUR BOOK ===" in seen["book_block"] and "AAPL" in seen["book_block"]
+    assert "book_block" not in seen  # the fact layer is built by the runner (Task 15)
     assert "history" not in seen
 
 
@@ -614,7 +498,7 @@ async def test_ticker_scan_passes_the_picture_and_the_book(tmp_path, monkeypatch
         MagicMock(), "AAPL", bot=AsyncMock(), chat_id="1", progress_msg_id=1
     )
     assert "Tariff escalation" in seen["picture_block"]
-    assert "=== YOUR BOOK ===" in seen["book_block"] and "AAPL" in seen["book_block"]
+    assert "book_block" not in seen
     assert seen["single_ticker"] is True and "history" not in seen
 
 

@@ -8,7 +8,7 @@ Runs:
   5. Buy-to-own: score symbols not held from the would_own universe
   6. Risk engine: gate CC + CSP candidates
   7. Scoring: blended_score
-  8. Claude: review with the market picture and the book in the prompt
+  8. Claude: review with the market picture and the fact layer in the prompt
   9. Persist: CandidateRow, ClaudeReviewRow, ClaudeMemoryRow
  10. Notify: send CC/CSP as Approve/Reject messages; buy list as informational message
 """
@@ -36,7 +36,6 @@ from src.analytics.sentiment import SentimentScorer
 from src.analytics.shock import measure as measure_shock
 from src.analytics.shock_inputs import build_inputs, hedge_lines, stored_ivs
 from src.analytics.technicals import _fetch_last_price, get_technical_stats
-from src.claude.book_context import build_book_block
 from src.claude.dossier_context import dossier_block, load_dossiers, prose_key
 from src.claude.picture_context import load_picture, picture_key, render_picture_block
 from src.claude.prompts.strategist import PROMPT_VERSION
@@ -350,13 +349,13 @@ def _persist_memory(
 
 @dataclass
 class _ReviewContext:
-    """What the reviewer reads besides the candidates: the market picture, the book and the
-    reviewed names' dossier notes (``dossier_keys``: what each shown note's prose and events are,
-    for the review-reuse fingerprint)."""
+    """What the reviewer reads besides the candidates: the market picture and the reviewed names'
+    dossier notes (``dossier_keys``: what each shown note's prose and events are, for the
+    review-reuse fingerprint). The fact layer (book, market state, events, names, track record)
+    is built by the runner itself (``claude.fact_context``)."""
 
     picture: MarketPicture | None
     picture_block: str
-    book_block: str
     dossier_block: str = ""
     dossier_keys: dict[str, str | None] = field(default_factory=dict)
 
@@ -368,15 +367,16 @@ def _build_review_context(
     *,
     compact: bool = True,
 ) -> _ReviewContext:
-    """Read the stored market picture and dossiers (news.db, read-only) and build the book block.
+    """Read the stored market picture and dossiers (news.db, read-only) and render their blocks.
 
     The notes are for the reviewed underlyings in the candidates' priority order, each once: a
     compact note per name capped at ``news.dossier.max_names_in_review`` for a full scan, or
     (``compact=False``, the one-name ``/scan TICKER``) the full note with no cap.
 
     Blocking small reads: callers run it off the event loop. Every part degrades on its own (no
-    picture reads "(unavailable)", no notes leave the block out, a book that cannot be built is
-    left out), so this never raises.
+    picture reads "(unavailable)", no notes leave the block out), so this never raises.
+    *positions* and *spots* are no longer read (the book block moved to the fact layer, which
+    reads the stored snapshot); they stay so every caller is unchanged.
     """
     now = datetime.now(UTC)
     picture = load_picture()
@@ -387,7 +387,6 @@ def _build_review_context(
     return _ReviewContext(
         picture=picture,
         picture_block=render_picture_block(picture, now=now),
-        book_block=build_book_block(candidates, positions, spots=spots),
         dossier_block=dossier_block(names, dossiers, now=now, compact=compact, max_names=cap),
         dossier_keys={n: prose_key(d) for n in shown if (d := dossiers.get(n)) is not None},
     )
@@ -2026,7 +2025,7 @@ async def _run_scan_body(
                 for sym, (_iv, tech, _fund) in analytics_map.items()
                 if tech.price  # drop missing/zero spot
             }
-            # The market picture and the book the reviewer reads (small local reads, off the loop).
+            # The market picture and the name notes the reviewer reads (small local reads, off the loop).
             review_ctx = await loop.run_in_executor(
                 None, _build_review_context, top, positions, spot_prices
             )
@@ -2065,7 +2064,6 @@ async def _run_scan_body(
                         spot_prices=spot_prices,
                         analytics=analytics_map,
                         picture_block=review_ctx.picture_block,
-                        book_block=review_ctx.book_block,
                         dossier_block=review_ctx.dossier_block,
                     ),
                 )
@@ -2611,7 +2609,6 @@ async def run_ticker_scan(
                     single_ticker=True,
                     analytics=analytics_map,
                     picture_block=review_ctx.picture_block,
-                    book_block=review_ctx.book_block,
                     dossier_block=review_ctx.dossier_block,
                 ),
             )

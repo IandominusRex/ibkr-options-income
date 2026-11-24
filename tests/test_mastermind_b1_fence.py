@@ -92,3 +92,24 @@ def test_shared_grounding_imports_only_the_standard_library_and_fact_types() -> 
     assert names, "grounding.py should import something"
     for name in names:
         assert name in _GROUNDING_ALLOWED, f"src/common/grounding.py imports {name}"
+
+
+def test_the_retired_book_block_is_gone_and_the_fact_context_replaces_it() -> None:
+    """Task 15 (R-B4): ``YOUR BOOK`` retired into the BOOK fact block; nothing names the module."""
+    assert not (ROOT / "src" / "claude" / "book_context.py").exists()
+    assert (ROOT / "src" / "claude" / "fact_context.py").is_file()
+    for path in list((ROOT / "src").rglob("*.py")) + list((ROOT / "scripts").rglob("*.py")):
+        assert "claude.book_context" not in path.read_text(encoding="utf-8"), path
+
+
+def test_only_the_runner_and_the_prompt_tests_import_the_fact_context() -> None:
+    """The fact context reaches prompts through the runner; no other module of the trading, news,
+    spreads or value packages imports it (the engine side is in test_eval_skills)."""
+    importers = [
+        p.relative_to(ROOT).as_posix()
+        for p in (ROOT / "src").rglob("*.py")
+        if any(n == "src.claude.fact_context" or n.endswith(".fact_context") for n in _imports(p))
+        or "from src.claude import fact_context" in p.read_text(encoding="utf-8")
+        or ", fact_context" in p.read_text(encoding="utf-8")
+    ]
+    assert set(importers) <= {"src/claude/runner.py"}, importers

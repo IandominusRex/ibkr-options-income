@@ -262,8 +262,9 @@ def test_a_failing_source_is_named_not_raised(book, monkeypatch) -> None:
 
 
 def test_stopouts_are_ported_unchanged(book, db) -> None:
-    from src.claude.book_context import load_stopouts as old_load_stopouts
-
+    # The retired ``src/claude/book_context.py`` (deleted in Task 15) held byte-identical copies
+    # of ``load_stopouts`` and ``_fallback_close_parts`` (compared by source before the deletion);
+    # this test pins the lines they produced.
     snap = {
         "underlying": "TQQQ",
         "strategy": "cash_secured_put",
@@ -309,7 +310,6 @@ def test_stopouts_are_ported_unchanged(book, db) -> None:
         )
     today = date(2026, 11, 23)
     new = book_facts.load_stopouts(days=5, today=today)
-    assert new == old_load_stopouts(days=5, today=today)
     assert new == {"TQQQ": ["Nov 21: 78P Nov 23 x10 (sold $1.20, bought back $3.10)"]}
     # a name with a stop-out shows it as a fact beside its other lines
     block = build_book_block(NOW, ["TQQQ"])

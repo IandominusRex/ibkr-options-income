@@ -19,11 +19,11 @@ import pytest
 
 from src.api.claude_calls import CALLS, Call
 from src.claude import news_context
-from src.claude.book_context import render_book
 from src.claude.dossier_context import dossier_block
 from src.claude.prompts.eod import build_eod_prompt
 from src.claude.prompts.roll import build_roll_prompt
 from src.claude.prompts.strategist import build_prompt
+from src.common.fact_types import BOOK_RTH, DAILY
 from src.common.picture_text import render_picture
 from src.common.schemas import Strategy
 from src.data.protocols import NewsItem
@@ -51,15 +51,19 @@ def _notes(compact: bool = True) -> str:
     )
 
 
-def _book() -> str:
-    return render_book(
-        [_csp()],
-        [_pos()],
-        stopouts={},
-        tech_linked=["TQQQ"],
-        net_delta=-120.0,
-        spots={"TQQQ": 76.1},
-    )
+def _facts() -> str:
+    """The fact layer as the runner hands it to a prompt: the real block renderer, five blocks."""
+    from src.common.fact_types import Fact, FactBlock, render_block
+
+    at = datetime(2026, 10, 22, 14, 59, tzinfo=UTC)
+    blocks = [
+        FactBlock("BOOK", "BK", (Fact("account.nlv", "NLV $100,000"),), at, BOOK_RTH, "snapshot"),
+        FactBlock("MARKET STATE", "MK", (Fact("mk.x", "VIX 18.0"),), at, DAILY, "stored"),
+        FactBlock("EVENTS (45 DAYS)", "EV", (Fact("ev.x", "CPI 2026-11-10"),), at, DAILY, "cal"),
+        FactBlock("NAMES", "NM", (Fact("nm.x", "TQQQ ATR14 3.1"),), at, DAILY, "stored"),
+        FactBlock("TRACK RECORD", "TR", (Fact("tr.x", "return -1.0%"),), at, DAILY, "ledger"),
+    ]
+    return "\n\n".join(render_block(b, NOW) for b in blocks)
 
 
 def _news(monkeypatch: pytest.MonkeyPatch) -> str:
@@ -123,7 +127,7 @@ RENDER: dict[str, Renderer] = {
         _make_account(),
         news_block=_news(mp),
         picture_block=_picture_text(),
-        book_block=_book(),
+        fact_block=_facts(),
         dossier_block=_notes(compact=True),
     ),
     "roll_review": lambda mp: build_roll_prompt(
@@ -133,6 +137,7 @@ RENDER: dict[str, Renderer] = {
         proposal="ROLL 78P -> 72P for +$0.06",
         picture_block=_picture_text(),
         dossier_block=_notes(compact=False),
+        fact_block=_facts(),
     ),
     "spreads_picker": lambda mp: build_pick_prompt(
         request(), MARKET.model_copy(update={"picture_text": _picture_text(regime_as_of=True)})
@@ -194,11 +199,15 @@ def test_the_check_has_teeth_a_dropped_block_is_reported() -> None:
     """The same builders without a block: the check names exactly the block that went missing."""
     by_kind = {c.kind: c for c in CALLS}
     no_notes = build_prompt(
-        [_csp()], _make_account(), picture_block=_picture_text(), book_block=_book()
+        [_csp()], _make_account(), picture_block=_picture_text(), fact_block=_facts()
     )
     assert "Name notes" in missing_blocks(by_kind["trade_review"], no_notes)
     no_picture = build_roll_prompt(_alert(), _pos(), _quote(), proposal="HOLD")
-    assert missing_blocks(by_kind["roll_review"], no_picture) == ["Market picture", "Name notes"]
+    assert missing_blocks(by_kind["roll_review"], no_picture) == [
+        "Market picture",
+        "Name notes",
+        "Facts",
+    ]
     bare_eod = build_eod_prompt(_make_eod_summary())
     assert missing_blocks(by_kind["eod_journal"], bare_eod) == ["Market picture"]
 
