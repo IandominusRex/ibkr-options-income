@@ -6,8 +6,10 @@ ET session date, net liquidation in USD). Every Run 2 report (the scoreboard, th
 the glide anchor, retention) reads it through this module. Deterministic tier: no enrichment
 import.
 
-* ``mark_boundary`` refuses a run number or an instant that does not strictly follow the last
-  one, and a non-positive NLV: a boundary is history and is never rewritten.
+* ``mark_boundary`` refuses a run number already marked, a non-positive NLV, and any row that
+  would break the order: across every boundary, runs and instants increase together. An earlier
+  run may be marked after a later one (Run 1's start after Run 2's, Mastermind B1 Task 1); a
+  boundary is history and is never rewritten.
 * ``current`` is the newest boundary (None before the first ``mark``).
 * ``retention_floor`` is the start of the run before the current one (else the current one's
   start, else None): history at or after it is never pruned, so the current run plus one is
@@ -69,18 +71,21 @@ def retention_floor() -> datetime | None:
 
 def mark_boundary(run: int, at: datetime, nlv_usd: float, note: str = "") -> RunBoundary:
     """Write run *run*'s boundary. ``ValueError`` when *at* is naive, *nlv_usd* is not positive,
-    or the run number or instant does not strictly follow the newest boundary."""
+    the run is already marked, or runs and instants would not increase together."""
     if at.tzinfo is None:
         raise ValueError("the boundary instant must carry a timezone")
     if not nlv_usd > 0:
         raise ValueError(f"net liquidation must be positive, got {nlv_usd}")
     at_utc = at.astimezone(UTC)
-    last = current()
-    if last is not None and (run <= last.run or at_utc <= last.at):
-        raise ValueError(
-            f"run {run} at {at_utc.isoformat()} does not follow run {last.run} at "
-            f"{last.at.isoformat()}: a boundary is never rewritten"
-        )
+    rows = all_boundaries()
+    if any(b.run == run for b in rows):
+        raise ValueError(f"run {run} is already marked: a boundary is never rewritten")
+    for b in rows:
+        if (b.run < run) != (b.at < at_utc) or b.at == at_utc:
+            raise ValueError(
+                f"run {run} at {at_utc.isoformat()} breaks the order of run {b.run} at "
+                f"{b.at.isoformat()}: runs and instants must increase together"
+            )
     with session_scope() as s:
         s.add(
             RunBoundaryRow(

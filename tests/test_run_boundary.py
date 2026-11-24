@@ -127,3 +127,28 @@ def test_the_cli_rewindow_takes_an_instant(capsys) -> None:
 
     assert cli.main(["rewindow-slow-breaker", "--at", "2026-11-18T18:53:54Z"]) == 0
     assert slow_breaker.reset_at() == RUN2_AT
+
+
+RUN1_AT = datetime(2026, 6, 22, 20, 0, tzinfo=UTC)
+
+
+def test_an_earlier_run_may_be_marked_after_a_later_one() -> None:
+    rb.mark_boundary(2, RUN2_AT, 588_867.0, "Run 1 liquidated")
+    b1 = rb.mark_boundary(1, RUN1_AT, 787_576.0, "Run 1 start")
+    assert (b1.run, b1.day) == (1, date(2026, 6, 22))
+    assert [b.run for b in rb.all_boundaries()] == [1, 2]
+    assert rb.current() is not None and rb.current().run == 2  # current stays the newest run
+    assert rb.retention_floor() == RUN1_AT
+
+
+def test_an_inserted_run_must_keep_runs_and_instants_in_step() -> None:
+    rb.mark_boundary(2, RUN2_AT, 588_867.0)
+    with pytest.raises(ValueError, match="already marked"):
+        rb.mark_boundary(2, RUN1_AT, 1.0)
+    with pytest.raises(ValueError, match="increase together"):
+        rb.mark_boundary(1, RUN2_AT + timedelta(days=1), 1.0)  # run 1 after run 2's instant
+    with pytest.raises(ValueError, match="increase together"):
+        rb.mark_boundary(1, RUN2_AT, 1.0)  # the same instant
+    with pytest.raises(ValueError, match="increase together"):
+        rb.mark_boundary(3, RUN1_AT, 1.0)  # run 3 before run 2
+    assert [b.run for b in rb.all_boundaries()] == [2]
