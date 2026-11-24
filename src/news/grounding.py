@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import re
 
+from src.common.grounding import NUM, SENT, extract_numbers, grounded
 from src.news.schemas import DigestReads, Explanation, FactSheet
 
-_NUM = re.compile(r"(?<![A-Za-z0-9])(\$)?([-+]?\d[\d,]*(?:\.(\d+))?)\s?(%|bps|bp|σ|x|×|[KMB]\b)?")
-_SENT = re.compile(r"(?<=[.!?;])\s+")
+_NUM, _SENT = NUM, SENT  # shared with the fact layer (src/common/grounding.py)
 _TEXT_FIELDS = ("headline", "read", "bull", "bear", "book_impact", "setup_impact")
 # Prose that addresses the inputs instead of the market: "(N2, N3)", "N6 is about CrowdStrike",
 # "No AVGO price fact supplied". Ids belong in `evidence`; the reader never sees the prompt.
@@ -31,29 +31,6 @@ _ADVICE = re.compile(
     r" positions?|take profits?)\b",
     re.I,
 )
-
-
-def extract_numbers(text: str) -> list[tuple[float, int, bool]]:
-    out = []
-    for m in _NUM.finditer(text):
-        dollar, raw, dec, unit = m.group(1), m.group(2), m.group(3), m.group(4)
-        try:
-            v = float(raw.replace(",", ""))
-        except ValueError:
-            continue
-        decimals = len(dec) if dec else 0
-        must = bool(dollar or unit or dec) or abs(v) > 10
-        out.append((v, decimals, must))
-    return out
-
-
-def grounded(value: float, decimals: int, refs: list[float], rel_tol: float) -> bool:
-    step = 10**-decimals if decimals else 0.5
-    for r in refs:
-        tol = max(rel_tol * abs(r), step)
-        if abs(value - r) <= tol or abs(abs(value) - abs(r)) <= tol:
-            return True
-    return False
 
 
 def strip_ungrounded(text: str, refs: list[float], rel_tol: float) -> tuple[str, bool]:

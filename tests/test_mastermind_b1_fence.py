@@ -76,3 +76,19 @@ def test_the_trading_path_never_imports_the_fact_layer() -> None:
             text = path.read_text(encoding="utf-8")
             for needle in needles:
                 assert needle not in text, f"{path} names {needle}"
+
+
+_GROUNDING_ALLOWED = {
+    "__future__",
+    "re",
+    "collections.abc",
+    "dataclasses",
+    "src.common.fact_types",
+}
+
+
+def test_shared_grounding_imports_only_the_standard_library_and_fact_types() -> None:
+    names = _imports(ROOT / "src" / "common" / "grounding.py")
+    assert names, "grounding.py should import something"
+    for name in names:
+        assert name in _GROUNDING_ALLOWED, f"src/common/grounding.py imports {name}"

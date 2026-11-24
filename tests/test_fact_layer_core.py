@@ -14,6 +14,7 @@ from src.common.fact_types import (
     tokens,
     trim,
 )
+from src.common.grounding import ground_text, level_is_python
 
 NOW = datetime(2026, 11, 20, 15, 0, tzinfo=UTC)
 
@@ -112,3 +113,26 @@ def test_a_non_daily_limit_is_wall_clock_over_a_weekend():
     close = datetime(2026, 11, 20, 21, 0, tzinfo=UTC)
     b = FactBlock("MARKET PICTURE", "MK", (Fact("k", "t"),), close, timedelta(hours=6), "test")
     assert is_stale(b, datetime(2026, 11, 23, 14, 30, tzinfo=UTC))
+
+
+def test_ungrounded_sentences_are_dropped_and_counted() -> None:
+    facts = fact_ids(_book())
+    g = ground_text(
+        "The book is worth $588,700. PLTR could fall to $120 next week. Hold 2 sessions.",
+        ["BK1", "BK9", "BK1"],
+        facts,
+    )
+    assert g.text == "The book is worth $588,700. Hold 2 sessions."
+    assert g.dropped == 1
+    assert g.valid_ids == ("BK1",) and g.invalid_ids == ("BK9",)
+
+
+def test_extra_refs_ground_the_calls_own_numbers() -> None:
+    g = ground_text("The credit is $1.85.", [], {}, extra_refs=[1.85])
+    assert g.dropped == 0
+
+
+def test_a_falsifier_level_must_be_a_python_level() -> None:
+    facts = fact_ids(_book())
+    assert level_is_python(148.2, facts)
+    assert not level_is_python(150.0, facts)  # a strike is a number, not a level
