@@ -1,0 +1,70 @@
+"""Mastermind B1 Tasks 2 and 11: fact blocks and grounding (pure)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+from src.common.fact_types import (
+    Fact,
+    FactBlock,
+    fact_ids,
+    render_block,
+    shown_facts,
+    tokens,
+    trim,
+)
+
+NOW = datetime(2026, 11, 20, 15, 0, tzinfo=UTC)
+
+
+def _book(as_of: datetime | None = NOW - timedelta(minutes=2)) -> FactBlock:
+    return FactBlock(
+        "BOOK",
+        "BK",
+        (
+            Fact("account.nlv", "NLV $588,727", (588_727.0,)),
+            Fact("pos.PLTR.prob_otm", "PLTR 150P prob_otm 0.81 [N(d2)]", (150.0, 0.81)),
+            Fact("name.PLTR.support", "PLTR support $148.20", (148.20,), level=True),
+        ),
+        as_of,
+        timedelta(minutes=5),
+        "portfolio_snapshots",
+        dropped=2,
+    )
+
+
+def test_a_fresh_block_renders_ids_in_order_and_says_what_was_dropped() -> None:
+    text = render_block(_book(), NOW)
+    assert text.splitlines()[0] == ("=== BOOK (as of 2026-11-20 14:58Z; portfolio_snapshots) ===")
+    assert "BK1 NLV $588,727" in text and "BK3 PLTR support $148.20" in text
+    assert text.endswith("(2 more left out by the size limit)")
+
+
+def test_a_stale_block_shows_no_fact_and_grounds_nothing() -> None:
+    stale = _book(NOW - timedelta(minutes=6))
+    assert render_block(stale, NOW) == ("=== BOOK (STALE since 2026-11-20 14:54Z; not shown) ===")
+    assert shown_facts([stale], NOW) == {}
+    assert "STALE since unknown" in render_block(_book(None), NOW)
+
+
+def test_a_fresh_block_grounds_its_ids() -> None:
+    shown = shown_facts([_book()], NOW)
+    assert list(shown) == ["BK1", "BK2", "BK3"] == list(fact_ids(_book()))
+    assert shown["BK3"].level is True
+
+
+def test_trim_drops_from_the_end_and_counts() -> None:
+    facts = tuple(Fact(f"k{i}", f"fact {i}") for i in range(10))
+    block = FactBlock("BOOK", "BK", facts, NOW, timedelta(hours=1), "test")
+    small = trim(block, 30)
+    assert 0 < len(small.facts) < 10
+    assert small.facts == facts[: len(small.facts)]  # the first facts stay, the last go
+    assert small.dropped == 10 - len(small.facts)
+    assert tokens(render_block(small, NOW)) <= 30
+    # a block that already fits is returned as it was, and an impossible limit empties it
+    assert trim(block, 10_000) == block
+    assert trim(block, 1).facts == ()
+    # an earlier size limit's count is kept and added to
+    again = trim(replace(block, dropped=3), 30)
+    assert again.dropped == 3 + (10 - len(again.facts))
