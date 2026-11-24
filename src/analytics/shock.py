@@ -192,6 +192,31 @@ def scenario_loss(
     return -total / inputs.nlv * 100.0, tuple(sorted(missing))
 
 
+def index_move_loss(
+    inputs: ShockInputs, index_move: float, *, include_long: bool
+) -> tuple[float, tuple[str, ...]]:
+    """The book's loss at an index move of *index_move* (a fraction: -0.05 is SPY -5%) as percent
+    of NLV, built exactly as S10 (each name by its Blume beta, a leveraged ETF at leverage x its
+    governing index's beta, full revaluation), and the symbols it could not value. Display only
+    (Mastermind B1, the BOOK block's -5% / +5% lines); no gate reads it."""
+    if not inputs.nlv > 0:
+        return 0.0, ("NLV",)
+    total = 0.0
+    missing: set[str] = set()
+    for line in _counted(inputs.lines, include_long):
+        try:
+            move = name_move(line.symbol, index_move, inputs, scenario="S10")
+        except KeyError:
+            missing.add(line.symbol.upper())
+            continue
+        pnl = line_pnl(line, move)
+        if pnl is None:
+            missing.add(line.symbol.upper())
+            continue
+        total += pnl
+    return -total / inputs.nlv * 100.0, tuple(sorted(missing))
+
+
 def uew(inputs: ShockInputs) -> float:
     """U_ew (spec §3.4.2, E5): ``(sum |stock MV| x leverage + sum short-put strike x 100 x
     |contracts| x leverage) / NLV``, every book's lines included (value holdings by their

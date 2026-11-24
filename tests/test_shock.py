@@ -208,3 +208,18 @@ def test_no_io() -> None:
             for name in names:
                 top = name.split(".")[0]
                 assert top in sys.stdlib_module_names or name in allowed, f"{rel} -> {name}"
+
+
+def test_index_move_loss_matches_s10_at_minus_ten() -> None:
+    """Mastermind B1 Task 3: the display helper is S10's construction at any index move."""
+    inp = _inputs(_stock("AMD", 100, 200.0), _opt("short_put", "NVDA", spot=105.0, strike=100.0))
+    loss, missing = shock.index_move_loss(inp, -0.10, include_long=False)
+    expected, expected_missing = shock.scenario_loss(inp, "S10", include_long=False)
+    assert loss == pytest.approx(expected)
+    assert missing == expected_missing
+
+
+def test_index_move_loss_is_a_gain_on_a_rally() -> None:
+    inp = _inputs(_stock("AMD", 100, 200.0))
+    loss, missing = shock.index_move_loss(inp, 0.05, include_long=False)
+    assert loss < 0 and missing == ()

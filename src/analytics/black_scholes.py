@@ -183,3 +183,64 @@ def bs_rho(
     else:
         rho = -strike * t * math.exp(-r * t) * float(norm.cdf(-d2))
     return rho
+
+
+def prob_otm_d2(
+    spot: float,
+    strike: float,
+    dte: int,
+    iv: float,
+    right: str,
+    r: float = 0.05,
+) -> float | None:
+    """The risk-neutral probability the option expires out of the money: ``N(d2)`` for a put,
+    ``N(-d2)`` for a call (Mastermind spec §8.1, labelled "N(d2)" wherever shown). It is not the
+    probability of assignment (early exercise, the path) and not 1 - |delta| (that is N(d1)).
+    Args mirror :func:`bs_delta`; None on degenerate inputs."""
+    if spot <= 0 or strike <= 0 or dte <= 0 or iv <= 0:
+        return None
+    t = dte / 365.0
+    try:
+        sqrt_t = math.sqrt(t)
+        d2 = (math.log(spot / strike) + (r - 0.5 * iv * iv) * t) / (iv * sqrt_t)
+    except (ValueError, ZeroDivisionError):
+        return None
+    return float(norm.cdf(d2)) if right == "P" else float(norm.cdf(-d2))
+
+
+def implied_vol(
+    price: float,
+    spot: float,
+    strike: float,
+    dte: int,
+    right: str,
+    r: float = 0.05,
+    *,
+    lo: float = 0.01,
+    hi: float = 5.0,
+    tol: float = 1e-5,
+) -> float | None:
+    """The Black-Scholes volatility (decimal) that prices *price* per share, by bisection on
+    [*lo*, *hi*]. None when the price is not inside the model's range at that spot (below the
+    discounted intrinsic value, or above the price at *hi*), or the inputs are degenerate."""
+    if price <= 0 or spot <= 0 or strike <= 0 or dte <= 0:
+        return None
+    p_lo, p_hi = (
+        bs_price(spot, strike, dte, lo, right, r),
+        bs_price(spot, strike, dte, hi, right, r),
+    )
+    if p_lo is None or p_hi is None or not p_lo <= price <= p_hi:
+        return None
+    a, b = lo, hi
+    for _ in range(100):
+        mid = (a + b) / 2.0
+        p = bs_price(spot, strike, dte, mid, right, r)
+        if p is None:
+            return None
+        if abs(p - price) < tol:
+            return mid
+        if p < price:
+            a = mid
+        else:
+            b = mid
+    return (a + b) / 2.0
