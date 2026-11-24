@@ -30,3 +30,40 @@ def test_fact_types_imports_only_the_standard_library() -> None:
     assert names, "fact_types.py should import something"
     for name in names:
         assert name in _STDLIB_ONLY, f"src/common/fact_types.py imports {name}"
+
+
+_FACT_LAYER_FILES = (
+    "src/reporting/book_facts.py",
+    "src/reporting/run_record.py",
+    "src/reporting/event_facts.py",  # Section C
+    "src/reporting/name_facts.py",  # Section C
+    "src/reporting/track_record.py",  # Section D
+    "src/analytics/market_state.py",  # Section C
+)
+
+
+def test_the_fact_layer_never_imports_the_reasoning_layer() -> None:
+    """Task 7 and after: the facts are built by deterministic code that knows nothing of Claude.
+    A file that does not exist yet (a later section's) is skipped; the two that exist must."""
+    present = [ROOT / rel for rel in _FACT_LAYER_FILES if (ROOT / rel).exists()]
+    assert {p.name for p in present} >= {"book_facts.py", "run_record.py"}
+    for path in present:
+        assert "src.claude" not in path.read_text(encoding="utf-8"), f"{path} names src.claude"
+
+
+def test_the_trading_path_never_imports_the_fact_layer() -> None:
+    """The engine, the executors and the strategies read no fact block: a fact is shown to Claude,
+    never to a gate. A plain substring check, so a docstring cannot smuggle an import either."""
+    needles = (
+        "book_facts",
+        "event_facts",
+        "name_facts",
+        "track_record",
+        "market_state",
+        "fact_types",
+    )
+    for pkg in ("engine", "execution", "strategies"):
+        for path in (ROOT / "src" / pkg).rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            for needle in needles:
+                assert needle not in text, f"{path} names {needle}"

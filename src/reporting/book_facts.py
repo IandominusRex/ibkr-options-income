@@ -9,17 +9,41 @@ nothing from the reasoning layer; the loader (Task 7) reads the trading DB and w
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import logging
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
+from src.analytics import shock, shock_inputs
 from src.analytics.black_scholes import implied_vol, prob_otm_d2
-from src.common.fact_types import Fact
+from src.common import books, hedge_view
+from src.common.config import get_config, get_envelope_cfg, get_regime_cfg
+from src.common.fact_types import BOOK_CLOSED, BOOK_RTH, Fact, FactBlock
+from src.common.market_hours import is_rth, today_et
 from src.common.schemas import AccountSnapshot, PositionSnapshot
+from src.reporting.scoreboard import build_scoreboard
+from src.storage import (
+    campaigns,
+    envelope_state,
+    envelope_switches,
+    roll_answers,
+    share_origin,
+    slow_breaker,
+    stabilisation,
+    system_settings,
+)
+from src.storage.db import session_scope
+from src.storage.models import FillRow, OrderRow, RollAnswerRow
+from src.storage.portfolio_snapshots import load_latest_portfolio_snapshot
+from src.storage.price_history import Bar, load_bars
 
-if TYPE_CHECKING:  # a type only: the pure core loads no storage module
+if TYPE_CHECKING:
     from src.storage.envelope_switches import ProtectionStatus
+
+log = logging.getLogger(__name__)
 
 MULT = 100
 
@@ -541,3 +565,390 @@ def account_facts(inp: AccountInputs) -> list[Fact]:
             )
         )
     return out
+
+
+# --------------------------------------------------------------------------------------------
+# The loader (Mastermind B1 Task 7): reads the trading database, writes nothing
+# --------------------------------------------------------------------------------------------
+
+_ET = ZoneInfo("America/New_York")
+_STOPOUT_DAYS = 5
+_SOURCE = "portfolio_snapshots + envelope_snapshots + roll_answers"
+_SCOREBOARD_TTL_SECONDS = 600.0
+# today (ET) -> (monotonic seconds when read, the headline figures): the scoreboard walks the
+# whole run's series, so a process reads it at most once per ten minutes.
+_SCOREBOARD_CACHE: dict[date, tuple[float, ScoreboardRead]] = {}
+
+
+def _aware(at: datetime) -> datetime:
+    """A stored (naive UTC) time as an aware UTC datetime."""
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def _strike(v: float) -> str:
+    return f"{v:g}"
+
+
+def _fallback_close_parts(candidate_id: str | None) -> tuple[str, float, str, date] | None:
+    """``close:SOXL:20261016:130:P`` -> (underlying, strike, right, expiry), or None."""
+    if not candidate_id or not candidate_id.startswith("close:"):
+        return None
+    parts = candidate_id.split(":")
+    if len(parts) < 5:
+        return None
+    try:
+        expiry = datetime.strptime(parts[2], "%Y%m%d").date()
+        return parts[1].upper(), float(parts[3]), parts[4].upper(), expiry
+    except ValueError:
+        return None
+
+
+def load_stopouts(*, days: int = _STOPOUT_DAYS, today: date | None = None) -> dict[str, list[str]]:
+    """Loss-exit buy-to-close fills of the last *days* calendar days, by underlying, as lines like
+    ``Oct 21: 78P Oct 23 x10 (sold $1.20, bought back $3.10)``. Read-only; never raises."""
+    day = today or today_et()
+    start = datetime.combine(day - timedelta(days=days), datetime.min.time(), tzinfo=_ET)
+    since = start.astimezone(UTC).replace(tzinfo=None)
+    out: dict[str, list[str]] = {}
+    try:
+        with session_scope() as s:
+            fills = (
+                s.query(FillRow)
+                .filter(
+                    FillRow.action == "BUY",
+                    FillRow.close_reason == "loss_exit",
+                    FillRow.filled_at >= since,
+                )
+                .order_by(FillRow.filled_at.desc())
+                .all()
+            )
+            for fill in fills:
+                snap = next(
+                    (
+                        snapshot
+                        for (snapshot,) in s.query(OrderRow.snapshot).filter(
+                            OrderRow.candidate_id == fill.candidate_id
+                        )
+                        if isinstance(snapshot, dict) and snapshot.get("underlying")
+                    ),
+                    None,
+                )
+                sold: float | None = None
+                if snap is not None:
+                    underlying = str(snap["underlying"]).upper()
+                    strike = snap.get("strike")
+                    right = snap.get("right")
+                    try:
+                        expiry: date | None = date.fromisoformat(str(snap.get("expiry"))[:10])
+                    except ValueError:
+                        expiry = None
+                    sold = (
+                        snap.get("premium")
+                        if isinstance(snap.get("premium"), int | float)
+                        else None
+                    )
+                else:
+                    parsed = _fallback_close_parts(fill.candidate_id)
+                    if parsed is None:
+                        continue
+                    underlying, strike, right, expiry = parsed
+                when = fill.filled_at.replace(tzinfo=UTC).astimezone(_ET).date()
+                contract = (
+                    f"{_strike(float(strike))}{right} {expiry:%b %d}"
+                    if isinstance(strike, int | float) and right and expiry
+                    else "an option"
+                )
+                prices = f"bought back ${fill.avg_price:.2f}"
+                if sold is not None:
+                    prices = f"sold ${sold:.2f}, {prices}"
+                out.setdefault(underlying, []).append(
+                    f"{when:%b %d}: {contract} x{fill.filled_qty:g} ({prices})"
+                )
+    except Exception:  # noqa: BLE001 - a missing table or a locked file must not fail a review
+        log.warning("book: could not read recent stop-outs", exc_info=True)
+        return {}
+    return out
+
+
+def _atr14(bars: Sequence[Bar]) -> float | None:
+    """Wilder ATR over the 14 sessions ending at the last bar (the same recursion as
+    ``technicals.atr14_series``: the first true range seeds it, then one fourteenth of each
+    surprise); None under 15 bars."""
+    if len(bars) < 15:
+        return None
+    atr: float | None = None
+    prev_close: float | None = None
+    for b in bars:
+        tr = (
+            b.high - b.low
+            if prev_close is None
+            else max(b.high - b.low, abs(b.high - prev_close), abs(b.low - prev_close))
+        )
+        atr = tr if atr is None else atr + (tr - atr) / 14.0
+        prev_close = b.close
+    return atr
+
+
+def _scoreboard_read(today: date) -> ScoreboardRead:
+    cached = _SCOREBOARD_CACHE.get(today)
+    if cached is not None and time.monotonic() - cached[0] < _SCOREBOARD_TTL_SECONDS:
+        return cached[1]
+    board = build_scoreboard(today)
+    read = ScoreboardRead(
+        return_pct=board.return_pct,
+        bench_return_pct=board.bench_return_pct,
+        excess_pct=board.excess_pct,
+        beta20=board.beta20,
+        beta60=board.beta60,
+        drawdown_pct=board.drawdown_pct,
+        bench_drawdown_pct=board.bench_drawdown_pct,
+        mandate_state=board.mandate.state,
+        mandate_leg=board.mandate.leg,
+    )
+    _SCOREBOARD_CACHE[today] = (time.monotonic(), read)
+    return read
+
+
+def _envelope_read() -> EnvelopeRead | None:
+    """The newest ``envelope_snapshots`` row as plain values; None when there is none or it was not
+    fully measured (an unmeasured scenario reads low, so it is left out, never shown as it is)."""
+    snap = envelope_state.latest_snapshot()
+    if snap is None or not snap.measured:
+        return None
+    r = snap.result
+    return EnvelopeRead(
+        captured_at=snap.captured_at,
+        s10=r.s10,
+        s20=r.s20,
+        g10=r.g10,
+        p20=r.p20,
+        t20=r.t20,
+        s_smh=r.s_smh,
+        s10_net=r.s10_net,
+        s20_net=r.s20_net,
+        g10_net=r.g10_net,
+        p20_net=r.p20_net,
+        t20_net=r.t20_net,
+        s_smh_net=r.s_smh_net,
+        uew=r.uew,
+        s10_limit=snap.s10_limit,
+        s20_limit=snap.s20_limit,
+        uew_limit=snap.uew_limit,
+        cash_after_itm=snap.cash_after_itm,
+        nlv=snap.nlv,
+        enforce=snap.enforce,
+    )
+
+
+def _hedge_line() -> str:
+    """The hedge book in one line: ``none open`` or each open hedge's instrument, kind, contracts,
+    legs and expiry. Raises when the hedge database cannot be read (the caller names it)."""
+    book = hedge_view.open_hedges()
+    if book is None:
+        raise RuntimeError("the hedge book could not be read")
+    if not book:
+        return "none open"
+    parts: list[str] = []
+    for h in book:
+        legs = " / ".join(
+            f"{'long' if leg.action == 'BUY' else 'short'} {leg.strike:g}{leg.right}"
+            for leg in h.legs
+        )
+        state = ", working" if h.working else ""
+        expiry = f" exp {h.expiry:%b %d}" if h.expiry else ""
+        parts.append(f"{h.instrument} {h.kind} x{h.contracts:g} ({legs}){expiry}{state}")
+    return "; ".join(parts)
+
+
+def build_book_block(now: datetime, names: Sequence[str] | None = None) -> FactBlock:
+    """The BOOK fact block at *now* (aware UTC): the account lines, then per name its shares and
+    exposure, each short's position lines and the stop-outs of the last five days.
+
+    *names* None covers every held underlying; names given cover exactly those. ``as_of`` is the
+    newest ``portfolio_snapshots.captured_at``; the block is fresh for five minutes in RTH and 18
+    hours outside it (R-B3). Every source is wrapped: one that fails leaves its input ``None`` and
+    its name in the block's ``note`` (``unavailable: ...``); this function never raises."""
+    unavailable: list[str] = []
+
+    def read[T](label: str, fn: Callable[[], T], default: T) -> T:
+        try:
+            return fn()
+        except Exception:  # noqa: BLE001 - a source that fails is named, never raised
+            log.warning("book facts: %s unavailable", label, exc_info=True)
+            if label not in unavailable:
+                unavailable.append(label)
+            return default
+
+    max_age = BOOK_RTH if is_rth(now) else BOOK_CLOSED
+    snap = load_latest_portfolio_snapshot()
+    if snap is None or snap.account is None:
+        return FactBlock(
+            "BOOK", "BK", (), None, max_age, _SOURCE, note="unavailable: portfolio_snapshots"
+        )
+    from src.execution import circuit_breakers  # the breakers' own windows: read, never changed
+
+    account = snap.account
+    positions = tuple(snap.positions)
+    today = now.astimezone(_ET).date()
+    nlv = account.net_liquidation
+    held = sorted(
+        {(p.underlying or p.symbol).upper() for p in positions if p.sec_type in ("STK", "OPT")}
+    )
+    shorts = [p for p in positions if p.sec_type == "OPT" and p.position < 0]
+
+    # The monitor's marks and the roll policy's answers, by contract
+    con_ids = [p.con_id for p in shorts if p.con_id is not None]
+    marks_rows: dict[int, RollAnswerRow] = read(
+        "roll_answers", lambda: roll_answers.latest_marks(con_ids), {}
+    )
+    decision_rows: dict[int, RollAnswerRow] = read(
+        "roll_answers", lambda: roll_answers.latest_decisions(con_ids), {}
+    )
+    live_marks: dict[int, ShortMark] = {}
+    answers: dict[int, PolicyAnswer] = {}
+    for cid, row in marks_rows.items():
+        at = _aware(row.created_at)
+        if now - at <= BOOK_RTH:  # an older mark is not live: the close stands in
+            live_marks[cid] = ShortMark(at, row.spot, row.mid, row.delta)
+        if row.trigger_state == "no_trigger":
+            answers[cid] = PolicyAnswer(at, "none", "no_trigger", "mark")
+        elif row.trigger_state and row.trigger_state.startswith("standing:"):
+            answers[cid] = PolicyAnswer(at, row.trigger_state.split(":", 1)[1], "standing", "mark")
+    for cid, row in decision_rows.items():
+        at = _aware(row.created_at)
+        newer = cid not in answers or at > answers[cid].at
+        if newer and row.action:
+            answers[cid] = PolicyAnswer(at, row.action, row.reason or "", row.source or "policy")
+    # An answer from before the block's own freshness window says nothing about now.
+    answers = {c: a for c, a in answers.items() if now - a.at <= BOOK_CLOSED}
+
+    # Closes, ATR and the spot each name is read at (a live mark, else the newest close)
+    closes: dict[str, float] = {}
+    atrs: dict[str, float | None] = {}
+    for name in held:
+        bars = load_bars(name, limit=60)
+        if bars and bars[-1].close > 0:
+            closes[name] = bars[-1].close
+        atrs[name] = _atr14(bars)
+    spots = dict(closes)
+    freshest: dict[str, datetime] = {}
+    for p in shorts:
+        mark = live_marks.get(p.con_id) if p.con_id is not None else None
+        name = (p.underlying or p.symbol).upper()
+        if mark and mark.spot and (name not in freshest or mark.at > freshest[name]):
+            spots[name] = mark.spot
+            freshest[name] = mark.at
+    stored_iv: dict[str, float] = read("stored IV", lambda: shock_inputs.stored_ivs(held), {})
+
+    # What the shock engine says at stored IV (the +/-5% lines) and the manual S10 use
+    scenario: dict[str, float | None] = {"-5": None, "+5": None}
+    manual_s10: float | None = None
+
+    def measure() -> None:
+        nonlocal manual_s10
+        from src.engine import envelope  # the pure admission engine; read here for manual S10 only
+
+        inputs = shock_inputs.build_inputs(
+            list(positions),
+            nlv=nlv,
+            value_by_name={},
+            ivs=stored_iv,
+            les_by_name=books.les_by_name_for_envelope(),
+            spots=spots,
+        )
+        for key, move in (("-5", -0.05), ("+5", 0.05)):
+            loss, missing = shock.index_move_loss(inputs, move, include_long=False)
+            scenario[key] = None if missing else loss
+        by_origin = share_origin.shares_by_origin()
+        manual = {s: o["manual"] for s, o in by_origin.items() if o.get("manual")}
+        manual_s10 = envelope.manual_s10_use(inputs, manual)
+
+    read("scenario", measure, None)
+    if None in scenario.values() and "scenario" not in unavailable:
+        unavailable.append("scenario")  # unmeasured (a name with no IV or beta), not shown as 0
+    elif manual_s10 is None and "scenario" not in unavailable:
+        unavailable.append("discretionary budget")
+
+    def drawdown_3s() -> float | None:
+        raw = circuit_breakers._drawdown_raw(nlv)
+        return None if raw is None else raw[0] / raw[1] * 100.0
+
+    def drawdown_slow() -> float | None:
+        return circuit_breakers.slow_drawdown(nlv)
+
+    shut: tuple[bool, tuple[str, ...]] = (False, ("unreadable",))  # an unreadable gate is shut
+    gate_open, gate_reasons = read("p7 gate", lambda: stabilisation.gate_status(today), shut)
+    les = read("LES book", books.les_exposure, None)
+    envelope_read = read("envelope", _envelope_read, None)
+    if envelope_read is None and "envelope" not in unavailable:
+        unavailable.append("envelope")  # none stored yet, or its measurement was incomplete
+    sectors_raw = get_config().universe.get("sectors") or {}
+    inputs_for_account = AccountInputs(
+        account=account,
+        positions=positions,
+        spots=spots,
+        envelope=envelope_read,
+        scenario_pct=scenario,
+        drawdown_3s=read("drawdown", drawdown_3s, None),
+        drawdown_slow=read("slow drawdown", drawdown_slow, None),
+        halted=read("halt flag", system_settings.is_halted, False),
+        halt_source=read("halt flag", system_settings.get_halt_source, ""),
+        slow_tripped=read("slow breaker", slow_breaker.is_tripped, False),
+        sectors={str(k).upper(): str(v) for k, v in sectors_raw.items()},
+        tech_linked=frozenset(s.upper() for s in get_regime_cfg().tech_linked),
+        sleeve_switch=read(
+            "sleeve switch", lambda: envelope_switches.get_switch("leveraged_sleeve"), ""
+        ),
+        les_value=(les.gross if les is not None and les.readable else None),
+        hedge_line=read("hedge", _hedge_line, "unavailable"),
+        scoreboard=read("scoreboard", lambda: _scoreboard_read(today), None),
+        protections=tuple(read("protections", envelope_switches.protection_statuses, [])),
+        gate_open=gate_open,
+        gate_reasons=gate_reasons,
+        manual_s10_points=manual_s10,
+        budget_points=get_envelope_cfg().discretionary_budget_points,
+    )
+    facts = account_facts(inputs_for_account)
+
+    stopouts = load_stopouts(today=today)
+    targets = held if names is None else [n.upper() for n in names]
+    for name in targets:
+        stock = next(
+            (
+                p
+                for p in positions
+                if p.sec_type == "STK" and (p.underlying or p.symbol).upper() == name
+            ),
+            None,
+        )
+        basis = None
+        if stock is not None and stock.position:
+            basis = (
+                campaigns.adjusted_cost_basis_for(
+                    name, shares_held=stock.position, avg_cost=stock.avg_cost
+                )
+                or stock.avg_cost
+            )
+        facts += name_facts(name, positions, spot=spots.get(name), basis=basis)
+        mine = sorted(
+            (p for p in shorts if (p.underlying or p.symbol).upper() == name),
+            key=lambda p: (p.expiry or date.max, p.strike or 0.0),
+        )
+        for p in mine:
+            if p.strike is None or p.expiry is None or p.right is None:
+                continue
+            facts += position_facts(
+                p,
+                today=today,
+                mark=live_marks.get(p.con_id) if p.con_id is not None else None,
+                close=closes.get(name),
+                stored_iv=stored_iv.get(name),
+                atr=atrs.get(name),
+                answer=answers.get(p.con_id) if p.con_id is not None else None,
+            )
+        for n, line in enumerate(stopouts.get(name, []), 1):
+            facts.append(Fact(f"stopout.{name}.{n}", f"{name}: stop-out {line}"))
+    note = f"unavailable: {', '.join(unavailable)}" if unavailable else ""
+    return FactBlock(
+        "BOOK", "BK", tuple(facts), _aware(snap.captured_at), max_age, _SOURCE, note=note
+    )
