@@ -1163,6 +1163,29 @@ class RollReview(BaseModel):
     rationale: str
     risks: str
     confidence: float | None = None
+    # Mastermind B1 Task 16 (R-E3). The stance Claude states against the roll policy's proposal
+    # (anything but "agree" / "disagree" reads None; Python derives the one that is scored from
+    # ``recommendation``), the fact ids it relied on, and the backend that served it (never the
+    # model's word: the parser blanks it and the runner stamps it, as ``ClaudeReview``).
+    stance: Literal["agree", "disagree"] | None = None
+    evidence: list[str] = Field(default_factory=list)
+    backend: Literal["cli", "ollama"] | None = None
+
+    @field_validator("stance", mode="before")
+    @classmethod
+    def _stance_is_agree_or_disagree(cls, v: Any) -> str | None:
+        if isinstance(v, str) and v.strip().lower() in ("agree", "disagree"):
+            return v.strip().lower()
+        return None
+
+    @field_validator("evidence", mode="before")
+    @classmethod
+    def _evidence_is_a_list_of_ids(cls, v: Any) -> list[str]:
+        return (
+            [i.strip() for i in v if isinstance(i, str) and i.strip()]
+            if isinstance(v, list)
+            else []
+        )
 
     @field_validator("roll_target", "rationale", "risks")
     @classmethod

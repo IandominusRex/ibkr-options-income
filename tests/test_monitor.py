@@ -29,6 +29,7 @@ from src.monitor.triggers import (
     check_ex_div,
     check_iv_spike,
 )
+from tests.review_call_helpers import roll_call
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1497,7 +1498,7 @@ async def test_roll_evaluation_gets_the_live_quote_delta(db: object) -> None:
 
     with (
         patch("src.execution.roll_pipeline.evaluate_roll", side_effect=_evaluate),
-        patch("src.monitor.intraday.review_roll", return_value=None),
+        patch("src.monitor.intraday.review_roll_call", return_value=roll_call()),
     ):
         await handle_roll_trigger(
             pos,

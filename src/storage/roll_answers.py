@@ -67,27 +67,30 @@ def record_decision(
     source: Literal["policy", "dry_run"],
     approval_id: int | None,
     now: datetime,
-) -> None:
-    """Write one ``decision`` row: what ``evaluate_roll`` answered for *pos*, ``defer`` included.
-    A dry run's *approval_id* is always ``None``. Never raises."""
+) -> int | None:
+    """Write one ``decision`` row: what ``evaluate_roll`` answered for *pos*, ``defer`` included,
+    and return its id (None when the write failed). A dry run's *approval_id* is always ``None``.
+    Never raises."""
     try:
         with session_scope() as s:
-            s.add(
-                RollAnswerRow(
-                    created_at=_naive_utc(now),
-                    kind="decision",
-                    position_symbol=pos.symbol[:32],
-                    con_id=pos.con_id,
-                    underlying=(pos.underlying or pos.symbol)[:16],
-                    action=decision.action[:20],
-                    reason=decision.reason[:80],
-                    detail=decision.detail or "",
-                    source=source,
-                    approval_id=approval_id,
-                )
+            row = RollAnswerRow(
+                created_at=_naive_utc(now),
+                kind="decision",
+                position_symbol=pos.symbol[:32],
+                con_id=pos.con_id,
+                underlying=(pos.underlying or pos.symbol)[:16],
+                action=decision.action[:20],
+                reason=decision.reason[:80],
+                detail=decision.detail or "",
+                source=source,
+                approval_id=approval_id,
             )
+            s.add(row)
+            s.flush()
+            return int(row.id)
     except Exception:
         log.warning("roll_answers: could not record a decision for %s", pos.symbol, exc_info=True)
+        return None
 
 
 def _latest(kind: str, con_ids: Iterable[int]) -> dict[int, RollAnswerRow]:

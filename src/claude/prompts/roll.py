@@ -132,6 +132,17 @@ def build_roll_prompt(
             "whether you agree (recommendation matching it) or disagree, and why.",
         ]
 
+    # The structured answer (Mastermind B1 Task 16, R-E3): a stance against the proposal and the
+    # fact ids relied on. Only asked for with the fact layer in the prompt, so with facts off (or
+    # the local reviewer) the schema reads as it did before.
+    stance_line = (
+        ['  "stance": "<agree | disagree> with the system proposal",']
+        if fact_block and proposal
+        else []
+    )
+    evidence_line = (
+        ['  "evidence": ["<BK#/MK#/EV#/NM#/TR# id you relied on>", ...],'] if fact_block else []
+    )
     lines += [
         "",
         "=== YOUR TASK ===",
@@ -145,6 +156,8 @@ def build_roll_prompt(
         '  "roll_target": "<e.g. roll to $195 Aug 15 CC at 0.28 delta — or empty string if hold/close>",',
         '  "rationale": "<2-3 sentences explaining the decision>",',
         '  "risks": "<2-3 sentences on key risks>",',
+        *stance_line,
+        *evidence_line,
         '  "confidence": <float 0.0-1.0>',
         "}",
         "",

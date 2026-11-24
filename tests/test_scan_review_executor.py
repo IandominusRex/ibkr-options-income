@@ -32,6 +32,7 @@ from src.common.schemas import (
     TradeCandidate,
     Verdict,
 )
+from tests.review_call_helpers import as_call
 
 
 def _db_setup(tmp_path, monkeypatch) -> None:
@@ -110,7 +111,7 @@ def _stub_scan(scanmod, monkeypatch, *, review_side_effect) -> None:
             RiskVerdict(candidate_id=c.candidate_id, verdict=Verdict.PASS) for c in scored
         ],
     )
-    monkeypatch.setattr(scanmod, "review_candidates", review_side_effect)
+    monkeypatch.setattr(scanmod, "review_candidates_call", as_call(review_side_effect))
 
 
 async def test_full_scan_review_call_runs_off_the_event_loop(tmp_path, monkeypatch) -> None:

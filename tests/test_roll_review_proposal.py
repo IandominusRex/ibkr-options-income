@@ -13,6 +13,7 @@ from src.common.schemas import (
     RollDecision,
     RollReview,
 )
+from tests.review_call_helpers import roll_call
 
 _EXP = date.today() + timedelta(days=5)
 
@@ -108,12 +109,12 @@ async def test_the_decision_card_is_reviewed_with_the_proposal(db) -> None:
     def _review(alert, pos, quote, *, proposal=None, **context):  # noqa: ANN001
         seen["proposal"] = proposal
         seen["context"] = context
-        return review
+        return roll_call(review)
 
     bot = AsyncMock()
     with (
         patch.object(intraday, "_alert_window_open", return_value=True),
-        patch.object(intraday, "review_roll", side_effect=_review),
+        patch.object(intraday, "review_roll_call", side_effect=_review),
         patch(
             "src.execution.roll_pipeline.evaluate_roll",
             new=AsyncMock(return_value=(decision, None)),

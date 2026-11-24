@@ -200,6 +200,7 @@ def parse_roll_output(raw: str) -> RollReview | None:
     payload = _parse_dict_payload(inner, "claude roll")
     if payload is None:
         return None
+    payload = {**payload, "backend": None}  # the runner stamps it, never the model
     try:
         return RollReview.model_validate(payload)
     except (ValidationError, TypeError) as exc:
@@ -239,6 +240,7 @@ def parse_ollama_roll_output(raw: str) -> RollReview | None:
     payload = _parse_dict_payload(_strip_fences(raw), "ollama roll")
     if payload is None:
         return None
+    payload = {**payload, "backend": None}  # the runner stamps it, never the model
     try:
         return RollReview.model_validate(payload)
     except (ValidationError, TypeError) as exc:

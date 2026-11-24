@@ -295,8 +295,12 @@ def review_candidates(
     picture_block: str | None = None,
     dossier_block: str | None = None,
     value_block: str | None = None,
+    prompt_sink: list[str] | None = None,
 ) -> list[ClaudeReview]:
     """Local-model equivalent of `runner.review_candidates`. Returns [] on any failure.
+
+    *prompt_sink*, when given, receives the prompt that was sent (the runner grounds the model's
+    sentences against the numbers it showed, R-D3).
 
     The local model is given no fact block (Mastermind B1, ruling R-E2: a 4B model's window).
 
@@ -367,6 +371,8 @@ def review_candidates(
         dossier_block=dossier_block,
         value_block=value_block,
     )
+    if prompt_sink is not None:
+        prompt_sink.append(prompt)
 
     reviews: list[ClaudeReview] = []
     if research_enabled:
@@ -430,8 +436,10 @@ def review_roll(
     unrealised: float | None = None,
     basis: float | None = None,
     next_earnings: date | None = None,
+    prompt_sink: list[str] | None = None,
 ) -> RollReview | None:
-    """Local-model equivalent of `runner.review_roll`. Returns None on any failure."""
+    """Local-model equivalent of `runner.review_roll`. Returns None on any failure.
+    *prompt_sink*, when given, receives the prompt that was sent."""
     cfg = get_config().claude
 
     if not cfg.enabled:
@@ -456,6 +464,8 @@ def review_roll(
         basis=basis,
         next_earnings=next_earnings,
     )
+    if prompt_sink is not None:
+        prompt_sink.append(prompt)
 
     raw = _generate(prompt, cfg, schema="json")
     if raw is None:

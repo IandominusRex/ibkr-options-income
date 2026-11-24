@@ -115,7 +115,7 @@ def test_cli_outcome_does_not_retry_a_usage_limit(claude_cfg) -> None:
     claude_cfg(max_retries=2)
     with patch("src.claude.runner.subprocess.run", return_value=_proc(_LIMIT, 1)) as run:
         parsed, error = runner._run_cli_outcome("p", "claude roll", lambda out: None)
-    assert (parsed, error) == (None, "cli_error")
+    assert (parsed, error) == (None, "usage_limit")  # R-F6: its own cause, still falls back
     assert run.call_count == 1  # three attempts could not succeed; each is a wasted spawn
 
 
@@ -196,7 +196,7 @@ def test_scan_review_uses_review_model_runs_in_workdir_and_skips_limit_retries(
     claude_cfg(review_model="haiku-x", max_retries=2)
     with patch("src.claude.runner.subprocess.run", return_value=_proc(_LIMIT, 1)) as run:
         reviews, error = runner._review_candidates_cli_outcome([_make_candidate()], _make_account())
-    assert (reviews, error) == ([], "cli_error")
+    assert (reviews, error) == ([], "usage_limit")
     assert run.call_count == 1
     assert _model_flag(run.call_args.args[0]) == "haiku-x"
     assert run.call_args.kwargs["cwd"] == tmp_path / "work"

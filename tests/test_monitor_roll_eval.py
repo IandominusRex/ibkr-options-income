@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from src.common.schemas import OptionQuote, OptionRight, PositionSnapshot, RollAlert, RollDecision
+from tests.review_call_helpers import roll_call
 
 _ET = ZoneInfo("America/New_York")
 _MON = date(2026, 10, 12)  # a Monday, not a holiday
@@ -142,7 +143,7 @@ async def _handle(
     with (
         clock,
         patch("src.execution.roll_pipeline.evaluate_roll", new=ev),
-        patch.object(intraday, "review_roll", return_value=None),  # never shell out to claude
+        patch.object(intraday, "review_roll_call", return_value=roll_call()),  # never shell out
     ):
         await intraday.handle_roll_trigger(
             pos,

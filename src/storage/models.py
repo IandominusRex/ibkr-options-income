@@ -105,6 +105,13 @@ class ClaudeReviewRow(Base):
     # Null on a row written before 2026-11-19. A record only: nothing reads it for a decision.
     model: Mapped[str | None] = mapped_column(String(64), nullable=True)
     prompt_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # The rest of the R-E5 stamp (Mastermind B1 Task 16): effort, the hashes of the prompt module
+    # and of the fact layer's modules, the backend, and the ``review_outcomes`` row of the call.
+    effort: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    prompt_hash: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    context_version: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    backend: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    outcome_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
 
@@ -1084,6 +1091,64 @@ class RollAnswerRow(Base):
     detail: Mapped[str] = mapped_column(Text, default="")
     source: Mapped[str | None] = mapped_column(String(8), nullable=True)  # policy | dry_run
     approval_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class ReviewOutcomeRow(Base):
+    """One Claude review call and what came of it (Mastermind B1 Task 16, R-E5 and R-F6): kind
+    ``review`` (a candidate review, ``ref`` = the scan's run id) or ``roll`` (a roll review,
+    ``ref`` = the position symbol), the stamp that makes a measurement window (model, effort, the
+    prompt module's hash, the fact layer's context version, backend), the cause when no review came
+    back (``error``), how many reviews were asked for and returned, the fact snapshot the prompt
+    showed (``facts``: ``{id: text}``) with its size, and what grounding removed. Written only by
+    ``src/storage/review_outcomes.py`` from the scan and the monitor; nothing on the trading path
+    reads a row back to decide anything."""
+
+    __tablename__ = "review_outcomes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)  # naive UTC
+    kind: Mapped[str] = mapped_column(String(8), index=True)  # "review" | "roll"
+    ref: Mapped[str] = mapped_column(String(64), index=True)
+    backend: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    model: Mapped[str] = mapped_column(String(64))
+    effort: Mapped[str] = mapped_column(String(12))
+    prompt_version: Mapped[str] = mapped_column(String(16))
+    prompt_hash: Mapped[str] = mapped_column(String(12))
+    context_version: Mapped[str] = mapped_column(String(12))
+    error: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    n_requested: Mapped[int] = mapped_column(Integer, default=0)
+    n_returned: Mapped[int] = mapped_column(Integer, default=0)
+    fact_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    facts: Mapped[dict] = mapped_column(JSON, default=dict)
+    ungrounded: Mapped[int] = mapped_column(Integer, default=0)
+    invalid_ids: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class RollReviewRow(Base):
+    """One structured, grounded roll review beside the decision it reviewed (Mastermind B1 Task 16,
+    R-E3): the policy's action, Claude's recommendation and its family, the stance Claude stated
+    (if any) and the one Python derived from the recommendation (``stance_mismatch`` when they
+    differ), the valid evidence ids and the grounded rationale and risks. Written only by
+    ``src/storage/roll_reviews.py`` from the monitor; a record, never a gate."""
+
+    __tablename__ = "roll_reviews"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)  # naive UTC
+    position_symbol: Mapped[str] = mapped_column(String(32), index=True)
+    con_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    answer_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # roll_answers.id
+    outcome_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # review_outcomes.id
+    policy_action: Mapped[str] = mapped_column(String(20))
+    recommendation: Mapped[str] = mapped_column(String(40))
+    family: Mapped[str] = mapped_column(String(8))  # roll | close | hold
+    stated_stance: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    derived_stance: Mapped[str] = mapped_column(String(8))
+    stance_mismatch: Mapped[bool] = mapped_column(Boolean, default=False)
+    evidence: Mapped[list] = mapped_column(JSON, default=list)
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    risks: Mapped[str] = mapped_column(Text, default="")
+    backend: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
 
 class MandateDayRow(Base):

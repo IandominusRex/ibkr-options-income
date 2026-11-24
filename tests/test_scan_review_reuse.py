@@ -25,6 +25,7 @@ from src.common.schemas import (
     TradeCandidate,
 )
 from src.strategies._evaluation import ScreenResult
+from tests.review_call_helpers import as_call
 
 
 def _db_setup(tmp_path, monkeypatch) -> None:
@@ -216,7 +217,7 @@ def _stub_pipeline(scanmod, monkeypatch, review_counter):
         review_counter["n"] += 1
         return [_review()]
 
-    monkeypatch.setattr(scanmod, "review_candidates", _fake_review)
+    monkeypatch.setattr(scanmod, "review_candidates_call", as_call(_fake_review))
     return cand
 
 
@@ -376,7 +377,7 @@ def _varying_pipeline(scanmod, monkeypatch, counter):
         counter["n"] += 1
         return [_review(c.candidate_id) for c in cands]
 
-    monkeypatch.setattr(scanmod, "review_candidates", _fake_review)
+    monkeypatch.setattr(scanmod, "review_candidates_call", as_call(_fake_review))
     return holder
 
 

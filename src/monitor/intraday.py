@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo
 from ib_async import IB
 
 from src.analytics.fundamentals import get_fundamental_stats
-from src.claude.runner import review_roll
+from src.claude.runner import review_roll, review_roll_call
 from src.common.config import Config, get_config
 from src.common.market_hours import is_rth, minutes_since_open, today_et
 from src.common.schemas import (
@@ -48,7 +48,7 @@ from src.ibkr.contracts import build_option, qualify_options_async
 from src.ibkr.market_data import req_fresh_mkt_data
 from src.ibkr.portfolio import get_account_snapshot_async, get_positions
 from src.monitor.triggers import check_all
-from src.storage import roll_answers
+from src.storage import review_outcomes, roll_answers, roll_reviews
 from src.storage.db import init_db, session_scope
 from src.storage.models import CandidateRow, FillRow, RollAlertRow
 from src.storage.orders import entry_dte as _entry_dte
@@ -665,6 +665,7 @@ async def handle_roll_trigger(
         # get_positions carries no greeks; the policy compares the live delta.
         live = pos.model_copy(update={"delta": quote.delta}) if pos.delta is None else pos
         approval_id: int | None = None
+        answer_id: int | None = None  # this decision's roll_answers row
         # Leveraged ETFs follow the same decision tree since 2026-10-14 (operator ruling: roll
         # where possible, else assign). Their 2× loss line stays in the approval service, which
         # now also tries a roll before buying back (profit_take.check_loss_exits).
@@ -674,7 +675,7 @@ async def handle_roll_trigger(
             decision, approval_id = await evaluate_roll(
                 ib, live, chat_id=chat_id, ttl_minutes=cfg.approval.ttl_minutes
             )
-            roll_answers.record_decision(
+            answer_id = roll_answers.record_decision(
                 pos, decision, source="policy", approval_id=approval_id, now=datetime.now(UTC)
             )
         if decision.action == "defer":
@@ -694,9 +695,9 @@ async def handle_roll_trigger(
             )
             try:
                 loop = asyncio.get_running_loop()
-                review = await loop.run_in_executor(
+                call = await loop.run_in_executor(
                     None,
-                    lambda: review_roll(
+                    lambda: review_roll_call(
                         alert,
                         pos,
                         quote,
@@ -704,6 +705,19 @@ async def handle_roll_trigger(
                         **roll_review_context(pos, quote, fund),
                     ),
                 )
+                review = call.review
+                # The call's stamp and fact snapshot, then the structured review beside the
+                # decision it reviewed (Mastermind B1 Task 16): records only, never raising.
+                outcome_id = review_outcomes.record(call, kind="roll", ref=pos.symbol)
+                if review is not None:
+                    roll_reviews.record(
+                        position_symbol=pos.symbol,
+                        con_id=pos.con_id,
+                        answer_id=answer_id,
+                        outcome_id=outcome_id,
+                        policy_action=decision.action,
+                        review=review,
+                    )
             except Exception:
                 log.exception("Claude review failed for roll decision %s", pos.symbol)
         auto = approval_id is not None and _approval_auto_approved(approval_id)

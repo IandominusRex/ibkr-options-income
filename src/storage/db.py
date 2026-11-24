@@ -51,7 +51,16 @@ _ADDED_COLUMNS: dict[str, dict[str, str]] = {
     "envelope_snapshots": {"s20_limit": "FLOAT"},
     "repair_proposals": {"hold_reason": "TEXT"},  # P5 (b), Run 2 foundations Task 19
     # What produced a stored review (Run 2 foundations Task 25).
-    "claude_reviews": {"model": "VARCHAR(64)", "prompt_version": "VARCHAR(16)"},
+    "claude_reviews": {
+        "model": "VARCHAR(64)",
+        "prompt_version": "VARCHAR(16)",
+        # The rest of the R-E5 stamp and the call's review_outcomes row (Mastermind B1 Task 16).
+        "effort": "VARCHAR(12)",
+        "prompt_hash": "VARCHAR(12)",
+        "context_version": "VARCHAR(12)",
+        "backend": "VARCHAR(8)",
+        "outcome_id": "INTEGER",
+    },
     # risk_verdicts existed as an empty, unwired table long before anything wrote to it, so
     # deployed databases already have the original three-column shape. These are the columns
     # added when the assessment audit trail was turned on.

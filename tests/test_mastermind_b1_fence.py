@@ -70,6 +70,9 @@ def test_the_trading_path_never_imports_the_fact_layer() -> None:
         "track_record",
         "market_state",
         "fact_types",
+        "review_outcomes",  # Task 16: the review records are for measurement, never a gate
+        "roll_reviews",
+        "x1_proposals",  # Task 17
     )
     for pkg in ("engine", "execution", "strategies"):
         for path in (ROOT / "src" / pkg).rglob("*.py"):

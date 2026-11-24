@@ -44,8 +44,8 @@ def _outcome(side_effect, parse=lambda s: None):
         return runner._run_cli_outcome("p", "t", parse)
 
 
-def test_a_limit_shaped_failure_is_a_cli_error() -> None:
-    assert _outcome([_proc(1, LIMIT)] * 2) == (None, "cli_error")
+def test_a_limit_is_a_usage_limit_and_other_failures_are_cli_errors() -> None:
+    assert _outcome([_proc(1, LIMIT)] * 2) == (None, "usage_limit")
     assert _outcome([_proc(1, "")] * 2) == (None, "cli_error")
 
 

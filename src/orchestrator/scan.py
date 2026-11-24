@@ -39,7 +39,7 @@ from src.analytics.technicals import _fetch_last_price, get_technical_stats
 from src.claude.dossier_context import dossier_block, load_dossiers, prose_key
 from src.claude.picture_context import load_picture, picture_key, render_picture_block
 from src.claude.prompts.strategist import PROMPT_VERSION
-from src.claude.runner import review_candidates
+from src.claude.runner import ReviewCall, review_candidates, review_candidates_call
 from src.common.books import les_by_name_for_envelope, value_exposure
 from src.common.config import Config, get_config
 from src.common.envelope_types import EnvelopeRoom, ShockInputs
@@ -95,6 +95,7 @@ from src.orchestrator.scan_progress import (
 from src.regime.actions import record_cc_timing, record_envelope_verdicts, record_scan_actions
 from src.regime.context import build_sizing_context
 from src.regime.refresh import refresh_regime, refresh_regime_cached
+from src.storage import review_outcomes
 from src.storage.buy_candidates import save_buy_candidates
 from src.storage.db import session_scope
 from src.storage.envelope_switches import enforce_mode
@@ -651,8 +652,16 @@ def _persist_candidates(
     candidates: list[TradeCandidate],
     reviews: list[ClaudeReview],
     run_id: str,
+    *,
+    call: ReviewCall | None = None,
+    outcome_id: int | None = None,
 ) -> None:
     """Persist CandidateRow + ClaudeReviewRow to DB.
+
+    *call* and *outcome_id* (Mastermind B1 Task 16) are the review call that produced *reviews*
+    and its ``review_outcomes`` row: each ClaudeReviewRow is stamped with the call's effort,
+    prompt hash, fact-layer context version and backend and carries the row's id. A reused review
+    (no call this cycle) leaves those columns empty.
 
     Uses upsert semantics for CandidateRow: if a row with the same candidate_id
     already exists (e.g. from a re-scan), the fresh data overwrites the stale one
@@ -694,6 +703,11 @@ def _persist_candidates(
                         payload=review.model_dump(mode="json"),
                         model=_review_model(review),
                         prompt_version=PROMPT_VERSION,
+                        effort=call.effort if call else None,
+                        prompt_hash=call.prompt_hash if call else None,
+                        context_version=call.ctx.context_version if call else None,
+                        backend=review.backend,
+                        outcome_id=outcome_id if call else None,
                     )
                 )
 
@@ -2016,6 +2030,8 @@ async def _run_scan_body(
     renew_scan_lease(lease_token)
     await tracker.tick("claude", "⏳")
     reused_reviews = False
+    review_call: ReviewCall | None = None
+    outcome_id: int | None = None
     try:
         if top:
             # Scan-time spot per symbol (N17) so Claude reasons from current levels, not the
@@ -2055,9 +2071,9 @@ async def _run_scan_body(
                 # possibly the news fetch + research turn + fallback) that could previously
                 # freeze ib_async/Telegram/progress for the full duration of a full-universe
                 # review — worse now that the research path can chain multiple HTTP calls.
-                result.reviews = await loop.run_in_executor(
+                review_call = await loop.run_in_executor(
                     None,
-                    lambda: review_candidates(
+                    lambda: review_candidates_call(
                         top,
                         account,
                         market_conditions=result.market_conditions,
@@ -2067,6 +2083,10 @@ async def _run_scan_body(
                         dossier_block=review_ctx.dossier_block,
                     ),
                 )
+                result.reviews = review_call.reviews
+                # The call's stamp, fact snapshot and what grounding removed (Mastermind B1
+                # Task 16): a record only, written even when no review came back.
+                outcome_id = review_outcomes.record(review_call, kind="review", ref=result.run_id)
                 if result.reviews and reuse_minutes > 0:
                     _note_fresh_review(review_hash, _utcnow())
         log.info("scan: %d Claude reviews", len(result.reviews))
@@ -2079,7 +2099,7 @@ async def _run_scan_body(
     result.reused_reviews = reused_reviews
 
     # --- 9. Persist ---
-    _persist_candidates(top, result.reviews, result.run_id)
+    _persist_candidates(top, result.reviews, result.run_id, call=review_call, outcome_id=outcome_id)
     # (`_persist_memory` is no longer called: write-only since 2026-11-19, Mastermind Phase 0.)
     # Outcome ledger: verdict + signals + deterministic baseline (outcomes back-filled later).
     _persist_ledger(top, result.reviews, result.market_conditions, result.run_id)
