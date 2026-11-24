@@ -17,10 +17,12 @@ notes", and a prompt with no notes simply has no ``NAME NOTES`` block.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 from src.common.config import get_config
-from src.common.dossier_text import render_dossiers
+from src.common.dossier_text import render_dossier
+from src.common.fact_types import DOSSIER_WEEKDAYS
 from src.common.schemas import TickerDossier
 from src.news.store import queries
 from src.news.store.readonly import read_only_session
@@ -28,6 +30,12 @@ from src.news.store.readonly import read_only_session
 log = logging.getLogger(__name__)
 
 _DEFAULT_STALENESS_HOURS = 26.0
+_ET = ZoneInfo("America/New_York")
+_HEADER = "=== NAME NOTES ==="  # the neutral renderer's own header (asserted by the reader tests)
+_PROSE_LABEL = "(the prose below is written by a language model and dated; it is not a Python fact)"
+# The renderer's own age label is switched off for a name whose prose is withheld: the label this
+# module writes in its place says so, and the prose it would sit on is gone.
+_NO_AGE_LABEL_HOURS = 24.0 * 365 * 100
 
 
 def load_dossiers(symbols: list[str]) -> dict[str, TickerDossier]:
@@ -52,6 +60,47 @@ def _staleness_hours() -> float:
         return _DEFAULT_STALENESS_HOURS
 
 
+def prose_stale_since(d: TickerDossier | None, now: datetime) -> date | None:
+    """The ET day *d*'s prose was written when it is more than ``DOSSIER_WEEKDAYS`` weekdays old
+    at *now* (§8.6), else ``None``. Weekdays are counted strictly after the prose's ET day, up to
+    and including *now*'s, so Friday's prose is one weekday old on Monday and four on the next
+    Thursday. A dossier whose prose was never written has none to withhold."""
+    if d is None or d.prose_at is None:
+        return None
+    written = d.prose_at if d.prose_at.tzinfo else d.prose_at.replace(tzinfo=UTC)
+    start = written.astimezone(_ET).date()
+    end = (now if now.tzinfo else now.replace(tzinfo=UTC)).astimezone(_ET).date()
+    weekdays = sum(
+        1
+        for n in range(start.toordinal() + 1, end.toordinal() + 1)
+        if date.fromordinal(n).weekday() < 5
+    )
+    return start if weekdays > DOSSIER_WEEKDAYS else None
+
+
+def _render_name(
+    symbol: str, d: TickerDossier | None, *, now: datetime, staleness_hours: float, compact: bool
+) -> str:
+    """One name's note. Prose past its limit (the story, its evidence, the quoted figures and the
+    events: everything ``prose_at`` dates) is dropped and replaced by one labelled line under the
+    name's header; the structured facts, health, sentiment and profile stay."""
+    since = prose_stale_since(d, now)
+    if d is None or since is None:
+        return render_dossier(
+            d, symbol=symbol, now=now, staleness_hours=staleness_hours, compact=compact
+        )
+    kept = d.model_copy(
+        update={"story": "", "story_evidence": [], "reported": [], "events": [], "stale": False}
+    )
+    text = render_dossier(
+        kept, symbol=symbol, now=now, staleness_hours=_NO_AGE_LABEL_HOURS, compact=compact
+    )
+    head, _, rest = text.partition("\n")
+    return "\n".join(
+        [head, f"(prose STALE since {since.isoformat()}; not shown)", *([rest] if rest else [])]
+    )
+
+
 def dossier_block(
     symbols: list[str],
     dossiers: dict[str, TickerDossier],
@@ -63,17 +112,21 @@ def dossier_block(
     """The ``=== NAME NOTES ===`` block for the first *max_names* of *symbols* (upper-cased, each
     once, in the order given), then ``(N more names without notes in this prompt)`` when any were
     cut. Empty when there are no names or no dossier at all: a prompt without notes carries no
-    block (a name with no dossier beside others that have one reads ``(no notes yet)``)."""
+    block (a name with no dossier beside others that have one reads ``(no notes yet)``).
+
+    The header line carries the label that the prose below it is a language model's, dated, and
+    not a Python fact; a name whose prose is more than three weekdays old (§8.6) keeps its Python
+    facts and shows ``(prose STALE since <date>; not shown)`` where the prose was."""
     names = list(dict.fromkeys(s.upper() for s in symbols))
     if not names or not dossiers:
         return ""
     shown = names[:max_names]
-    text = render_dossiers(
-        [(n, dossiers.get(n)) for n in shown],
-        now=now,
-        staleness_hours=_staleness_hours(),
-        compact=compact,
-    )
+    hours = _staleness_hours()
+    notes = [
+        _render_name(n, dossiers.get(n), now=now, staleness_hours=hours, compact=compact)
+        for n in shown
+    ]
+    text = f"{_HEADER} {_PROSE_LABEL}\n" + "\n\n".join(notes)
     if len(names) > len(shown):
         text += f"\n({len(names) - len(shown)} more names without notes in this prompt)"
     return text

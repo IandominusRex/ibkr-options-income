@@ -13,9 +13,10 @@ picture", and the block says ``(unavailable)`` so the model is told instead of l
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 
 from src.common.config import get_config
+from src.common.fact_types import PICTURE, FactBlock, is_stale, render_block
 from src.common.picture_text import render_picture
 from src.common.schemas import MarketPicture
 from src.news.store import queries
@@ -37,7 +38,19 @@ def load_picture() -> MarketPicture | None:
 
 
 def render_picture_block(picture: MarketPicture | None, *, now: datetime) -> str:
-    """*picture* as prompt text (a stale one says so; none reads ``(unavailable)``)."""
+    """*picture* as prompt text (none reads ``(unavailable)``).
+
+    A picture built more than ``fact_types.PICTURE`` (6 hours, §8.6) before *now* is withheld:
+    the block is its header, ``STALE since <time>; not shown``, and nothing else, so no story or
+    fact of a stale picture reaches the model. A younger picture whose last rebuild failed still
+    renders, with the neutral renderer's own ``PICTURE IS STALE`` line."""
+    if picture is not None:
+        built = (
+            picture.built_at if picture.built_at.tzinfo else picture.built_at.replace(tzinfo=UTC)
+        )
+        gate = FactBlock("MARKET PICTURE", "MK", (), built, PICTURE, "news.db")
+        if is_stale(gate, now if now.tzinfo else now.replace(tzinfo=UTC)):
+            return render_block(gate, now if now.tzinfo else now.replace(tzinfo=UTC))
     try:
         staleness_hours = get_config().news.picture.staleness_hours
     except Exception:  # noqa: BLE001

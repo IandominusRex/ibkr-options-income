@@ -616,3 +616,16 @@ async def test_ticker_scan_passes_the_picture_and_the_book(tmp_path, monkeypatch
     assert "Tariff escalation" in seen["picture_block"]
     assert "=== YOUR BOOK ===" in seen["book_block"] and "AAPL" in seen["book_block"]
     assert seen["single_ticker"] is True and "history" not in seen
+
+
+def test_a_picture_older_than_six_hours_is_withheld(news_db) -> None:
+    from datetime import timedelta
+
+    from src.claude.picture_context import load_picture_block
+
+    _save(_picture())  # built at NOW
+    inside = load_picture_block(NOW + timedelta(hours=5, minutes=59))
+    assert "QQQ: stressed" in inside and "STALE" not in inside
+    outside = load_picture_block(NOW + timedelta(hours=6, minutes=1))
+    assert outside == "=== MARKET PICTURE (STALE since 2026-10-22 15:00Z; not shown) ==="
+    assert "QQQ" not in outside  # a withheld picture shows no fact and no story

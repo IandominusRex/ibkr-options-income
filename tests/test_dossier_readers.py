@@ -596,3 +596,68 @@ async def test_new_prose_makes_the_scan_review_fresh_but_the_hourly_refresh_does
     )
     await scan()
     assert counter["n"] == 2
+
+
+# --------------------------------------------------------------------------- #
+# §8.6 freshness: prose is withheld after three weekdays, the structured facts stay
+# --------------------------------------------------------------------------- #
+
+PROSE_LABEL = "(the prose below is written by a language model and dated; it is not a Python fact)"
+FRIDAY = datetime(2026, 11, 13, 15, tzinfo=UTC)  # the prose was written on a Friday
+
+
+def _at(day: int) -> datetime:
+    return datetime(2026, 11, day, 15, tzinfo=UTC)
+
+
+def _prose_block(read_on: datetime, **kw) -> str:
+    notes = {"META": dossier("META", read_on, prose_at=FRIDAY, **kw)}
+    return dossier_block(["META"], notes, now=read_on, compact=False, max_names=8)
+
+
+def test_dossier_prose_older_than_three_weekdays_is_dropped() -> None:
+    block = _prose_block(_at(19))  # the next Thursday: Mon, Tue, Wed and Thu are four weekdays
+    assert "(prose STALE since 2026-11-13; not shown)" in block
+    assert "Launching a new glasses line" not in block  # the story
+    assert "MUSE launch event" not in block  # the events
+    assert "PROSE IS STALE" not in block  # the label above replaces the renderer's own
+    # the structured facts stay, and the header line stays first under the name
+    assert "RSI14: RSI 52" in block and "Price vs SMA200: +4.1% vs SMA200" in block
+    assert "7-day news sentiment +0.12" in block
+    lines = block.splitlines()
+    head = next(i for i, x in enumerate(lines) if x.startswith("--- META"))
+    assert lines[head + 1] == "(prose STALE since 2026-11-13; not shown)"
+
+
+def test_dossier_prose_on_a_weekend_counts_weekdays_only() -> None:
+    monday = _prose_block(datetime(2026, 11, 16, 15, tzinfo=UTC))  # Friday's prose, one weekday on
+    assert "Launching a new glasses line" in monday and "(prose STALE since" not in monday
+    wednesday = _prose_block(_at(18))  # three weekdays: still inside the limit
+    assert "Launching a new glasses line" in wednesday and "(prose STALE since" not in wednesday
+    saturday = _prose_block(datetime(2026, 11, 21, 15, tzinfo=UTC))  # five weekdays: out
+    assert "(prose STALE since 2026-11-13; not shown)" in saturday
+
+
+def test_a_name_without_prose_dates_is_not_marked_stale() -> None:
+    notes = {"META": dossier("META", _at(19), prose_at=None, story="", events=[])}
+    block = dossier_block(["META"], notes, now=_at(19), compact=True, max_names=8)
+    assert "Notes not written yet (numbers only)" in block
+    assert "(prose STALE since" not in block
+
+
+def test_the_dossier_block_labels_llm_prose() -> None:
+    notes = {"META": dossier("META", NOW)}
+    for compact in (True, False):
+        block = dossier_block(["META"], notes, now=NOW, compact=compact, max_names=8)
+        assert block.splitlines()[0] == f"=== NAME NOTES === {PROSE_LABEL}"
+    assert dossier_block(["META"], {}, now=NOW, compact=True, max_names=8) == ""  # still no block
+
+
+def test_the_block_header_is_the_neutral_renderers_header() -> None:
+    import src.claude.dossier_context as dc
+    from src.common.dossier_text import render_dossiers
+
+    neutral = render_dossiers(
+        [("META", dossier("META", NOW))], now=NOW, staleness_hours=26.0, compact=True
+    )
+    assert neutral.splitlines()[0] == dc._HEADER
