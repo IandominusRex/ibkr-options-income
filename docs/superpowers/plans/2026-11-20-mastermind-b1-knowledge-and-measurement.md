@@ -103,8 +103,8 @@ review fix pass adds one commit.
 | Section / task | Status | Commits | Gate | Date | Rulings |
 |---|---|---|---|---|---|
 | **Plan written** | done | (this file, committed on `main`) | Prototyped Sections A, B, D, F and Task 23 (Tasks 1-3, 4's block core, 5's dry run, 6's pure core, 12's renderer, 13, 18, 19, 22's simulation, 23) on a code-only copy of `main` at 2a13dfc: 65 new tests green; ruff clean; mypy clean (427 files); the seven fence files green apart from the not-a-git-repo gitignore test. Full suite: base 6,607 passed / 93 failed / 1 skipped; prototype 6,668 passed / 93 failed (+61; the 4 simulation tests ran apart). The 93 are environmental and the same in both (no trading DB in a code-only copy: 35 checked one by one). One fence trip found and fixed: `test_reporting_never_imports_the_enrichment_loop` is a substring check (Global Constraints) | 2026-11-20 | Rulings R-A1 to R-I2 below, made up front |
-| A0 setup | | | | | |
-| Section A entry | | | | | |
+| A0 setup | done | c8e46eb (branch base) | Baseline on the worktree: 6,700 passed / 1 skipped / 0 failed (435 s); ruff clean; mypy clean (418 files); the seven fence files 105 passed. Worktree `.claude/worktrees/mastermind-b1`, `.venv` and `web/node_modules` symlinked, `init_db()` run | 2026-11-24 | none |
+| Section A entry | done | | All 3 entry checks pass (A0 row filled; branch on c8e46eb = main head; F1 grep 1 line, F2 grep 2 lines) | 2026-11-24 | none |
 | Task 1: Run boundaries in any order | | | | | |
 | Task 2: The Run 1 line from the record | | | | | |
 | Section B entry | | | | | |
