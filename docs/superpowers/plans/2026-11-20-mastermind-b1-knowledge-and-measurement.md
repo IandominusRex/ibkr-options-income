@@ -106,7 +106,7 @@ review fix pass adds one commit.
 | A0 setup | done | c8e46eb (branch base) | Baseline on the worktree: 6,700 passed / 1 skipped / 0 failed (435 s); ruff clean; mypy clean (418 files); the seven fence files 105 passed. Worktree `.claude/worktrees/mastermind-b1`, `.venv` and `web/node_modules` symlinked, `init_db()` run | 2026-11-24 | none |
 | Section A entry | done | | All 3 entry checks pass (A0 row filled; branch on c8e46eb = main head; F1 grep 1 line, F2 grep 2 lines) | 2026-11-24 | none |
 | Task 1: Run boundaries in any order | done | see git log | G1 6,702 passed / 1 skipped / 0 failed; G2 ruff clean; G3 mypy clean; G4 fence files green; tests/test_run_boundary.py 12 passed | 2026-11-24 | R-A1 as written, no deviation. Tests were appended and the code replaced in one pass (not shown red first). Cost if wrong: none to any gate; a mistyped mark needs a hand SQL delete |
-| Task 2: The Run 1 line from the record | | | | | |
+| Task 2: The Run 1 line from the record | done | see git log | G1 6,706 passed / 1 skipped / 0 failed; G2 ruff clean; G3 mypy clean; G4 fence files 105 passed; section exit gate (test_run_boundary, test_run_record, test_scoreboard) green | 2026-11-24 | R-A2 as written. `run1_figures` deleted, `_run1_line` delegates. The now-unused `scoreboard._signed` helper and `MINUS` constant were left in place (no caller; removal is optional tidy, zero behaviour cost). Cost if wrong: a later edit of the record front matter changes the line, which is right |
 | Section B entry | | | | | |
 | Task 3: N(d2), implied vol, the ±5% scenarios | | | | | |
 | Task 4: Fact blocks and freshness | | | | | |

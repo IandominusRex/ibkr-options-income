@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import csv
-import re
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
 from src.common.config import ScoreboardCfg
 from src.common.scoreboard_types import MandateState
-from src.reporting import pnl
+from src.reporting import pnl, run_record
 from src.reporting import scoreboard as sb
 from src.storage import run_boundary as rb
 from src.storage import stabilisation
@@ -22,7 +20,6 @@ from src.storage.models import (
     PortfolioSnapshotRow,
 )
 from tests.conftest import _account_dict
-from tests.fixtures.run1_executions import EVIDENCE
 from tests.test_reporting_account_value import _journal
 
 CFG = ScoreboardCfg()
@@ -178,35 +175,12 @@ def test_put_write_loses_when_the_market_falls() -> None:
     assert index[-1][1] < 1.0
 
 
-def _evidence_closes() -> dict[str, dict[date, float]]:
-    out: dict[str, dict[date, float]] = {"SPY": {}, "QQQ": {}}
-    with (EVIDENCE / "benchmark_closes.csv").open(newline="") as fh:
-        for r in csv.DictReader(fh):
-            d = date.fromisoformat(r["obs_date"])
-            out["SPY"][d], out["QQQ"][d] = float(r["SPY"]), float(r["QQQ"])
-    return out
-
-
-def test_the_run_1_line_reproduces_the_record(db, monkeypatch) -> None:
+def test_the_scoreboard_shows_the_records_run_1_line(db) -> None:
     rb.mark_boundary(1, datetime(2026, 6, 22, 20, 0, tzinfo=UTC), 787_576.0)
     rb.mark_boundary(2, datetime(2026, 11, 18, 18, 53, 54, tzinfo=UTC), 588_867.0)
-    closes = _evidence_closes()
-    monkeypatch.setattr(
-        sb,
-        "_closes",
-        lambda symbols, start, end: {
-            s: {d: v for d, v in closes[s].items() if start <= d <= end} for s in symbols
-        },
-    )
-    acct, bench = sb.run1_figures()  # type: ignore[misc]
-    assert acct == pytest.approx(-25.23, abs=0.1) and bench == pytest.approx(-6.5, abs=0.2)
     line = sb._run1_line()
-    assert line is not None and line.startswith("Run 1 (Jun 22 – Nov 18, 2026), pre-envelope")
-    shown = [
-        float(x.replace("\u2212", "-").rstrip("%")) for x in re.findall(r"[\u2212-]?\d+\.\d%", line)
-    ]
-    assert shown[0] == pytest.approx(-25.2, abs=0.1) and shown[1] == pytest.approx(-6.5, abs=0.2)
-    assert line.endswith("see docs/runs/run-1")
+    assert line == run_record.run1_line()[0]
+    assert line is not None and line.endswith("see docs/runs/run-1")
 
 
 def test_the_run_1_line_is_none_until_both_boundaries_exist(db) -> None:

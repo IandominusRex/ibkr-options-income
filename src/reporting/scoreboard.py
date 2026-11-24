@@ -38,6 +38,7 @@ from src.common.config import ScoreboardCfg, get_config
 from src.common.schemas import PositionSnapshot
 from src.common.scoreboard_types import MandateState
 from src.reporting import pnl as pnl_mod
+from src.reporting import run_record
 from src.storage import run_boundary, share_origin
 from src.storage.db import session_scope
 from src.storage.models import (
@@ -521,33 +522,8 @@ def _price_history(symbols: Sequence[str], start: date, end: date) -> dict[str, 
     return out
 
 
-def run1_figures() -> tuple[float, float] | None:
-    """Run 1's return and its 50/50 benchmark's over its own boundaries, in percent: the NLV
-    ratio between the run 1 and run 2 boundaries (Run 1 booked no deposit or withdrawal) and the
-    benchmark's compounded return between the two boundary dates. None until both boundaries are
-    marked and the benchmark has a close on each date."""
-    b1, b2 = run_boundary.boundary_for(1), run_boundary.boundary_for(2)
-    if b1 is None or b2 is None or b1.nlv_usd <= 0:
-        return None
-    closes = _closes(("SPY", "QQQ"), b1.day, b2.day)
-    days = sorted(d for d in closes.get("SPY", {}) if d in closes.get("QQQ", {}))
-    if len(days) < 2 or days[0] != b1.day or days[-1] != b2.day:
-        return None
-    bench = _compound_pct([r for _, r in benchmark_returns(closes, days)])
-    return (b2.nlv_usd / b1.nlv_usd - 1.0) * 100.0, bench
-
-
 def _run1_line() -> str | None:
-    figures = run1_figures()
-    b1, b2 = run_boundary.boundary_for(1), run_boundary.boundary_for(2)
-    if figures is None or b1 is None or b2 is None:
-        return None
-    acct, bench = figures
-    span = f"{b1.day:%b} {b1.day.day} – {b2.day:%b} {b2.day.day}, {b2.day.year}"
-    return (
-        f"Run 1 ({span}), pre-envelope rules, closed: {_signed(acct)} vs benchmark "
-        f"{_signed(bench)}; see docs/runs/run-1"
-    )
+    return run_record.run1_line()[0]
 
 
 def _signed(value: float) -> str:
