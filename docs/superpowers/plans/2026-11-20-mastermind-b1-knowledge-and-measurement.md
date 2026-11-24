@@ -324,6 +324,13 @@ question not answered here is a stop-and-ask.
   MARKET STATE and NAMES 26 h (the spec's "1 day" plus EOD jitter). A stale block renders `STALE since <time>; not
   shown` and contributes no fact id. Dossier prose past its limit is dropped and labelled; the dossier's structured
   facts stay. *Cost if wrong:* a block withheld a little early or late.
+- **R-D2a, the daily limit counts trading time (orchestrator ruling 2026-11-25, after Section C's report).** The 26-hour
+  `DAILY` limit would have read MARKET STATE and NAMES (and EVENTS, TRACK RECORD) as STALE every Monday morning and
+  after each holiday (a Friday 16:00 ET close is 65 h old at Monday 09:30 ET). `fact_types.is_stale` now takes each
+  non-trading ET day since the block's `as_of` off a `DAILY` block's age (`market_hours.is_trading_day`); every other
+  limit stays wall-clock; a skipped trading day still reads stale. `fact_types` may now import `zoneinfo` and
+  `src.common.market_hours` (itself standard library only; the B1 fence asserts both). *Cost if wrong:* a block shown
+  one non-trading day later than a strict 26 h would show it.
 - **R-D3, grounding.** Relative tolerance 2%; the news rule for which numbers must be grounded; the references are
   every number the call's prompt shows (fact blocks and candidate lines). Grounded fields: candidate review
   `why_attractive`, `risks`, `tradeoffs`, `assignment_considerations`, `rolling_considerations`, `summary`,

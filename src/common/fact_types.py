@@ -12,6 +12,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from src.common.market_hours import is_trading_day
+
+_ET = ZoneInfo("America/New_York")
 
 PREFIXES = ("BK", "MK", "EV", "NM", "TR")
 
@@ -20,7 +25,10 @@ BOOK_RTH = timedelta(minutes=5)  # the BOOK block during RTH
 BOOK_CLOSED = timedelta(hours=18)  # the BOOK block outside RTH
 PICTURE = timedelta(hours=6)  # the market picture
 DOSSIER_WEEKDAYS = 3  # dossier prose: weekdays, not a timedelta
-DAILY = timedelta(hours=26)  # EVENTS, TRACK RECORD, MARKET STATE, NAMES: a day plus EOD jitter
+# EVENTS, TRACK RECORD, MARKET STATE, NAMES: a day plus EOD jitter. This limit counts trading
+# time only (ruling R-D2a, 2026-11-25): the non-trading ET days between the block's date and now
+# (weekends, holidays) are not held against it, so Friday's close still reads fresh on Monday.
+DAILY = timedelta(hours=26)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,9 +51,29 @@ class FactBlock:
     note: str = ""  # one line shown under the header (a label, a gap)
 
 
+def _closed_days(as_of: datetime, now: datetime) -> int:
+    """Non-trading ET calendar days after *as_of*'s ET date, up to and including *now*'s."""
+    start, end = as_of.astimezone(_ET).date(), now.astimezone(_ET).date()
+    return sum(
+        1
+        for n in range(start.toordinal() + 1, end.toordinal() + 1)
+        if not is_trading_day(datetime.fromordinal(n).date())
+    )
+
+
 def is_stale(block: FactBlock, now: datetime) -> bool:
-    """True when the block has no ``as_of`` or is older than its ``max_age`` at *now*."""
-    return block.as_of is None or now - block.as_of > block.max_age
+    """True when the block has no ``as_of`` or is older than its ``max_age`` at *now*.
+
+    A ``DAILY`` block is aged in trading time: each non-trading ET day since its ``as_of`` is
+    taken off its age (R-D2a), so a weekend or a holiday does not stale it. Every other limit
+    is wall-clock.
+    """
+    if block.as_of is None:
+        return True
+    age = now - block.as_of
+    if block.max_age == DAILY:
+        age -= timedelta(days=_closed_days(block.as_of, now))
+    return age > block.max_age
 
 
 def fact_ids(block: FactBlock) -> dict[str, Fact]:

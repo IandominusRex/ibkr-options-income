@@ -8,7 +8,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-_STDLIB_ONLY = {"__future__", "dataclasses", "datetime", "math", "collections.abc"}
+_STDLIB_ONLY = {"__future__", "dataclasses", "datetime", "math", "collections.abc", "zoneinfo"}
+# R-D2a: the daily limit counts trading days, so fact_types reads the calendar module, which is
+# itself standard library only (asserted below).
+_ALLOWED_OWN = {"src.common.market_hours"}
+_MARKET_HOURS_STDLIB = {"__future__", "datetime", "functools", "zoneinfo"}
 
 
 def _imports(path: Path) -> list[str]:
@@ -29,7 +33,12 @@ def test_fact_types_imports_only_the_standard_library() -> None:
     names = _imports(ROOT / "src" / "common" / "fact_types.py")
     assert names, "fact_types.py should import something"
     for name in names:
-        assert name in _STDLIB_ONLY, f"src/common/fact_types.py imports {name}"
+        assert name in _STDLIB_ONLY | _ALLOWED_OWN, f"src/common/fact_types.py imports {name}"
+
+
+def test_the_calendar_fact_types_reads_is_standard_library_only() -> None:
+    for name in _imports(ROOT / "src" / "common" / "market_hours.py"):
+        assert name in _MARKET_HOURS_STDLIB, f"src/common/market_hours.py imports {name}"
 
 
 _FACT_LAYER_FILES = (

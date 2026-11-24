@@ -68,3 +68,47 @@ def test_trim_drops_from_the_end_and_counts() -> None:
     # an earlier size limit's count is kept and added to
     again = trim(replace(block, dropped=3), 30)
     assert again.dropped == 3 + (10 - len(again.facts))
+
+
+def _daily_block(as_of):
+    from src.common.fact_types import DAILY, Fact, FactBlock
+
+    return FactBlock("NAMES", "NM", (Fact("k", "t"),), as_of, DAILY, "test")
+
+
+def test_a_daily_block_stays_fresh_over_a_weekend():
+    from datetime import UTC, datetime
+
+    from src.common.fact_types import is_stale
+
+    close = datetime(2026, 11, 20, 21, 0, tzinfo=UTC)  # Fri 16:00 ET
+    assert not is_stale(
+        _daily_block(close), datetime(2026, 11, 23, 14, 30, tzinfo=UTC)
+    )  # Mon 09:30 ET
+    assert is_stale(
+        _daily_block(close), datetime(2026, 11, 24, 21, 30, tzinfo=UTC)
+    )  # Tue after close: a missed day
+
+
+def test_a_daily_block_stays_fresh_over_a_holiday_weekend():
+    from datetime import UTC, datetime
+
+    from src.common.fact_types import is_stale
+
+    close = datetime(2026, 11, 25, 21, 0, tzinfo=UTC)  # Wed 16:00 ET, then Thanksgiving Thu
+    assert not is_stale(
+        _daily_block(close), datetime(2026, 11, 27, 14, 30, tzinfo=UTC)
+    )  # Fri 09:30 ET
+    assert is_stale(
+        _daily_block(close), datetime(2026, 11, 30, 14, 30, tzinfo=UTC)
+    )  # Mon: Friday's close is missing
+
+
+def test_a_non_daily_limit_is_wall_clock_over_a_weekend():
+    from datetime import UTC, datetime, timedelta
+
+    from src.common.fact_types import Fact, FactBlock, is_stale
+
+    close = datetime(2026, 11, 20, 21, 0, tzinfo=UTC)
+    b = FactBlock("MARKET PICTURE", "MK", (Fact("k", "t"),), close, timedelta(hours=6), "test")
+    assert is_stale(b, datetime(2026, 11, 23, 14, 30, tzinfo=UTC))
