@@ -51,6 +51,8 @@ DETERMINISTIC = sorted(
                 "shock",
                 # Task 12: its inputs (betas, stored IV, the BookLine builder)
                 "shock_inputs",
+                # Mastermind B1 Task 8: the MARKET STATE fact block (stored data only)
+                "market_state",
             )
         ),
         SRC / "common" / "envelope_types.py",

@@ -52,6 +52,22 @@ class DayPlanRecord:
     skip_conditions: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class GexView:
+    """The newest stored SPY gamma-exposure map (``gex_maps``), plain values (Mastermind B1 Task 8).
+    ``as_of`` is aware UTC; the levels are in SPY units, ``net_gex`` in the GEX source's units."""
+
+    session_date: date
+    as_of: datetime
+    spot: float
+    net_gex: float
+    regime: str
+    flip: float | None
+    call_wall: float | None
+    put_wall: float | None
+    expected_move: float | None
+
+
 def _path() -> Path | None:
     url = get_config().spreads_db_url_abs()
     if not url.startswith("sqlite:///"):
@@ -245,3 +261,47 @@ def open_legs() -> list[OpenSpreadLeg] | None:
         out.append(OpenSpreadLeg(underlying, right, float(short_strike), day, -n))
         out.append(OpenSpreadLeg(underlying, right, float(long_strike), day, n))
     return out
+
+
+def latest_gex_map() -> GexView | None:
+    """The newest ``gex_maps`` row (by session date, then capture time), or None when the file,
+    the table or any row is missing or the file cannot be read (Mastermind B1 Task 8)."""
+    try:
+        con = connect()
+    except sqlite3.Error:
+        log.warning("spreads_view: spreads.db could not be opened", exc_info=True)
+        return None
+    if con is None:
+        return None
+    try:
+        row = con.execute(
+            "SELECT session_date, as_of, spot, net_gex, regime, flip, call_wall, put_wall, "
+            "expected_move FROM gex_maps ORDER BY session_date DESC, as_of DESC LIMIT 1"
+        ).fetchone()
+    except sqlite3.Error:
+        log.debug("spreads_view: the gex map could not be read", exc_info=True)
+        return None
+    finally:
+        con.close()
+    if row is None:
+        return None
+    try:
+        session_date = date.fromisoformat(str(row[0])[:10])
+        as_of = datetime.fromisoformat(str(row[1])).replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+    def _num(v: object) -> float | None:
+        return float(v) if isinstance(v, int | float) else None
+
+    return GexView(
+        session_date=session_date,
+        as_of=as_of,
+        spot=float(row[2]),
+        net_gex=float(row[3]),
+        regime=str(row[4]),
+        flip=_num(row[5]),
+        call_wall=_num(row[6]),
+        put_wall=_num(row[7]),
+        expected_move=_num(row[8]),
+    )
