@@ -638,12 +638,53 @@ def dossier_due(symbol: str, last: TickerDossier | None, *, now: datetime, s: Se
     return reasons
 
 
-def order_due(items: list[tuple[str, list[str]]]) -> list[tuple[str, list[str]]]:
-    """Due names, held ones first, then the ones the trading side just researched, then the ones
-    with more reasons, then by symbol."""
+_EVENT_NEAR_DAYS = 10  # an earnings or ex-dividend date this close puts a name first (R-C7)
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def events_within(
+    session: Session,
+    symbols: list[str],
+    latest: dict[str, TickerDossier],
+    today: date,
+    days: int = _EVENT_NEAR_DAYS,
+) -> set[str]:
+    """The *symbols* with earnings in ``news.db`` ``earnings_events`` in the next *days* days, or
+    an ex-dividend date within them in the name's own dossier facts (a fact labelled ex-dividend
+    whose display holds an ISO date; the dossier carries none today, so this is the hook)."""
+    end = today + timedelta(days=days)
+    try:
+        near = {r.symbol for r in queries.earnings_between(session, today, end, set(symbols))}
+    except OperationalError:
+        near = set()
+    for symbol in symbols:
+        dossier = latest.get(symbol)
+        for fact in dossier.facts if dossier else []:
+            if "ex-div" not in fact.label.lower() and "ex div" not in fact.label.lower():
+                continue
+            m = _ISO_DATE.search(fact.display)
+            if m and today <= date.fromisoformat(m.group()) <= end:
+                near.add(symbol)
+    return near
+
+
+def order_due(
+    items: list[tuple[str, list[str]]], *, near: set[str] | None = None
+) -> list[tuple[str, list[str]]]:
+    """Due names, held ones first, then the ones with earnings or an ex-dividend date within ten
+    days (*near*, Mastermind B1 ruling R-C7), then the ones the trading side just researched,
+    then the ones with more reasons, then by symbol."""
     held = held_underlyings()
+    near = near or set()
     return sorted(
-        items, key=lambda it: (it[0] not in held, "researched" not in it[1], -len(it[1]), it[0])
+        items,
+        key=lambda it: (
+            it[0] not in held,
+            it[0] not in near,
+            "researched" not in it[1],
+            -len(it[1]),
+            it[0],
+        ),
     )
 
 
@@ -1012,9 +1053,10 @@ def build_dossier_prose(now: datetime) -> int:
             if reasons:
                 due.append((symbol, reasons))
                 latest[symbol] = last
+        near = events_within(s, [d[0] for d in due], latest, today) if due else set()
     if not due:
         return 0
-    ordered = order_due(due)
+    ordered = order_due(due, near=near)
     picture_text = latest_picture_text(now)
     built = 0
     for start in range(0, len(ordered), dcfg.batch_size):

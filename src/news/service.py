@@ -233,8 +233,23 @@ class NewsService:
         until_window = self.collector.seconds_to_next_fast_window(now)
         return slow if until_window is None else min(slow, until_window)
 
+    async def _alert_missing_actuals(self, now: datetime) -> None:
+        """One warning per High-impact release still without an actual 30 minutes after its time
+        (Mastermind B1 ruling R-C6); the event horizon shows the same event as unresolved. The
+        marker is written after the send so a restart never repeats it."""
+        if self.publisher is None:
+            return
+        for e in await asyncio.to_thread(self.collector.overdue_actuals, now):
+            at = e.scheduled_at.astimezone(ET)
+            await self.publisher.send(
+                f"⚠️ Data alert: {e.title} ({at:%H:%M} ET) has no actual 30 minutes after "
+                "release. The event horizon shows it unresolved."
+            )
+            await asyncio.to_thread(set_state, f"actual_missing:{e.event_key}", now.isoformat())
+
     async def _econ_actuals(self, now: datetime) -> None:
         keys = await asyncio.to_thread(self.collector.refresh_econ_actuals, now)
+        await self._alert_missing_actuals(now)
         if not keys:
             return
         evs = await asyncio.to_thread(_unalerted_econ, keys)

@@ -28,8 +28,9 @@ from src.news.aliases import load_aliases
 from src.news.earnings import merge_earnings, upsert_earnings
 from src.news.ingest import IngestResult, ingest
 from src.news.playbook import load_playbook, norm_event_title, surprise_dir
+from src.news.schemas import EconEventView
 from src.news.store.models import EconEventRow, FeedStateRow
-from src.news.store.queries import naive_utc
+from src.news.store.queries import econ_view, naive_utc, state_values
 from src.news.store.session import news_session
 from src.news.store.state import record_source_ok
 from src.news.tagging import AliasIndex, build_alias_index
@@ -294,6 +295,27 @@ class Collector:
         if any(rows_by_day.values()):
             record_source_ok("econ_actuals", now)
         return released
+
+    def overdue_actuals(self, now: datetime) -> list[EconEventView]:
+        """High-impact releases 30 minutes or more past their time with no actual, inside the
+        look-back and not yet alerted (state key ``actual_missing:<event_key>``): the events the
+        service warns about once each (Mastermind B1 ruling R-C6). Writes nothing."""
+        with news_session() as s:
+            rows = list(
+                s.scalars(
+                    select(EconEventRow)
+                    .where(
+                        EconEventRow.impact == "High",
+                        EconEventRow.actual.is_(None),
+                        EconEventRow.scheduled_at <= naive_utc(now - timedelta(minutes=30)),
+                        EconEventRow.scheduled_at
+                        >= naive_utc(now - timedelta(days=self.cfg.actuals_lookback_days)),
+                    )
+                    .order_by(EconEventRow.scheduled_at)
+                )
+            )
+            seen = state_values(s, "actual_missing:")
+            return [econ_view(r) for r in rows if f"actual_missing:{r.event_key}" not in seen]
 
     def seconds_to_next_fast_window(self, now: datetime) -> float | None:
         """Seconds until the next pending release's fast window opens (0 if it already has),

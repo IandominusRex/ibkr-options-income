@@ -1,7 +1,7 @@
 """The static macro calendar: FOMC decision days and the US data releases (risk-envelope Task 2).
 
 Reads ``config/macro_calendar.yaml`` (committed reference data, dates taken from federalreserve.gov,
-bls.gov and bea.gov; each row names its source). The spreads book's ``risk.events`` blocks read it
+bls.gov, bea.gov and census.gov; each row names its source). The spreads book's ``risk.events`` blocks read it
 (Task 3), and it is the Mastermind's D19 source. Standard library, yaml and pydantic only.
 """
 
@@ -26,7 +26,7 @@ class MacroEvent(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     day: date
-    kind: Literal["FOMC", "CPI", "PPI", "NFP", "PCE"]
+    kind: Literal["FOMC", "CPI", "PPI", "NFP", "PCE", "RETAIL"]
     time_et: str
     source: str
 
