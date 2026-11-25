@@ -201,3 +201,29 @@ def test_the_rung_module_is_on_the_regime_fence_list() -> None:
     from tests.test_regime_fence import DETERMINISTIC
 
     assert ROOT / _RUNG_MODULE in DETERMINISTIC
+
+
+# --------------------------------------------------------------------------- #
+# Section H (Tasks 25-26): the blinded claim audit
+# --------------------------------------------------------------------------- #
+
+
+def test_only_the_claim_audit_module_writes_the_audit_rows() -> None:
+    """R-H1: ``claim_audit_samples`` and ``claim_audit_items`` have one writer,
+    ``src/storage/claim_audits.py`` (a class statement in ``models.py`` is the definition)."""
+    pattern = re.compile(r"(?<!class )(ClaimAuditSampleRow|ClaimAuditItemRow)\(")
+    writers = {
+        p.relative_to(ROOT).as_posix()
+        for p in list((ROOT / "src").rglob("*.py")) + list((ROOT / "scripts").rglob("*.py"))
+        if pattern.search(p.read_text(encoding="utf-8"))
+    }
+    assert writers == {"src/storage/claim_audits.py"}, writers
+
+
+def test_the_trading_path_never_names_the_claim_audit() -> None:
+    """R-H2: the audit never feeds a gate in code; B2's four passing weeks are read by a human."""
+    for pkg in ("engine", "execution", "strategies"):
+        for path in (ROOT / "src" / pkg).rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            for needle in ("claim_audit", "ClaimAudit"):
+                assert needle not in text, f"{path} names {needle}"

@@ -1215,6 +1215,42 @@ class DecisionEpisodeRow(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # naive UTC
 
 
+class ClaimAuditSampleRow(Base):
+    """One review drawn for the blinded claim audit (Mastermind B1 Task 25, R-H1): the ISO week it
+    was drawn for (``"2026-W48"``), the ``review_outcomes`` row it is (the unblinding key: the
+    packet shows neither the stamp nor this id) and the packet file written for the human auditor.
+    Unique per (week, outcome). Written only by ``src/storage/claim_audits.py``; a record for a
+    human, never read by a gate, a weight or a size."""
+
+    __tablename__ = "claim_audit_samples"
+    __table_args__ = (UniqueConstraint("week", "outcome_id", name="uq_claim_audit_week_outcome"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    week: Mapped[str] = mapped_column(String(10), index=True)
+    outcome_id: Mapped[int] = mapped_column(Integer)  # review_outcomes.id
+    packet_path: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)  # naive UTC
+
+
+class ClaimAuditItemRow(Base):
+    """One judged claim of a sampled review (Mastermind B1 Task 26, R-H2): the claim, the fact ids
+    it was checked against, the verdict (``supported`` / ``hallucinated`` / ``overstated`` /
+    ``understated`` / ``judgment`` / ``unverifiable``), the auditor's note and who judged it.
+    Written only by ``src/storage/claim_audits.py``."""
+
+    __tablename__ = "claim_audit_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    sample_id: Mapped[int] = mapped_column(Integer, index=True)  # claim_audit_samples.id
+    n: Mapped[int] = mapped_column(Integer)
+    claim: Mapped[str] = mapped_column(Text)
+    fact_ids: Mapped[list] = mapped_column(JSON, default=list)
+    verdict: Mapped[str] = mapped_column(String(16))
+    note: Mapped[str] = mapped_column(Text, default="")
+    auditor: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)  # naive UTC
+
+
 class MandateDayRow(Base):
     """The R6 mandate state as the EOD run stored it for one session (Run 2 foundations Task
     13): ``state`` is ``in`` / ``breach`` / ``unmeasured``, ``leg`` the breached leg, ``payload``
