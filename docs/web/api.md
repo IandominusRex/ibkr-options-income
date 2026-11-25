@@ -1790,6 +1790,26 @@ loss_exit_cooldown | bottoming_lot | claude_cut | claude_cut_unapplied | cc_brea
 deterministic_contracts (what the rules alone would have sent), sent_contracts (0 when held back), reason, order_id }`.
 For a `claude_cut` row the `reason` carries Claude's stated reason. An empty day answers `actions: []`.
 
+### `GET /claude/knowledge`, `GET /claude/episodes`, `GET /claude/rungs`, `GET /claude/audits`
+
+What Claude sees, its record, its rungs and its audit (Mastermind B1 Task 27). All read-only and owner-only
+(`src/api/routers/claude_context.py`); nothing is written and nothing on the trading path reads what they show.
+
+- `GET /claude/knowledge` -> `KnowledgeResponse`: `as_of`, `review` and `roll`, each `null` (no stored call) or a
+  `KnowledgeSnapshotOut` `{ at, age_minutes, fact_tokens, blocks }` from the newest `review_outcomes` row of that kind.
+  `blocks` is the five fact blocks in order (BOOK, MARKET STATE, EVENTS, NAMES, TRACK RECORD), each
+  `{ name, as_of, stale, facts: [{ id, text }] }`. The snapshot stores only the facts the prompt showed, so `as_of` is
+  always `null` and `stale` is true when the prompt showed none of the block's ids (stale, unbuildable or empty); a
+  snapshot with no fact at all (facts disabled) has `blocks: []`.
+- `GET /claude/episodes` -> `EpisodesResponse`: `levers` (`cut` and `exits`, each `{ lever, report }` with the newest
+  `data/episode_reports/episode-report_<lever>_*.json` as parsed, or `null` when there is none or it is unreadable) and
+  `counts` (per episode kind: `recorded`, `resolved`, `missing_by_cause`).
+- `GET /claude/rungs` -> a list of `RungOut` `{ lever, rung, granted_rung, source, set_at, blockers }`, one per lever
+  (`cut`, `select`, `exits`, `repair`); `blockers` lists what stands between the rung and the granted one, empty at the
+  granted rung, and reads as one sentence if the check itself fails.
+- `GET /claude/audits` -> `AuditsResponse`: `weeks` (`{ week, samples, factual, hallucinated, misstated, passed }`, `passed`
+  `null` while a sample of the week is unanswered), `consecutive_passes` and `needed` (4, B2's gate).
+
 ---
 
 ## Risk envelope (risk-envelope plan, Task 14)

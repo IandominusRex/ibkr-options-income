@@ -27,6 +27,7 @@ read both before making structural changes.
 | **`How the scan works.md`** | Anyone | Operator-facing explanation of scan scheduling and the materiality gate: what `indexes`/`watchlist`/`would_own`/`actively_wheeling` each mean to the scan loop, the 15-min / 120-min clocks, the 0.5% / 2% / 3% thresholds and their directions, and a worked scenario. Update it whenever `market_data.*_pct`, `force_full_scan_minutes`, `intraday_loop_minutes`, or `_compute_material_symbols` changes |
 | **`CLAUDE.md`** | Claude Code | Invariants, conventions, safety rules, change workflow — read before any structural change |
 | **`ib_async_documentation.md`** | Claude and developers | Authoritative IBKR API reference — consult before guessing any ib_async signature |
+| **`docs/runs/run-2/preregistration-mastermind-b1.md`** | Claude and developers | The pre-registration (`b1-v1`) of the B1 records: the lever metric, the valuation rule, the controls, clustering and inference, the bars by class, promotion and demotion (0.95 over at least 20 clusters, the tail rule, breakers), the windows and the blinded claim audit. Fixed once the B1 restart opens the record window: a change is a new version file |
 | **`docs/runs/`** | Claude and developers | One record per account run (a period of the paper or live account under one rule set, between run-boundary dates): a machine-readable summary, the account curve, attribution, lessons with their status, incidents and what the next run changes. Each run is a folder, `docs/runs/run-N/`: `README.md` is the record, `evidence/logs/` and `evidence/data/` are the committed, scrubbed log excerpts and CSV extracts it cites, and the raw logs and full database copies stay local and git-ignored in `data/runs/run-N/` (two tiers; `MANIFEST.md` there lists them). `docs/runs/README.md` indexes the runs and holds the template. Updated at each run boundary. A record is evidence for a human or the plan, never an input to a gate, weight or size |
 
 ### Mandatory doc-update rule
@@ -57,6 +58,7 @@ row that matches:
 | **New module under `src/spreads/`** or a new key in `config/examples/spreads.yaml` | `ARCHITECTURE.md` `src/spreads/` section · `SETUP.md` §16 if operator-facing · root `CLAUDE.md` spreads-fence section if it changes what the package may import |
 | **New module under `src/value/` or `src/value_ai/`** or a new key in `config/examples/value.yaml` | `ARCHITECTURE.md` `src/value/` section · `SETUP.md` §19 if operator-facing · root `CLAUDE.md` value-fence section if it changes what the package may import · a `rules:` key also bumps `ruleset_version` once v1 is frozen |
 | **New module under `src/hedge/`**, a new envelope module (`shock*`, `engine/envelope.py`, `engine/repair.py`, `execution/stock_orders.py`, `les.py`), or a new `envelope:` / `hedge:` key in `config/examples/risk_limits.yaml` | `ARCHITECTURE.md` folder guide · `SETUP.md` §20 if operator-facing · the deterministic list in `tests/test_regime_fence.py` · root `CLAUDE.md` regime-family or hedge-fence section if it changes what the package may import · a new switch also goes in `src/storage/envelope_switches.py` and `SETUP.md` §20's switch table |
+| **New fact block** (`src/reporting/*_facts.py`, `src/reporting/track_record.py`, `src/analytics/market_state.py`), a change to `src/claude/fact_context.py`, or a new `claude.facts` / `claude.rungs` / `claude.x1_max_per_day` key | `ARCHITECTURE.md` folder guide and data-flow · `SETUP.md` §22 · the fact-layer paragraph in this file's analytics-tiers section · `CONTEXT_MODULES` in `fact_context.py` if it is a context module · `tests/test_regime_fence.py`'s list if it is deterministic tier |
 
 The goal: a user reading `README.md` or `ARCHITECTURE.md` should always get an accurate picture
 of the current codebase, not a stale one.
@@ -113,8 +115,16 @@ one clamped integer function (`src/engine/regime_limits.py::claude_cut`). It is 
 and **record-only in live** (`claude_cut.apply_live: false`) until the operator has reviewed the
 record; a daily circuit breaker stops applying cuts when Claude zeroes most of the day's auto
 CSPs. A missing, malformed, out-of-range or Ollama-produced value means the deterministic size.
-Claude still never places, prices, gates any other field, or touches a close, a roll or a
-covered call. Every override is recorded in `sizing_actions` (`scripts/sizing_report.py`) and
+**It applies only while the `cut` lever's rung (`src/storage/claude_rungs.py`) reads R1** (Mastermind B1,
+2026-11-25): at R0 `cut_applies` returns `rung_r0`, the cut is recorded as `claude_cut_unapplied` and the
+deterministic size stands. Demotion to R0 is automatic and free (the live startup check without a signed
+evidence report or `apply_live`, a breaker for any risk-changing lever, the pre-registered posterior and tail
+rules at EOD); promotion needs the P7 gate open, a signed report that meets the pre-registered bars
+(`docs/runs/run-2/preregistration-mastermind-b1.md`) and, in live, `apply_live`. The engine never imports the
+rung store: the sender reads `applies("cut")` and passes a plain bool. Claude still never places, prices,
+gates any other field, or touches a close, a roll or a covered call: its structured roll review can only
+**propose** a close or a let-it-assign to a human (X1, a tap-only button on the roll decision card, sent through
+the existing close path). Every override is recorded in `sizing_actions` (`scripts/sizing_report.py`) and
 reviewed by a human before the live cutover.
 
 **A second written exception: Claude's value verdict (operator decisions 2026-10-28/29 —
@@ -205,6 +215,14 @@ gate, weight, or contract count directly. The guarantee is enforced by
 one-way exception for `src.claude.memory`'s outcome-recording, which execution writes to but never
 reads a decision from) — keep it green.
 
+**Mastermind B1 (2026-11-25) extends the same fence with the measurement substrate.** `src/claude/eval/` gains
+`valuation.py` (the one fixed valuation shared with `sizing_counterfactual.py`), `episode_stats.py` (pure
+pre-registered statistics), `episodes.py` (the EOD run writes `decision_episodes`; it is the table's only writer),
+`episode_report.py` (the report a rung's sign-off hashes) and `demotion_sim.py` (human-read). Everything here is
+read by a human; the EOD's demotion step is the one consumer, and it can only lower a rung. Nothing on the
+trading path reads a `decision_episodes`, `review_outcomes`, `roll_answers`, `roll_reviews`, `x1_proposals` or
+claim-audit row to decide anything (`tests/test_mastermind_b1_fence.py`). Keep it green.
+
 **Removed 2026-08-10** (see `STATUS.md` "Removed 2026-08-10"): the skill-proposal loop that used to
 draft reasoning playbooks from this labeled history (`src/claude/skills/`, `scripts/propose_skill.py`,
 `scripts/skills.py`) and verdict-EV scoring (`src/claude/eval/metrics.py`, `scripts/evaluate_verdicts.py`)
@@ -232,14 +250,29 @@ bounded tool-calling research turn the local Ollama reviewer may run before judg
 plus their keyless data-layer backend `src/data/google_news_backend.py`, reach the prompt and the
 local reviewer only — never `engine/`, `execution/`, or `strategies/`. Enforced by
 `tests/test_eval_skills.py::test_news_and_tool_research_never_reach_the_deterministic_layer`.
-The market-picture modules follow the same rule: `src/claude/picture_context.py`, `book_context.py`
-and `dossier_context.py`, the news-side `src/news/dossier.py` and the neutral renderers
+The market-picture modules follow the same rule: `src/claude/picture_context.py` and
+`dossier_context.py`, the news-side `src/news/dossier.py` and the neutral renderers
 `src/common/picture_text.py` and `dossier_text.py` (which import only `src.common.schemas`) reach
 prompts, cards and the web page only, never `engine/`, `execution/` or `strategies/`; they are
 covered by `tests/test_regime_fence.py` and `tests/test_news_fence.py`.
 `src/spreads_ai/` is enrichment too (on `tests/test_eval_skills.py`'s list): it reads the
 deterministic and enrichment analytics and `news.db`, and its only output is a menu letter
 that the spreads service validates and re-gates.
+
+**The fact layer (Mastermind B1, 2026-11-25) has one tier per module.** It is the read-only prompt context of
+the two reviews (the candidate review and the roll review): *reporting tier* (read-only, like the rest of
+`src/reporting/`): `book_facts.py`, `event_facts.py`, `name_facts.py`, `track_record.py` and `run_record.py`;
+*deterministic tier* (on `tests/test_regime_fence.py`'s list): `src/analytics/market_state.py`; *neutral
+shapes* (standard library, `src.common.fact_types` only): `src/common/fact_types.py` and `grounding.py`;
+*enrichment tier* (on `tests/test_eval_skills.py`'s list): `src/claude/fact_context.py`, which renders the blocks
+into the prompts and nothing else. The rules: the fact layer imports nothing from the reasoning layer, the
+trading path (`engine/`, `execution/`, `strategies/`) imports none of it, every block carries its time and
+source, a stale block shows no fact, and a number or id Claude writes that no shown fact carries is removed
+before a card is built. **A trap:** `tests/test_web_fence.py::test_reporting_never_imports_the_enrichment_loop`
+is a substring check, so no file under `src/reporting/` may contain the dotted name of the reasoning-layer
+package, not even in a docstring (write "the reasoning layer"). Enforced by
+`tests/test_mastermind_b1_fence.py`, `tests/test_web_fence.py` and `tests/test_regime_fence.py`; a change to any
+module in `fact_context.CONTEXT_MODULES` is a new measurement window.
 
 The trap: `analytics/fair_value.py` produces the ideal-price zone, and its output reaches the
 deterministic layer through **two different fields of the same `IdealZone`, doing two different
@@ -281,8 +314,8 @@ Engine is what refuses the order. The Rules Engine remains the sole path to an o
 ### Regime sizing — a deterministic module family
 
 The market regime, the scale-in ladder, the bottoming signal and the regime limits are
-**deterministic tier**: `src/analytics/{regime,support_levels,scale_in,bottoming,seasonality,breakout,breadth,leveraged_entry}.py`,
-`src/regime/`, `src/storage/regime_state.py`, `src/storage/les_state.py`, `src/data/breadth_backend.py` and
+**deterministic tier**: `src/analytics/{regime,support_levels,scale_in,bottoming,seasonality,breakout,breadth,leveraged_entry,market_state}.py`,
+`src/regime/`, `src/storage/regime_state.py`, `src/storage/les_state.py`, `src/storage/claude_rungs.py` (Claude's rungs, Mastermind B1: the engine reads one only as a plain bool), `src/data/breadth_backend.py` and
 `src/engine/regime_limits.py`. They may feed the
 sizer, the gate and sizing, and **none of them may import enrichment**: `src.claude`, `src.news`,
 `src.spreads_ai`, `src.analytics.market_conditions`, `src.analytics.sentiment` or

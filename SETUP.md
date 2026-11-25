@@ -779,6 +779,7 @@ Once the approval service is running, you can interact with the system from your
 | `/value NAME` | One name's stored ticker file with its age; a stale file is flagged and refreshed by the value process, and an unknown name is queued ("not scored yet"). |
 | `/value NAME analyse` | Queues Claude's read of the name (needs `claude.enabled: true` in `config/value.yaml`). |
 | Repair cards (Approve / Reject) | **Book repair (risk-envelope Task 30, SETUP §20).** After the EOD report, one card per repair proposal in the account thread, each with S10 and U_ew before and after it beside today's limits L(t). **Nothing on a repair card is ever sent without your tap, at any autonomy level.** Approve on a covered-call overlay queues that call like any approved card (re-checked on a fresh quote before it is sent); Approve on "stop adding" removes the name from `would_own` (undo it on the web Universe page). |
+| Close now (Claude) button | **X1 (Mastermind B1, SETUP §22).** On a roll decision card, a tap-only proposal to close the short when Claude's roll review disagrees with the roll policy. Ignoring it is a valid answer. A tap runs the existing close handler; a short no longer open sends nothing. Not a command. |
 | `/expire` | Expires all pending approvals without executing any of them. Use when you decide not to trade for the day. |
 | `/health` | Connection status for both IBKR links, database reachability, time since last scan, and counts of pending approvals and open orders. |
 | `/help` | Lists all available commands. |
@@ -2590,7 +2591,7 @@ A **run** is one labelled stretch of the paper (or live) account under one rule 
 liquidation of 2026-11-18; Run 2 starts from cash. Every Run 2 report (the scoreboard, the glide's start, the slow
 drawdown window, retention) reads the **run boundary**: one row in `run_boundaries` holding the run number, the UTC
 instant, the ET session date and the account's net liquidation then. A boundary is history and is never rewritten
-(`mark` refuses a run number or instant that does not strictly follow the last one). `mark` does **not** touch the
+(`mark` refuses a run number already marked, a non-positive NLV and a row that would break the order, since runs and instants must increase together; an earlier run may be marked after a later one, which is how Run 1 is added after Run 2). `mark` does **not** touch the
 glide or the slow window: each re-anchor is its own command so it shows in the log, and `show` prints all three states.
 
 **The procedure** (Mastermind spec §6A P9). Do it in order; stop at any step that does not look right.
@@ -2688,11 +2689,118 @@ The daemons do not hot-reload and your private configs are git-ignored, so none 
 | Command | What it does |
 |---|---|
 | `python -m scripts.run_boundary show` | Every boundary (`run N <UTC instant> (ET date) NLV $X <note>`), then the glide record and the slow window's start. Reads only. |
-| `python -m scripts.run_boundary mark --run N --at ISO --nlv X [--note TEXT] [--yes]` | Mark run N's start. Without `--yes` it prints the row and returns 1; with it, writes the row, prints it and sends a Telegram notice. A trailing `Z` means UTC. |
+| `python -m scripts.run_boundary mark --run N --at ISO --nlv X [--note TEXT] [--yes]` | Mark run N's start. Without `--yes` it prints the row and returns 1; with it, writes the row, prints it and sends a Telegram notice. A trailing `Z` means UTC. Run 1 may be marked after Run 2 (Mastermind B1; the order check is on both the run numbers and the instants). |
 | `python -m scripts.activation show` | The activation ledger: each control, whether its live signal has been seen (present), is still due (pending), is late (overdue), cannot count because its daemon runs old code (blocked_stale) or cannot be checked (unknown), and the first day it was seen. Evaluating stores first-seen days; it changes nothing else. The EOD message ends with the one-line summary. |
 | `python -m scripts.activation mark ITEM_ID --note TEXT` | Record a manual ledger item (the `max_risk_units_per_*` calibration ruling) as done. Any other item is refused: its signal is read from the database. |
 | `python -m scripts.campaigns close-flat [--dry-run]` | Close every open campaign with no short option and no shares held (newest `portfolio_snapshots` row). Connects to nothing. |
 | `python -m scripts.envelope reset-glide --yes [--allow-above-target]` and `rewindow-slow-breaker [--at ISO]` | The two re-anchors of step 6 (see §20's scripts table). |
+
+## 22. The Mastermind knowledge layer (B1, 2026-11-25)
+
+Mastermind B1 gives Claude's two existing calls, the candidate review and the roll review, a read-only **fact layer**,
+makes the roll review structured with a tap-only close proposal, and builds the records that will let a person judge,
+later, whether Claude should be trusted with more. **It grants Claude nothing new.** The reduce-only contract cut of
+an auto-opened put is still its only say on size, and it applies only while that lever's rung reads R1 (below). Paper
+only: nothing here changes live.
+
+### The fact blocks
+
+Five blocks of numbered, dated facts are built by Python from stored data and added to both prompts:
+
+| Block | Ids | What it holds |
+|---|---|---|
+| BOOK | `BK1`... | Each short's live mark (the close, labelled, when there is no live mark), its N(d2) (not delta), the roll policy's own newest answer, per-name exposure, the account's -5% / +5% / -10% scenario losses, cushion, sleeve, drawdown and protections, the stop-outs of the last five days |
+| MARKET STATE | `MK1`... | SPY and QQQ regime, VIX and VXN with their 1-year percentiles, sector-ETF relative strength, RV/IV, the Nasdaq-100 breadth oscillator, the newest SPY GEX map |
+| EVENTS (45 DAYS) | `EV1`... | The macro calendar (now with retail sales), option expiries, each named company's earnings date with the IV30 implied move and the last reported moves, ex-dividend dates, any High-impact print overdue 30 minutes |
+| NAMES | `NM1`... | Per name: IV rank, ATR14, the close against SMA50 and SMA200, up to three Python support levels, the 8-Ks of the last 30 days |
+| TRACK RECORD | `TR1`... | The scoreboard, the system's own closed trades and a sizing line, per-name or per-class cells only at 10 or more closed trades, Run 1 as one labelled line |
+
+They add at most 3,000 tokens to a candidate review and 2,000 to a roll review. Every block names its time and source,
+and **a stale block shows no fact at all** (it prints `STALE since ...; not shown`): BOOK is fresh for 5 minutes in RTH and
+18 hours outside it, the market picture for 6 hours, dossier prose for 3 weekdays, the daily blocks for 26 hours counted
+in trading time. Claude cites fact ids; an id the call did not show is removed, and a sentence that holds a number no shown
+fact carries is dropped before the card is built. The local Ollama reviewer gets no fact block.
+
+### The config keys
+
+Copy these from `config/examples/settings.yaml` into your private `config/settings.yaml` (every key has a code default
+equal to the shipped value, so nothing breaks if you do not):
+
+| Key | Ships | Meaning |
+|---|---|---|
+| `claude.facts.enabled` | `true` | `false` gives the prompts as they were before B1 (no fact blocks, no grounding; the stamp is still recorded) |
+| `claude.facts.roll_mark_minutes` | `5` | How often the monitor records a watched short's live mark in RTH |
+| `claude.facts.review_max_tokens` / `roll_max_tokens` | `3000` / `2000` | The most the fact blocks add to one candidate review / one roll review (characters / 4) |
+| `claude.x1_max_per_day` | `3` | Claude's close or let-it-assign proposals shown on roll cards per ET day; the rest are recorded, not shown |
+| `claude.rungs.apply_live` | `[]` | Levers allowed to apply in live (the `cut` lever reads `risk_limits.yaml -> claude_cut.apply_live` instead) |
+| `claude.rungs.tail_demotion_usd` | `2500` | One applied decision losing more than this against the baseline demotes its lever to R0 at once |
+
+### The X1 button on a roll card
+
+When Claude's roll review disagrees with the roll policy and recommends closing, and the review is grounded, from the CLI
+backend and inside the day's cap, the roll decision card ends with `Claude proposes: close now` and a **Close now (Claude)**
+button. **It is a proposal, not an action.** Tapping it runs the existing close handler (a limit order through the normal close path); a tap on a short
+that is no longer open sends nothing and records `not_open`, and one with no quote records `no_quote`. When
+Claude would rather let the short assign, the card says so and a tap on Reject keeps the short. Ignoring any of it is a valid
+answer and is recorded too. With roll execution disabled the card says the buttons are off.
+
+### Claude's rungs
+
+A lever's rung is Claude's authority over one decision, stored in the database. `python -m scripts.claude_rungs show` prints
+them: `cut` ships at R1 (the existing reduce-only cut; paper applies it, live records it), `select`, `exits` and `repair`
+at R0 (record only). **No rung moves up without the P7 gate open and a signed report.** Promotion needs (1) the P7 stabilisation
+gate open, (2) an episode report that meets the pre-registered bars and that you have signed with `sign-off`, matching the
+current prompt window, and (3) in live, the lever's `apply_live`. `promote` prints whatever blocks it and writes nothing while
+anything does, even with `--yes`. **Demotion is free and automatic**: at a live restart without evidence, while a breaker
+stands (risk-changing levers), and at the EOD when the pre-registered rules fire (the probability that Claude's effect is
+below zero above 0.95 with at least 20 clusters, or one applied decision losing more than `tail_demotion_usd`). Each demotion
+posts one notice. B1 expects to promote nothing.
+
+### Reading an episode report
+
+`python -m scripts.episode_report --lever cut` (or `exits`) builds the human-read report from `decision_episodes`, which
+the EOD fills from Run 2's boundary on (an entry's contract count, a short's roll decision, a blocked lot, a repair proposal),
+valuing every menu item under one fixed rule. The text file lists Claude's pick against the baseline, a matched placebo, a
+dumb rule and always-skip, the bootstrap lower bound, the market legs covered and each bar. **`bars_met: false` is the
+expected answer for a long time**: the bars are at least 100 scored episodes, a lower bound above 0 against every control,
+the same sign under the expiry valuation, one prompt window and both a down and an up-or-calm market leg of at least 10
+sessions. The pre-registration is `docs/runs/run-2/preregistration-mastermind-b1.md`; once the record window opens at the
+merge restart, a change to it is a new version file. Reports are written under `data/episode_reports/` and packets under `data/claim_audits/`; neither folder is in `.gitignore`, so never `git add` them.
+
+### The weekly claim audit
+
+B2 (the Mastermind brief) is written only after the blinded audit passes four weeks in a row. Each week:
+
+1. `python -m scripts.claim_audit sample` draws two of the last week's reviews into blinded packets under `data/claim_audits/`
+   (no model, backend or prompt shown; re-running the week prints the same packets).
+2. Read each packet and judge its claims one by one against the facts it shows (or ask a Claude Code session to, by the
+   packet's rubric). Fill the packet's `claims:` YAML list: a `claim`, the `fact_ids` checked, a `verdict` (`supported`,
+   `hallucinated`, `overstated`, `understated`, `judgment` or `unverifiable`) and a `note`.
+3. `python -m scripts.claim_audit record --sample ID --answers FILE.yaml --by NAME` for each packet, then
+   `python -m scripts.claim_audit report`.
+
+A week passes with at least 8 factual claims judged, none hallucinated and at most 10 percent overstated or understated.
+`report` prints the run of consecutive passing weeks; a failed, unanswered or unsampled week breaks it. The audit is a
+record for a human: it never feeds a gate.
+
+### Scripts
+
+| Command | What it does |
+|---|---|
+| `python -m scripts.episode_report --lever cut\|exits [--since D] [--until D] [--out-dir DIR]` | The decision-episode report above. Reads the trading DB; writes only its two files; promotes nothing. |
+| `python -m scripts.claude_rungs show\|promote\|demote\|sign-off` | Show, promote, demote and sign off Claude's rungs (`--lever`, `--to`, `--reason`, `--report`, `--by`; every write needs `--yes`). Promotion is refused while anything blocks it. |
+| `python -m scripts.claim_audit sample\|record\|report` | The weekly blinded claim audit above. |
+| `python -m scripts.run_boundary mark --run 1 ...` | Now accepts Run 1 after Run 2 (see §21). |
+
+### After the merge: your checklist (B1)
+
+1. `./ibkr restart` (the trading service before the API; the daemons do not hot-reload, and the record window opens at this restart).
+2. Mark Run 1: `python -m scripts.run_boundary mark --run 1 --at 2026-06-22T20:00:00Z --nlv 787576 --note "Run 1 start" --yes`, then `show`.
+3. Copy `claude.facts`, `claude.x1_max_per_day` and `claude.rungs` into your private `config/settings.yaml` and confirm `tail_demotion_usd`.
+4. Read the pre-registration before the restart: after it, it is fixed.
+5. Spot-check the retail-sales dates in `config/macro_calendar.yaml` against census.gov (and the BLS dates its header already owes).
+6. One week later, `python -m scripts.claude_usage --since <restart date>`: expect a candidate review at 10.5K tokens of context or less and a roll review at 4.7K or less.
+7. Weekly, the claim audit above. Whenever you are curious, never as a gate, the episode report.
 
 ## Troubleshooting
 
@@ -2719,6 +2827,7 @@ The daemons do not hot-reload and your private configs are git-ignored, so none 
 | A Telegram message "⚠ Position the books do not explain: ..." | The position audit (P8) found a broker position no book accounts for: a long option outside the hedge book, a short stock position, or a short option larger than the wheel's open shorts plus the spreads and hedge books' on that contract (the Oct 23 HIMS duplicate-order case) | Open TWS and look at the position. The audit changed nothing and sends each incident once per day per contract until it is resolved; fix it by hand (close the stray leg) and it stops. If it is a leg the system opened, check `logs/approval.log` for an `Error 103` or a recovered fill |
 | Telegram says *"New cash-secured puts and covered calls are on hold. The market-regime settings in config/risk_limits.yaml are invalid (…)"* (at start-up, or once a day from the order poll) | A typed block (`regime:`, `leveraged_sizing:`, `cc_timing:` or `claude_cut:`) has a mistyped key or a bad value, or a strategy's `delta_min` was raised to the cap of a guard (`regime.bottoming.signal_delta_max` or `cc_timing.breakout.delta_max`), so no put or call can be sent without its limits | Fix the key or value (the alert names the block), compare with `config/examples/risk_limits.yaml`, and restart the trading service. Meanwhile queued rolls still go, and profit-takes and loss exits are not affected; queued puts and calls wait and expire at their TTL |
 | The What Claude knows page shows "no news service" or empty sections | The news service has not run since the restart, `data/news.db` has no picture or dossier tables yet, or the API started before them | Restart in the §18 order and wait one refresh; the regime and the limits show either way |
+| A review card lost a sentence, or a roll review's evidence list is shorter than the model wrote | Grounding removed a number the prompt did not show (or a fact id the call never showed): Claude's training-time figures never reach a card (Mastermind B1, §22) | Working as designed. The count is on the call's `review_outcomes` row (`ungrounded`, `invalid_ids`) and the web page `/more/claude`; a call whose context was stale shows `STALE since ...; not shown` for that block and cites nothing from it |
 | No posts in the News topic | The news service is not running, `TELEGRAM_THREAD_NEWS` is wrong, or every source is failing | `./ibkr logs news`; `GET /news/status` (heartbeat age, last successful poll per source); `python -m scripts.news_probe`. With `TELEGRAM_BOT_TOKEN`/`CHAT_ID` unset the service still stores posts (the web `/news` page shows them) but sends nothing |
 | News cards end with *"🧠 off (daily cap)"* | `news.llm.max_calls_per_day` (40) is used up for the ET day | Raise it in `config/news.yaml`, or accept deterministic cards until midnight ET. *"🧠 unavailable"* instead means both LLM backends failed or returned invalid JSON twice |
 | A macro card keeps *"📈 reaction pending (data delayed)"* | yfinance futures/intraday bars lag ~10 minutes; after `reaction.max_wait_min` (35) the card is finished with whatever bars exist | Raise `reaction.max_wait_min` if it happens on most releases |

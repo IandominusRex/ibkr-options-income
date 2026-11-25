@@ -345,12 +345,92 @@ MCP so the headless `claude -p` subprocess can do ad-hoc lookups (`ib_portfolio`
 | **Research sessions E10 and H5** | **Not built as scripts, on purpose.** The wheel-faithful index-class replay (switch `index_1x`) and the hedge monetisation replay (switch `hedge_monetisation`) are Claude Code research sessions that write an `EnvelopeReportResult` to `data/envelope_reports/`; until they do those switches stay `off` / `none`. |
 | **Live trading for the bridge hedge** | **Deliberately not built.** `validate_hedge` refuses every `hedge:` order in live and the manager idles; going live needs its own plan and ruling. Claude's hedge roles and the `hedge:claude:` budget are reserved for the Mastermind and refused here. |
 | **Stock orders without a tap** | **Deliberately not built (P10).** Repair proposals, trims and de-levers are tap-only at every autonomy level; the one automatic stock path is the Leveraged Entry Signal's TQQQ/SOXL buys and sells (`src/execution/les.py`), paper only, behind `leveraged_entry`. The operator's own `/buy` and `/sell` (the `manual:` source, Run 2 foundations) are tap-only too, and over the 5-point discretionary budget need a second tap and a typed reason. |
-| **P5 (c), the live escalation; Plan B (the Mastermind knowledge layer)** | **Deferred (Run 2 foundations).** The 15% escalation is paper only and reads `off` in live; P5 (c) is a live precondition with its own plan. Plan B (the fact layer, the brief and 08:45 check, record-only R0, the structured roll review, the hedge roles, Track D shadow, HP, R1) is written after Plan A merges and runs; hard line 12's CLAUDE.md text waits for it. |
+| **P5 (c), the live escalation; Plan B (the Mastermind knowledge layer)** | **P5 (c) deferred; Plan B split in two (2026-11-25).** The 15% escalation is paper only and reads `off` in live; P5 (c) is a live precondition with its own plan. **B1 is built** (the fact layer in both reviews, the structured roll review and X1, the measurement substrate, rungs and the blinded audit: see the Built entry of 2026-11-25), on `feat/mastermind-b1`, unmerged until the operator rules. **B2 stays deferred** (the post-close brief and 08:45 check, the plan cap, the call governor, the hedge roles, Track D shadow, HP, R1: the list in that entry); it is written against B1's code once B1 has merged, the audit has passed four weeks in a row and the P7 gate reads open. Hard line 12's CLAUDE.md text (D10) waits for B2; its mechanism, the switch refusal and now the rung blockers, is built. |
 | **Trade ledger web dashboard** (`/ledger`, `/ledger/trades`, `/ledger/ticker/[symbol]`, `/ledger/import`) | **Built (Tasks 13-16 of docs/superpowers/plans/2026-10-05-trade-ledger.md, on `feat/trade-ledger`).** Overview (tiles, cumulative-P&L curve, monthly bars, ticker table), the filterable trades table with CSV export and a trade panel that edits annotations (`ledger_annotate`), the per-ticker drill-down (wheel cost-basis walk, lots, dividends, every trade) and the import page (CSV upload via `ledger_import`, feed status, corporate actions with a mark-reviewed button, import history). All reads go through `GET /ledger/*`; all writes through the command queue. See `web/CLAUDE.md`/`ARCHITECTURE.md` `web/`. |
 | **Trade ledger fence test** (`tests/test_web_fence.py::test_the_trading_path_never_imports_the_ledger`, `::test_the_ledger_never_imports_the_enrichment_layer`, `::test_only_the_ledger_package_writes_the_ledger_tables`) | **Built (Task 17 Step 1).** Asserts `engine/`/`execution/`/`strategies/` never import `src.ledger` or `trade_ledger`, `src/ledger/` imports nothing from `src.claude`, and only `src/ledger/` (plus the ORM definitions in `models.py`) constructs the six ledger-table rows. `test_reporting_never_writes_anything` separately covers `trade_ledger.py`'s no-writes rule. |
 Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_note:` blocks and `config/examples/settings.yaml`'s `watchdog.value_grace_hours` into the private copies (the defaults load without them), then `./ibkr restart` (trading service before the API). |
 
 ---
+
+## Built (2026-11-25 — Mastermind B1: the knowledge layer and the measurement substrate)
+
+Plan `docs/superpowers/plans/2026-11-20-mastermind-b1-knowledge-and-measurement.md` (Tasks 1-29, spec
+`docs/superpowers/specs/2026-11-12-mastermind-design.md` revision 5 §8, §10.4, §11, §5.2) on `feat/mastermind-b1`. **Unmerged:**
+the daemons run none of it until the merge and `./ibkr restart` (trading service first, then the API); the record window opens at
+that restart. **B1 grants Claude nothing**: the reduce-only `claude_cut` keeps its state (applied in paper at rung R1, record-only
+in live), every other lever is R0.
+
+- **Built.**
+  1. *The fact layer.* Five deterministic, read-only blocks with ids and freshness: BOOK (`src/reporting/book_facts.py`: live marks,
+     N(d2), the roll policy's answer, scenario losses, cushion), MARKET STATE (`src/analytics/market_state.py`), EVENTS 45 days
+     (`event_facts.py`, with retail-sales dates added to the macro calendar), NAMES (`name_facts.py`) and TRACK RECORD
+     (`track_record.py`, at most 40 lines and 1,500 tokens, cells only at n >= 10). `src/common/fact_types.py` holds the shapes and the
+     freshness limits (a stale block shows no fact); `src/common/grounding.py` is the shared number and id checker (the news
+     grounding now imports it). `src/claude/fact_context.py` puts them in the candidate review (at most 3,000 tokens) and the roll
+     review (2,000); with every block stubbed far over budget the counted ceilings were 2,904 and 1,894. `claude.facts.enabled: false`
+     restores the prompts as before. `src/claude/book_context.py` is deleted (the local Ollama reviewer lost its book block).
+  2. *Monitor records.* `roll_answers`: each watched short's live mark (every `claude.facts.roll_mark_minutes`, RTH) and the roll
+     policy's answers, with a dry run of `evaluate_roll` while the alert window is closed.
+  3. *Structured roll review and X1.* `RollReview` gains `stance`, `evidence` and `backend`; `roll_reviews` stores it beside its
+     decision; a disagreement that says close or hold becomes an `x1_proposals` row and, up to `claude.x1_max_per_day` (3), a
+     **Close now (Claude)** button or a line on the roll decision card. A tap goes through the existing close path; nothing is
+     sent by the proposal itself.
+  4. *Stamps and outcomes.* `review_outcomes` (one row per review call: model, effort, prompt version and hash, context version,
+     backend, the cause when no review came back, the fact snapshot, what grounding removed) and the same stamp on
+     `claude_reviews`.
+  5. *Measurement.* One fixed valuation (`eval/valuation.py`, shared with the sizing record), the pre-registered statistics
+     (`episode_stats.py`: lever metric, placebo, dumb and skip controls, clustered bootstrap, posterior), the EOD episode recorder
+     and resolver (`episodes.py`, `decision_episodes`, from Run 2's boundary) and the human-read report
+     (`python -m scripts.episode_report`). The pre-registration is `docs/runs/run-2/preregistration-mastermind-b1.md` (`b1-v1`).
+  6. *Rungs.* `src/storage/claude_rungs.py` and `python -m scripts.claude_rungs`: `cut` ships R1, `select`, `exits` and `repair` R0;
+     promotion needs the P7 gate open, a signed report meeting the pre-registered bars and, in live, `apply_live`; demotion is free
+     and automatic (live startup without evidence, a breaker for risk-changing levers, the posterior rule at 0.95 over at least 20
+     clusters, the tail rule at `claude.rungs.tail_demotion_usd`, $2,500). The engine reads a rung only as a plain bool.
+  7. *The blinded claim audit.* `python -m scripts.claim_audit`: two reviews a week into blinded packets, a human's claim verdicts,
+     a weekly pass (at least 8 factual claims judged, none hallucinated, at most 10 percent misstated) and the run of consecutive
+     passing weeks: **B2's gate is 4 in a row.**
+  8. *The page.* Four read-only routes (`/claude/knowledge`, `/episodes`, `/rungs`, `/audits`) and four sections on `/more/claude`.
+  9. *Housekeeping.* `mark --run 1` after Run 2 is allowed (the order check is on runs and instants together); the Run 1 line reads
+     the run's own record (`src/reporting/run_record.py`); the sizing record's valuation moved to `valuation.py` unchanged in effect.
+- **Deferred to B2, on purpose** (the plan's Roadmap): `data/mastermind.db` and `src/mastermind/` with `scripts/run_mastermind.py
+  --kind brief|check|amend`; the ~17:30 ET post-close brief, the 08:45 pre-open check and conditional amendments; the L1 plan cap as
+  a second input to the `claude_cut` clamp (record-only first); the 20-minute pause on amendments; the plan-blind holdout; the
+  probability guardrail; the per-kind call governor; the hedge roles C1-C4, HP and Track D; Claude's endorsement of repair
+  proposals; the R0 shadow on ladder-blocked and regime-trimmed lots and the "would ease" record; the VIX/VXN conditional payoff per
+  premium dollar; hard lines 1-12 into CLAUDE.md. B2 waits on B1 merged and running, four consecutive passing audit weeks, the P7
+  gate open and, for HP and C1-C4, a hedge instrument that quotes (XND returns IBKR error 354, the QQQ menu is empty).
+- **Known limitations and open items.**
+  1. **The IV30 implied earnings move is not a straddle** (`IV30 x sqrt((days + 1) / 365)`); it reads low near earnings and the line
+     is labelled `[M] IV30 move, not a straddle`.
+  2. **HYG/LQD credit and index skew are dropped** from MARKET STATE (no keyless source in the estate).
+  3. **`price_history` holds about one year**, so percentiles need 126 observations (`n/a` under it) and an earnings line shows the
+     last 3-4 reported moves, not 8.
+  4. **The demotion rule has low power (ruling R-G2).** Pre-registered at 0.95 / 20 after the spec's 0.9 / 10 demoted a good lever
+     (+$100 a cluster) 14% of the time by week 26; the pre-registered rule demotes it 4-5% of the time but a harmful lever
+     (-$100) only 25% (1.3 applications a week) to 46% (4.0 a week) of the time by week 26.
+  5. **`select` and `repair` cannot earn evidence until B2 asks** (no episode records a Claude pick for them); `exits` has episodes
+     but sits at R0, so its posterior and tail rules have nothing to demote in B1. The breaker rule demotes only risk-changing
+     levers (`repair`), so the reduce-only `cut` is demoted by the live-startup check and the posterior and tail rules.
+  6. **A taken `close` or `hold` is valued at the decision mid**, not its fill (no stored link ties a fill to the decision; adding
+     one is a new write path on the trading side). A taken `roll` does get the realised replacement.
+  7. **The posterior and tail rules read every episode since Run 2's boundary**, so a prompt change (a new window) does not reset
+     them. A live `cut` is demoted at each live startup until `claude_cut.apply_live` is true and a signed report exists: intended.
+  8. **`review_outcomes` stores the shown facts, not a block's own `as_of`**, so `/claude/knowledge` cannot tell a stale block from
+     an empty one and prints the snapshot's time, not the block's.
+  9. **The audit's sampling pool excludes calls that returned no review**, and its consecutive-week count is strict (a failed,
+     unanswered or unsampled week breaks the run), so a quiet week delays B2's gate and never brings it forward.
+  10. **Retail-sales dates** (`config/macro_calendar.yaml`) were read twice from the Census release schedule through a summarising
+      fetch tool and agreed; a human spot-check against census.gov (and the BLS dates the header already owes) is still owed.
+  11. **The review-reuse fingerprints** (`picture_key`, `prose_key`) do not change when a picture or prose crosses its freshness
+      limit, so a reused review may have read a block that would now be withheld.
+  12. **Not yet verified live.** The marks and dry runs in RTH, the X1 button and its tap, the fact blocks on a real Gateway day, the
+      token ceilings on real calls (the counted ceilings used stubbed blocks), `scripts.claim_audit` (only compiled, not run against
+      the live database) and the four `/more/claude` sections (vitest, tsc and da-vinci lint only: no browser review or finish
+      reviewer). Six `react/no-unescaped-entities` eslint errors in home and trades files predate B1 and were left. `npx eslint .`
+      needs `ESLINT_USE_FLAT_CONFIG=false`.
+- **Operator to-dos** are the plan's list (also SETUP §22): restart after the merge, mark Run 1, copy `claude.facts`,
+  `claude.x1_max_per_day` and `claude.rungs` into the private `settings.yaml`, read the pre-registration before the restart, spot-check
+  the retail-sales dates, confirm `tail_demotion_usd`, check `claude_usage` a week later, and run the weekly claim audit.
 
 ## Built (2026-11-20 — Run 2 foundations as a whole: what is built, what is deferred, what is not yet verified)
 
