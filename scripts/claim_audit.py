@@ -5,10 +5,15 @@ reads each packet and judges its claims one by one against the facts the prompt 
 
 Usage:
     python -m scripts.claim_audit sample [--week 2026-W48] [--out DIR]
+    python -m scripts.claim_audit record --sample ID --answers FILE.yaml --by NAME
+    python -m scripts.claim_audit report
 
 ``sample`` draws the week (default: the ISO week before the current one, New York time) and prints
-each packet's path. Re-running a week prints the same packets and draws nothing new. The audit is
-a record for a human: it never feeds a gate, a weight or a size.
+each packet's path. Re-running a week prints the same packets and draws nothing new. ``record``
+stores the claims a human judged in a packet (the packet's answer template, filled in as YAML);
+a sample is answered once. ``report`` prints each week's counts and verdict, then the run of
+consecutive passing weeks against B2's gate of four. The audit is a record for a human: it never
+feeds a gate, a weight or a size.
 """
 
 from __future__ import annotations
@@ -20,6 +25,8 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+import yaml
 
 from src.common.logging import setup_logging
 from src.storage import claim_audits
@@ -59,16 +66,56 @@ def _sample(week: str | None, out: Path) -> int:
     return 0
 
 
+def _record(sample: int, answers: Path, by: str) -> int:
+    try:
+        data = yaml.safe_load(answers.read_text(encoding="utf-8"))
+        claims = data.get("claims") if isinstance(data, dict) else None
+        if not isinstance(claims, list):
+            raise ValueError("the answers file needs a top-level 'claims:' list")
+        n = claim_audits.record_answers(sample, claims, auditor=by)
+    except (ValueError, OSError, yaml.YAMLError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"recorded {n} claims for sample {sample} (by {by})")
+    return 0
+
+
+def _report() -> int:
+    verdicts = claim_audits.week_verdicts()
+    if not verdicts:
+        print("no week has been sampled yet")
+    for v in verdicts:
+        state = "pending" if v.passed is None else ("PASS" if v.passed else "FAIL")
+        print(
+            f"{v.week}  samples {v.samples}  factual {v.factual}  hallucinated {v.hallucinated}  "
+            f"misstated {v.misstated}  {state}"
+        )
+    print(
+        f"consecutive passing weeks: {claim_audits.consecutive_passes()} "
+        f"of {claim_audits.B2_PASSING_WEEKS}"
+    )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="The blinded claim audit")
     sub = p.add_subparsers(dest="cmd", required=True)
     sa = sub.add_parser("sample", help="draw a week's two reviews into blinded packets")
     sa.add_argument("--week", help="ISO week, e.g. 2026-W48 (default: last week)")
     sa.add_argument("--out", type=Path, default=claim_audits.DEFAULT_OUT_DIR)
+    rc = sub.add_parser("record", help="record the claims a human judged in one packet")
+    rc.add_argument("--sample", type=int, required=True, help="the sample id in the packet")
+    rc.add_argument("--answers", type=Path, required=True, help="the filled-in YAML answers")
+    rc.add_argument("--by", required=True, help="who judged")
+    sub.add_parser("report", help="each week's counts and verdict, and the passing run")
     a = p.parse_args(argv)
 
     init_db()
-    return _sample(a.week, a.out)
+    if a.cmd == "sample":
+        return _sample(a.week, a.out)
+    if a.cmd == "record":
+        return _record(a.sample, a.answers, a.by)
+    return _report()
 
 
 if __name__ == "__main__":

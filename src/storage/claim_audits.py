@@ -7,15 +7,19 @@ and an answer template. The packet is blinded: it never shows the model, backend
 version, prompt hash or context version, and its file name carries only the week and the sample
 id. The unblinding key is the ``claim_audit_samples`` row (week and ``review_outcomes`` id).
 
-The audit is a human-read record. Nothing here reaches a gate, a weight or a size, and nothing on
-the trading path imports it. The only writer of its two tables is this module (Task 26 adds the
-answers and the weekly verdict).
+The human's answers are recorded claim by claim (``record_answers``) and each week gets a verdict
+by R-H2's rule (``week_verdicts``); B2's gate is four consecutive passing weeks
+(``consecutive_passes``), read by a person. The audit is a human-read record. Nothing here reaches
+a gate, a weight or a size, and nothing on the trading path imports it. The only writer of its two
+tables is this module.
 """
 
 from __future__ import annotations
 
 import logging
 import random
+import re
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
@@ -27,6 +31,7 @@ from sqlalchemy.orm import Session
 from src.storage.db import session_scope
 from src.storage.models import (
     CandidateRow,
+    ClaimAuditItemRow,
     ClaimAuditSampleRow,
     ClaudeReviewRow,
     ReviewOutcomeRow,
@@ -256,3 +261,165 @@ def sample_week(year: int, week: int, *, out_dir: Path = DEFAULT_OUT_DIR) -> lis
             path.write_text(build_packet(s, row.id, label, outcome), encoding="utf-8")
             paths.append(path)
         return paths
+
+
+# --------------------------------------------------------------------------- #
+# Task 26: the answers and the weekly verdict
+# --------------------------------------------------------------------------- #
+
+FACTUAL_VERDICTS: tuple[str, ...] = ("supported", "hallucinated", "overstated", "understated")
+_FACT_EXEMPT: tuple[str, ...] = ("judgment", "unverifiable")
+_NEEDS_A_FACT: tuple[str, ...] = ("supported", "overstated", "understated")
+MIN_FACTUAL_CLAIMS = 8
+MISSTATED_DENOMINATOR = 10  # misstated at most 1/10 (10 percent) of the factual claims
+B2_PASSING_WEEKS = 4
+_WEEK_RE = re.compile(r"^(\d{4})-W(\d{2})$")
+
+
+def _validate_answers(answers: list[dict], facts: dict[str, str]) -> list[dict[str, Any]]:
+    if not answers:
+        raise ValueError("an answer needs at least one claim")
+    clean: list[dict[str, Any]] = []
+    for i, a in enumerate(answers, start=1):
+        claim = str(a.get("claim") or "").strip()
+        verdict = str(a.get("verdict") or "").strip()
+        ids = a.get("fact_ids") or []
+        if not claim:
+            raise ValueError(f"claim {i}: the claim text is empty")
+        if verdict not in VERDICTS:
+            raise ValueError(f"claim {i}: verdict {verdict!r} is not one of {', '.join(VERDICTS)}")
+        if not isinstance(ids, list) or not all(isinstance(f, str) for f in ids):
+            raise ValueError(f"claim {i}: fact_ids must be a list of fact ids")
+        if verdict not in _FACT_EXEMPT:
+            unknown = [f for f in ids if f not in facts]
+            if unknown:
+                raise ValueError(f"claim {i}: {', '.join(unknown)} is not a fact the packet showed")
+            if verdict in _NEEDS_A_FACT and not ids:
+                raise ValueError(
+                    f"claim {i}: a {verdict} claim cites the fact it was checked against"
+                )
+        clean.append(
+            {
+                "claim": claim,
+                "fact_ids": list(ids),
+                "verdict": verdict,
+                "note": str(a.get("note") or ""),
+            }
+        )
+    return clean
+
+
+def record_answers(sample_id: int, answers: list[dict], *, auditor: str) -> int:
+    """Record the auditor's judged claims for one sample; returns the items written (R-H2).
+
+    Each answer is ``{claim, fact_ids, verdict, note}``. The verdict is one of the six; every fact
+    id must be one the packet showed unless the verdict is ``judgment`` or ``unverifiable``; a
+    ``supported``, ``overstated`` or ``understated`` claim cites at least one. Nothing is written
+    when any claim fails. A sample already answered is refused (ValueError)."""
+    with session_scope() as s:
+        sample = s.get(ClaimAuditSampleRow, sample_id)
+        if sample is None:
+            raise ValueError(f"no such sample: {sample_id}")
+        if s.scalars(
+            select(ClaimAuditItemRow.id).where(ClaimAuditItemRow.sample_id == sample_id).limit(1)
+        ).first():
+            raise ValueError(f"sample {sample_id} is already answered")
+        outcome = s.get(ReviewOutcomeRow, sample.outcome_id)
+        facts: dict[str, str] = dict(outcome.facts) if outcome is not None else {}
+        clean = _validate_answers(answers, facts)
+        for n, a in enumerate(clean, start=1):
+            s.add(
+                ClaimAuditItemRow(
+                    sample_id=sample_id,
+                    n=n,
+                    claim=a["claim"],
+                    fact_ids=a["fact_ids"],
+                    verdict=a["verdict"],
+                    note=a["note"],
+                    auditor=auditor[:40],
+                )
+            )
+        return len(clean)
+
+
+@dataclass(frozen=True)
+class WeekVerdict:
+    """One ISO week's audit result. ``passed`` is None while a sample of the week is unanswered."""
+
+    week: str
+    samples: int
+    factual: int
+    hallucinated: int
+    misstated: int  # overstated + understated
+    passed: bool | None
+
+
+def _week_key(week: str) -> tuple[int, int]:
+    m = _WEEK_RE.match(week)
+    if m is None:
+        raise ValueError(f"not a week label: {week!r}")
+    return int(m.group(1)), int(m.group(2))
+
+
+def week_passes(factual: int, hallucinated: int, misstated: int) -> bool:
+    """R-H2: at least 8 factual claims judged, none hallucinated, misstated at most 10 percent of
+    the factual claims (``judgment`` and ``unverifiable`` are not factual claims judged)."""
+    return (
+        factual >= MIN_FACTUAL_CLAIMS
+        and hallucinated == 0
+        and misstated * MISSTATED_DENOMINATOR <= factual
+    )
+
+
+def week_verdicts() -> list[WeekVerdict]:
+    """Every sampled week, oldest first, with its counts and R-H2's verdict."""
+    with session_scope() as s:
+        samples = s.scalars(select(ClaimAuditSampleRow).order_by(ClaimAuditSampleRow.id)).all()
+        by_week: dict[str, list[int]] = {}
+        for row in samples:
+            by_week.setdefault(row.week, []).append(row.id)
+        items = s.scalars(select(ClaimAuditItemRow)).all()
+        verdicts_by_sample: dict[int, list[str]] = {}
+        for it in items:
+            verdicts_by_sample.setdefault(it.sample_id, []).append(it.verdict)
+        out: list[WeekVerdict] = []
+        for week in sorted(by_week, key=_week_key):
+            ids = by_week[week]
+            judged = [v for sid in ids for v in verdicts_by_sample.get(sid, [])]
+            factual = sum(1 for v in judged if v in FACTUAL_VERDICTS)
+            hallucinated = judged.count("hallucinated")
+            misstated = judged.count("overstated") + judged.count("understated")
+            answered = all(sid in verdicts_by_sample for sid in ids)
+            out.append(
+                WeekVerdict(
+                    week=week,
+                    samples=len(ids),
+                    factual=factual,
+                    hallucinated=hallucinated,
+                    misstated=misstated,
+                    passed=week_passes(factual, hallucinated, misstated) if answered else None,
+                )
+            )
+        return out
+
+
+def consecutive_passes() -> int:
+    """The run of passing weeks ending at the newest answered week. Each week in the run must be the
+    ISO week directly before the next: a week that failed, is still unanswered or was never sampled
+    ends the run."""
+    verdicts = week_verdicts()
+    newest = max((i for i, v in enumerate(verdicts) if v.passed is not None), default=None)
+    if newest is None:
+        return 0
+    count = 0
+    later: date | None = None
+    for v in reversed(verdicts[: newest + 1]):
+        if v.passed is not True:
+            break
+        year, number = _week_key(v.week)
+        monday = date.fromisocalendar(year, number, 1)
+        if later is not None and later.toordinal() - monday.toordinal() != 7:
+            break
+        count += 1
+        later = monday
+    return count

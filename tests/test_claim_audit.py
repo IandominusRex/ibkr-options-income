@@ -240,3 +240,170 @@ def test_a_week_without_outcomes_samples_nothing(db, tmp_path) -> None:
 def test_a_week_with_one_outcome_samples_it(db, tmp_path) -> None:
     _seed_week(db, 1)
     assert len(claim_audits.sample_week(2026, 48, out_dir=tmp_path)) == 1
+
+
+# --------------------------------------------------------------------------- #
+# Task 26: the record and the weekly verdict
+# --------------------------------------------------------------------------- #
+
+import pytest  # noqa: E402
+
+from src.storage.models import ClaimAuditItemRow  # noqa: E402
+
+
+def _sample_for(db, tmp_path, year: int, week: int) -> int:
+    """Seed one reviewed outcome in the ISO week, sample it, return its sample id."""
+    created = datetime.combine(date.fromisocalendar(year, week, 3), datetime.min.time()).replace(
+        hour=15
+    )
+    with db() as s:
+        _outcome(s, created=created, ref=f"run-{year}-{week}")
+    (path,) = claim_audits.sample_week(year, week, out_dir=tmp_path)
+    return int(re.search(r"sample-(\d+)\.md", path.name).group(1))
+
+
+def _claims(**counts: int) -> list[dict]:
+    out: list[dict] = []
+    for verdict, n in counts.items():
+        for i in range(n):
+            out.append(
+                {
+                    "claim": f"{verdict} claim {i}",
+                    "fact_ids": [] if verdict in ("judgment", "unverifiable") else ["BK1"],
+                    "verdict": verdict,
+                    "note": "",
+                }
+            )
+    return out
+
+
+def _answer_week(db, tmp_path, year: int, week: int, **counts: int) -> int:
+    sid = _sample_for(db, tmp_path, year, week)
+    return claim_audits.record_answers(sid, _claims(**counts), auditor="ian")
+
+
+def _verdict(week: str):
+    return next(v for v in claim_audits.week_verdicts() if v.week == week)
+
+
+def test_a_clean_week_passes(db, tmp_path) -> None:
+    assert _answer_week(db, tmp_path, 2026, 48, supported=8, judgment=2) == 10
+    v = _verdict("2026-W48")
+    assert (v.samples, v.factual, v.hallucinated, v.misstated, v.passed) == (1, 8, 0, 0, True)
+    with db() as s:
+        rows = s.scalars(select(ClaimAuditItemRow).order_by(ClaimAuditItemRow.id)).all()
+        assert [r.n for r in rows] == list(range(1, 11))
+        assert {r.auditor for r in rows} == {"ian"}
+
+
+def test_one_hallucination_fails_the_week(db, tmp_path) -> None:
+    _answer_week(db, tmp_path, 2026, 48, supported=11, hallucinated=1)
+    v = _verdict("2026-W48")
+    assert (v.factual, v.hallucinated, v.passed) == (12, 1, False)
+
+
+def test_misstatement_over_ten_percent_fails(db, tmp_path) -> None:
+    _answer_week(db, tmp_path, 2026, 48, supported=7, overstated=1, understated=1)
+    v = _verdict("2026-W48")
+    assert (v.factual, v.misstated, v.passed) == (9, 2, False)  # 22 percent
+
+
+def test_misstatement_of_exactly_ten_percent_passes(db, tmp_path) -> None:
+    _answer_week(db, tmp_path, 2026, 48, supported=9, overstated=1, judgment=4)
+    v = _verdict("2026-W48")
+    assert (v.factual, v.misstated, v.passed) == (10, 1, True)  # judgment is excluded
+
+
+def test_fewer_than_eight_factual_claims_is_not_a_pass(db, tmp_path) -> None:
+    _answer_week(db, tmp_path, 2026, 48, supported=7, judgment=6, unverifiable=3)
+    v = _verdict("2026-W48")
+    assert (v.factual, v.passed) == (7, False)  # answered, so False and not pending
+
+
+def test_an_unknown_fact_id_is_refused(db, tmp_path) -> None:
+    sid = _sample_for(db, tmp_path, 2026, 48)
+    bad = [{"claim": "x", "fact_ids": ["BK99"], "verdict": "supported", "note": ""}]
+    with pytest.raises(ValueError, match="BK99"):
+        claim_audits.record_answers(sid, bad, auditor="ian")
+    with db() as s:
+        assert s.scalars(select(ClaimAuditItemRow)).all() == []
+    assert _verdict("2026-W48").passed is None
+
+
+def test_judgment_claims_need_no_fact(db, tmp_path) -> None:
+    sid = _sample_for(db, tmp_path, 2026, 48)
+    ok = [
+        {"claim": "a good trade", "fact_ids": [], "verdict": "judgment", "note": ""},
+        {"claim": "probably fine", "fact_ids": ["ZZ1"], "verdict": "unverifiable", "note": ""},
+    ]
+    assert claim_audits.record_answers(sid, ok, auditor="ian") == 2
+
+
+def test_the_answer_is_validated(db, tmp_path) -> None:
+    sid = _sample_for(db, tmp_path, 2026, 48)
+    for bad in (
+        [],
+        [{"claim": "x", "fact_ids": ["BK1"], "verdict": "mostly-true"}],
+        [{"claim": "", "fact_ids": ["BK1"], "verdict": "supported"}],
+        [{"claim": "x", "fact_ids": [], "verdict": "supported"}],  # a supported claim cites a fact
+    ):
+        with pytest.raises(ValueError):
+            claim_audits.record_answers(sid, bad, auditor="ian")
+    with pytest.raises(ValueError, match="no such sample"):
+        claim_audits.record_answers(sid + 99, _claims(supported=1), auditor="ian")
+
+
+def test_a_sample_already_answered_is_refused(db, tmp_path) -> None:
+    sid = _sample_for(db, tmp_path, 2026, 48)
+    assert claim_audits.record_answers(sid, _claims(supported=8), auditor="ian") == 8
+    with pytest.raises(ValueError, match="already"):
+        claim_audits.record_answers(sid, _claims(supported=8), auditor="ian")
+    with db() as s:
+        assert len(s.scalars(select(ClaimAuditItemRow)).all()) == 8
+
+
+def test_consecutive_passes_count_from_the_newest(db, tmp_path) -> None:
+    _answer_week(db, tmp_path, 2026, 46, supported=8)
+    _answer_week(db, tmp_path, 2026, 47, supported=8, hallucinated=1)
+    _answer_week(db, tmp_path, 2026, 48, supported=8)
+    _answer_week(db, tmp_path, 2026, 49, supported=8)
+    assert claim_audits.consecutive_passes() == 2
+
+
+def test_the_run_ends_at_the_newest_answered_week(db, tmp_path) -> None:
+    _answer_week(db, tmp_path, 2026, 47, supported=8)
+    _answer_week(db, tmp_path, 2026, 48, supported=8)
+    _sample_for(db, tmp_path, 2026, 49)  # sampled, not yet answered
+    assert _verdict("2026-W49").passed is None
+    assert claim_audits.consecutive_passes() == 2
+
+
+def test_a_failed_newest_week_leaves_no_run(db, tmp_path) -> None:
+    _answer_week(db, tmp_path, 2026, 47, supported=8)
+    _answer_week(db, tmp_path, 2026, 48, supported=3)
+    assert claim_audits.consecutive_passes() == 0
+
+
+def test_a_week_with_nothing_sampled_or_a_pending_week_breaks_the_run(db, tmp_path) -> None:
+    _answer_week(db, tmp_path, 2026, 46, supported=8)
+    _answer_week(db, tmp_path, 2026, 47, supported=8)
+    _answer_week(db, tmp_path, 2026, 49, supported=8)  # 48 has no sample
+    assert claim_audits.consecutive_passes() == 1
+
+
+def test_an_unanswered_week_is_pending(db, tmp_path) -> None:
+    assert claim_audits.week_verdicts() == [] and claim_audits.consecutive_passes() == 0
+    _sample_for(db, tmp_path, 2026, 48)
+    (v,) = claim_audits.week_verdicts()
+    assert (v.week, v.samples, v.factual, v.passed) == ("2026-W48", 1, 0, None)
+    assert claim_audits.consecutive_passes() == 0
+
+
+def test_a_week_with_one_answered_and_one_unanswered_sample_is_pending(db, tmp_path) -> None:
+    for i in range(2):
+        with db() as s:
+            _outcome(s, ref=f"r{i}")
+    first, second = claim_audits.sample_week(2026, 48, out_dir=tmp_path)
+    sid = int(re.search(r"sample-(\d+)\.md", first.name).group(1))
+    claim_audits.record_answers(sid, _claims(supported=9), auditor="ian")
+    assert _verdict("2026-W48").passed is None
