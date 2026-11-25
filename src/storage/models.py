@@ -1176,6 +1176,45 @@ class X1ProposalRow(Base):
     result: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
 
+class DecisionEpisodeRow(Base):
+    """One decision episode (Mastermind B1 Task 20, spec §11.2, ruling R-F1): a point where Python
+    decided and a menu of items could have been picked instead. ``kind`` is ``entry`` (a
+    gate-passed cash-secured put of the verdict ledger; menu ``"0"``..``"B"`` contracts), ``roll``
+    (a short's first policy decision of the ET day; menu ``policy`` / ``close`` / ``hold`` and
+    ``roll`` when the policy rolled), ``blocked`` (a non-Claude ``sizing_actions`` row) or
+    ``repair`` (a ``repair_proposals`` row). ``episode_key`` is ``<kind>:<ref>:<ET day>``, so a
+    re-run of the EOD records nothing twice. ``baseline`` / ``claude_pick`` / ``dumb_pick`` /
+    ``skip_pick`` are menu items (``claude_pick`` is null with a ``missing_cause`` when no valid
+    CLI pick exists); ``inputs`` is what the valuation needs, ``window`` the model, effort, prompt
+    hash, context version and pre-registration version the pick belongs to, ``menu`` the items'
+    ``[rules, expiry]`` dollars (null until resolved) and ``ru`` the baseline item's
+    risk-unit-days. Written only by ``src/claude/eval/episodes.py`` from the EOD run; nothing on
+    the trading path reads a row back."""
+
+    __tablename__ = "decision_episodes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)  # naive UTC
+    episode_key: Mapped[str] = mapped_column(String(120), unique=True)
+    kind: Mapped[str] = mapped_column(String(8), index=True)  # entry | roll | blocked | repair
+    run: Mapped[int] = mapped_column(Integer)
+    day: Mapped[date] = mapped_column(Date, index=True)  # the ET day
+    cluster: Mapped[str] = mapped_column(String(40))  # entries: the ET day; rolls: the short
+    underlying: Mapped[str] = mapped_column(String(16))
+    ref: Mapped[str] = mapped_column(String(64))
+    baseline: Mapped[str] = mapped_column(String(16))
+    claude_pick: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    dumb_pick: Mapped[str] = mapped_column(String(16))
+    skip_pick: Mapped[str] = mapped_column(String(16))
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    missing_cause: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    inputs: Mapped[dict] = mapped_column(JSON, default=dict)
+    window: Mapped[dict] = mapped_column(JSON, default=dict)
+    menu: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    ru: Mapped[float | None] = mapped_column(Float, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # naive UTC
+
+
 class MandateDayRow(Base):
     """The R6 mandate state as the EOD run stored it for one session (Run 2 foundations Task
     13): ``state`` is ``in`` / ``breach`` / ``unmeasured``, ``leg`` the breached leg, ``payload``

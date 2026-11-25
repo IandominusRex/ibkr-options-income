@@ -24,6 +24,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from src.claude.eval.assignment import assigned_shorts
+from src.claude.eval.episodes import record_episodes, resolve_episodes
 from src.claude.eval.reconcile import reconcile
 from src.claude.eval.sizing_counterfactual import resolve_actions
 from src.claude.runner import write_journal_narrative
@@ -1007,6 +1008,21 @@ async def run() -> None:
         resolve_actions(datetime.now(UTC))
     except Exception:
         logger.exception("EOD: sizing counterfactual resolution failed — continuing")
+
+    # 6d. The decision-episode record (Mastermind B1 Task 20): every point where Python decided
+    #     and a menu of items could have been picked (an entry's size, a short's roll decision,
+    #     a blocked lot, a repair proposal), then each episode valued once its outcome can be
+    #     known. Both are idempotent, so the `eod_rerun` second pass writes and values nothing
+    #     twice. A human reads the report (scripts/episode_report.py); nothing in the trading
+    #     path ever does.
+    try:
+        record_episodes(today)
+    except Exception:
+        logger.exception("EOD: decision-episode recording failed — continuing")
+    try:
+        resolve_episodes(datetime.now(UTC))
+    except Exception:
+        logger.exception("EOD: decision-episode valuation failed — continuing")
 
     # 7. Send Telegram.
     await _send_eod_telegram(summary, narrative, gate_lines)

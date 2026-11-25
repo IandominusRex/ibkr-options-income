@@ -4,6 +4,7 @@ who may import it. The file grows with the plan; each task appends its own."""
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,3 +117,43 @@ def test_only_the_runner_and_the_prompt_tests_import_the_fact_context() -> None:
         or ", fact_context" in p.read_text(encoding="utf-8")
     ]
     assert set(importers) <= {"src/claude/runner.py"}, importers
+
+
+def test_only_the_episode_recorder_writes_episode_rows() -> None:
+    """Task 20: ``decision_episodes`` has one writer, ``src/claude/eval/episodes.py`` (a class
+    statement in ``models.py`` is the table's definition, not a write)."""
+    pattern = re.compile(r"(?<!class )DecisionEpisodeRow\(")
+    writers = {
+        p.relative_to(ROOT).as_posix()
+        for p in list((ROOT / "src").rglob("*.py")) + list((ROOT / "scripts").rglob("*.py"))
+        if pattern.search(p.read_text(encoding="utf-8"))
+    }
+    assert writers == {"src/claude/eval/episodes.py"}, writers
+
+
+def test_the_trading_path_never_names_the_episode_record() -> None:
+    """The measurement is read by a human: no gate, size or order reads a decision episode."""
+    for pkg in ("engine", "execution", "strategies"):
+        for path in (ROOT / "src" / pkg).rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            for needle in ("DecisionEpisodeRow", "decision_episodes", "episode_stats"):
+                assert needle not in text, f"{path} names {needle}"
+
+
+_EPISODE_STATS_ALLOWED = {
+    "__future__",
+    "random",
+    "collections",
+    "collections.abc",
+    "dataclasses",
+    "datetime",
+    "typing",
+}
+
+
+def test_the_episode_statistics_are_pure() -> None:
+    """Task 19: plain episodes in, numbers out; the module imports no storage, no engine."""
+    names = _imports(ROOT / "src" / "claude" / "eval" / "episode_stats.py")
+    assert names
+    for name in names:
+        assert name in _EPISODE_STATS_ALLOWED, f"episode_stats.py imports {name}"
