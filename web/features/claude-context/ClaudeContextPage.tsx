@@ -5,11 +5,15 @@ import { ChevronLeft } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { AuditCard } from "./AuditCard";
 import { CallsCard } from "./CallsCard";
 import { DroppedCard } from "./DroppedCard";
+import { EpisodesCard } from "./EpisodesCard";
+import { KnowledgeCard } from "./KnowledgeCard";
 import { NamesCard } from "./NamesCard";
 import { PictureCard } from "./PictureCard";
 import { RegimeCard } from "./RegimeCard";
+import { RungsCard } from "./RungsCard";
 import { useClaudeContext } from "./useClaudeContext";
 
 function Shell({ children }: { children: ReactNode }) {
@@ -72,6 +76,10 @@ export function ClaudeContextPage() {
           <CallsCard ctx={data} />
           <DroppedCard ctx={data} />
           <NamesCard ctx={data} />
+          <KnowledgeCard />
+          <EpisodesCard />
+          <RungsCard />
+          <AuditCard />
         </>
       ) : (
         <Loading />

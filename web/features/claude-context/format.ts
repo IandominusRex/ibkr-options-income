@@ -77,3 +77,26 @@ export function leveragedLines(rows: LeveragedLimit[]): string[] {
 export function cutSentence(mode: "applied" | "record_only", account: "paper" | "live", pausedToday = false): string {
   return `Claude's size cuts: ${mode === "applied" ? "applied" : "recorded only"} (${account})${pausedToday ? ", paused today" : ""}.`;
 }
+
+/** "30 min ago", "2 h 5 min ago", "3 d 4 h ago" for an age in minutes; "age n/a" when unknown. */
+export function ageLabel(minutes: number | null | undefined): string {
+  if (minutes === null || minutes === undefined || !Number.isFinite(minutes) || minutes < 0) return "age n/a";
+  const m = Math.round(minutes);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 1440) {
+    const h = Math.floor(m / 60);
+    const rest = m % 60;
+    return rest ? `${h} h ${rest} min ago` : `${h} h ago`;
+  }
+  const d = Math.floor(m / 1440);
+  const h = Math.floor((m % 1440) / 60);
+  return h ? `${d} d ${h} h ago` : `${d} d ago`;
+}
+
+/** A signed figure to one decimal with a real minus ("+12.3", "−4.0"); a genuine zero stays unsigned. */
+export function signedNumber(x: number): string {
+  const body = Math.abs(x).toFixed(1);
+  if (Number(body) === 0) return body;
+  return `${x > 0 ? "+" : MINUS}${body}`;
+}

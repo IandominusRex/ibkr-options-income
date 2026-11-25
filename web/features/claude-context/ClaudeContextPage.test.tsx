@@ -589,7 +589,9 @@ describe("What Claude knows", () => {
 
   it("says how to retry when the request fails, and retries", async () => {
     let calls = 0;
-    apiFetchMock.mockImplementation(async () => {
+    apiFetchMock.mockImplementation(async (path: string) => {
+      // Only the context request is counted; the four Mastermind sections read their own routes.
+      if (path !== "/claude/context") throw new Error("not under test");
       calls += 1;
       if (calls === 1) throw new Error("boom");
       return base();
@@ -641,5 +643,37 @@ describe("What Claude knows", () => {
     serve(base());
     expect(await screen.findByRole("link", { name: "More" })).toHaveAttribute("href", "/more");
     expect(screen.getByRole("heading", { level: 1, name: "What Claude knows" })).toBeInTheDocument();
+  });
+});
+
+describe("What Claude knows: the Mastermind sections", () => {
+  const answers = {
+    "/claude/context": base(),
+    "/claude/knowledge": { as_of: AT, review: null, roll: null },
+    "/claude/episodes": { as_of: AT, levers: [{ lever: "cut", report: null }], counts: {} },
+    "/claude/rungs": [],
+    "/claude/audits": { as_of: AT, weeks: [], consecutive_passes: 0, needed: 4 },
+  };
+
+  it("appends the four sections after the names, in order, on the same page", async () => {
+    renderWithQuery(<ClaudeContextPage />, answers);
+    await screen.findByRole("region", { name: "What the prompts showed" });
+    const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(titles.slice(-5)).toEqual([
+      "Names",
+      "What the prompts showed",
+      "Claude's record",
+      "Claude's rungs",
+      "Claim audit",
+    ]);
+  });
+
+  it("keeps the sections above when one of the four requests fails", async () => {
+    const { "/claude/rungs": _omitted, ...rest } = answers;
+    void _omitted;
+    renderWithQuery(<ClaudeContextPage />, rest);
+    expect(await screen.findByText(/Could not load Claude's rungs/)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Regime and limits" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Claim audit" })).toBeInTheDocument();
   });
 });

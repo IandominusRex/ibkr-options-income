@@ -1245,6 +1245,18 @@ then the names), so da-vinci's structure workshop was skipped: pinned beats roll
   Degrades by section: no news service says so in a sentence and the regime still shows; no regime
   says "No regime recorded yet" with a hatched n/a; a failed request is a sentence naming the retry.
 - **FINISH:** unreviewed and undocumented is unfinished.
+- **MASTERMIND B1 SECTIONS (2026-11-25, plan 2026-11-20-mastermind-b1 Task 28):** four cards appended after
+  Names, in this order, in the same one column, each reading its own route (`/claude/knowledge`, `/episodes`,
+  `/rungs`, `/audits`) so one failing is a sentence in its own card and the rest of the page stands. What the
+  prompts showed (the newest candidate review's and roll review's facts: a disclosure per block, facts as id and
+  text in the stub face, a block the prompt showed none of carries the word STALE on the hatch and shows no fact;
+  a block's own as-of time is not stored, so the snapshot's time and age are what is shown); Claude's record (per
+  lever the metric by policy under both valuations, each control's edge with its lower bound and expiry sign as
+  figure lines, the bars as a Met / Not met checklist in words, "No report yet" when there is none); Claude's
+  rungs (a row per lever: the rung as a status word, flag above R0, its top rung, who set it and when, the blockers
+  to the next rung as a list); Claim audit (weeks newest first with counts and a Passed / Failed word, a week with
+  an unanswered sample is a hatched Pending, and "n of 4 consecutive passing weeks"). Every figure is Python's and
+  an absent figure is a hatched n/a, never a zero. No lime, no control, no new token.
 
 ## Agent Prompt Guide
 
@@ -1285,6 +1297,12 @@ sibling keys; re-run the check after edits.
   legacy pages that Parts 2-4 have yet to restyle.
 
 ## Decision Log
+
+- 2026-11-25: **Four Mastermind B1 sections on What Claude knows** (plan 2026-11-20-mastermind-b1 Task 28). Added
+  `KnowledgeCard`, `EpisodesCard`, `RungsCard` and `AuditCard` (Surfaces, What Claude knows) after Names. Extends an
+  existing surface, so no structure workshop and no new route. A stale block and an unanswered week are words on the
+  hatch (STALE, Pending), a rung above R0 is a flag word, and the bars are a checklist of the words Met and Not met:
+  state is never colour alone. No new token, colour, font, radius or elevation.
 
 - 2026-11-19: **The manual order form on Trades** (Run 2 foundations Task 23). Added `ManualOrder` (a form card and an
   order card, Surfaces, Trades) at `/trades/manual`, reached by a quiet link in the Trades title row. It reuses the

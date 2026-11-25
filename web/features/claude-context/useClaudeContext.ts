@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
-import type { ClaudeContext } from "./types";
+import type { Audits, ClaudeContext, Episodes, Knowledge, Rung } from "./types";
 
 /**
  * The one request behind everything the market-picture build shows (What Claude knows, Home's
@@ -15,5 +15,44 @@ export function useClaudeContext() {
     queryFn: () => apiFetch<ClaudeContext>("/claude/context"),
     refetchInterval: 60_000,
     staleTime: 30_000,
+  });
+}
+
+// The four sections Mastermind B1 appended to the page (plan Task 28). Each reads its own
+// read-only route, so one failing leaves the others, and the sections above, showing.
+
+export function useKnowledge() {
+  return useQuery({
+    queryKey: ["claude-knowledge"],
+    queryFn: () => apiFetch<Knowledge>("/claude/knowledge"),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  });
+}
+
+export function useEpisodes() {
+  return useQuery({
+    queryKey: ["claude-episodes"],
+    queryFn: () => apiFetch<Episodes>("/claude/episodes"),
+    refetchInterval: 300_000,
+    staleTime: 120_000,
+  });
+}
+
+export function useRungs() {
+  return useQuery({
+    queryKey: ["claude-rungs"],
+    queryFn: () => apiFetch<Rung[]>("/claude/rungs"),
+    refetchInterval: 300_000,
+    staleTime: 120_000,
+  });
+}
+
+export function useAudits() {
+  return useQuery({
+    queryKey: ["claude-audits"],
+    queryFn: () => apiFetch<Audits>("/claude/audits"),
+    refetchInterval: 300_000,
+    staleTime: 120_000,
   });
 }

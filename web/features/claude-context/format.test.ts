@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  ageLabel,
   cutSentence,
   etLabel,
   leveragedLines,
   percent,
   regimeLine,
   shortDay,
+  signedNumber,
   signedPercent,
 } from "./format";
 import type { IndexRegime, LeveragedLimit } from "./types";
@@ -114,5 +116,32 @@ describe("cutSentence", () => {
     expect(cutSentence("applied", "paper", true)).toBe("Claude's size cuts: applied (paper), paused today.");
     expect(cutSentence("record_only", "live", true)).toBe("Claude's size cuts: recorded only (live), paused today.");
     expect(cutSentence("applied", "paper", false)).toBe("Claude's size cuts: applied (paper).");
+  });
+});
+
+describe("ageLabel", () => {
+  it("writes minutes, hours and days in words", () => {
+    expect(ageLabel(0.2)).toBe("just now");
+    expect(ageLabel(30)).toBe("30 min ago");
+    expect(ageLabel(125)).toBe("2 h 5 min ago");
+    expect(ageLabel(120)).toBe("2 h ago");
+    expect(ageLabel(3 * 1440 + 4 * 60)).toBe("3 d 4 h ago");
+    expect(ageLabel(2 * 1440)).toBe("2 d ago");
+  });
+
+  it("says the age is unknown rather than printing zero", () => {
+    expect(ageLabel(null)).toBe("age n/a");
+    expect(ageLabel(undefined)).toBe("age n/a");
+    expect(ageLabel(Number.NaN)).toBe("age n/a");
+    expect(ageLabel(-5)).toBe("age n/a");
+  });
+});
+
+describe("signedNumber", () => {
+  it("signs with a real minus and leaves a genuine zero bare", () => {
+    expect(signedNumber(12.34)).toBe("+12.3");
+    expect(signedNumber(-4)).toBe("−4.0");
+    expect(signedNumber(0)).toBe("0.0");
+    expect(signedNumber(-0.04)).toBe("0.0");
   });
 });

@@ -1130,6 +1130,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/claude/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Knowledge
+         * @description The fact snapshot of the newest candidate review and the newest roll review.
+         */
+        get: operations["knowledge_claude_knowledge_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/claude/episodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Episodes
+         * @description The newest episode report per lever, and the episodes recorded, resolved and missing.
+         */
+        get: operations["episodes_claude_episodes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/claude/rungs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Rungs
+         * @description Each lever's rung, where it came from and what stands between it and its granted rung.
+         */
+        get: operations["rungs_claude_rungs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/claude/audits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audits
+         * @description The blinded claim audit's weekly verdicts and the run of passing weeks (B2 needs four).
+         */
+        get: operations["audits_claude_audits_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spreads/positions": {
         parameters: {
             query?: never;
@@ -1901,6 +1981,26 @@ export interface components {
             as_of: string;
             /** Runs */
             runs?: components["schemas"]["AssessedRunSummary"][];
+        };
+        /** AuditsResponse */
+        AuditsResponse: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Weeks */
+            weeks?: components["schemas"]["WeekVerdictOut"][];
+            /**
+             * Consecutive Passes
+             * @default 0
+             */
+            consecutive_passes: number;
+            /**
+             * Needed
+             * @default 4
+             */
+            needed: number;
         };
         /** AutonomyRung */
         AutonomyRung: {
@@ -3011,6 +3111,40 @@ export interface components {
             /** Surprise Dir */
             surprise_dir: string | null;
         };
+        /** EpisodeCountsOut */
+        EpisodeCountsOut: {
+            /** Recorded */
+            recorded: number;
+            /** Resolved */
+            resolved: number;
+            /** Missing By Cause */
+            missing_by_cause?: {
+                [key: string]: number;
+            };
+        };
+        /** EpisodeLeverOut */
+        EpisodeLeverOut: {
+            /** Lever */
+            lever: string;
+            /** Report */
+            report?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** EpisodesResponse */
+        EpisodesResponse: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Levers */
+            levers?: components["schemas"]["EpisodeLeverOut"][];
+            /** Counts */
+            counts?: {
+                [key: string]: components["schemas"]["EpisodeCountsOut"];
+            };
+        };
         /**
          * EquityCurve
          * @description Points, and the days between the first and last point that have no point.
@@ -3314,6 +3448,56 @@ export interface components {
             mid?: number | null;
             /** Measured At */
             measured_at?: string | null;
+        };
+        /**
+         * KnowledgeBlockOut
+         * @description One of the five fact blocks of a stored snapshot. The snapshot keeps only the facts a prompt
+         *     showed (a stale block shows none), so ``as_of`` is not stored and reads ``None``, and ``stale``
+         *     is true when the prompt showed no fact of the block (stale, unbuildable or empty).
+         */
+        KnowledgeBlockOut: {
+            /** Name */
+            name: string;
+            /** As Of */
+            as_of?: string | null;
+            /** Stale */
+            stale: boolean;
+            /** Facts */
+            facts?: components["schemas"]["KnowledgeFactOut"][];
+        };
+        /**
+         * KnowledgeFactOut
+         * @description One fact the prompt showed: its id (``BK3``) and its text, as stored.
+         */
+        KnowledgeFactOut: {
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+        };
+        /** KnowledgeResponse */
+        KnowledgeResponse: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            review?: components["schemas"]["KnowledgeSnapshotOut"] | null;
+            roll?: components["schemas"]["KnowledgeSnapshotOut"] | null;
+        };
+        /** KnowledgeSnapshotOut */
+        KnowledgeSnapshotOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Age Minutes */
+            age_minutes: number;
+            /** Fact Tokens */
+            fact_tokens: number;
+            /** Blocks */
+            blocks?: components["schemas"]["KnowledgeBlockOut"][];
         };
         /** LedgerBasisPoint */
         LedgerBasisPoint: {
@@ -5206,6 +5390,21 @@ export interface components {
              */
             created_at: string;
         };
+        /** RungOut */
+        RungOut: {
+            /** Lever */
+            lever: string;
+            /** Rung */
+            rung: string;
+            /** Granted Rung */
+            granted_rung: string;
+            /** Source */
+            source: string;
+            /** Set At */
+            set_at?: string | null;
+            /** Blockers */
+            blockers?: string[];
+        };
         /**
          * ScoreBucket
          * @description Realized performance of the closed trades whose signal value fell in one band.
@@ -6788,6 +6987,21 @@ export interface components {
              */
             items: components["schemas"]["WatchlistItem"][];
         };
+        /** WeekVerdictOut */
+        WeekVerdictOut: {
+            /** Week */
+            week: string;
+            /** Samples */
+            samples: number;
+            /** Factual */
+            factual: number;
+            /** Hallucinated */
+            hallucinated: number;
+            /** Misstated */
+            misstated: number;
+            /** Passed */
+            passed?: boolean | null;
+        };
         /** SummaryResponse */
         src__api__models__pnl__SummaryResponse: {
             /**
@@ -8361,6 +8575,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    knowledge_claude_knowledge_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeResponse"];
+                };
+            };
+        };
+    };
+    episodes_claude_episodes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EpisodesResponse"];
+                };
+            };
+        };
+    };
+    rungs_claude_rungs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RungOut"][];
+                };
+            };
+        };
+    };
+    audits_claude_audits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditsResponse"];
                 };
             };
         };

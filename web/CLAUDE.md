@@ -893,6 +893,18 @@ features/claude-context/  What Claude knows (read-only): ClaudeContextPage (reac
                     upcoming events: the date found in the news, the title labelled as Claude's), FigureLines (the perforated figure lines), format.ts (New York times,
                     percents, the regime line, the leveraged sentences) and types.ts (aliases of
                     the generated api-types). Nothing here writes or reaches a command.
+                    Mastermind B1 (2026-11-25) appended four sections after Names, each with its own
+                    hook and read-only route (`useKnowledge`, `useEpisodes`, `useRungs`, `useAudits`),
+                    so one failing says so in its own card: KnowledgeCard (`GET /claude/knowledge`: the
+                    newest candidate review's and roll review's fact snapshots, a disclosure per block
+                    with its facts as id and text in the stub face, a `STALE` word with the hatch on a
+                    block the prompt showed none of), EpisodesCard (`GET /claude/episodes`: per lever
+                    the metric by policy under both valuations, each control's edge with its lower
+                    bound and expiry sign, the bars as a Met / Not met checklist, missing counts by
+                    cause, "No report yet" when null; `episodes.ts` reads the report JSON defensively),
+                    RungsCard (`GET /claude/rungs`: rung as a word, top rung, source and time, the
+                    blockers as a list) and AuditCard (`GET /claude/audits`: weeks newest first with
+                    counts and Passed / Failed / hatched Pending, and "n of 4 consecutive passing weeks").
 features/market/    The market picture where the work happens (2026-10-23), read-only. MarketCard (the SPY and
                     QQQ regimes as words with what each does to new puts, the flag words, and the picture's
                     stories: three on Home, six with Claude's description and the 7-day triage line on News,
