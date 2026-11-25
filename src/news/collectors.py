@@ -299,7 +299,9 @@ class Collector:
     def overdue_actuals(self, now: datetime) -> list[EconEventView]:
         """High-impact releases 30 minutes or more past their time with no actual, inside the
         look-back and not yet alerted (state key ``actual_missing:<event_key>``): the events the
-        service warns about once each (Mastermind B1 ruling R-C6). Writes nothing."""
+        service warns about once each (Mastermind B1 ruling R-C6). Only a release that carries a
+        number counts (``EconEventView.expects_actual``: FOMC minutes and speeches never print an
+        actual; review I5). Writes nothing."""
         with news_session() as s:
             rows = list(
                 s.scalars(
@@ -315,7 +317,8 @@ class Collector:
                 )
             )
             seen = state_values(s, "actual_missing:")
-            return [econ_view(r) for r in rows if f"actual_missing:{r.event_key}" not in seen]
+            views = [econ_view(r) for r in rows if f"actual_missing:{r.event_key}" not in seen]
+            return [v for v in views if v.expects_actual]
 
     def seconds_to_next_fast_window(self, now: datetime) -> float | None:
         """Seconds until the next pending release's fast window opens (0 if it already has),

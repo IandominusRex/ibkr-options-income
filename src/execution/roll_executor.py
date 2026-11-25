@@ -405,6 +405,27 @@ async def execute_roll(
             )
             return
 
+        # 4b. One buy-back per short (Mastermind B1 review C1): an X1 or plain close already
+        #     QUEUED/SUBMITTED for this contract would be buying it back too, leaving the
+        #     account net long the strike. The close side refuses symmetrically while a roll
+        #     is pending or working (``handle_close_short``).
+        from src.execution.position_manager import close_order_working
+
+        if close_order_working(short):
+            log.warning(
+                "roll: a close for %s is already working — order_id=%s", short.symbol, order_id
+            )
+            _mark_order(
+                order_id, OrderState.REJECTED, "close_working: a buy-to-close is already working"
+            )
+            await _notify(
+                bot,
+                chat_id,
+                f"Roll NOT placed — a buy-to-close of the {candidate.underlying} short is "
+                "already working.",
+            )
+            return
+
         # 5. Build + place the combo.
         contracts = int(abs(short.position))
         combo, order = build_combo_roll_order(

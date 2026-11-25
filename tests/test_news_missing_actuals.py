@@ -23,14 +23,17 @@ def _row(
     actual: str | None = None,
     title: str = "Retail Sales m/m",
     days_ago: float = 0.0,
+    forecast: str | None = "0.4%",
+    playbook_key: str | None = None,
 ) -> EconEventRow:
     at = (NOW - timedelta(minutes=minutes_ago, days=days_ago)).replace(tzinfo=None)
     return EconEventRow(
         event_key=key,
         title=title,
-        playbook_key=None,
+        playbook_key=playbook_key,
         scheduled_at=at,
         impact=impact,
+        forecast=forecast,
         actual=actual,
         alerted=False,
     )
@@ -108,3 +111,26 @@ async def test_no_publisher_alerts_nothing_and_marks_nothing(news_db) -> None:
     svc.publisher = None
     await svc._alert_missing_actuals(NOW)
     assert get_state("actual_missing:late") is None
+
+
+async def test_a_print_that_carries_no_number_never_alerts(news_db) -> None:
+    """Review I5: FOMC minutes, statements read as text and speeches are High impact but have no
+    forecast, previous value or playbook key, so they never get an actual."""
+    with news_session() as s:
+        s.add(_row("minutes", minutes_ago=90, title="FOMC Meeting Minutes", forecast=None))
+        s.add(_row("speech", minutes_ago=90, title="Fed Chair Speaks", forecast=""))
+        s.add(_row("cpi", minutes_ago=90, title="CPI m/m", forecast="0.3%"))
+        s.add(
+            _row(
+                "rate",
+                minutes_ago=90,
+                title="Federal Funds Rate",
+                forecast=None,
+                playbook_key="fomc_rate",
+            )
+        )
+    col = Collector(get_config().news)
+    assert [e.event_key for e in col.overdue_actuals(NOW)] == ["cpi", "rate"]
+    svc, pub = _service()
+    await svc._alert_missing_actuals(NOW)
+    assert len(pub.sent) == 2 and not any("Minutes" in t or "Speaks" in t for t in pub.sent)

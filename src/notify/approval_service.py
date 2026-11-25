@@ -637,6 +637,19 @@ async def handle_close_short(update: Update, context: ContextTypes.DEFAULT_TYPE)
         _tapped("not_open")
         await query.edit_message_text("That short is no longer open — nothing was closed.")
         return
+    # One buy-back per short (Mastermind B1 review C1): a roll that is pending approval or already
+    # working buys this same contract back, and a roll combo's order row carries the NEW leg's
+    # candidate id, so the close path's own idempotency does not see it. Applies to the plain
+    # "Close now" tap as well as Claude's X1 one.
+    from src.execution.roll_pipeline import pending_roll_approval_for
+
+    if pending_roll_approval_for(pos) is not None:
+        _tapped("roll_pending")
+        await query.edit_message_text(
+            "A roll of that short is pending or working — nothing was closed. "
+            "Reject or let the roll finish first."
+        )
+        return
     bid, ask = await _quote_short(ib_scan, pos)
     if ask is None:
         _tapped("no_quote")

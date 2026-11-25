@@ -4,12 +4,14 @@ Two of a week's reviews are drawn into blinded packets under ``data/claim_audits
 reads each packet and judges its claims one by one against the facts the prompt showed.
 
 Usage:
-    python -m scripts.claim_audit sample [--week 2026-W48] [--out DIR]
+    python -m scripts.claim_audit sample [--week 2026-W48] [--allow-partial] [--out DIR]
     python -m scripts.claim_audit record --sample ID --answers FILE.yaml --by NAME
     python -m scripts.claim_audit report
 
 ``sample`` draws the week (default: the ISO week before the current one, New York time) and prints
-each packet's path. Re-running a week prints the same packets and draws nothing new. ``record``
+each packet's path. Re-running a week prints the same packets and draws nothing new. A week is
+frozen once drawn, so the current ISO week (still filling) and a later one are refused unless
+``--allow-partial`` is passed (review M5). ``record``
 stores the claims a human judged in a packet (the packet's answer template, filled in as YAML);
 a sample is answered once. ``report`` prints each week's counts and verdict, then the run of
 consecutive passing weeks against B2's gate of four. The audit is a record for a human: it never
@@ -41,6 +43,11 @@ def _previous_week() -> tuple[int, int]:
     return iso.year, iso.week
 
 
+def _current_week() -> tuple[int, int]:
+    iso = datetime.now(ZoneInfo("America/New_York")).date().isocalendar()
+    return iso.year, iso.week
+
+
 def _parse_week(text: str | None) -> tuple[int, int]:
     if text is None:
         return _previous_week()
@@ -50,9 +57,14 @@ def _parse_week(text: str | None) -> tuple[int, int]:
     return int(m.group(1)), int(m.group(2))
 
 
-def _sample(week: str | None, out: Path) -> int:
+def _sample(week: str | None, out: Path, allow_partial: bool = False) -> int:
     try:
         year, number = _parse_week(week)
+        if (year, number) >= _current_week() and not allow_partial:
+            raise ValueError(
+                f"{claim_audits.week_label(year, number)} is not finished: sampling it would "
+                "freeze a partial week (pass --allow-partial to do it anyway)"
+            )
         paths = claim_audits.sample_week(year, number, out_dir=out)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -102,6 +114,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     sa = sub.add_parser("sample", help="draw a week's two reviews into blinded packets")
     sa.add_argument("--week", help="ISO week, e.g. 2026-W48 (default: last week)")
+    sa.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="draw the current (unfinished) or a later ISO week anyway",
+    )
     sa.add_argument("--out", type=Path, default=claim_audits.DEFAULT_OUT_DIR)
     rc = sub.add_parser("record", help="record the claims a human judged in one packet")
     rc.add_argument("--sample", type=int, required=True, help="the sample id in the packet")
@@ -112,7 +129,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     init_db()
     if a.cmd == "sample":
-        return _sample(a.week, a.out)
+        return _sample(a.week, a.out, a.allow_partial)
     if a.cmd == "record":
         return _record(a.sample, a.answers, a.by)
     return _report()

@@ -21,7 +21,7 @@ from src.analytics import shock, shock_inputs
 from src.analytics.black_scholes import implied_vol, prob_otm_d2
 from src.common import books, hedge_view
 from src.common.config import get_config, get_envelope_cfg, get_regime_cfg
-from src.common.fact_types import BOOK_CLOSED, BOOK_RTH, Fact, FactBlock
+from src.common.fact_types import BOOK_CLOSED, BOOK_RTH, BOOK_SNAPSHOT_RTH, Fact, FactBlock
 from src.common.market_hours import is_rth, today_et
 from src.common.schemas import AccountSnapshot, PositionSnapshot
 from src.reporting.scoreboard import build_scoreboard
@@ -765,8 +765,8 @@ def build_book_block(now: datetime, names: Sequence[str] | None = None) -> FactB
     exposure, each short's position lines and the stop-outs of the last five days.
 
     *names* None covers every held underlying; names given cover exactly those. ``as_of`` is the
-    newest ``portfolio_snapshots.captured_at``; the block is fresh for five minutes in RTH and 18
-    hours outside it (R-B3). Every source is wrapped: one that fails leaves its input ``None`` and
+    newest ``portfolio_snapshots.captured_at``; the block is fresh for 20 minutes in RTH (the monitor's 15-minute
+    snapshot plus jitter; R-D2b) and 18 hours outside it (R-B3). Every source is wrapped: one that fails leaves its input ``None`` and
     its name in the block's ``note`` (``unavailable: ...``); this function never raises."""
     unavailable: list[str] = []
 
@@ -779,7 +779,7 @@ def build_book_block(now: datetime, names: Sequence[str] | None = None) -> FactB
                 unavailable.append(label)
             return default
 
-    max_age = BOOK_RTH if is_rth(now) else BOOK_CLOSED
+    max_age = BOOK_SNAPSHOT_RTH if is_rth(now) else BOOK_CLOSED
     snap = load_latest_portfolio_snapshot()
     if snap is None or snap.account is None:
         return FactBlock(

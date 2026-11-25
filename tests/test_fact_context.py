@@ -21,7 +21,7 @@ from src.common.schemas import OptionRight, Strategy
 from tests.test_claude import _make_account, _make_candidate
 from tests.test_dossier_readers import _alert, _pos, _quote
 
-# A Wednesday inside RTH: the BOOK block is 5-minute fresh, the daily blocks as of this morning.
+# A Wednesday inside RTH: the BOOK block is 20-minute fresh, the daily blocks as of this morning.
 NOW = datetime(2026, 11, 25, 15, 0, tzinfo=UTC)
 AT = NOW - timedelta(minutes=1)
 

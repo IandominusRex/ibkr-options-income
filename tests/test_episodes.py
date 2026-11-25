@@ -810,3 +810,61 @@ def test_the_eod_run_records_then_resolves() -> None:
         < src.index("record_episodes(")
         < src.index("resolve_episodes(")
     )
+
+
+def test_a_reused_review_keeps_the_original_calls_window(db) -> None:  # noqa: ANN001
+    """Review I3: S5 reuse persists a new review row from a prior one; the row must carry the
+    prior row's stamp, so the entry episode built from it reads the original call's window."""
+    from sqlalchemy import update
+
+    from src.orchestrator.scan import _load_prior, _persist_candidates
+    from src.storage.models import ClaudeReviewRow
+    from tests.test_claude import _make_candidate
+
+    _entry(db)
+    original = _outcome(db)
+    _review(db, max_contracts=1, outcome_id=original)  # the call's own row, stamped
+    from tests.test_review_outcomes import _review as _full_review
+
+    full = _full_review(candidate_id="c1", max_contracts=1, backend="cli")
+    with db() as s:  # a payload ``ClaudeReview`` can read back, as the scan's own rows carry
+        s.execute(update(ClaudeReviewRow).values(payload=full.model_dump(mode="json")))
+    cand = _make_candidate("c1")
+    prior = _load_prior(["c1"])
+    assert prior["c1"][1].prompt_hash == "aaaaaaaaaaaa"
+    # the next cycle reuses it: no call, a new row
+    _persist_candidates(
+        [cand],
+        [prior["c1"][0]],
+        "r2",
+        reused={cid: stamp for cid, (_r, stamp) in prior.items()},
+    )
+    with db() as s:
+        newest = s.query(ClaudeReviewRow).order_by(ClaudeReviewRow.id.desc()).first()
+        assert newest is not None and newest.id != 1
+        s.execute(
+            update(ClaudeReviewRow)
+            .where(ClaudeReviewRow.id == 1)
+            .values(created_at=AT - timedelta(days=3))
+        )
+        s.execute(
+            update(ClaudeReviewRow).where(ClaudeReviewRow.id == newest.id).values(created_at=AT)
+        )
+        assert (newest.model, newest.effort, newest.prompt_hash, newest.outcome_id) == (
+            "sonnet",
+            "default",
+            "aaaaaaaaaaaa",
+            original,
+        )
+    _snapshot(db, [{"symbol": "XYZ", "sec_type": "STK", "position": 100}])
+    _flat(db, "XYZ", 100.0)
+    assert record_episodes(DAY) == 1
+    (row,) = _rows(db)
+    assert row.window == {
+        "model": "sonnet",
+        "effort": "default",
+        "prompt_hash": "aaaaaaaaaaaa",
+        "context_version": "bbbbbbbbbbbb",
+        "prereg_version": "b1-v1",
+    }
+    assert row.missing_cause is None

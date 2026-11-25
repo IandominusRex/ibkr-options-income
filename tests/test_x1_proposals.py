@@ -50,7 +50,8 @@ def _decide(policy, rec, *, backend="cli", ids=1, auto=False, shown=0, cap=3):
         (dict(policy="roll", rec="close", ids=0), ("close", False, "ungrounded")),
         (dict(policy="roll", rec="hold", auto=True), ("hold", False, "no_tap")),
         (dict(policy="close", rec="hold"), ("hold", False, "no_tap")),
-        (dict(policy="roll", rec="close", auto=True), ("close", True, None)),
+        # an auto-queued roll is already buying the short back: no second buy-back is offered
+        (dict(policy="roll", rec="close", auto=True), ("close", False, "roll_queued")),
         (dict(policy="assign", rec="close", shown=3), ("close", False, "cap")),
         (dict(policy="roll", rec="hold", ids=0, backend="ollama"), ("hold", False, "ollama")),
     ],
@@ -127,11 +128,14 @@ def _review(recommendation: str, evidence=("BK1",)) -> RollReview:
     )
 
 
-async def _trigger(db, decision, review, *, approval_id=None, backend="cli", enabled=True):
+async def _trigger(
+    db, decision, review, *, approval_id=None, backend="cli", enabled=True, facts=True
+):
     from src.monitor import intraday
 
     cfg = get_config().model_copy(deep=True)
     cfg.claude.enabled = True
+    cfg.claude.facts.enabled = facts
     cfg.monitor.roll_execution_enabled = enabled
     bot = AsyncMock()
     with (
@@ -334,3 +338,96 @@ async def test_an_unauthorized_tap_marks_nothing(db) -> None:
     close.assert_not_awaited()
     with db() as s:
         assert s.get(X1ProposalRow, pid).tapped_at is None
+
+
+# ---- C1: X1 and a roll can never both buy back the same short ---------------------------------
+
+
+def _pending_roll_for_4242(db, status=ApprovalStatus.PENDING) -> int:
+    with db() as s:
+        a = ApprovalRow(
+            candidate_id="roll-1",
+            status=status,
+            chat_id="1",
+            snapshot={"strategy": "roll", "underlying": "GOOGL", "roll_from": {"con_id": 4242}},
+        )
+        s.add(a)
+        s.flush()
+        return a.id
+
+
+@pytest.mark.parametrize("data_suffix", [":x1:{pid}", ""])
+async def test_a_close_tap_is_refused_while_a_roll_is_pending(db, data_suffix) -> None:
+    from src.notify import approval_service as svc
+
+    pid = _seed(db)
+    _pending_roll_for_4242(db)
+    upd = _update("close_short:4242" + data_suffix.format(pid=pid))
+    with (
+        patch.object(svc, "_is_authorized", return_value=True),
+        patch("src.ibkr.portfolio.get_positions", return_value=[_card_pos()]),
+        patch("src.execution.profit_take._quote_short", new=AsyncMock(return_value=(6.0, 6.2))),
+        patch("src.execution.position_manager.close_short_position", new=AsyncMock()) as close,
+    ):
+        await svc.handle_close_short(upd, _ctx())
+    close.assert_not_awaited()
+    assert "roll" in upd.callback_query.edit_message_text.await_args.args[0].lower()
+    with db() as s:
+        row = s.get(X1ProposalRow, pid)
+        if data_suffix:
+            assert row.result == "roll_pending" and row.tapped_at is not None
+        else:
+            assert row.result is None
+
+
+async def test_a_roll_order_already_working_also_blocks_the_close_tap(db) -> None:
+    from src.common.schemas import OrderState
+    from src.notify import approval_service as svc
+    from src.storage.models import OrderRow
+
+    pid = _seed(db)
+    with db() as s:
+        s.add(
+            OrderRow(
+                candidate_id="new-leg-candidate",
+                approval_id=None,
+                state=OrderState.SUBMITTED,
+                is_live=False,
+                detail="roll combo",
+                snapshot={"strategy": "roll", "roll_from": {"con_id": 4242}},
+            )
+        )
+    with (
+        patch.object(svc, "_is_authorized", return_value=True),
+        patch("src.ibkr.portfolio.get_positions", return_value=[_card_pos()]),
+        patch("src.execution.profit_take._quote_short", new=AsyncMock(return_value=(6.0, 6.2))),
+        patch("src.execution.position_manager.close_short_position", new=AsyncMock()) as close,
+    ):
+        await svc.handle_close_short(_update(f"close_short:4242:x1:{pid}"), _ctx())
+    close.assert_not_awaited()
+    with db() as s:
+        assert s.get(X1ProposalRow, pid).result == "roll_pending"
+
+
+async def test_an_auto_queued_roll_card_shows_no_x1_button(db) -> None:
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        a = ApprovalRow(candidate_id="r1", status=ApprovalStatus.APPROVED, chat_id="1")
+        s.add(a)
+        s.flush()
+        approval_id = a.id
+    decision = RollDecision(action="roll", reason="credit_roll", detail="Roll it.")
+    sent, rows = await _trigger(db, decision, _review("close"), approval_id=approval_id)
+    (row,) = rows
+    assert (row.proposal, row.shown, row.suppressed) == ("close", False, "roll_queued")
+    assert sent["reply_markup"] is None and "Claude proposes" not in sent["text"]
+
+
+async def test_with_the_fact_layer_off_the_evidence_is_unchecked_and_x1_stays_hidden(db) -> None:
+    """Review M1: evidence is filtered against the shown fact ids only when the layer is on, so with
+    it off an invented id must not count as grounding."""
+    decision = RollDecision(action="assign", reason="net_below_floor", detail="Let it assign.")
+    sent, rows = await _trigger(db, decision, _review("close", evidence=("BK99",)), facts=False)
+    assert [(r.shown, r.suppressed) for r in rows] == [(False, "ungrounded")]
+    assert sent["reply_markup"] is None and "Claude proposes" not in sent["text"]

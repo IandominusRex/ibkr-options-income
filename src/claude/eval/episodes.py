@@ -960,6 +960,11 @@ def _to_episode(row: DecisionEpisodeRow) -> Episode | None:
         row.dumb_pick,
         row.skip_pick,
         int(row.size or 0),
+        policy_family=(
+            str((row.inputs or {}).get("policy_family") or "") or None
+            if row.kind == "roll"
+            else None
+        ),
     )
 
 

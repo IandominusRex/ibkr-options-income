@@ -2716,8 +2716,8 @@ Five blocks of numbered, dated facts are built by Python from stored data and ad
 | TRACK RECORD | `TR1`... | The scoreboard, the system's own closed trades and a sizing line, per-name or per-class cells only at 10 or more closed trades, Run 1 as one labelled line |
 
 They add at most 3,000 tokens to a candidate review and 2,000 to a roll review. Every block names its time and source,
-and **a stale block shows no fact at all** (it prints `STALE since ...; not shown`): BOOK is fresh for 5 minutes in RTH and
-18 hours outside it, the market picture for 6 hours, dossier prose for 3 weekdays, the daily blocks for 26 hours counted
+and **a stale block shows no fact at all** (it prints `STALE since ...; not shown`): BOOK is fresh for 20 minutes in RTH (the monitor's 15-minute
+snapshot plus jitter; a live short mark must be under 5 minutes old) and 18 hours outside it, the market picture for 6 hours, dossier prose for 3 weekdays, the daily blocks for 26 hours counted
 in trading time. Claude cites fact ids; an id the call did not show is removed, and a sentence that holds a number no shown
 fact carries is dropped before the card is built. The local Ollama reviewer gets no fact block.
 
@@ -2740,7 +2740,7 @@ equal to the shipped value, so nothing breaks if you do not):
 When Claude's roll review disagrees with the roll policy and recommends closing, and the review is grounded, from the CLI
 backend and inside the day's cap, the roll decision card ends with `Claude proposes: close now` and a **Close now (Claude)**
 button. **It is a proposal, not an action.** Tapping it runs the existing close handler (a limit order through the normal close path); a tap on a short
-that is no longer open sends nothing and records `not_open`, and one with no quote records `no_quote`. When
+that is no longer open sends nothing and records `not_open`, and one with no quote records `no_quote`. While a roll of that short is pending approval or working, a tap on either close button (Claude's or the plain Close now) sends nothing and says so (`roll_pending`): reject the roll first; the roll in turn will not send while a close of the same short is working. An auto-approved roll's card shows no Claude close button. When
 Claude would rather let the short assign, the card says so and a tap on Reject keeps the short. Ignoring any of it is a valid
 answer and is recorded too. With roll execution disabled the card says the buttons are off.
 
@@ -2765,14 +2765,14 @@ dumb rule and always-skip, the bootstrap lower bound, the market legs covered an
 expected answer for a long time**: the bars are at least 100 scored episodes, a lower bound above 0 against every control,
 the same sign under the expiry valuation, one prompt window and both a down and an up-or-calm market leg of at least 10
 sessions. The pre-registration is `docs/runs/run-2/preregistration-mastermind-b1.md`; once the record window opens at the
-merge restart, a change to it is a new version file. Reports are written under `data/episode_reports/` and packets under `data/claim_audits/`; neither folder is in `.gitignore`, so never `git add` them.
+merge restart, a change to it is a new version file. Reports are written under `data/episode_reports/` and packets under `data/claim_audits/`; both folders are git-ignored, so neither is ever committed.
 
 ### The weekly claim audit
 
 B2 (the Mastermind brief) is written only after the blinded audit passes four weeks in a row. Each week:
 
 1. `python -m scripts.claim_audit sample` draws two of the last week's reviews into blinded packets under `data/claim_audits/`
-   (no model, backend or prompt shown; re-running the week prints the same packets).
+   (no model, backend or prompt shown; re-running the week prints the same packets). A drawn week is frozen, so the current (unfinished) ISO week is refused unless you pass `--allow-partial`.
 2. Read each packet and judge its claims one by one against the facts it shows (or ask a Claude Code session to, by the
    packet's rubric). Fill the packet's `claims:` YAML list: a `claim`, the `fact_ids` checked, a `verdict` (`supported`,
    `hallucinated`, `overstated`, `understated`, `judgment` or `unverifiable`) and a `note`.

@@ -83,3 +83,74 @@ def test_the_posterior_reads_a_harmful_lever_as_negative() -> None:
     p = posterior_negative(eps, resamples=400)
     assert p is not None and p > 0.95
     assert posterior_negative(eps[:1]) is None
+
+
+def _roll(i: int, family: str = "close", claude: str = "hold") -> Episode:
+    """A roll episode as the recorder builds it: the menu carries a ``policy`` key that repeats the
+    policy's own family, and the episode names that family (review I2)."""
+    values = {"close": (-500.0, -500.0), "hold": (-100.0, -100.0)}
+    items = {"policy": values[family], **values}
+    return Episode(
+        f"r{i}",
+        "roll",
+        f"S{i}",
+        D0 + timedelta(days=i),
+        items,
+        1_000.0,
+        "policy",
+        claude,
+        "close",
+        "hold",
+        1,
+        policy_family=family,
+    )
+
+
+def test_the_roll_placebo_does_not_count_the_policys_own_action_twice() -> None:
+    """policy=close(-500), close(-500), hold(-100) at a departure rate of 1.0 is -100, not -300."""
+    eps = [_roll(i) for i in range(4)]  # Claude always departs (hold against a close policy)
+    from src.claude.eval.episode_stats import _placebo_rate, value
+
+    rates = _placebo_rate(eps)
+    assert rates[1] == 1.0
+    assert value(eps[0], "placebo", "rules", rates) == pytest.approx(-100.0)
+    # with no departure the placebo is the baseline, whatever the family
+    assert value(eps[0], "placebo", "rules", (1.0, 0.0)) == pytest.approx(-500.0)
+
+
+def test_the_loader_reads_the_policy_family_off_a_stored_roll_row() -> None:
+    from src.claude.eval.episodes import _to_episode
+    from src.storage.models import DecisionEpisodeRow
+
+    row = DecisionEpisodeRow(
+        episode_key="r1",
+        kind="roll",
+        day=D0,
+        cluster="S1",
+        baseline="policy",
+        claude_pick="hold",
+        dumb_pick="close",
+        skip_pick="hold",
+        size=1,
+        ru=1_000.0,
+        menu={"policy": [-500.0, -500.0], "close": [-500.0, -500.0], "hold": [-100.0, -100.0]},
+        inputs={"policy_family": "close"},
+    )
+    ep = _to_episode(row)
+    assert ep is not None and ep.policy_family == "close"
+    entry = DecisionEpisodeRow(
+        episode_key="e1",
+        kind="entry",
+        day=D0,
+        cluster="c",
+        baseline="1",
+        claude_pick="0",
+        dumb_pick="1",
+        skip_pick="0",
+        size=1,
+        ru=1.0,
+        menu={"0": [0.0, 0.0], "1": [5.0, 5.0]},
+        inputs={},
+    )
+    ep2 = _to_episode(entry)
+    assert ep2 is not None and ep2.policy_family is None

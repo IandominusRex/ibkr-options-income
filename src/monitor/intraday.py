@@ -572,7 +572,9 @@ def _x1_proposal(
             decision.action,
             review.recommendation,
             backend,
-            len(review.evidence),
+            # evidence is filtered against the shown fact ids only with the fact layer on: with it
+            # off an invented id would count, so nothing is grounded (review M1)
+            len(review.evidence) if cfg.claude.facts.enabled else 0,
             auto_approved=auto,
             shown_today=x1_proposals.shown_today(),
             cap=cfg.claude.x1_max_per_day,

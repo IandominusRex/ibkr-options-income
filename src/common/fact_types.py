@@ -21,7 +21,11 @@ _ET = ZoneInfo("America/New_York")
 PREFIXES = ("BK", "MK", "EV", "NM", "TR")
 
 # The §8.6 freshness limits (plan ruling R-D2). A block older than its limit renders as STALE.
-BOOK_RTH = timedelta(minutes=5)  # the BOOK block during RTH
+BOOK_RTH = timedelta(minutes=5)  # a live short mark during RTH (the monitor writes one every 5)
+# The BOOK block itself is aged from its newest ``portfolio_snapshots`` row, which the monitor writes
+# every ``market_data.portfolio_snapshot_interval_minutes`` (15): one interval plus jitter (ruling
+# R-D2b, review I1). At 5 minutes the block read stale on about two calls in three.
+BOOK_SNAPSHOT_RTH = timedelta(minutes=20)
 BOOK_CLOSED = timedelta(hours=18)  # the BOOK block outside RTH
 PICTURE = timedelta(hours=6)  # the market picture
 DOSSIER_WEEKDAYS = 3  # dossier prose: weekdays, not a timedelta

@@ -198,6 +198,7 @@ def _seed_entry(
     claude_value: float = 0.0,
     applied: bool = True,
     cluster_day: date | None = None,
+    claude_pick: str = "0",
 ) -> None:
     """One resolved entry episode on its own ET day: the baseline sends 2 contracts and earns
     *baseline_value*, Claude's cut to 0 earns *claude_value*."""
@@ -213,7 +214,7 @@ def _seed_entry(
                 underlying="XYZ",
                 ref=f"c{n}",
                 baseline="2",
-                claude_pick="0",
+                claude_pick=claude_pick,
                 dumb_pick="2",
                 skip_pick="0",
                 size=2,
@@ -247,6 +248,30 @@ async def test_the_eod_does_not_demote_under_twenty_clusters(db, notices) -> Non
         _seed_entry(db, n)
     assert await eod_report._demote_rungs_from_the_record(TODAY) == []
     assert cr.get_rung("cut").rung == "R1" and notices == []
+
+
+async def test_days_where_claude_agreed_are_not_zero_effect_clusters(db, notices) -> None:  # noqa: ANN001
+    """Review I4: the pre-registered rule counts applications (a cut is a cluster with an effect).
+    Twenty review days with three tiny losing cuts among them is three clusters, not twenty."""
+    _boundary()
+    for n in range(20):
+        if n < 3:
+            _seed_entry(db, n, baseline_value=1.0)  # a cut costing $1 against the baseline
+        else:
+            _seed_entry(db, n, claude_pick="2")  # Claude agreed with the baseline: no effect
+    assert await eod_report._demote_rungs_from_the_record(TODAY) == []
+    assert cr.get_rung("cut").rung == "R1" and notices == []
+
+
+async def test_twenty_departing_clusters_that_mostly_lose_still_demote(db, notices) -> None:  # noqa: ANN001
+    _boundary()
+    for n in range(20):
+        _seed_entry(db, n, baseline_value=100.0 if n < 17 else -100.0)  # 17 losing cuts, 3 saves
+        _seed_entry(
+            db, n + 100, claude_pick="2", cluster_day=date(2026, 11, 19) + timedelta(days=n)
+        )
+    assert await eod_report._demote_rungs_from_the_record(TODAY) == ["cut"]
+    assert cr.get_rung("cut").source == "posterior"
 
 
 async def test_the_eod_does_not_demote_a_lever_that_wins(db, notices) -> None:  # noqa: ANN001

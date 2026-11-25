@@ -413,7 +413,8 @@ in live), every other lever is R0.
      levers (`repair`), so the reduce-only `cut` is demoted by the live-startup check and the posterior and tail rules.
   6. **A taken `close` or `hold` is valued at the decision mid**, not its fill (no stored link ties a fill to the decision; adding
      one is a new write path on the trading side). A taken `roll` does get the realised replacement.
-  7. **The posterior and tail rules read every episode since Run 2's boundary**, so a prompt change (a new window) does not reset
+  7. **The posterior rule reads the applications since Run 2's boundary** (the episodes where Claude's pick departed from the
+     baseline, as the pre-registered simulation counts them; the tail rule reads every applied one), so a prompt change (a new window) does not reset
      them. A live `cut` is demoted at each live startup until `claude_cut.apply_live` is true and a signed report exists: intended.
   8. **`review_outcomes` stores the shown facts, not a block's own `as_of`**, so `/claude/knowledge` cannot tell a stale block from
      an empty one and prints the snapshot's time, not the block's.
@@ -423,7 +424,12 @@ in live), every other lever is R0.
       fetch tool and agreed; a human spot-check against census.gov (and the BLS dates the header already owes) is still owed.
   11. **The review-reuse fingerprints** (`picture_key`, `prose_key`) do not change when a picture or prose crosses its freshness
       limit, so a reused review may have read a block that would now be withheld.
-  12. **Not yet verified live.** The marks and dry runs in RTH, the X1 button and its tap, the fact blocks on a real Gateway day, the
+  12. **Review fix pass (2026-11-25), carried.** The whole-branch review's M3 (grounding references every number in the prompt,
+      looser than R-D3's "fact blocks and candidate lines": a design change for the operator), M4 (a window's model reads
+      `cli-default` when none is pinned), M6 (entry and roll episodes with no entry IV never resolve and carry no missing cause)
+      and M7 (unverified: a dry-run `evaluate_roll` may write `risk_verdicts` rows) are left as they are. A Close now (Claude)
+      tap against a roll that is still pending approval is shown and then refused (reject the roll first).
+  13. **Not yet verified live.** The marks and dry runs in RTH, the X1 button and its tap, the fact blocks on a real Gateway day, the
       token ceilings on real calls (the counted ceilings used stubbed blocks), `scripts.claim_audit` (only compiled, not run against
       the live database) and the four `/more/claude` sections (vitest, tsc and da-vinci lint only: no browser review or finish
       reviewer). Six `react/no-unescaped-entities` eslint errors in home and trades files predate B1 and were left. `npx eslint .`

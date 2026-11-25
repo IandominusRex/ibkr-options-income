@@ -228,10 +228,10 @@ def test_a_stale_snapshot_withholds_the_block(book, db) -> None:
         from src.storage.models import PortfolioSnapshotRow
 
         s.query(PortfolioSnapshotRow).update(
-            {"captured_at": (NOW - timedelta(minutes=6)).replace(tzinfo=None)}
+            {"captured_at": (NOW - timedelta(minutes=21)).replace(tzinfo=None)}
         )
     block = build_book_block(NOW)
-    assert render_block(block, NOW) == "=== BOOK (STALE since 2026-11-23 14:54Z; not shown) ==="
+    assert render_block(block, NOW) == "=== BOOK (STALE since 2026-11-23 14:39Z; not shown) ==="
 
 
 def test_after_the_close_the_snapshot_stays_fresh_for_eighteen_hours(book) -> None:
@@ -316,3 +316,17 @@ def test_stopouts_are_ported_unchanged(book, db) -> None:
     assert _by_key(block)["stopout.TQQQ.1"] == (
         "TQQQ: stop-out Nov 21: 78P Nov 23 x10 (sold $1.20, bought back $3.10)"
     )
+
+
+@pytest.mark.parametrize(
+    ("minutes_after", "stale"), [(6, False), (14, False), (19, False), (21, True)]
+)
+def test_the_book_block_admits_the_monitors_own_snapshot_in_rth(book, minutes_after, stale) -> None:
+    """Review I1: the monitor writes a snapshot every 15 minutes, so a block aged from it must
+    stay fresh through one interval plus jitter (20 minutes), not 5."""
+    from src.common.fact_types import is_stale
+
+    now = SNAP_AT + timedelta(minutes=minutes_after)
+    block = build_book_block(now)
+    assert block.as_of is not None
+    assert is_stale(block, now) is stale

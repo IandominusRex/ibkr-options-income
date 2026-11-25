@@ -55,6 +55,9 @@ data/value_keep_fresh.json
 data/value_keep_fresh.json.tmp
 data/value_backtest/
 data/backups/
+# Mastermind B1 CLI output (episode reports, blinded claim-audit packets): human-read, local, never committed
+data/episode_reports/
+data/claim_audits/
 # Run records' Tier 2 evidence (docs/runs/README.md): raw logs, full database copies and the manifest.
 # Unscrubbed; holds the account number. Local only, never committed.
 data/runs/

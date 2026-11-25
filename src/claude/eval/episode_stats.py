@@ -50,6 +50,9 @@ class Episode:
     dumb: str
     skip: str
     size: int = 0  # entries: the deterministic contracts B; items are "0".."B"
+    # rolls: the family the policy chose. The menu repeats it under ``baseline`` ("policy"), so the
+    # placebo must leave this item out of the alternatives it averages (review I2); None otherwise.
+    policy_family: str | None = None
 
 
 def _placebo_rate(eps: Sequence[Episode]) -> tuple[float, float]:
@@ -64,7 +67,7 @@ def value(e: Episode, policy: Policy, v: Valuation, rates: tuple[float, float]) 
     if policy == "placebo":
         if e.kind == "entry":
             return rates[0] * e.items[str(e.size)][i]
-        others = [val[i] for k, val in e.items.items() if k != e.baseline]
+        others = [val[i] for k, val in e.items.items() if k != e.baseline and k != e.policy_family]
         alt = sum(others) / len(others) if others else e.items[e.baseline][i]
         return (1 - rates[1]) * e.items[e.baseline][i] + rates[1] * alt
     item = {"claude": e.claude, "baseline": e.baseline, "dumb": e.dumb, "skip": e.skip}[policy]
@@ -110,6 +113,14 @@ def _resample(eps: Sequence[Episode], rng: random.Random) -> list[Episode]:
     for _ in keys:
         out += by[rng.choice(keys)]
     return out
+
+
+def applications(eps: Sequence[Episode]) -> list[Episode]:
+    """The scored episodes where Claude's pick departs from the baseline: its applications (a cut,
+    a close). The demotion rule is pre-registered over these (``demotion_sim``: each application
+    an independent cluster with an effect), so a day on which Claude agreed is not a zero-effect
+    cluster (review I4). The report's own statistics keep every scored episode."""
+    return [e for e in _scored(eps) if e.claude != e.baseline]
 
 
 def clusters(eps: Sequence[Episode]) -> int:

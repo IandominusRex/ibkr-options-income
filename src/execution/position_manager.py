@@ -74,6 +74,23 @@ def close_candidate_id(pos: PositionSnapshot) -> str:
     return f"close:{pos.underlying or pos.symbol}:{expiry}:{pos.strike:g}:{pos.right.value}"
 
 
+def close_order_working(pos: PositionSnapshot) -> bool:
+    """True when a buy-to-close of *pos* is QUEUED or SUBMITTED (the same working-order test as
+    ``_close_blocked``). The roll executor reads it at send time so a roll never buys back a short
+    that a close is already buying back (Mastermind B1 review C1)."""
+    cand_id = close_candidate_id(pos)
+    with session_scope() as session:
+        return (
+            session.execute(
+                select(OrderRow.id).where(
+                    OrderRow.candidate_id == cand_id,
+                    OrderRow.state.in_([OrderState.QUEUED, OrderState.SUBMITTED]),
+                )
+            ).first()
+            is not None
+        )
+
+
 def floor_to_tick(price: float) -> float:
     """Round a premium DOWN to its exchange tick (the same $0.01 / $0.05 tiers as the entry
     path), so a cap on what a buy-to-close may pay is never exceeded by rounding."""

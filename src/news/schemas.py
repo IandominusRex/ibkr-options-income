@@ -64,6 +64,15 @@ class EconEventView(BaseModel):
     actual: str | None = None
     surprise_dir: str | None = None
 
+    @property
+    def expects_actual(self) -> bool:
+        """True when the release is a number: it has a playbook key or a forecast, previous or
+        consensus value. FOMC minutes and speeches are High impact but print no number, so a
+        missing actual on them is no data failure (Mastermind B1 review I5)."""
+        return bool(self.playbook_key) or any(
+            (v or "").strip() for v in (self.forecast, self.previous, self.consensus)
+        )
+
 
 class EarningsView(BaseModel):
     symbol: str

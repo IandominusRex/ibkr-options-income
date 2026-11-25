@@ -53,7 +53,9 @@ def decide(
     recommendation is ``roll``. Otherwise the proposal is ``close`` or ``hold`` and ``shown`` is
     True unless a reason in ``suppressed`` holds, checked in this order: the backend is not the
     CLI (``ollama``), no valid evidence id (``ungrounded``), a ``hold`` with nothing to tap against
-    an auto-approved roll or a ``close`` decision (``no_tap``), the day's cap reached (``cap``).
+    an auto-approved roll or a ``close`` decision (``no_tap``), a ``close`` against a roll that
+    FULL autonomy has already queued (``roll_queued``: the roll is buying the same short back, so a
+    second buy-back is never offered), the day's cap reached (``cap``).
     """
     theirs, ours = family(recommendation), family(policy_action)
     if theirs == ours or theirs == "roll":
@@ -65,6 +67,8 @@ def decide(
         return proposal, False, "ungrounded"
     if proposal == "hold" and (ours == "close" or (ours == "roll" and auto_approved)):
         return proposal, False, "no_tap"
+    if proposal == "close" and ours == "roll" and auto_approved:
+        return proposal, False, "roll_queued"
     if shown_today >= cap:
         return proposal, False, "cap"
     return proposal, True, None
@@ -123,7 +127,7 @@ def shown_today(day: date | None = None) -> int:
 
 def mark_tapped(proposal_id: int, result: str) -> None:
     """Stamp the tap and what the close path did (``filled`` | ``partial`` | ``working`` |
-    ``failed`` | ``skipped`` | ``not_open`` | ``no_quote``). Never raises."""
+    ``failed`` | ``skipped`` | ``not_open`` | ``no_quote`` | ``roll_pending``). Never raises."""
     try:
         with session_scope() as s:
             row = s.get(X1ProposalRow, proposal_id)

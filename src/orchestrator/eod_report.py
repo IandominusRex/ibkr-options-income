@@ -802,7 +802,7 @@ async def _demote_rungs_from_the_record(today: date) -> list[str]:
     applied decision whose loss against the baseline exceeds ``claude.rungs.tail_demotion_usd``).
     Demotion is free and never blocked. Reads the record, writes only the rung; nothing on the
     trading path reads it, and a failure here is the caller's to log."""
-    from src.claude.eval.episode_stats import clusters, posterior_negative
+    from src.claude.eval.episode_stats import applications, clusters, posterior_negative
     from src.claude.eval.episodes import load_all, worst_applied_loss
     from src.notify.notices import send_notice
     from src.storage import claude_rungs, run_boundary
@@ -819,7 +819,9 @@ async def _demote_rungs_from_the_record(today: date) -> list[str]:
             if claude_rungs.get_rung(lever).rung == "R0":
                 continue  # nothing above R0 to take away
             loaded = load_all(kind, boundary.day, today)
-            eps = [item.episode for item in loaded]
+            # The pre-registered rule counts applications (R-F5, R-G2: each a cluster with an
+            # effect), so only the episodes where Claude departed from the baseline enter it.
+            eps = applications([item.episode for item in loaded])
             posterior, n = posterior_negative(eps), clusters(eps)
             if claude_rungs.apply_posterior_demotion(lever, posterior, n):
                 demoted.append(lever)

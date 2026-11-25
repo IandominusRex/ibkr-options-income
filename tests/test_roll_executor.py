@@ -567,3 +567,28 @@ async def test_both_roll_fills_join_the_campaign(tmp_path, monkeypatch):
     await _run(monkeypatch, _roll_candidate(), ib, [_short()])
     assert sorted(a[3] for a in seen) == ["BUY", "SELL"]
     assert {a[2] for a in seen} == {"roll"}
+
+
+async def test_a_roll_is_refused_while_a_close_for_the_same_short_is_working(tmp_path, monkeypatch):
+    """C1 (reverse arrival): an X1 / plain close already QUEUED or SUBMITTED for this short blocks
+    the roll's buy-back leg, so the two orders never both go out."""
+    _db_setup(tmp_path, monkeypatch)
+    _no_sleep(monkeypatch)
+    _cfg(monkeypatch)
+    from src.execution.position_manager import close_candidate_id
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        s.add(
+            OrderRow(
+                candidate_id=close_candidate_id(_short()),
+                approval_id=None,
+                state=OrderState.SUBMITTED,
+                is_live=False,
+                detail="buy-to-close (defensive) x1:3",
+            )
+        )
+    ib = _make_ib(new_mid=(1.78, 1.82), old_mid=(0.78, 0.82))
+    state, detail, _ = await _run(monkeypatch, _roll_candidate(), ib, [_short()])
+    assert state == OrderState.REJECTED and "close_working" in detail
+    ib.placeOrder.assert_not_called()

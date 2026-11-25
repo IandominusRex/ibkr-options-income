@@ -407,3 +407,31 @@ def test_a_week_with_one_answered_and_one_unanswered_sample_is_pending(db, tmp_p
     sid = int(re.search(r"sample-(\d+)\.md", first.name).group(1))
     claim_audits.record_answers(sid, _claims(supported=9), auditor="ian")
     assert _verdict("2026-W48").passed is None
+
+
+# ---- review M5: the current ISO week is incomplete ------------------------------------------
+
+
+def test_the_cli_refuses_the_current_week_unless_told_otherwise(
+    db, tmp_path, monkeypatch, capsys
+) -> None:
+    from scripts import claim_audit
+
+    _seed_week(db)
+    monkeypatch.setattr(claim_audit, "_current_week", lambda: (2026, 48))
+    assert claim_audit.main(["sample", "--week", "2026-W48", "--out", str(tmp_path)]) == 1
+    assert "not finished" in capsys.readouterr().err
+    with db() as s:
+        assert s.scalars(select(ClaimAuditSampleRow)).all() == []  # nothing was frozen
+    # a later week is refused the same way
+    assert claim_audit.main(["sample", "--week", "2026-W49", "--out", str(tmp_path)]) == 1
+    # a finished week, and the current one with the flag, draw
+    assert claim_audit.main(["sample", "--week", "2026-W47", "--out", str(tmp_path)]) == 0
+    assert (
+        claim_audit.main(
+            ["sample", "--week", "2026-W48", "--allow-partial", "--out", str(tmp_path)]
+        )
+        == 0
+    )
+    with db() as s:
+        assert {r.week for r in s.scalars(select(ClaimAuditSampleRow)).all()} == {"2026-W48"}

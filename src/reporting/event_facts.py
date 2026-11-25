@@ -304,6 +304,8 @@ def build_events_block(now: datetime, names: Sequence[str]) -> FactBlock:
     for r in econ:
         if r.impact != "High" or r.actual is not None or r.scheduled_at > now - OVERDUE_AFTER:
             continue
+        if not r.expects_actual:  # minutes and speeches print no number (review I5)
+            continue
         et = r.scheduled_at.astimezone(_ET)
         key = f"unresolved.{r.event_key}"
         text = f"{r.title} {et:%H:%M} ET: no actual yet"

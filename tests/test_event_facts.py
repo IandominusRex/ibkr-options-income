@@ -275,3 +275,30 @@ def test_a_missing_news_db_is_named_in_the_note(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(ro, "_resolve_path", lambda: str(tmp_path / "no_news.db"))
     block = build_events_block(NOW, [])
     assert "news.db" in block.note
+
+
+def test_a_print_with_no_number_is_not_an_unresolved_fact(news_db) -> None:
+    """Review I5: FOMC minutes carry High impact but never an actual; a CPI row with a forecast and
+    no actual is still unresolved."""
+    from src.news.store.session import news_session
+
+    with news_session() as s:
+        s.add(
+            _econ(
+                event_key="2026-11-24T14:00|FOMC Meeting Minutes",
+                title="FOMC Meeting Minutes",
+                playbook_key=None,
+                scheduled_at=datetime(2026, 11, 24, 14, 0),
+            )
+        )
+        s.add(
+            _econ(
+                event_key="2026-11-24T13:30|CPI m/m",
+                title="CPI m/m",
+                playbook_key=None,
+                forecast="0.3%",
+                scheduled_at=datetime(2026, 11, 24, 13, 30),
+            )
+        )
+    unresolved = [k for k in _by_key(build_events_block(NOW, [])) if k.startswith("unresolved.")]
+    assert unresolved == ["unresolved.2026-11-24T13:30|CPI m/m"]

@@ -555,13 +555,24 @@ def _note_fresh_review(review_hash: str, now: datetime) -> None:
     set_setting(_REVIEW_LOG_KEY, json.dumps(entries[:_REVIEW_LOG_MAX]))
 
 
-def _load_prior_reviews(candidate_ids: list[str]) -> dict[str, ClaudeReview]:
-    """Load the most recent persisted ClaudeReview per candidate_id (S5 reuse path).
+@dataclass(frozen=True, slots=True)
+class _PriorStamp:
+    """The R-E5 stamp of a stored review row (Mastermind B1 review I3): what a reused review
+    copies onto its new row so the entry episode built from it reads the original call's window."""
 
-    Returns only the ids that have a parseable prior review, so the caller can require a complete
-    set before reusing (a partial set falls back to a fresh review).
-    """
-    out: dict[str, ClaudeReview] = {}
+    model: str | None
+    effort: str | None
+    prompt_version: str | None
+    prompt_hash: str | None
+    context_version: str | None
+    backend: str | None
+    outcome_id: int | None
+
+
+def _load_prior(candidate_ids: list[str]) -> dict[str, tuple[ClaudeReview, _PriorStamp]]:
+    """The most recent persisted review per candidate_id with its stamp (S5 reuse path). Only ids
+    with a parseable prior review are returned."""
+    out: dict[str, tuple[ClaudeReview, _PriorStamp]] = {}
     try:
         with session_scope() as s:
             for cid in candidate_ids:
@@ -573,12 +584,32 @@ def _load_prior_reviews(candidate_ids: list[str]) -> dict[str, ClaudeReview]:
                 )
                 if row and row.payload:
                     try:
-                        out[cid] = ClaudeReview.model_validate(row.payload)
+                        out[cid] = (
+                            ClaudeReview.model_validate(row.payload),
+                            _PriorStamp(
+                                row.model,
+                                row.effort,
+                                row.prompt_version,
+                                row.prompt_hash,
+                                row.context_version,
+                                row.backend,
+                                row.outcome_id,
+                            ),
+                        )
                     except Exception:
                         log.debug("S5: prior review for %s unparseable — will re-review", cid)
     except Exception:
         log.warning("S5: failed to load prior reviews — running a fresh review", exc_info=True)
     return out
+
+
+def _load_prior_reviews(candidate_ids: list[str]) -> dict[str, ClaudeReview]:
+    """Load the most recent persisted ClaudeReview per candidate_id (S5 reuse path).
+
+    Returns only the ids that have a parseable prior review, so the caller can require a complete
+    set before reusing (a partial set falls back to a fresh review).
+    """
+    return {cid: review for cid, (review, _stamp) in _load_prior(candidate_ids).items()}
 
 
 def _persist_ledger(
@@ -655,13 +686,15 @@ def _persist_candidates(
     *,
     call: ReviewCall | None = None,
     outcome_id: int | None = None,
+    reused: dict[str, _PriorStamp] | None = None,
 ) -> None:
     """Persist CandidateRow + ClaudeReviewRow to DB.
 
     *call* and *outcome_id* (Mastermind B1 Task 16) are the review call that produced *reviews*
     and its ``review_outcomes`` row: each ClaudeReviewRow is stamped with the call's effort,
     prompt hash, fact-layer context version and backend and carries the row's id. A reused review
-    (no call this cycle) leaves those columns empty.
+    (no call this cycle) copies the stamp of the row it was loaded from (*reused*, by candidate id),
+    so an entry episode built from it reads the original call's window (review I3).
 
     Uses upsert semantics for CandidateRow: if a row with the same candidate_id
     already exists (e.g. from a re-scan), the fresh data overwrites the stale one
@@ -695,19 +728,26 @@ def _persist_candidates(
             )
             review = review_map.get(cand.candidate_id)
             if review:
+                prior = (reused or {}).get(cand.candidate_id) if call is None else None
                 sess.add(
                     ClaudeReviewRow(
                         candidate_id=review.candidate_id,
                         priority=review.priority,
                         recommendation=review.recommendation,
                         payload=review.model_dump(mode="json"),
-                        model=_review_model(review),
-                        prompt_version=PROMPT_VERSION,
-                        effort=call.effort if call else None,
-                        prompt_hash=call.prompt_hash if call else None,
-                        context_version=call.ctx.context_version if call else None,
-                        backend=review.backend,
-                        outcome_id=outcome_id if call else None,
+                        model=prior.model if prior else _review_model(review),
+                        prompt_version=prior.prompt_version if prior else PROMPT_VERSION,
+                        effort=prior.effort if prior else (call.effort if call else None),
+                        prompt_hash=(
+                            prior.prompt_hash if prior else (call.prompt_hash if call else None)
+                        ),
+                        context_version=(
+                            prior.context_version
+                            if prior
+                            else (call.ctx.context_version if call else None)
+                        ),
+                        backend=prior.backend if prior else review.backend,
+                        outcome_id=prior.outcome_id if prior else (outcome_id if call else None),
                     )
                 )
 
@@ -2032,6 +2072,7 @@ async def _run_scan_body(
     reused_reviews = False
     review_call: ReviewCall | None = None
     outcome_id: int | None = None
+    reused_stamps: dict[str, _PriorStamp] = {}
     try:
         if top:
             # Scan-time spot per symbol (N17) so Claude reasons from current levels, not the
@@ -2056,9 +2097,10 @@ async def _run_scan_body(
             )
             reuse_minutes = get_config().claude.review_reuse_minutes
             if intraday and _review_is_reusable(review_hash, _utcnow(), reuse_minutes):
-                cached = _load_prior_reviews([c.candidate_id for c in top])
+                cached = _load_prior([c.candidate_id for c in top])
                 if len(cached) == len(top):
-                    result.reviews = [cached[c.candidate_id] for c in top]
+                    result.reviews = [cached[c.candidate_id][0] for c in top]
+                    reused_stamps = {cid: stamp for cid, (_r, stamp) in cached.items()}
                     reused_reviews = True
                     log.info(
                         "scan: top candidates unchanged since last cycle — reused %d Claude "
@@ -2099,7 +2141,14 @@ async def _run_scan_body(
     result.reused_reviews = reused_reviews
 
     # --- 9. Persist ---
-    _persist_candidates(top, result.reviews, result.run_id, call=review_call, outcome_id=outcome_id)
+    _persist_candidates(
+        top,
+        result.reviews,
+        result.run_id,
+        call=review_call,
+        outcome_id=outcome_id,
+        reused=reused_stamps,
+    )
     # (`_persist_memory` is no longer called: write-only since 2026-11-19, Mastermind Phase 0.)
     # Outcome ledger: verdict + signals + deterministic baseline (outcomes back-filled later).
     _persist_ledger(top, result.reviews, result.market_conditions, result.run_id)
