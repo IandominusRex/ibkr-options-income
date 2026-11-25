@@ -14,25 +14,39 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.api.claude_calls import CALLS
 from src.api.deps import OwnerUser, TradingDb
 from src.api.models.claude_context import (
+    AuditsResponse,
     CallContextOut,
     ClaudeContextResponse,
     DossierOut,
     DroppedOut,
+    EpisodeCountsOut,
+    EpisodeLeverOut,
+    EpisodesResponse,
+    KnowledgeBlockOut,
+    KnowledgeFactOut,
+    KnowledgeResponse,
+    KnowledgeSnapshotOut,
     LeveragedLimitOut,
     RegimeLimitOut,
+    RungOut,
     SizingActionOut,
     SizingActionsResponse,
+    WeekVerdictOut,
 )
 from src.api.models.common import as_utc, as_utc_opt
 from src.api.news_db import news_read_session
@@ -45,11 +59,12 @@ from src.common.config import (
     get_leveraged_sizing_cfg,
     get_regime_cfg,
 )
+from src.common.fact_types import PREFIXES
 from src.common.schemas import RegimeState
 from src.common.universe import effective_universe
 from src.news.schemas import TriageView
 from src.news.store import queries
-from src.storage.models import SizingActionRow
+from src.storage.models import DecisionEpisodeRow, ReviewOutcomeRow, SizingActionRow
 from src.storage.regime_state import STATE_KEY, SUSPENDED_KEY
 
 log = logging.getLogger(__name__)
@@ -337,4 +352,173 @@ def sizing(_: OwnerUser, db: TradingDb, day: date | None = None) -> SizingAction
             )
             for r in rows
         ],
+    )
+
+
+# --- Mastermind B1 (plan Task 27, R-I1): what Claude sees, its record, its rungs, its audit -------
+# Read-only: the trading database through the API's ``mode=ro`` session, the rung and audit
+# records through the storage readers, the episode reports from their files.
+
+_ROOT = Path(__file__).resolve().parents[3]
+_EPISODE_REPORT_DIR = _ROOT / "data" / "episode_reports"
+# The levers ``src/claude/eval/episode_report.py`` reports on (a test keeps the two equal).
+_EPISODE_LEVERS = ("cut", "exits")
+_BLOCK_NAMES = dict(
+    zip(PREFIXES, ("BOOK", "MARKET STATE", "EVENTS", "NAMES", "TRACK RECORD"), strict=True)
+)
+_FACT_ID = re.compile(r"^([A-Z]+)(\d+)$")
+_AUDITS_NEEDED = 4  # B2's gate: four consecutive passing weeks (plan R-H2)
+
+
+def _snapshot(db: Session, kind: str, now: datetime) -> KnowledgeSnapshotOut | None:
+    """The newest *kind* outcome's fact snapshot, split into its five blocks by id prefix.
+
+    The snapshot holds only the facts the prompt showed, and a stale block shows none, so a block
+    with no fact is ``stale`` and its ``as_of`` (never stored) is None. An outcome that showed no
+    fact at all (facts disabled) has no blocks: nothing was built, so nothing was stale.
+    """
+    row = db.scalars(
+        select(ReviewOutcomeRow)
+        .where(ReviewOutcomeRow.kind == kind)
+        .order_by(ReviewOutcomeRow.id.desc())
+        .limit(1)
+    ).first()
+    if row is None:
+        return None
+    at = as_utc(row.created_at)
+    by_prefix: dict[str, list[tuple[int, str, str]]] = {p: [] for p in PREFIXES}
+    for fid, text in (row.facts or {}).items():
+        m = _FACT_ID.match(str(fid))
+        if m is not None and m.group(1) in by_prefix:
+            by_prefix[m.group(1)].append((int(m.group(2)), str(fid), str(text)))
+    blocks = (
+        [
+            KnowledgeBlockOut(
+                name=_BLOCK_NAMES[p],
+                stale=not by_prefix[p],
+                facts=[
+                    KnowledgeFactOut(id=fid, text=text) for _, fid, text in sorted(by_prefix[p])
+                ],
+            )
+            for p in PREFIXES
+        ]
+        if any(by_prefix.values())
+        else []
+    )
+    return KnowledgeSnapshotOut(
+        at=at,
+        age_minutes=round(max(0.0, (now - at).total_seconds()) / 60, 1),
+        fact_tokens=row.fact_tokens,
+        blocks=blocks,
+    )
+
+
+@router.get("/knowledge", response_model=KnowledgeResponse)
+def knowledge(_: OwnerUser, db: TradingDb) -> KnowledgeResponse:
+    """The fact snapshot of the newest candidate review and the newest roll review."""
+    now = _now()
+    return KnowledgeResponse(
+        as_of=now, review=_snapshot(db, "review", now), roll=_snapshot(db, "roll", now)
+    )
+
+
+def _newest_report(lever: str) -> dict[str, Any] | None:
+    """The newest ``episode-report_<lever>_<since>_<until>.json`` (the ISO dates sort), or None
+    when there is none or it cannot be read."""
+    try:
+        files = sorted(_EPISODE_REPORT_DIR.glob(f"episode-report_{lever}_*.json"))
+        if not files:
+            return None
+        data = json.loads(files[-1].read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        log.warning("claude episodes: the %s report is unreadable", lever, exc_info=True)
+        return None
+    return data if isinstance(data, dict) else None
+
+
+@router.get("/episodes", response_model=EpisodesResponse)
+def episodes(_: OwnerUser, db: TradingDb) -> EpisodesResponse:
+    """The newest episode report per lever, and the episodes recorded, resolved and missing."""
+    counts: dict[str, EpisodeCountsOut] = {}
+    rows = db.execute(
+        select(
+            DecisionEpisodeRow.kind,
+            DecisionEpisodeRow.resolved_at,
+            DecisionEpisodeRow.missing_cause,
+        )
+    ).all()
+    recorded: Counter[str] = Counter()
+    resolved: Counter[str] = Counter()
+    missing: dict[str, Counter[str]] = {}
+    for kind, resolved_at, cause in rows:
+        recorded[kind] += 1
+        if resolved_at is not None:
+            resolved[kind] += 1
+        if cause:
+            missing.setdefault(kind, Counter())[cause] += 1
+    for kind in sorted(recorded):
+        counts[kind] = EpisodeCountsOut(
+            recorded=recorded[kind],
+            resolved=resolved[kind],
+            missing_by_cause=dict(sorted(missing.get(kind, Counter()).items())),
+        )
+    return EpisodesResponse(
+        as_of=_now(),
+        levers=[EpisodeLeverOut(lever=x, report=_newest_report(x)) for x in _EPISODE_LEVERS],
+        counts=counts,
+    )
+
+
+def _blockers(name: str, target: str) -> list[str]:
+    from src.storage.claude_rungs import claude_rung_blockers
+
+    try:
+        return claude_rung_blockers(name, target)
+    except Exception:
+        log.warning("claude rungs: the blockers of %s cannot be read", name, exc_info=True)
+        return ["the blockers cannot be read"]
+
+
+@router.get("/rungs", response_model=list[RungOut])
+def rungs(_: OwnerUser) -> list[RungOut]:
+    """Each lever's rung, where it came from and what stands between it and its granted rung."""
+    from src.storage.claude_rungs import LEVERS, get_rung
+
+    out: list[RungOut] = []
+    for name, lever in LEVERS.items():
+        state = get_rung(name)
+        granted = lever.rungs[1]
+        out.append(
+            RungOut(
+                lever=name,
+                rung=state.rung,
+                granted_rung=granted,
+                source=state.source,
+                set_at=as_utc_opt(state.set_at),
+                blockers=[] if state.rung == granted else _blockers(name, granted),
+            )
+        )
+    return out
+
+
+@router.get("/audits", response_model=AuditsResponse)
+def audits(_: OwnerUser) -> AuditsResponse:
+    """The blinded claim audit's weekly verdicts and the run of passing weeks (B2 needs four)."""
+    from src.storage.claim_audits import consecutive_passes, week_verdicts
+
+    return AuditsResponse(
+        as_of=_now(),
+        weeks=[
+            WeekVerdictOut(
+                week=v.week,
+                samples=v.samples,
+                factual=v.factual,
+                hallucinated=v.hallucinated,
+                misstated=v.misstated,
+                passed=v.passed,
+            )
+            for v in week_verdicts()
+        ],
+        consecutive_passes=consecutive_passes(),
+        needed=_AUDITS_NEEDED,
     )

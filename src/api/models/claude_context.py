@@ -7,7 +7,7 @@ by Python; the picture and the dossiers carry Claude's text, which the page labe
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -127,3 +127,76 @@ class SizingActionOut(BaseModel):
 class SizingActionsResponse(Envelope):
     day: date  # the New York day shown
     actions: list[SizingActionOut] = Field(default_factory=list)
+
+
+# --- Mastermind B1 (plan Task 27, R-I1): what Claude sees, its record, its rungs, its audit ------
+
+
+class KnowledgeFactOut(BaseModel):
+    """One fact the prompt showed: its id (``BK3``) and its text, as stored."""
+
+    id: str
+    text: str
+
+
+class KnowledgeBlockOut(BaseModel):
+    """One of the five fact blocks of a stored snapshot. The snapshot keeps only the facts a prompt
+    showed (a stale block shows none), so ``as_of`` is not stored and reads ``None``, and ``stale``
+    is true when the prompt showed no fact of the block (stale, unbuildable or empty)."""
+
+    name: str
+    as_of: datetime | None = None
+    stale: bool
+    facts: list[KnowledgeFactOut] = Field(default_factory=list)
+
+
+class KnowledgeSnapshotOut(BaseModel):
+    at: datetime
+    age_minutes: float
+    fact_tokens: int
+    blocks: list[KnowledgeBlockOut] = Field(default_factory=list)
+
+
+class KnowledgeResponse(Envelope):
+    review: KnowledgeSnapshotOut | None = None
+    roll: KnowledgeSnapshotOut | None = None
+
+
+class EpisodeLeverOut(BaseModel):
+    lever: str
+    report: dict[str, Any] | None = None  # the newest episode report's JSON, or None
+
+
+class EpisodeCountsOut(BaseModel):
+    recorded: int
+    resolved: int
+    missing_by_cause: dict[str, int] = Field(default_factory=dict)
+
+
+class EpisodesResponse(Envelope):
+    levers: list[EpisodeLeverOut] = Field(default_factory=list)
+    counts: dict[str, EpisodeCountsOut] = Field(default_factory=dict)
+
+
+class RungOut(BaseModel):
+    lever: str
+    rung: str
+    granted_rung: str  # the lever's top rung (the one promotion would grant)
+    source: str
+    set_at: datetime | None = None
+    blockers: list[str] = Field(default_factory=list)  # unmet conditions for the next rung
+
+
+class WeekVerdictOut(BaseModel):
+    week: str
+    samples: int
+    factual: int
+    hallucinated: int
+    misstated: int
+    passed: bool | None = None  # None while a sample of the week is unanswered
+
+
+class AuditsResponse(Envelope):
+    weeks: list[WeekVerdictOut] = Field(default_factory=list)
+    consecutive_passes: int = 0
+    needed: int = 4

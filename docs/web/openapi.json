@@ -3384,6 +3384,118 @@
         }
       }
     },
+    "/claude/knowledge": {
+      "get": {
+        "tags": [
+          "claude"
+        ],
+        "summary": "Knowledge",
+        "description": "The fact snapshot of the newest candidate review and the newest roll review.",
+        "operationId": "knowledge_claude_knowledge_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/claude/episodes": {
+      "get": {
+        "tags": [
+          "claude"
+        ],
+        "summary": "Episodes",
+        "description": "The newest episode report per lever, and the episodes recorded, resolved and missing.",
+        "operationId": "episodes_claude_episodes_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodesResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/claude/rungs": {
+      "get": {
+        "tags": [
+          "claude"
+        ],
+        "summary": "Rungs",
+        "description": "Each lever's rung, where it came from and what stands between it and its granted rung.",
+        "operationId": "rungs_claude_rungs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RungOut"
+                  },
+                  "type": "array",
+                  "title": "Response Rungs Claude Rungs Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/claude/audits": {
+      "get": {
+        "tags": [
+          "claude"
+        ],
+        "summary": "Audits",
+        "description": "The blinded claim audit's weekly verdicts and the run of passing weeks (B2 needs four).",
+        "operationId": "audits_claude_audits_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/spreads/positions": {
       "get": {
         "tags": [
@@ -5432,6 +5544,37 @@
           "as_of"
         ],
         "title": "AssessedRunsResponse"
+      },
+      "AuditsResponse": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/WeekVerdictOut"
+            },
+            "type": "array",
+            "title": "Weeks"
+          },
+          "consecutive_passes": {
+            "type": "integer",
+            "title": "Consecutive Passes",
+            "default": 0
+          },
+          "needed": {
+            "type": "integer",
+            "title": "Needed",
+            "default": 4
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of"
+        ],
+        "title": "AuditsResponse"
       },
       "AutonomyRung": {
         "properties": {
@@ -8129,6 +8272,84 @@
         ],
         "title": "EconEventOut"
       },
+      "EpisodeCountsOut": {
+        "properties": {
+          "recorded": {
+            "type": "integer",
+            "title": "Recorded"
+          },
+          "resolved": {
+            "type": "integer",
+            "title": "Resolved"
+          },
+          "missing_by_cause": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Missing By Cause"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recorded",
+          "resolved"
+        ],
+        "title": "EpisodeCountsOut"
+      },
+      "EpisodeLeverOut": {
+        "properties": {
+          "lever": {
+            "type": "string",
+            "title": "Lever"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lever"
+        ],
+        "title": "EpisodeLeverOut"
+      },
+      "EpisodesResponse": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "levers": {
+            "items": {
+              "$ref": "#/components/schemas/EpisodeLeverOut"
+            },
+            "type": "array",
+            "title": "Levers"
+          },
+          "counts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EpisodeCountsOut"
+            },
+            "type": "object",
+            "title": "Counts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of"
+        ],
+        "title": "EpisodesResponse"
+      },
       "EquityCurve": {
         "properties": {
           "points": {
@@ -8944,6 +9165,128 @@
         "type": "object",
         "title": "IntentNumbers",
         "description": "The decision-time measurement the drain stored on the intent (``numbers``). A sell, which\nlowers risk and meets no budget, carries only ``over_budget`` and nothing else."
+      },
+      "KnowledgeBlockOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeFactOut"
+            },
+            "type": "array",
+            "title": "Facts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "stale"
+        ],
+        "title": "KnowledgeBlockOut",
+        "description": "One of the five fact blocks of a stored snapshot. The snapshot keeps only the facts a prompt\nshowed (a stale block shows none), so ``as_of`` is not stored and reads ``None``, and ``stale``\nis true when the prompt showed no fact of the block (stale, unbuildable or empty)."
+      },
+      "KnowledgeFactOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "text"
+        ],
+        "title": "KnowledgeFactOut",
+        "description": "One fact the prompt showed: its id (``BK3``) and its text, as stored."
+      },
+      "KnowledgeResponse": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KnowledgeSnapshotOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "roll": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KnowledgeSnapshotOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of"
+        ],
+        "title": "KnowledgeResponse"
+      },
+      "KnowledgeSnapshotOut": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "age_minutes": {
+            "type": "number",
+            "title": "Age Minutes"
+          },
+          "fact_tokens": {
+            "type": "integer",
+            "title": "Fact Tokens"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeBlockOut"
+            },
+            "type": "array",
+            "title": "Blocks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "age_minutes",
+          "fact_tokens"
+        ],
+        "title": "KnowledgeSnapshotOut"
       },
       "LedgerBasisPoint": {
         "properties": {
@@ -13922,6 +14265,53 @@
         ],
         "title": "RollAlertSummary"
       },
+      "RungOut": {
+        "properties": {
+          "lever": {
+            "type": "string",
+            "title": "Lever"
+          },
+          "rung": {
+            "type": "string",
+            "title": "Rung"
+          },
+          "granted_rung": {
+            "type": "string",
+            "title": "Granted Rung"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "set_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set At"
+          },
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Blockers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lever",
+          "rung",
+          "granted_rung",
+          "source"
+        ],
+        "title": "RungOut"
+      },
       "ScoreBucket": {
         "properties": {
           "label": {
@@ -18336,6 +18726,50 @@
         ],
         "title": "WatchlistResponse",
         "description": "``GET /watchlist`` \u2014 the user's tracked symbols, scoped to their user_id."
+      },
+      "WeekVerdictOut": {
+        "properties": {
+          "week": {
+            "type": "string",
+            "title": "Week"
+          },
+          "samples": {
+            "type": "integer",
+            "title": "Samples"
+          },
+          "factual": {
+            "type": "integer",
+            "title": "Factual"
+          },
+          "hallucinated": {
+            "type": "integer",
+            "title": "Hallucinated"
+          },
+          "misstated": {
+            "type": "integer",
+            "title": "Misstated"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "week",
+          "samples",
+          "factual",
+          "hallucinated",
+          "misstated"
+        ],
+        "title": "WeekVerdictOut"
       },
       "src__api__models__pnl__SummaryResponse": {
         "properties": {
