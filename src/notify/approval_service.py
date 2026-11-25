@@ -576,7 +576,9 @@ async def handle_live_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def handle_close_short(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle the Close button on a roll-policy ``close`` card (2026-10-11).
 
-    ``close_short:<conId>`` names the exact contract. The position is re-read from the broker
+    ``close_short:<conId>`` names the exact contract (``close_short:<conId>:x1:<id>`` when the tap is
+    on Claude's X1 proposal: the same close, noted ``x1:<id>``, and the proposal row records what
+    came of it). The position is re-read from the broker
     and quoted fresh; a contract no longer short places nothing. Buying back is risk-reducing,
     so like every other close it goes through ``close_short_position`` (order/fill records,
     cancel-on-timeout, idempotency) rather than the Rules Engine, stamped
@@ -593,15 +595,27 @@ async def handle_close_short(update: Update, context: ContextTypes.DEFAULT_TYPE)
         )
         return
     data = query.data or ""
+    # ``close_short:<conId>`` or, for Claude's X1 proposal, ``close_short:<conId>:x1:<proposal id>``.
+    parts = data.split(":")
+    x1_id: int | None = None
     try:
-        con_id = int(data.split(":", 1)[1])
+        con_id = int(parts[1])
+        if len(parts) >= 4 and parts[2] == "x1":
+            x1_id = int(parts[3])
     except (IndexError, ValueError):
         logger.warning("Invalid close_short callback_data: %r", data)
         return
 
+    def _tapped(result: str) -> None:
+        if x1_id is not None:
+            from src.storage import x1_proposals
+
+            x1_proposals.mark_tapped(x1_id, result)
+
     ib_exec: IB | None = context.bot_data.get("ib_exec")
     ib_scan: IB | None = context.bot_data.get("ib_scan")
     if ib_exec is None or ib_scan is None:
+        _tapped("failed")
         await query.edit_message_text("Broker not connected — nothing was closed.")
         return
 
@@ -619,14 +633,24 @@ async def handle_close_short(update: Update, context: ContextTypes.DEFAULT_TYPE)
         None,
     )
     if pos is None:
+        _tapped("not_open")
         await query.edit_message_text("That short is no longer open — nothing was closed.")
         return
     bid, ask = await _quote_short(ib_scan, pos)
     if ask is None:
+        _tapped("no_quote")
         await query.edit_message_text("No live quote for that short — nothing was closed.")
         return
     result = await position_manager.close_short_position(
-        ib_exec, pos, bid, ask, reason=CloseReason.DEFENSIVE
+        ib_exec,
+        pos,
+        bid,
+        ask,
+        reason=CloseReason.DEFENSIVE,
+        note=f"x1:{x1_id}" if x1_id is not None else "",
+    )
+    _tapped(
+        result.status if result.status in ("filled", "partial", "working", "skipped") else "failed"
     )
     if result.status in ("filled", "partial"):
         text = f"🛑 Closed {result.filled_qty:.0f} of {pos.symbol} @ {result.avg_price:.2f}."

@@ -48,7 +48,7 @@ from src.ibkr.contracts import build_option, qualify_options_async
 from src.ibkr.market_data import req_fresh_mkt_data
 from src.ibkr.portfolio import get_account_snapshot_async, get_positions
 from src.monitor.triggers import check_all
-from src.storage import review_outcomes, roll_answers, roll_reviews
+from src.storage import review_outcomes, roll_answers, roll_reviews, x1_proposals
 from src.storage.db import init_db, session_scope
 from src.storage.models import CandidateRow, FillRow, RollAlertRow
 from src.storage.orders import entry_dte as _entry_dte
@@ -516,26 +516,82 @@ def _approval_auto_approved(approval_id: int) -> bool:
 
 
 def _decision_markup(
-    decision: RollDecision, approval_id: int | None, pos: PositionSnapshot, cfg: Config
+    decision: RollDecision,
+    approval_id: int | None,
+    pos: PositionSnapshot,
+    cfg: Config,
+    *,
+    auto: bool = False,
+    x1: tuple[str, int] | None = None,
 ) -> Any:
+    """The decision card's buttons. *auto* (the roll is already queued by FULL autonomy) drops the
+    roll's own buttons. A shown X1 ``close`` proposal adds ``Close now (Claude)``, tapped through
+    the same ``close_short`` handler as the policy's own close button (Mastermind B1 Task 17)."""
     if not getattr(cfg.monitor, "roll_execution_enabled", False):
         return None
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-    if decision.action == "roll" and approval_id is not None:
-        return InlineKeyboardMarkup(
-            [
+    rows: list[list[Any]] = []
+    if not auto:
+        if decision.action == "roll" and approval_id is not None:
+            rows.append(
                 [
                     InlineKeyboardButton("✅ Approve roll", callback_data=f"approve:{approval_id}"),
                     InlineKeyboardButton("❌ Reject", callback_data=f"reject:{approval_id}"),
                 ]
+            )
+        elif decision.action == "close" and pos.con_id is not None:
+            rows.append(
+                [InlineKeyboardButton("🛑 Close now", callback_data=f"close_short:{pos.con_id}")]
+            )
+    if x1 is not None and x1[0] == "close" and pos.con_id is not None:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    "🛑 Close now (Claude)", callback_data=f"close_short:{pos.con_id}:x1:{x1[1]}"
+                )
             ]
         )
-    if decision.action == "close" and pos.con_id is not None:
-        return InlineKeyboardMarkup(
-            [[InlineKeyboardButton("🛑 Close now", callback_data=f"close_short:{pos.con_id}")]]
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
+def _x1_proposal(
+    pos: PositionSnapshot,
+    decision: RollDecision,
+    review: RollReview,
+    backend: str | None,
+    review_id: int | None,
+    auto: bool,
+    cfg: Config,
+) -> tuple[str, int] | None:
+    """Decide and record Claude's tap-only proposal against *decision* (R-E4). Returns
+    ``(proposal, id)`` when the card should show it, else None (recorded or not). Never raises:
+    a record must never cost the card."""
+    try:
+        proposal, shown, suppressed = x1_proposals.decide(
+            decision.action,
+            review.recommendation,
+            backend,
+            len(review.evidence),
+            auto_approved=auto,
+            shown_today=x1_proposals.shown_today(),
+            cap=cfg.claude.x1_max_per_day,
         )
-    return None
+        if proposal is None:
+            return None
+        proposal_id = x1_proposals.record(
+            position_symbol=pos.symbol,
+            con_id=pos.con_id,
+            review_id=review_id,
+            policy_action=decision.action,
+            proposal=proposal,
+            shown=shown,
+            suppressed=suppressed,
+        )
+        return (proposal, proposal_id) if shown and proposal_id is not None else None
+    except Exception:
+        log.exception("roll: X1 proposal failed for %s", pos.symbol)
+        return None
 
 
 async def _mark_and_dry_run(
@@ -684,6 +740,8 @@ async def handle_roll_trigger(
         if _decision_sent_today(pos.symbol, dkey):
             return decision
         review: RollReview | None = None
+        auto = approval_id is not None and _approval_auto_approved(approval_id)
+        x1: tuple[str, int] | None = None  # Claude's tap-only proposal on this card (X1)
         if cfg.claude.enabled:
             alert = RollAlert(
                 position_symbol=pos.symbol,
@@ -710,7 +768,7 @@ async def handle_roll_trigger(
                 # decision it reviewed (Mastermind B1 Task 16): records only, never raising.
                 outcome_id = review_outcomes.record(call, kind="roll", ref=pos.symbol)
                 if review is not None:
-                    roll_reviews.record(
+                    review_id = roll_reviews.record(
                         position_symbol=pos.symbol,
                         con_id=pos.con_id,
                         answer_id=answer_id,
@@ -718,9 +776,10 @@ async def handle_roll_trigger(
                         policy_action=decision.action,
                         review=review,
                     )
+                    x1 = _x1_proposal(pos, decision, review, call.backend, review_id, auto, cfg)
             except Exception:
                 log.exception("Claude review failed for roll decision %s", pos.symbol)
-        auto = approval_id is not None and _approval_auto_approved(approval_id)
+        buttons_on = bool(getattr(cfg.monitor, "roll_execution_enabled", False))
         text = format_roll_decision(
             pos,
             quote,
@@ -729,13 +788,15 @@ async def handle_roll_trigger(
             max_rolls=cfg.roll.limits.max_rolls_per_chain,
             review=review,
             auto_approved=auto,
+            x1=x1,
+            x1_buttons=buttons_on,
         )
         try:
             await bot.send_message(
                 chat_id=chat_id,
                 text=text,
                 parse_mode="MarkdownV2",
-                reply_markup=None if auto else _decision_markup(decision, approval_id, pos, cfg),
+                reply_markup=_decision_markup(decision, approval_id, pos, cfg, auto=auto, x1=x1),
             )
         except Exception:
             log.exception("Telegram send failed for roll decision %s", pos.symbol)

@@ -1151,6 +1151,31 @@ class RollReviewRow(Base):
     backend: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
 
+class X1ProposalRow(Base):
+    """One of Claude's tap-only roll-review proposals (Mastermind B1 Task 17, R-E4): its roll
+    review disagreed with the roll policy and said ``close`` or ``hold`` (let it assign). ``shown``
+    says whether the card carried it (a close proposal adds a button, a hold one a line);
+    ``suppressed`` says why not (``cap``, ``no_tap``, ``ungrounded``, ``ollama``). ``tapped_at`` and
+    ``result`` are the human's tap on the close button and what the existing close path did. Written
+    only by ``src/storage/x1_proposals.py``; the measurement values every proposal, tapped or not."""
+
+    __tablename__ = "x1_proposals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)  # naive UTC
+    day: Mapped[date] = mapped_column(Date, index=True)  # the ET session date
+    position_symbol: Mapped[str] = mapped_column(String(32), index=True)
+    con_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    review_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # roll_reviews.id
+    policy_action: Mapped[str] = mapped_column(String(20))
+    proposal: Mapped[str] = mapped_column(String(8))  # "close" | "hold"
+    shown: Mapped[bool] = mapped_column(Boolean, default=False)
+    suppressed: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    tapped_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # naive UTC
+    # filled | partial | working | failed | skipped | not_open | no_quote
+    result: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+
 class MandateDayRow(Base):
     """The R6 mandate state as the EOD run stored it for one session (Run 2 foundations Task
     13): ``state`` is ``in`` / ``breach`` / ``unmeasured``, ``leg`` the breached leg, ``payload``

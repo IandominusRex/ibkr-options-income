@@ -377,6 +377,7 @@ claude:
     roll_mark_minutes: 5     # the monitor records each short's live mark at most this often (RTH)
     review_max_tokens: 3000  # fact blocks added to a candidate review, at most (characters / 4)
     roll_max_tokens: 2000    # fact blocks added to a roll review, at most
+  x1_max_per_day: 3   # Claude's close/assign proposals shown on roll cards per ET day (tap-only; the rest are recorded)
 
 storage:
   # SQLAlchemy URL. SQLite for v1; swap for postgresql://... later.

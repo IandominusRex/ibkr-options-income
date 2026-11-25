@@ -2308,8 +2308,15 @@ def format_roll_decision(
     max_rolls: int,
     review: RollReview | None = None,
     auto_approved: bool = False,
+    x1: tuple[str, int] | None = None,
+    x1_buttons: bool = True,
 ) -> str:
     """The roll policy's decision for one breached short, in MarkdownV2 (2026-10-11).
+
+    *x1* (Mastermind B1 Task 17) is Claude's tap-only proposal against this decision, shown after
+    its review: ``("close", id)`` says to tap the close button below (or, with *x1_buttons* false,
+    that the buttons are off), ``("hold", id)`` that Claude would let it assign and a tap on Reject
+    keeps the short. It changes nothing the buttons send.
 
     *auto_approved* (FULL autonomy, 2026-10-14) says the roll is already queued — the card
     carries no buttons then.
@@ -2370,6 +2377,12 @@ def format_roll_decision(
             parts.append(_md(review.rationale))
         if review.risks:
             parts.append(f"Risk: {_md(review.risks)}")
+    if x1 is not None:
+        if x1[0] == "close":
+            tail = "tap below" if x1_buttons else "the buttons are off (roll execution is disabled)"
+            parts += ["", f"*Claude proposes: close now* — {_md(tail)}"]
+        else:
+            parts += ["", "*Claude would let it assign* — tap Reject to keep the short"]
     text = "\n".join(parts)
     return text + "\n_Source: IBKR · roll policy_"
 
