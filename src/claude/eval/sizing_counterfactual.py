@@ -43,7 +43,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from src.analytics.black_scholes import bs_price
+from src.claude.eval.valuation import rules_value
 from src.common.config import get_config
 from src.common.schemas import OptionRight
 from src.common.universe import is_leveraged_etf
@@ -214,8 +214,6 @@ def _rules_mark(
     row: SizingActionRow, closes: dict[date, float], expiry_pnl: float, withheld: int
 ) -> float | None:
     """The exit-rule value of *withheld* contracts, or None without an entry IV to price with."""
-    if not row.entry_iv or row.entry_iv <= 0:
-        return None
     from src.execution.profit_take import resolve_profit_take_pct  # lazy: the trading path's rule
 
     cfg = get_config()
@@ -226,20 +224,18 @@ def _rules_mark(
         if is_leveraged_etf(row.underlying)
         else 0.0
     )
-    iv = row.entry_iv / 100.0
-    for day in sorted(d for d in closes if row.action_day <= d <= row.expiry):
-        spot = closes[day]
-        dte = (row.expiry - day).days
-        value = (
-            bs_price(spot, row.strike, dte, iv, right.value) if dte > 0 else _intrinsic(row, spot)
-        )
-        if value is None:
-            continue
-        if value <= (1 - profit_pct / 100.0) * row.premium:
-            return (row.premium - value) * OPTION_MULTIPLIER * withheld
-        if loss_multiple > 0 and value >= loss_multiple * row.premium:
-            return (row.premium - value) * OPTION_MULTIPLIER * withheld
-    return expiry_pnl
+    out = rules_value(
+        row.premium,
+        row.strike,
+        right.value,
+        row.action_day,
+        row.expiry,
+        row.entry_iv,
+        closes,
+        profit_pct=profit_pct,
+        loss_multiple=loss_multiple,
+    )
+    return None if out is None else out[0] * withheld
 
 
 def _resolve_one(session: Session, row: SizingActionRow, today: date, now: datetime) -> bool:
