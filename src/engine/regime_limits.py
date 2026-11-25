@@ -935,16 +935,25 @@ def claude_cut(deterministic: int, suggested: int | None, backend: str | None) -
 
 
 def cut_applies(
-    *, is_live: bool, zeroed_today: int, reviewed_today: int, cfg: ClaudeCutCfg
+    *,
+    is_live: bool,
+    zeroed_today: int,
+    reviewed_today: int,
+    cfg: ClaudeCutCfg,
+    rung_applied: bool = True,
 ) -> tuple[bool, str | None]:
     """Whether a valid cut changes the size that is sent: ``(True, None)``, or ``(False, why)``.
 
-    ``why`` is ``live_record_only`` (live and ``apply_live`` is off), ``paper_record_only`` (paper
+    ``why`` is ``rung_r0`` (*rung_applied* is false: the lever sits at its shadow rung, a plain
+    bool the sender reads from the rung store and hands in; checked first, so every later reason
+    is moot), ``live_record_only`` (live and ``apply_live`` is off), ``paper_record_only`` (paper
     and ``apply_in_paper`` is off) or ``breaker``: Claude has already cut at least
     ``breaker_min`` auto CSPs to zero today (*zeroed_today*) and those are more than
     ``breaker_pct`` percent of the day's reviewed auto CSPs (*reviewed_today*). A zeroed candidate
     was necessarily reviewed, so a lost or low counter cannot hide a breach.
     """
+    if not rung_applied:
+        return False, "rung_r0"
     if is_live and not cfg.apply_live:
         return False, "live_record_only"
     if not is_live and not cfg.apply_in_paper:

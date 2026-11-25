@@ -85,6 +85,7 @@ from src.notify.robust_bot import RobustBot
 from src.notify.sender import thread_id
 from src.regime.refresh import refresh_regime_cached
 from src.storage.approvals import expire_stale_approvals
+from src.storage.claude_rungs import enforce_live_rungs, sync_breaker_demotions
 from src.storage.db import init_db, session_scope
 from src.storage.models import ApprovalRow, CandidateRow, FillRow, OrderRow
 from src.storage.orders import has_active_order
@@ -2263,6 +2264,10 @@ async def _intraday_scan_loop(
                 except Exception:
                     logger.exception("Intraday loop: loss-exit check failed")
 
+            # 1a0. Claude's rungs (Mastermind B1 Task 24): a breaker halt or the slow breaker demotes
+            #     every risk-changing lever to R0; the halt state is read as the breakers left it.
+            await _demote_rungs_on_breaker()
+
             # 1a'. Capital release (value book revision 4): close CSPs at breakeven or better
             #     to fund an approved value buy, gated by the Rules Engine. Off unless the value
             #     book is enabled; idle while halted.
@@ -2588,6 +2593,50 @@ async def _premarket_snapshot_loop(ib_scan: IB, chat_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Claude's rungs (Mastermind B1 Task 24)
+# ---------------------------------------------------------------------------
+
+
+async def _enforce_live_rungs_at_startup() -> list[str]:
+    """At the startup of a live process, demote every Claude rung above R0 that has no signed
+    evidence or no ``apply_live`` flag, log a warning and send one notice naming them (the
+    pattern of ``enforce_live_autonomy_evidence``). No-op in paper. Returns the demoted levers;
+    never raises: an unreadable rung reads R0 on its own, so a failure here grants nothing."""
+    try:
+        demoted = enforce_live_rungs()
+    except Exception:
+        logger.warning("Live startup: the Claude rung check failed", exc_info=True)
+        return []
+    if demoted:
+        names = ", ".join(demoted)
+        logger.warning(
+            "Live startup demoted Claude rung(s) %s to R0 — no evidence or apply_live", names
+        )
+        from src.notify.notices import send_notice
+
+        await send_notice(
+            f"Live startup: Claude rung(s) {names} demoted to R0 (no evidence or apply_live)"
+        )
+    return demoted
+
+
+async def _demote_rungs_on_breaker() -> list[str]:
+    """Each intraday cycle: while a breaker halt or the slow breaker stands, demote every
+    risk-changing Claude lever above R0 (§11.7 rule 3) and send one notice for the levers that
+    changed. Idempotent: a lever already at R0 is not named again. Never raises."""
+    try:
+        demoted = sync_breaker_demotions()
+    except Exception:
+        logger.warning("Intraday loop: the breaker rung sync failed", exc_info=True)
+        return []
+    if demoted:
+        from src.notify.notices import send_notice
+
+        await send_notice(f"Breaker: Claude rung(s) {', '.join(demoted)} demoted to R0")
+    return demoted
+
+
+# ---------------------------------------------------------------------------
 # Service bootstrap
 # ---------------------------------------------------------------------------
 
@@ -2607,6 +2656,10 @@ async def _run_service(token: str, chat_id: str) -> None:
             "Live startup demoted autonomy from %s to MANUAL — insufficient fill evidence",
             demoted_from_autonomy.value.upper(),
         )
+
+    # Mastermind B1 Task 24 (hard line 12): the same re-validation for Claude's rungs. A lever
+    # above R0 with no signed evidence or no apply_live flag drops to R0 before any loop runs.
+    await _enforce_live_rungs_at_startup()
 
     # Exec connection: holds the order placement TWS session.
     ib: IB | None = None

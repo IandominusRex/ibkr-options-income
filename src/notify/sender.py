@@ -48,6 +48,7 @@ from src.notify.formatters import (
 )
 from src.notify.robust_bot import RobustBot as Bot
 from src.regime.actions import record_action
+from src.storage import claude_rungs
 from src.storage.db import session_scope
 from src.storage.models import ApprovalRow, OrderRow, SizingActionRow
 from src.storage.orders import has_active_order
@@ -468,6 +469,7 @@ def _plan_claude_cut(
     day: _CutDay,
     *,
     is_live: bool,
+    rung_applied: bool = True,
 ) -> _CutPlan | None:
     """Read Claude's size suggestion for one auto candidate. None: leave the candidate alone.
 
@@ -502,6 +504,7 @@ def _plan_claude_cut(
         zeroed_today=len(day.zeroed - {c.candidate_id}),
         reviewed_today=reviewed_before,
         cfg=cfg,
+        rung_applied=rung_applied,
     )
     if not applies:
         if why == "breaker" and not day.breaker_alerted:
@@ -593,10 +596,12 @@ async def _auto_queue_candidates(
     review_map = {r.candidate_id: r for r in reviews or []}
     cut_cfg: ClaudeCutCfg | None = None
     cut_day: _CutDay | None = None
+    rung_applied = True
     if review_map:
         try:
             cut_cfg = get_claude_cut_cfg()
             cut_day = _load_cut_day()
+            rung_applied = claude_rungs.applies("cut")  # R0 records the cut, never applies it
         except Exception:
             logger.warning("Claude cut: config unreadable — no cut applied", exc_info=True)
             cut_cfg = cut_day = None
@@ -621,6 +626,7 @@ async def _auto_queue_candidates(
                     cut_cfg,
                     cut_day,
                     is_live=bool(cfg.is_live),  # type: ignore[attr-defined]
+                    rung_applied=rung_applied,
                 )
             if plan is not None and not plan.send:
                 # Claude's cut to zero is applied: nothing is queued, the override is recorded.

@@ -787,6 +787,59 @@ async def _apply_envelope_reports() -> None:
         logger.exception("EOD: applying envelope reports failed — continuing")
 
 
+# The pre-registered levers the EOD run reads (Mastermind B1 R-G3): (lever, episode kind). Exits
+# sits at R0 in B1, so its rule has nothing to demote until a rung is ever granted.
+_RUNG_RECORDS: tuple[tuple[str, str], ...] = (("cut", "entry"), ("exits", "roll"))
+
+
+async def _demote_rungs_from_the_record(today: date) -> list[str]:
+    """Apply the pre-registered demotion rules (Mastermind B1 Task 24; spec §11.7) and send one
+    notice per demotion, naming the lever, the rule and the numbers. Returns the levers demoted.
+
+    First the breaker rule (a breaker halt or the slow breaker demotes every risk-changing lever),
+    then for each lever above R0 over the resolved episodes since run 2's boundary: the posterior
+    rule (P(mean effect < 0) above 0.95 with at least 20 clusters, R-G2), then the tail rule (one
+    applied decision whose loss against the baseline exceeds ``claude.rungs.tail_demotion_usd``).
+    Demotion is free and never blocked. Reads the record, writes only the rung; nothing on the
+    trading path reads it, and a failure here is the caller's to log."""
+    from src.claude.eval.episode_stats import clusters, posterior_negative
+    from src.claude.eval.episodes import load_all, worst_applied_loss
+    from src.notify.notices import send_notice
+    from src.storage import claude_rungs, run_boundary
+
+    demoted: list[str] = []
+    notes: list[str] = []
+    if breakers := claude_rungs.sync_breaker_demotions():
+        demoted += breakers
+        notes.append(f"Breaker: Claude rung(s) {', '.join(breakers)} demoted to R0")
+    boundary = run_boundary.boundary_for(2)
+    if boundary is not None:
+        limit = float(get_config().claude.rungs.tail_demotion_usd)
+        for lever, kind in _RUNG_RECORDS:
+            if claude_rungs.get_rung(lever).rung == "R0":
+                continue  # nothing above R0 to take away
+            loaded = load_all(kind, boundary.day, today)
+            eps = [item.episode for item in loaded]
+            posterior, n = posterior_negative(eps), clusters(eps)
+            if claude_rungs.apply_posterior_demotion(lever, posterior, n):
+                demoted.append(lever)
+                notes.append(
+                    f"Claude rung {lever} demoted to R0 (posterior rule): P(effect < 0) = "
+                    f"{posterior:.3f} over {n} clusters (above 0.95 with at least 20)"
+                )
+                continue
+            worst = worst_applied_loss(loaded)
+            if claude_rungs.apply_tail_demotion(lever, worst, limit):
+                demoted.append(lever)
+                notes.append(
+                    f"Claude rung {lever} demoted to R0 (tail rule): one applied decision lost "
+                    f"${worst:,.0f} against the baseline (limit ${limit:,.0f})"
+                )
+    for note in notes:
+        await send_notice(note)
+    return demoted
+
+
 async def _fetch_account_snapshot(ib, account: str) -> AccountSnapshot:
     """Fetch the account summary with a hard timeout; fall back to the last
     ``portfolio_snapshots`` row (logged as a WARNING) if IBKR never responds.
@@ -1023,6 +1076,14 @@ async def run() -> None:
         resolve_episodes(datetime.now(UTC))
     except Exception:
         logger.exception("EOD: decision-episode valuation failed — continuing")
+
+    # 6e. Claude's rungs (Mastermind B1 Task 24): the breaker rule, then the pre-registered
+    #     posterior and tail rules over the valued episodes. Demotion only: a lever never moves up
+    #     here, and the trading path reads nothing it computes. A notice per demotion.
+    try:
+        await _demote_rungs_from_the_record(today)
+    except Exception:
+        logger.exception("EOD: Claude rung demotion failed — continuing")
 
     # 7. Send Telegram.
     await _send_eod_telegram(summary, narrative, gate_lines)

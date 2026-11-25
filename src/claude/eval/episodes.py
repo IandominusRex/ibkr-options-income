@@ -235,6 +235,26 @@ def _entry_pick(
     return str(claude_cut(size, suggested, "cli")), None
 
 
+def _cut_applied(s: Session, candidate_id: str, day: date) -> bool:
+    """True when a ``claude_cut`` sizing action on the candidate that ET day sent fewer contracts
+    than the deterministic size: Claude's cut changed what was sent (Task 24; the tail rule reads
+    only applied decisions). A record-only cut (``claude_cut_unapplied``) and a later review that
+    kept the size are not applied."""
+    return (
+        s.scalars(
+            select(SizingActionRow.id)
+            .where(
+                SizingActionRow.candidate_id == candidate_id,
+                SizingActionRow.kind == "claude_cut",
+                SizingActionRow.action_day == day,
+                SizingActionRow.sent_contracts < SizingActionRow.deterministic_contracts,
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
 def _record_entries(s: Session, day: date, ctx: _Ctx) -> int:
     existing = _existing_keys(s, day)
     start, end = _et_bounds(day)
@@ -285,6 +305,7 @@ def _record_entries(s: Session, day: date, ctx: _Ctx) -> int:
                     ).first()
                 pick, cause = _entry_pick(review, outcome, size)
                 stamp = review if review is not None else outcome
+                applied = _cut_applied(s, lr.candidate_id, day)
                 s.add(
                     DecisionEpisodeRow(
                         episode_key=key,
@@ -310,6 +331,7 @@ def _record_entries(s: Session, day: date, ctx: _Ctx) -> int:
                             "entry_iv": payload.get("current_iv"),
                             "action_day": day.isoformat(),
                             "contracts": size,
+                            "applied": applied,
                         },
                         window=_window(
                             getattr(stamp, "model", None),
@@ -501,6 +523,7 @@ def _record_rolls(s: Session, day: date, ctx: _Ctx) -> int:
                             "credit": abs(float(pos.get("avg_cost") or 0.0)) / OPTION_MULTIPLIER,
                             "spot": mark.spot,
                             "action_day": day.isoformat(),
+                            "applied": False,  # X2 is R0 in B1: a roll pick is never applied
                             "policy_action": d.action,
                             "policy_family": policy_family,
                             "approval_id": d.approval_id,
@@ -910,6 +933,7 @@ class Loaded:
     episode: Episode
     window: dict
     missing_cause: str | None
+    applied: bool = False  # Claude's pick changed what was sent (``inputs["applied"]``)
 
 
 def _to_episode(row: DecisionEpisodeRow) -> Episode | None:
@@ -960,8 +984,28 @@ def load_all(kind: str, since: date, until: date) -> list[Loaded]:
             if ep is None:
                 log.warning("episodes: %s cannot be scored (menu incomplete)", row.episode_key)
                 continue
-            out.append(Loaded(ep, dict(row.window or {}), row.missing_cause))
+            out.append(
+                Loaded(
+                    ep,
+                    dict(row.window or {}),
+                    row.missing_cause,
+                    (row.inputs or {}).get("applied") is True,
+                )
+            )
     return out
+
+
+def worst_applied_loss(loaded: Sequence[Loaded]) -> float | None:
+    """The largest ``baseline - Claude`` value, under the primary (rules) valuation, over the
+    episodes where Claude's pick was applied: the dollars one applied decision cost against the
+    baseline (negative when every one gained). None when no episode was applied or scored. The
+    tail-demotion rule reads it (§11.7 rule 2)."""
+    losses = [
+        item.episode.items[item.episode.baseline][0] - item.episode.items[item.episode.claude][0]
+        for item in loaded
+        if item.applied and item.episode.claude is not None
+    ]
+    return max(losses) if losses else None
 
 
 def load_episodes(kind: str, since: date, until: date) -> list[Episode]:
