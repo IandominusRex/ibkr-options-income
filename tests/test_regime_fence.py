@@ -97,6 +97,8 @@ DETERMINISTIC = sorted(
         SRC / "storage" / "discretionary.py",
         # Task 22: the operator's /buy and /sell through the stock order path
         SRC / "execution" / "discretionary_orders.py",
+        # Mastermind B1 Task 23: Claude's rungs (the engine reads one only as a plain bool)
+        SRC / "storage" / "claude_rungs.py",
     }
 )
 

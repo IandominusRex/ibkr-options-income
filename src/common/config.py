@@ -373,6 +373,13 @@ class ClaudeFactsCfg(BaseModel):
     roll_max_tokens: int = Field(default=2000, ge=0)
 
 
+class ClaudeRungsCfg(BaseModel):
+    """Claude's rungs (Mastermind B1 Task 23): which levers may apply in live, and the tail rule."""
+
+    apply_live: list[str] = Field(default_factory=list)  # lever names; "cut" reads claude_cut
+    tail_demotion_usd: float = 2500.0  # one applied decision losing more than this vs baseline
+
+
 class ClaudeCfg(BaseModel):
     cli_command: str = "claude"
     timeout_seconds: float = 180.0
@@ -502,6 +509,7 @@ class ClaudeCfg(BaseModel):
 
     # --- Mastermind B1: the read-only fact layer in the review and roll prompts ---
     facts: ClaudeFactsCfg = Field(default_factory=ClaudeFactsCfg)
+    rungs: ClaudeRungsCfg = Field(default_factory=ClaudeRungsCfg)
     # Mastermind B1 Task 17 (X1): the most close / let-it-assign proposals from Claude's roll review
     # shown on roll cards per ET day. Tap-only: a human taps, the existing close path sends.
     x1_max_per_day: int = Field(default=3, ge=0)

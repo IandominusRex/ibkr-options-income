@@ -157,3 +157,47 @@ def test_the_episode_statistics_are_pure() -> None:
     assert names
     for name in names:
         assert name in _EPISODE_STATS_ALLOWED, f"episode_stats.py imports {name}"
+
+
+# --------------------------------------------------------------------------- #
+# Section G (Tasks 23-24): Claude's rungs
+# --------------------------------------------------------------------------- #
+
+_RUNG_MODULE = "src/storage/claude_rungs.py"
+
+
+def test_only_the_rung_module_writes_rung_keys() -> None:
+    """R-G4: the ``system_settings`` keys that hold a lever's rung and its signed evidence are
+    named by one module; nothing else under ``src/`` or ``scripts/`` can set or read them."""
+    offenders = [
+        p.relative_to(ROOT).as_posix()
+        for p in list((ROOT / "src").rglob("*.py")) + list((ROOT / "scripts").rglob("*.py"))
+        if p.relative_to(ROOT).as_posix() != _RUNG_MODULE
+        and any(
+            needle in p.read_text(encoding="utf-8")
+            for needle in ("claude_rung:", "claude_rung_evidence:")
+        )
+    ]
+    assert offenders == [], offenders
+    assert (ROOT / _RUNG_MODULE).is_file()
+
+
+def test_the_engine_never_imports_the_rungs() -> None:
+    """The engine reads a rung only as a plain bool the sender passes into ``cut_applies``."""
+    for pkg in ("engine", "execution", "strategies"):
+        for path in (ROOT / "src" / pkg).rglob("*.py"):
+            assert "claude_rungs" not in path.read_text(encoding="utf-8"), path
+
+
+def test_the_prereg_versions_agree() -> None:
+    from src.claude.eval import episode_report
+    from src.storage import claude_rungs
+
+    assert claude_rungs.PREREG_VERSION == episode_report.PREREG_VERSION == "b1-v1"
+    assert (ROOT / "docs" / "runs" / "run-2" / "preregistration-mastermind-b1.md").is_file()
+
+
+def test_the_rung_module_is_on_the_regime_fence_list() -> None:
+    from tests.test_regime_fence import DETERMINISTIC
+
+    assert ROOT / _RUNG_MODULE in DETERMINISTIC
