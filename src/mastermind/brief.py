@@ -1,0 +1,316 @@
+"""The post-close brief, and the call path an amendment shares (Mastermind B2 Task 9; spec
+§9.1-9.4; plan R-C1 to R-C3).
+
+One slim ``claude -p`` call from ``mastermind.workdir``, outside the repo, and no other model:
+one retry after a timeout, a CLI error or a bad envelope, none after a usage limit except one call
+on ``mastermind.degrade_model`` when it is set. The reply is validated section by section and
+stored in ``data/mastermind.db`` with its stamp. A missing, failed or unreadable reply stores no
+item: the deterministic system runs unchanged, and the day is recorded with its cause.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy.orm import Session
+
+from src.claude.cli import CliResult, is_usage_limit, run_claude
+from src.common.config import get_config
+from src.common.fact_types import Fact, tokens
+from src.common.grounding import ground_text
+from src.common.market_hours import next_session
+from src.mastermind import context, governor, prompts
+from src.mastermind.context import BriefInputs
+from src.mastermind.plan import (
+    Validated,
+    validate_falsifiers,
+    validate_items,
+    validate_probabilities,
+    validate_views,
+)
+from src.mastermind.store import (
+    MmBriefRow,
+    MmPlanItemRow,
+    MmProbabilityRow,
+    MmViewRow,
+    mastermind_session,
+)
+
+_ET = ZoneInfo("America/New_York")
+_RETRYABLE = ("timeout", "cli_error", "bad_envelope")
+_REGIME_READS = ("normal", "cautious", "stressed", "crisis")
+BLOCKED_MENU = ("sent", "deterministic")
+REPAIR_MENU = ("take", "skip")
+_MAX_STORED_LOTS = 2**31 - 1  # a count past SQLite's integers would lose the whole plan
+
+
+@dataclass(frozen=True, slots=True)
+class Attempt:
+    number: int  # 1 or 2
+    model: str
+    result: CliResult
+    cause: str | None  # None: a reply object was read
+    reply: dict[str, Any] | None
+
+
+def parse_reply(text: str) -> dict[str, Any] | None:
+    """The reply's JSON object: the whole text, else its first ``{`` to its last ``}``."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        start, end = text.find("{"), text.rfind("}")
+        if not 0 <= start < end:
+            return None
+        try:
+            value = json.loads(text[start : end + 1])
+        except ValueError:
+            return None
+    return value if isinstance(value, dict) else None
+
+
+def _cause(result: CliResult, reply: dict[str, Any] | None) -> str | None:
+    if result.error is None:
+        return None if reply is not None else "parse"
+    return "usage_limit" if is_usage_limit(result.raw) else result.error
+
+
+def call_model(prompt: str, *, kind: str, calls: int) -> list[Attempt]:
+    """Send *prompt*, at most ``min(calls, 1 + brief_retries)`` times (R-C2). One attempt per
+    call made, the last one deciding the outcome."""
+    cfg = get_config()
+    mm = cfg.mastermind
+    model = mm.model
+    out: list[Attempt] = []
+    for number in range(1, min(calls, 1 + mm.brief_retries) + 1):
+        result = asyncio.run(
+            run_claude(
+                prompt,
+                cli_command=cfg.claude.cli_command,
+                model=model,
+                effort=mm.effort,
+                timeout_seconds=mm.timeout_seconds,
+                cwd=cfg.mastermind_workdir(),
+                disallowed_tools=cfg.claude.disallowed_tools,
+                slim=cfg.claude.slim_context,
+                usage_kind=f"mastermind_{kind}",
+            )
+        )
+        reply = parse_reply(result.text) if result.text is not None else None
+        cause = _cause(result, reply)
+        out.append(Attempt(number, model, result, cause, reply))
+        if cause == "usage_limit" and mm.degrade_model and model != mm.degrade_model:
+            model = mm.degrade_model  # another model's own limit: a separate window
+        elif cause not in _RETRYABLE:
+            break
+    return out
+
+
+def oversize(prompt: str) -> bool:
+    """True when *prompt* is larger than ``mastermind.prompt_max_tokens``: it is not sent."""
+    return tokens(prompt) > get_config().mastermind.prompt_max_tokens
+
+
+def _naive_utc(at: datetime) -> datetime:
+    return at.astimezone(UTC).replace(tzinfo=None)
+
+
+def _snapshot(facts: dict[str, Fact]) -> dict[str, list[Any]]:
+    return {fid: [f.key, f.text, list(f.values), f.level] for fid, f in facts.items()}
+
+
+def add_attempts(
+    s: Session,
+    run_id: int,
+    kind: str,
+    inputs: BriefInputs,
+    prompt: str,
+    attempts: Sequence[Attempt],
+    now: datetime,
+    *,
+    names: Sequence[str] = (),
+    trigger_ids: Sequence[int] = (),
+) -> MmBriefRow | None:
+    """One ``mm_briefs`` row per attempt, stamped (R-E5) and dated from the run's *now*. Returns
+    the row whose reply was read (the only one not ``failed``), or None."""
+    mm = get_config().mastermind
+    stored: MmBriefRow | None = None
+    for attempt in attempts:
+        result = attempt.result
+        row = MmBriefRow(
+            run_id=run_id,
+            kind=kind,
+            day=inputs.plan_day,
+            created_at=_naive_utc(now),
+            attempt=attempt.number,
+            backend="cli",
+            model=attempt.model,
+            effort=mm.effort,
+            prompt_version=prompts.PROMPT_VERSION,
+            prompt_hash=prompts.prompt_hash(),
+            context_version=inputs.facts.context_version,
+            latency_ms=result.latency_ms,
+            cost_usd=result.cost_usd,
+            error=attempt.cause,
+            failed=attempt.cause is not None,
+            prompt_text=prompt,
+            raw_response=result.text if result.text is not None else result.raw or None,
+            facts=_snapshot(inputs.facts.facts),
+            names=list(names),
+            trigger_ids=list(trigger_ids),
+        )
+        s.add(row)
+        s.flush()
+        if attempt.cause is None:
+            stored = row
+    return stored
+
+
+def add_items(s: Session, row: MmBriefRow, validated: Validated, now: datetime) -> None:
+    """The valid items under *row*, and the row's counts of what was dropped, by cause."""
+    for item in validated.items:
+        s.add(
+            MmPlanItemRow(
+                brief_id=row.id,
+                day=row.day,
+                symbol=item.symbol,
+                stance=item.stance,
+                max_new_lots=min(item.max_new_lots, _MAX_STORED_LOTS),
+                until_day=item.until_day,
+                until_event=item.until_event,
+                reasons=list(item.reasons),
+                falsifier=asdict(item.falsifier) if item.falsifier else None,
+                note=item.note,
+                created_at=_naive_utc(now),
+            )
+        )
+    row.n_items = len(validated.items)
+    counts = {
+        **validated.dropped,
+        "invalid_ids": validated.invalid_ids,
+        "no_falsifier": validated.no_falsifier,
+    }
+    row.dropped = {**(row.dropped or {}), **{k: v for k, v in counts.items() if v}}
+
+
+def _notes(raw: object, shown: dict[str, Fact]) -> tuple[list[str], int]:
+    """The operator notes with every ungrounded sentence removed; the sentences removed."""
+    kept: list[str] = []
+    dropped = 0
+    for entry in raw if isinstance(raw, list) else []:
+        if isinstance(entry, str):
+            grounded = ground_text(entry, (), shown)
+            dropped += grounded.dropped
+            if grounded.text:
+                kept.append(grounded.text)
+    return kept, dropped
+
+
+def _add_plan(
+    s: Session, row: MmBriefRow, inputs: BriefInputs, reply: dict[str, Any], now: datetime
+) -> None:
+    """Every section of a brief's reply, validated against what the call showed (spec §9.3,
+    §8.6)."""
+    shown = inputs.facts.facts
+    falsifiers, bad_falsifiers = validate_falsifiers(reply.get("falsifiers"), shown)
+    thesis = reply.get("thesis")
+    grounded = ground_text(thesis if isinstance(thesis, str) else "", (), shown)
+    opportunities, dropped_opportunities = _notes(reply.get("opportunities"), shown)
+    avoids, dropped_avoids = _notes(reply.get("avoids"), shown)
+    regime_read = reply.get("regime_read")
+    would_ease = reply.get("would_ease")
+    row.thesis = grounded.text
+    row.regime_read = regime_read if regime_read in _REGIME_READS else None
+    row.would_ease = would_ease if isinstance(would_ease, bool) else None
+    row.falsifiers = [asdict(f) for f in falsifiers]
+    row.notes = {"opportunities": opportunities, "avoids": avoids}
+    counts = {
+        "bad_falsifier": bad_falsifiers,
+        "thesis_sentences": grounded.dropped,
+        "notes": dropped_opportunities + dropped_avoids,
+    }
+    row.dropped = {k: v for k, v in counts.items() if v}
+    add_items(
+        s,
+        row,
+        validate_items(reply.get("names"), shown=shown, names=inputs.names, today=inputs.day),
+        now,
+    )
+
+    blocked = validate_views(
+        reply.get("blocked"), menus={ref: BLOCKED_MENU for ref in inputs.blocked}, shown=shown
+    )
+    repairs = validate_views(
+        reply.get("repairs"), menus={ref: REPAIR_MENU for ref in inputs.repairs}, shown=shown
+    )
+    views = [
+        *(("blocked", ref, inputs.blocked[ref].action_id, v) for ref, v in blocked.items()),
+        *(("repair", ref, inputs.repairs[ref].proposal_id, v) for ref, v in repairs.items()),
+    ]
+    for kind, ref, ref_id, (pick, reasons) in views:
+        s.add(
+            MmViewRow(
+                brief_id=row.id,
+                day=inputs.day,
+                kind=kind,
+                ref=ref,
+                ref_id=ref_id,
+                pick=pick,
+                reasons=list(reasons),
+            )
+        )
+    answers = validate_probabilities(reply.get("probabilities"), inputs.questions)
+    for key, question in inputs.questions.items():
+        s.add(
+            MmProbabilityRow(
+                brief_id=row.id,
+                key=key,
+                symbol=question.symbol,
+                level=question.level,
+                resolve_on=question.resolve_on,
+                market_p=question.market_p,
+                claude_p=answers.get(key),
+            )
+        )
+
+
+def run_brief(now: datetime) -> int:
+    """One post-close brief at *now*, planning the next trading session. Returns the run's id."""
+    at = now if now.tzinfo else now.replace(tzinfo=UTC)
+    plan_day = next_session(at.astimezone(_ET).date())
+    run_id = governor.open_run("brief", plan_day, at)
+    try:
+        with mastermind_session() as s:
+            calls = governor.calls_left("brief", plan_day, intraday=False, session=s)
+        if not calls:
+            governor.close_run(run_id, "missing", "budget")
+            return run_id
+        inputs = context.build_inputs(at)
+        prompt = prompts.build_brief_prompt(inputs)
+        if oversize(prompt):
+            governor.close_run(run_id, "missing", "oversize", f"{tokens(prompt)} tokens")
+            return run_id
+        attempts = call_model(prompt, kind="brief", calls=calls)
+        with mastermind_session() as s:
+            row = add_attempts(s, run_id, "brief", inputs, prompt, attempts, at)
+            if row is not None:
+                reply = attempts[-1].reply
+                assert reply is not None  # the stored attempt read a reply object
+                _add_plan(s, row, inputs, reply, at)
+        finish(run_id, attempts)
+    except Exception:
+        governor.close_run(run_id, "missing", "error")
+        raise
+    return run_id
+
+
+def finish(run_id: int, attempts: Sequence[Attempt]) -> None:
+    """Close a run that called the model: ``ok``, or ``missing`` with the last attempt's cause."""
+    cause = attempts[-1].cause
+    status = "ok" if cause is None else "missing"
+    governor.close_run(run_id, status, cause, f"{len(attempts)} call(s)")

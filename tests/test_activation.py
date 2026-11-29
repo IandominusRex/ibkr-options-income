@@ -382,14 +382,20 @@ DAEMON_LABELS = {
 }
 
 
+# Not daemons, so they record nothing: ``run_boundary.py`` is a plain CLI (R-1a), and
+# ``run_mastermind.py`` (Mastermind B2) is a one-shot that loads current code on every run and
+# writes only ``data/mastermind.db`` (its rulings R-A3, R-C1): no start record in the trading DB.
+NOT_DAEMONS = {"run_boundary.py", "run_mastermind.py"}
+
+
 def test_every_run_script_records_its_start() -> None:
-    """A text check: the entrypoints are never imported (they start services). ``run_boundary.py`` is
-    a plain CLI, not a daemon (R-1a), so it records nothing."""
+    """A text check: the entrypoints are never imported (they start services). The ones that are
+    not daemons (``NOT_DAEMONS``) record nothing."""
     scripts = sorted((ROOT / "scripts").glob("run_*.py"))
-    assert {p.name for p in scripts} == set(DAEMON_LABELS) | {"run_boundary.py"}
+    assert {p.name for p in scripts} == set(DAEMON_LABELS) | NOT_DAEMONS
     for p in scripts:
         text = p.read_text(encoding="utf-8")
-        if p.name == "run_boundary.py":
+        if p.name in NOT_DAEMONS:
             assert "record_process_start(" not in text
             continue
         assert f'record_process_start("{DAEMON_LABELS[p.name]}")' in text, p.name
