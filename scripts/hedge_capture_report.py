@@ -3,6 +3,7 @@
     python -m scripts.hedge_capture_report            # compute H4 and write data/envelope_reports/H4.json
     python -m scripts.hedge_capture_report --dry-run  # compute and print, write nothing
     python -m scripts.hedge_capture_report --probe    # one-off: print XND's/QQQ's contract fields
+    python -m scripts.hedge_capture_report --funnel   # the last capture's stage counts, per instrument
 
 H4 (ruling): over at least 20 capture sessions, XND is the hedge instrument if, on the default
 item's legs, the **median quoted spread is at most ``hedge.quote_max_spread_pct`` (8%) of mid**,
@@ -206,6 +207,27 @@ def _print(results: list[EnvelopeReportResult]) -> None:
         print(f"  {k:<24} {v}")
 
 
+def print_funnels(cfg: HedgeCfg) -> None:
+    """One line per configured instrument: the stage its last capture reached and every count
+    behind it (``capture.Funnel``), so an empty menu names where it emptied."""
+    from dataclasses import fields
+
+    from src.hedge.capture import Funnel, load_funnels
+
+    stored = load_funnels()
+    for name in cfg.instruments:
+        funnel = stored.get(name)
+        if funnel is None:
+            print(f"{name}: no funnel stored yet")
+            continue
+        counts = " ".join(
+            f"{f.name}={funnel.get(f.name)}" for f in fields(Funnel) if f.name != "stage"
+        )
+        print(
+            f"{name}: stage={funnel.get('stage')} {counts} captured_at={funnel.get('captured_at')}"
+        )
+
+
 def probe() -> int:
     """Print what IBKR says about each configured hedge instrument. Needs the paper Gateway."""
     from ib_async import Option
@@ -265,11 +287,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--probe", action="store_true", help="print the instruments' IBKR contract fields"
     )
+    ap.add_argument(
+        "--funnel",
+        action="store_true",
+        help="print the last capture's stage counts per instrument, write nothing",
+    )
     args = ap.parse_args(argv)
     setup_logging()
     if args.probe:
         return probe()
     init_db()
+    if args.funnel:
+        print_funnels(get_hedge_cfg())
+        return 0
     results = h4_results(store.load_quotes(), get_hedge_cfg())
     _print(results)
     if not args.dry_run:

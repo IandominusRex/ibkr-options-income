@@ -9,6 +9,11 @@ report (``scripts/hedge_capture_report.py``) reads them after 20 sessions.
 Capture only: this module places no order. ``quote_menu`` (Task 36) quotes the same menu for the
 bridge's buy and roll, on the hedge's own connection; the order goes through ``executor.py``.
 
+Every capture also counts what survived each stage between the listed chain and a priced menu item
+(``Funnel``; Mastermind B2 Task 3, ruling R-A4), logs it and keeps the last one per instrument in
+``system_settings`` (``hedge_capture_report --funnel`` prints them), so an empty menu names the
+stage at which it emptied. A count only: the menu rules do not read it.
+
 Market data: every subscription goes through ``req_fresh_mkt_data`` (never ``ib.reqMktData``), in
 chunks of at most ``hedge.capture_max_lines`` (10) lines, each chunk cancelled before the next opens.
 ``run_due_capture`` is called from ``approval_service``'s intraday loop on the scan connection and
@@ -22,10 +27,11 @@ Deterministic tier: imports no enrichment.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -49,6 +55,7 @@ log = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
 LAST_KEY = "hedge_capture_last"  # system_settings: the slot ("YYYY-MM-DD HH:MM", ET) last attempted
+FUNNEL_KEY = "hedge_capture_funnel"  # system_settings: JSON, the last funnel per instrument
 _POLL_SECONDS = 0.1
 _CHUNK_TIMEOUT_SECONDS = (
     6.0  # a chunk waits this long for bid/ask/size/delta, then reads what it has
@@ -224,15 +231,96 @@ def _records(
     return out
 
 
+@dataclass(frozen=True)
+class Funnel:
+    """What survived each stage of one instrument's capture, in order. ``stage`` names the first
+    count that is zero (``_STAGES``), or ``ok`` when none is."""
+
+    expiries_in_window: int  # listed expiries inside the DTE window
+    wanted: int  # contracts the menu asked to have quoted
+    qualified: int
+    with_ask: int
+    two_sided: int  # a bid and an ask
+    with_delta: int
+    delta_in_band: int  # |delta| inside the long leg's band
+    items: int  # menu items built
+    priced: int  # items with a debit (every leg two-sided)
+    stage: str
+
+
+# The stage a capture takes when that count is the first zero, in the order of ``Funnel``'s counts.
+_STAGES: tuple[str, ...] = (
+    "no_expiry",
+    "nothing_wanted",
+    "none_qualified",
+    "no_ask",
+    "none_two_sided",
+    "no_delta",
+    "delta_out_of_band",
+    "no_item",
+    "none_priced",
+)
+
+
+def funnel_of(
+    wanted: int,
+    qualified: int,
+    quotes: list[HedgeQuote],
+    items: list[HedgeMenuItem],
+    cfg: HedgeCfg,
+    expiries: int,
+) -> Funnel:
+    """Count one capture's stages (pure). The delta counts are over every quote, two-sided or not,
+    because ``build_menu`` needs a long leg's delta and not its price; the band is its own
+    (``long_delta``, never under 0.15)."""
+    lo, hi = cfg.long_delta
+    deltas = [abs(q.delta) for q in quotes if q.delta is not None]
+    with_ask = sum(1 for q in quotes if q.ask is not None)
+    two_sided = sum(1 for q in quotes if q.mid is not None)
+    in_band = sum(1 for d in deltas if lo - 1e-9 <= d <= hi + 1e-9 and d >= 0.15 - 1e-9)
+    priced = sum(1 for it in items if it.debit is not None)
+    counts = (
+        expiries,
+        wanted,
+        qualified,
+        with_ask,
+        two_sided,
+        len(deltas),
+        in_band,
+        len(items),
+        priced,
+    )
+    stage = next((name for name, n in zip(_STAGES, counts, strict=True) if n == 0), "ok")
+    return Funnel(*counts, stage=stage)
+
+
+def load_funnels() -> dict[str, dict[str, Any]]:
+    """The last stored funnel per instrument (its counts, ``stage`` and ``captured_at``); empty
+    when none is stored or the stored value cannot be read."""
+    try:
+        data = json.loads(get_setting(FUNNEL_KEY) or "{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _store_funnel(name: str, funnel: Funnel, now: datetime) -> None:
+    """Replace one instrument's stored funnel; the others keep theirs."""
+    stored = load_funnels()
+    stored[name] = {**asdict(funnel), "captured_at": now.astimezone(UTC).isoformat()}
+    set_setting(FUNNEL_KEY, json.dumps(stored))
+
+
 async def capture_instrument(
     ib: IB, name: str, icfg: HedgeInstrumentCfg, cfg: HedgeCfg, now: datetime
-) -> list[store.QuoteRecord]:
-    """One instrument's capture: spot, chain, the menu's legs quoted, the menu's rows. Raises on a
-    failure (the caller logs it and moves on to the next instrument)."""
-    spot, items = await _menu(ib, name, icfg, cfg, now)
-    return _records(
+) -> tuple[list[store.QuoteRecord], Funnel]:
+    """One instrument's capture: spot, chain, the menu's legs quoted, the menu's rows and the
+    stage counts. Raises on a failure (the caller logs it and moves on to the next instrument)."""
+    spot, items, funnel = await _menu(ib, name, icfg, cfg, now)
+    records = _records(
         name, items, default_item(items, spot), spot, now.astimezone(UTC), store.needed_contracts()
     )
+    return records, funnel
 
 
 async def quote_menu(
@@ -241,7 +329,8 @@ async def quote_menu(
     """The instrument's spot and its menu quoted now, for the bridge's buy and roll (Task 36), on
     the hedge's own connection; None on any failure (logged)."""
     try:
-        return await _menu(ib, name, icfg, cfg, now)
+        spot, items, _ = await _menu(ib, name, icfg, cfg, now)
+        return spot, items
     except Exception:
         log.warning("hedge menu: %s could not be quoted", name, exc_info=True)
         return None
@@ -249,7 +338,7 @@ async def quote_menu(
 
 async def _menu(
     ib: IB, name: str, icfg: HedgeInstrumentCfg, cfg: HedgeCfg, now: datetime
-) -> tuple[float, list[HedgeMenuItem]]:
+) -> tuple[float, list[HedgeMenuItem], Funnel]:
     und = underlying_contract(name, icfg)
     qualified = await ib.qualifyContractsAsync(und)
     if not qualified or not getattr(und, "conId", 0):
@@ -282,7 +371,10 @@ async def _menu(
     ]
     good = await qualify_options_async(ib, contracts, chunk_size=cfg.capture_max_lines)
     quotes = await quote_contracts(ib, list(good), max_lines=cfg.capture_max_lines)
-    return spot, build_menu(quotes, spot, cfg, today=today)
+    items = build_menu(quotes, spot, cfg, today=today)
+    lo, hi = cfg.dte_window
+    in_window = sum(1 for e in set(expirations) if max(lo, cfg.dte_floor) <= (e - today).days <= hi)
+    return spot, items, funnel_of(len(wanted), len(good), quotes, items, cfg, in_window)
 
 
 @dataclass
@@ -290,6 +382,7 @@ class CaptureOutcome:
     slot: str
     rows: dict[str, int] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
+    funnels: dict[str, Funnel] = field(default_factory=dict)
 
 
 async def capture_once(ib: IB, now: datetime, *, cfg: HedgeCfg | None = None) -> CaptureOutcome:
@@ -299,10 +392,20 @@ async def capture_once(ib: IB, now: datetime, *, cfg: HedgeCfg | None = None) ->
     out = CaptureOutcome(slot=now.astimezone(_ET).strftime("%Y-%m-%d %H:%M"))
     for name, icfg in cfg.instruments.items():
         try:
-            records = await capture_instrument(ib, name, icfg, cfg, now)
+            records, funnel = await capture_instrument(ib, name, icfg, cfg, now)
             out.rows[name] = store.record_capture(records)
+            out.funnels[name] = funnel
+            _store_funnel(name, funnel, now)
+            log.info(
+                "hedge capture: %s funnel %s",
+                name,
+                " ".join(f"{k}={v}" for k, v in asdict(funnel).items()),
+            )
             if not records:
-                out.errors[name] = "the menu was empty (no put in the delta band was quoted)"
+                out.errors[name] = (
+                    "the menu was empty (no put in the delta band was quoted)"
+                    f" (stage: {funnel.stage})"
+                )
         except Exception as exc:
             log.warning("hedge capture: %s failed", name, exc_info=True)
             out.errors[name] = f"{type(exc).__name__}: {exc}"
