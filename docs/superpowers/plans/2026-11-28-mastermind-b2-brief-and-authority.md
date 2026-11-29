@@ -66,6 +66,7 @@ After Section F's Task 19 and after Section H's Task 25: spawn **one opus** suba
 | **Task 3** (hedge capture funnel) | done | (with this row) | G1: `pytest -q` **7109 passed, 7 skipped, 0 failed**. G2: `ruff check .` clean, `ruff format --check` clean (965 files). G3: `mypy src` clean (439 files). G4: the nine fence files **130 passed, 5 skipped**. **Section A exit** (`test_mastermind_store`, `test_mastermind_b2_fence`, `test_hedge_capture`, `test_hedge_capture_funnel`, `test_config_keys`): **52 passed, 6 skipped** (the Task 5 and 6 marks). `tests/test_hedge_bridge.py` green in the full run | 2026-11-29 | (1) A capture with no expiry in the window, or nothing wanted, still raises as before, so the instrument keeps its last funnel (dated by its older `captured_at`) and the cause is the capture's error line; `no_expiry` and `nothing_wanted` come from `funnel_of` only. The task names no change to that raise, and the bridge's `quote_menu` returns None on it. *Cost if wrong:* `--funnel` shows an older funnel for such a day. (2) `with_delta` and `delta_in_band` count every quote, two-sided or not (`build_menu` needs a long leg's delta, not its price); `priced` is the items with a debit. *Cost if wrong:* another stage name on a mixed capture; every count is stored. (3) `capture.load_funnels()` added beside the listed interfaces, the one reader of the stored JSON (the store step and `--funnel`). *Cost if wrong:* none |
 | **Section A verification** | passed | (with this row) | Orchestrator re-run at e4f47e1: `pytest -q` **7109 passed, 7 skipped, 0 failed**; `ruff check .` clean, `ruff format --check .` 965 files; `mypy src` clean (439 files); the nine fence files 130 passed, 5 skipped; the Section A exit gate 52 passed, 6 skipped. `git diff main..HEAD` for `src/hedge/capture.py` read: the menu rules are unchanged. The Task 1 flake (`test_qualify_cache`) passed in the baseline and in this run | 2026-11-29 | The operator answered the Section A stop with "complete to the end" (2026-11-29): the between-section stops are waived for Sections B to F; entry checks, red-gate stops and the ask before merge or push stand |
 | **Section B entry** | passed | (with this row) | Check 1: the Section A verification row; the stop answered (above). Check 2: `import src.mastermind.store` exits 0; `_plan_claude_cut` `:465`, `pending = retrimmed` `:683`, `tap_only` `:858`, all as written | 2026-11-29 | none |
+| **Task 4** (the plan's validator) | done | (with this row) | G1: `pytest -q` **7120 passed, 7 skipped, 0 failed** (re-run 00:06-00:15 JST on the unchanged tree). The first run, started about 23:56 JST on 2026-11-29, read 7118 passed, 7 skipped, **2 failed**: `tests/test_write_path_invariants.py::test_no_promote_path_exists_for_a_gate_rejected_contract` and `::test_the_promote_handler_runs_the_real_rules_engine`. Cause: the run crossed local midnight: `tests/test_drain_promote.py:38` fixes `_EXPIRY = date.today() + 24` at collection and `_FakeChain.will_price` (`:92`) calls `date.today()` again at run time, so the two expiries differed by a day (`contract_not_priced`); the file passed 16 of 16 alone. G2: `ruff check .` clean, `ruff format --check` clean on the 2 files. G3: `mypy src` clean (440 files). G4: the nine fence files **130 passed, 5 skipped**. `tests/test_mastermind_plan.py` 11 passed (seen failing first) | 2026-11-30 | (1) Orchestrator ruling: committed on the green re-run; the two failures are the midnight crossing, in tests and code this task does not touch. *Cost if wrong:* a real fault in the promote tests would show again on a run that does not cross midnight (every later gate run). |
 
 ## Roadmap
 
@@ -868,7 +869,7 @@ def test_importing_the_mastermind_loads_no_wheel_layer_and_no_ib_async() -> None
 - Consumes: `src.common.fact_types.Fact`; `src.common.grounding.ground_text`.
 - Produces: `STANCES`, `HORIZON_DAYS = 45`, `MAX_FALSIFIERS = 3`, `Falsifier(fact, direction, level)`, `PlanItem(symbol, stance, max_new_lots, until_day, until_event, reasons, falsifier, note)`, `Validated(items, dropped, invalid_ids, no_falsifier)`, `parse_falsifier(raw, shown) -> Falsifier | None`, `validate_items(raw, *, shown, names, today) -> Validated`, `validate_falsifiers(raw, shown) -> tuple[tuple[Falsifier, ...], int]`, `validate_letter(raw, letters) -> str`, `validate_views(raw, *, menus, shown) -> dict[str, tuple[str, tuple[str, ...]]]`, `validate_probabilities(raw, keys) -> dict[str, float]`.
 
-- [ ] **Step 1: Write `tests/test_mastermind_plan.py`** exactly:
+- [x] **Step 1: Write `tests/test_mastermind_plan.py`** exactly:
 
 ```python
 """Mastermind B2 Task 4: per-item validation of the plan (spec §9.3, §8.6)."""
@@ -1031,8 +1032,8 @@ def test_probabilities_are_numbers_in_zero_one_for_posed_questions() -> None:
     assert out == {"q1": 0.62, "q5": 0.0}
 ```
 
-- [ ] **Step 2: Run** it. Expected: FAIL (`ModuleNotFoundError`).
-- [ ] **Step 3: Create `src/mastermind/plan.py`** exactly:
+- [x] **Step 2: Run** it. Expected: FAIL (`ModuleNotFoundError`).
+- [x] **Step 3: Create `src/mastermind/plan.py`** exactly:
 
 ```python
 """The plan's validator (Mastermind B2 Task 4; spec §9.3, §8.6).
@@ -1244,8 +1245,8 @@ def validate_probabilities(raw: object, keys: Collection[str]) -> dict[str, floa
     return out
 ```
 
-- [ ] **Step 4: Run** it. Expected: 11 passed.
-- [ ] **Step 5: Commit** `feat(mastermind): the plan's per-item validator`, with the Progress log row.
+- [x] **Step 4: Run** it. Expected: 11 passed.
+- [x] **Step 5: Commit** `feat(mastermind): the plan's per-item validator`, with the Progress log row.
 
 ### Task 5: The two views
 
