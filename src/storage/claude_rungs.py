@@ -9,7 +9,9 @@ lever's ``apply_live`` flag. ``automation.paper_skip_promotion_gate`` is never r
 earned without evidence defeats the point.
 
 The engine never imports this module: the sender reads ``applies("cut")`` and passes a plain bool
-to ``regime_limits.cut_applies``. Deterministic tier: no enrichment import, no LLM output.
+to ``regime_limits.cut_applies``. ``plan_cap`` (Mastermind B2, R-B5) is the Mastermind plan's
+input to the same cut: the sender applies it only while both levers read above R0. Deterministic
+tier: no enrichment import, no LLM output.
 """
 
 from __future__ import annotations
@@ -39,7 +41,9 @@ class Lever:
     rungs: tuple[str, str]  # (shadow, granted)
     shipped: str  # the rung an unstored lever reads
     risk: Literal["reducing", "changing"]
-    call_kind: Literal["review", "roll", "none"]  # whose review_outcomes stamp its window
+    # whose stamps make its window: review_outcomes (review, roll) or the Mastermind's briefs
+    call_kind: Literal["review", "roll", "brief", "none"]
+    prereg: str = "b1-v1"  # the pre-registration its evidence report must be under
 
 
 LEVERS: dict[str, Lever] = {
@@ -47,6 +51,8 @@ LEVERS: dict[str, Lever] = {
     "select": Lever("select", ("R0", "R2"), "R0", "reducing", "review"),
     "exits": Lever("exits", ("R0", "X2"), "R0", "reducing", "roll"),
     "repair": Lever("repair", ("R0", "R5-R"), "R0", "changing", "none"),
+    # docs/runs/run-2/preregistration-mastermind-b2.md
+    "plan_cap": Lever("plan_cap", ("R0", "R1"), "R0", "reducing", "brief", "b2-v1"),
 }
 
 
@@ -124,8 +130,13 @@ def _sha256(path: Path) -> str:
 
 
 def latest_window(call_kind: str) -> dict | None:
-    """The newest ``review_outcomes`` stamp of *call_kind* (model, effort, prompt hash, context
-    version), or None. Imported lazily: the table is Task 16's."""
+    """The newest stamp of *call_kind*: ``review_outcomes`` for a review or a roll (B1 Task 16),
+    the newest CLI brief in ``data/mastermind.db`` for ``brief`` (B2, through the read-only
+    ``src/common/brief_view.py``). Imported lazily."""
+    if call_kind == "brief":
+        from src.common.brief_view import latest_window as _brief
+
+        return _brief()
     from src.storage.review_outcomes import latest_window as _latest
 
     return _latest(call_kind)
@@ -135,9 +146,10 @@ _STAMP_KEYS = ("model", "effort", "prompt_hash", "context_version")
 
 
 def _stamp(window: object) -> object:
-    """The four keys that stamp a measurement window on ``review_outcomes``. The report's window
-    also names the pre-registration version, which ``_evidence_blockers`` checks on its own, so
-    only the stamp keys are compared; anything that is not a mapping compares as it is."""
+    """The four keys that stamp a measurement window (a review's, a roll's or a brief's). The
+    report's window also names the pre-registration version, which ``_evidence_blockers`` checks
+    on its own, so only the stamp keys are compared; anything that is not a mapping compares as
+    it is."""
     if isinstance(window, dict):
         return {k: window.get(k) for k in _STAMP_KEYS}
     return window
@@ -158,8 +170,8 @@ def _evidence_blockers(lever: Lever) -> list[str]:
     blockers: list[str] = []
     if report.get("lever") != lever.name:
         blockers.append(f"the report is for {report.get('lever')!r}, not {lever.name!r}")
-    if report.get("prereg_version") != PREREG_VERSION:
-        blockers.append(f"the report is not under pre-registration {PREREG_VERSION}")
+    if report.get("prereg_version") != lever.prereg:
+        blockers.append(f"the report is not under pre-registration {lever.prereg}")
     if report.get("bars_met") is not True:
         blockers.append("the report does not meet the pre-registered bars")
     if lever.call_kind != "none" and _stamp(report.get("window")) != _stamp(
@@ -170,7 +182,8 @@ def _evidence_blockers(lever: Lever) -> list[str]:
 
 
 def _apply_live(lever: Lever) -> bool:
-    if lever.name == "cut":
+    # the plan input is a second input to the cut's exception, so one flag covers both (R-B5)
+    if lever.name in ("cut", "plan_cap"):
         return bool(get_claude_cut_cfg().apply_live)
     return lever.name in set(get_config().claude.rungs.apply_live)
 
@@ -214,7 +227,7 @@ def sign_off(name: str, report: Path, *, signed_by: str) -> None:
     when the report is not for this lever, not under this pre-registration, or misses its bars."""
     lever = _lever(name)
     data = json.loads(report.read_text(encoding="utf-8"))
-    if data.get("lever") != lever.name or data.get("prereg_version") != PREREG_VERSION:
+    if data.get("lever") != lever.name or data.get("prereg_version") != lever.prereg:
         raise ValueError("the report is not this lever's under this pre-registration")
     if data.get("bars_met") is not True:
         raise ValueError("the report does not meet the pre-registered bars")
@@ -225,7 +238,7 @@ def sign_off(name: str, report: Path, *, signed_by: str) -> None:
                 "report": str(report.resolve()),
                 "sha256": _sha256(report),
                 "window": data.get("window"),
-                "prereg_version": PREREG_VERSION,
+                "prereg_version": lever.prereg,
                 "signed_by": signed_by,
                 "signed_at": datetime.now(UTC).isoformat(),
             }

@@ -170,7 +170,7 @@ def test_rungs_list_every_lever_with_its_blockers(b1_client, monkeypatch) -> Non
     monkeypatch.setattr(st, "gate_status", lambda today=None: (False, ("no boundary",)))
     body = b1_client.get("/claude/rungs", headers=OWNER).json()
     by = {r["lever"]: r for r in body}
-    assert list(by) == ["cut", "select", "exits", "repair"]
+    assert list(by) == ["cut", "select", "exits", "repair", "plan_cap"]
     # cut ships at its granted rung: nothing left to promote to.
     assert by["cut"]["rung"] == "R1" and by["cut"]["granted_rung"] == "R1"
     assert by["cut"]["source"] == "shipped" and by["cut"]["blockers"] == []
