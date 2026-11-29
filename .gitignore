@@ -49,6 +49,7 @@ data/*.lock
 data/*.parquet
 data/*.sqlite
 data/eod_scheduler_state.json
+data/mastermind_scheduler_state.json
 data/watchdog_state.json
 data/sentiment_history.json
 data/value_keep_fresh.json

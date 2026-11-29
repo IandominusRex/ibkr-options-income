@@ -61,6 +61,7 @@ After Section F's Task 19 and after Section H's Task 25: spawn **one opus** suba
 | **Plan written** | done | (this file, committed on `main`) | Prototyped on a code-only copy of `main` at 4d7c05a (`git archive`, the main `.venv` symlinked, `init_db()` run): Task 1's store and config, Task 2's fence, Task 4's validator, Task 5's `plan_view`, Task 6's clamp, availability log, sender and send-time re-read, Task 20's `HedgeHpCfg` and `banked_units`, Task 21's menu, Task 23's `HpContext` and `validate_hedge` branch. **104 new tests green** (`test_plan_view` 14, `test_plan_input` 30, `test_mastermind_plan` 11, `test_validate_hedge_hp` 23, `test_hp_menu` 6, `test_mastermind_b2_fence` 14; `banked_units` 6, run apart); ruff clean and format clean (909 files); mypy clean (443 files); the nine fence files 134 passed, apart from the not-a-git-repo gitignore test. Full suite on a pristine copy: base 7,090 passed / 3 failed / 1 skipped; prototype 7,188 passed (+98) / 3 failed / 1 skipped; the 3 are the same three gitignore tests (no `.git` in a code-only copy), compared test by test. Two fence trips found and fixed in the prototype: `tests/test_regime_fence.py::test_claude_cut_is_the_only_llm_value_reaching_contracts` (the review's `max_contracts` may be read only as a `claude_cut` argument and every count reaching an order must be a `claude_cut` result: Task 6's sender code is shaped by it), and the import probe (the fact layer loads `src.engine.stabilisation`: `TRANSITIVE_ALLOWED`). A first full run contaminated by edits made while it ran showed 10 spurious failures; it was discarded | 2026-11-28 | Rulings R-A1 to R-H3 below, made up front. Prerequisites measured 2026-11-28 (read-only): see "B2's prerequisites" |
 | **A0 setup** | done | (with this row) | Worktree `.claude/worktrees/mastermind-b2` on `feat/mastermind-b2` from `main` 756bb32; `.venv` and `web/node_modules` symlinked; `init_db()` run (the worktree's own `data/income_system.db`, no private config, no `.env`). Baseline: `pytest -q` **7093 passed, 1 skipped, 0 failed**; `ruff check .` clean; `ruff format --check .` 960 files already formatted; `mypy src` clean (437 files); the eight fence files **121 passed** (the B2 fence does not exist yet) | 2026-11-29 | none |
 | **Section A entry** | passed | (with this row) | Check 1: the A0 row above. Check 2: every daemon in `ps` started 2026-11-29 22:48-22:49 JST, after 2d87734 (2026-11-25 22:59 +0900); `main` 756bb32 is one commit on 4d7c05a touching only this plan file. Check 3: `claude_cut` `:918`, `class Config(BaseModel)` `:3204`, `capture_once` `:295`, all as written | 2026-11-29 | none |
+| **Task 1** (database and config) | done | (with this row) | G1: `pytest -q` **7097 passed, 2 skipped, 0 failed** (a first full run of the same tree failed one test, `tests/test_qualify_cache.py::test_answers_are_kept_when_the_symbol_is_cancelled_mid_qualification`: a 0.3 s `wait_for` around a SQLite-backed cache write, in code this task does not touch; the file passed 8 of 8 times alone and the unchanged full re-run was green). G2: `ruff check .` clean, `ruff format --check` clean on the 5 touched Python files. G3: `mypy src` clean (439 files). G4: the eight fence files **121 passed** (the B2 fence arrives in Task 2). `tests/test_mastermind_store.py` 4 passed, 1 skipped (Task 5) | 2026-11-29 | (1) `get_config()` also builds the field (`mastermind=MastermindCfg(**(settings.get("mastermind") or {}))`): the file list names the field, not the loader, and `Config` is built keyword by keyword, so without it the operator's `mastermind:` block (and `enabled: true`) would be ignored; one added test, `test_get_config_reads_the_mastermind_block`, seen failing without the line. *Cost if wrong:* none, one loader line. |
 
 ## Roadmap
 
@@ -231,13 +232,13 @@ Every open engineering choice is settled here, with what it costs if it is wrong
 **Interfaces:**
 - Produces: `MastermindCfg` (fields below), `Config.mastermind`, `Config.mastermind_db_url_abs() -> str`, `Config.mastermind_workdir() -> Path`; `src.mastermind.store`: `MastermindBase`, the eight `Mm*Row` classes, `get_mastermind_engine()`, `reset_engine()`, `init_mastermind_db()`, `mastermind_session()` (a context manager yielding a `Session`, commit on exit), `_resolve_url()` (patched in tests).
 
-- [ ] **Step 1: Write `tests/test_mastermind_store.py`** with:
+- [x] **Step 1: Write `tests/test_mastermind_store.py`** with:
   - `test_init_creates_only_mastermind_tables`: point `store._resolve_url` at `tmp_path / "mastermind.db"`, `reset_engine()`, `init_mastermind_db()`; `sqlite3` lists exactly `{"mm_runs", "mm_briefs", "mm_plan_items", "mm_checks", "mm_views", "mm_probabilities", "mm_hp_letters", "mm_stances"}`; `MastermindBase.metadata.tables` and `src.storage.models.Base.metadata.tables` share no name.
   - `test_a_session_commits_and_rolls_back`: a row added in a session that raises is not stored; one in a clean session is.
   - `test_the_shipped_config_is_off_and_outside_the_repo`: `get_config().mastermind.enabled is False`, `model == "opus"`, `timeout_seconds == 420.0`, `brief_retries == 1`, `amendments_per_day == 3`, `intraday_amendments_per_day == 2`, `pause_minutes == 20`, `holdout_pct == 25`; `MastermindCfg(workdir=str(ROOT / "x"))` raises `ValidationError`; `MastermindCfg(brief_time="5:30")` raises.
   - `test_the_conftest_keeps_tests_off_the_operators_file`: `store._resolve_url()` does not end in `/data/mastermind.db` under the repo, and `src.common.plan_view._path()` (Task 5; mark the test `skipif` the module is absent until then) points under the session temp dir.
-- [ ] **Step 2: Run** `python -m pytest -q tests/test_mastermind_store.py`. Expected: FAIL (`ModuleNotFoundError: src.mastermind`).
-- [ ] **Step 3: Create `src/mastermind/__init__.py` and `src/mastermind/store.py`** (all eight tables prototyped green):
+- [x] **Step 2: Run** `python -m pytest -q tests/test_mastermind_store.py`. Expected: FAIL (`ModuleNotFoundError: src.mastermind`).
+- [x] **Step 3: Create `src/mastermind/__init__.py` and `src/mastermind/store.py`** (all eight tables prototyped green):
 
 ```python
 """The Mastermind (spec §9, §12): the post-close brief, the pre-open check and amendments.
@@ -510,7 +511,7 @@ def mastermind_session() -> Iterator[Session]:
         s.close()
 ```
 
-- [ ] **Step 4: `MastermindCfg`** in `src/common/config.py`, exactly:
+- [x] **Step 4: `MastermindCfg`** in `src/common/config.py`, exactly:
 
 ```python
 class MastermindCfg(BaseModel):
@@ -581,7 +582,7 @@ class MastermindCfg(BaseModel):
         return Path(self.mastermind.workdir).expanduser()
 ```
 
-- [ ] **Step 5: The conftest fixture**, exactly:
+- [x] **Step 5: The conftest fixture**, exactly:
 
 ```python
 @pytest.fixture(autouse=True)
@@ -598,9 +599,9 @@ def _mastermind_db_in_tmp(monkeypatch, tmp_path_factory):
 ```
 
   In this commit leave out the fixture's `src.common.plan_view._path` line (the module arrives in Task 5, and a string target that cannot be imported fails even with `raising=False`); Task 5 adds it back exactly as shown.
-- [ ] **Step 6: The example config.** Append to `config/examples/settings.yaml` a `mastermind:` block listing every `MastermindCfg` field with its default and a one-line comment (copy the field comments); first line `# Mastermind B2 (spec §9, §12): the post-close brief, the 08:45 check, amendments. Off until the claim audit passes 4 weeks (SETUP.md §23).`
-- [ ] **Step 7: Run** the Step 1 file and `tests/test_config_keys.py`. Expected: PASS.
-- [ ] **Step 8: Commit** `feat(mastermind): data/mastermind.db, its base and the mastermind config block`, with the Progress log row.
+- [x] **Step 6: The example config.** Append to `config/examples/settings.yaml` a `mastermind:` block listing every `MastermindCfg` field with its default and a one-line comment (copy the field comments); first line `# Mastermind B2 (spec §9, §12): the post-close brief, the 08:45 check, amendments. Off until the claim audit passes 4 weeks (SETUP.md §23).`
+- [x] **Step 7: Run** the Step 1 file and `tests/test_config_keys.py`. Expected: PASS.
+- [x] **Step 8: Commit** `feat(mastermind): data/mastermind.db, its base and the mastermind config block`, with the Progress log row.
 
 ### Task 2: The B2 fence
 

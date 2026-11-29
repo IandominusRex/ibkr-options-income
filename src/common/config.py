@@ -3201,6 +3201,58 @@ class CcTimingCfg(_KeyedCfg):
     breakout: CcBreakoutCfg = Field(default_factory=CcBreakoutCfg)
 
 
+class MastermindCfg(BaseModel):
+    """The Mastermind's one-shot brief, pre-open check and amendments (Mastermind B2; spec §9, §12).
+
+    ``enabled`` false (shipped) means the launcher schedules nothing and ``scripts.run_mastermind``
+    exits at once; nothing else changes. Every call is a slim ``claude -p`` from ``workdir``
+    (outside the repo); Ollama never plans (§9.4, D8)."""
+
+    enabled: bool = False
+    db_url: str = "sqlite:///data/mastermind.db"
+    brief_time: str = "17:30"  # ET, trading days: the post-close brief (Opus)
+    check_time: str = "08:45"  # ET, trading days: the deterministic pre-open check
+    amend_deadline: str = "09:20"  # ET: a pre-open amendment not done by now is recorded late
+    intraday_from: str = "09:30"  # ET: intraday amendments on a trigger, from ...
+    intraday_until: str = "15:00"  # ... until (the entry cutoff)
+    trigger_poll_minutes: int = Field(default=5, ge=1)
+    model: str = "opus"  # the brief's and the amendments' model (a CLI alias or an id)
+    effort: Literal["", "low", "medium", "high", "xhigh", "max"] = "high"
+    degrade_model: str = ""  # on a usage limit only, one retry on this model ("" = none)
+    timeout_seconds: float = Field(default=420.0, gt=0)  # one CLI call (§9.4: 420 s)
+    run_timeout_minutes: int = Field(default=20, ge=1)  # the launcher kills a run past this
+    brief_retries: int = Field(default=1, ge=0, le=1)  # §9.4: brief 1 + 1 retry
+    amendments_per_day: int = Field(default=3, ge=0, le=3)  # §9.4: all amendments, a day
+    intraday_amendments_per_day: int = Field(default=2, ge=0, le=2)  # §9.1: <= 2 on a trigger
+    pause_minutes: int = Field(default=20, ge=0, le=20)  # §9.1: only once the plan input applies
+    holdout_pct: int = Field(default=25, ge=0, le=100)  # §11.2: scans whose reviewer sees no plan
+    max_new_lots: int = Field(default=20, ge=0)  # the clamp on an item's max_new_lots
+    facts_max_tokens: int = Field(default=16000, ge=0)  # the fact blocks in the brief
+    prompt_max_tokens: int = Field(default=40000, ge=1000)  # a larger brief is not sent
+    gap_atr: float = Field(default=1.5, gt=0)  # the 08:45 check: an overnight gap this many ATR
+    name_move_atr: float = Field(default=2.0, gt=0)  # intraday trigger: a held name +/- this ATR
+    index_shock_pct: float = Field(default=2.0, gt=0)  # intraday trigger: SPY or QQQ -this %
+    probability_questions: int = Field(default=5, ge=0, le=10)  # §11.4: the guardrail's count
+    workdir: str = "~/.cache/ibkr-mastermind"
+
+    @field_validator(
+        "brief_time", "check_time", "amend_deadline", "intraday_from", "intraday_until"
+    )
+    @classmethod
+    def _times(cls, v: str) -> str:
+        return _hhmm(v)
+
+    @field_validator("workdir")
+    @classmethod
+    def _outside_repo(cls, v: str) -> str:
+        p = Path(v).expanduser()
+        if not p.is_absolute():
+            raise ValueError("mastermind.workdir must be absolute or start with ~")
+        if p.resolve() == ROOT or ROOT in p.resolve().parents:
+            raise ValueError("mastermind.workdir must be outside the repo")
+        return v
+
+
 class Config(BaseModel):
     """Top-level config: settings.yaml sections + the rules/universe/weights dicts."""
 
@@ -3225,6 +3277,7 @@ class Config(BaseModel):
     news: NewsCfg = Field(default_factory=NewsCfg)
     web: WebCfg = Field(default_factory=WebCfg)
     value: ValueCfg = Field(default_factory=ValueCfg)
+    mastermind: MastermindCfg = Field(default_factory=MastermindCfg)
     # These three stay as plain dicts — they are tuning tables, not typed schemas,
     # so users can extend them in YAML without touching code.
     risk: dict[str, Any]
@@ -3280,6 +3333,18 @@ class Config(BaseModel):
             rel = url[len("sqlite:///") :]
             return f"sqlite:///{(ROOT / rel).as_posix()}"
         return url
+
+    def mastermind_db_url_abs(self) -> str:
+        """Resolve the relative mastermind sqlite path against the project root."""
+        url = self.mastermind.db_url
+        if url.startswith("sqlite:///") and not url.startswith("sqlite:////"):
+            rel = url[len("sqlite:///") :]
+            return f"sqlite:///{(ROOT / rel).as_posix()}"
+        return url
+
+    def mastermind_workdir(self) -> Path:
+        """Where the brief's headless calls run: ``~`` expanded, outside the repo (validated)."""
+        return Path(self.mastermind.workdir).expanduser()
 
     def contract_cache_url_abs(self) -> str:
         """Resolve the relative contract-cache sqlite path against the project root."""
@@ -3439,6 +3504,7 @@ def get_config() -> Config:
         news=NewsCfg(**_load_yaml("news.yaml")),
         web=WebCfg(**(settings.get("web") or {})),
         value=ValueCfg(**_load_yaml("value.yaml")),
+        mastermind=MastermindCfg(**(settings.get("mastermind") or {})),
         risk=_load_yaml("risk_limits.yaml"),
         universe=_load_yaml("universe.yaml"),
         weights=_load_yaml("scoring_weights.yaml"),

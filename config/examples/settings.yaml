@@ -591,3 +591,32 @@ web:
   # Monthly income target, as a percent of the account's month-start net liquidation value
   # (1.0 = 1% a month). null = no target: Home's pay card says "No target set".
   monthly_income_target_pct: null
+
+# Mastermind B2 (spec §9, §12): the post-close brief, the 08:45 check, amendments. Off until the claim audit passes 4 weeks (SETUP.md §23).
+mastermind:
+  enabled: false                   # false: the launcher schedules nothing and the process exits at once
+  db_url: sqlite:///data/mastermind.db   # the Mastermind's own SQLite file
+  brief_time: "17:30"              # ET, trading days: the post-close brief (Opus)
+  check_time: "08:45"              # ET, trading days: the deterministic pre-open check
+  amend_deadline: "09:20"          # ET: a pre-open amendment not done by now is recorded late
+  intraday_from: "09:30"           # ET: intraday amendments on a trigger, from ...
+  intraday_until: "15:00"          # ... until (the entry cutoff)
+  trigger_poll_minutes: 5          # minutes between the launcher's polls for an intraday trigger
+  model: opus                      # the brief's and the amendments' model (a CLI alias or an id)
+  effort: high                     # the CLI effort level ("" = the CLI's default)
+  degrade_model: ""                # on a usage limit only, one retry on this model ("" = none)
+  timeout_seconds: 420             # one CLI call (§9.4: 420 s)
+  run_timeout_minutes: 20          # the launcher kills a run past this
+  brief_retries: 1                 # §9.4: brief 1 + 1 retry
+  amendments_per_day: 3            # §9.4: all amendments, a day
+  intraday_amendments_per_day: 2   # §9.1: <= 2 on a trigger
+  pause_minutes: 20                # §9.1: only once the plan input applies
+  holdout_pct: 25                  # §11.2: scans whose reviewer sees no plan
+  max_new_lots: 20                 # the clamp on an item's max_new_lots
+  facts_max_tokens: 16000          # the fact blocks in the brief
+  prompt_max_tokens: 40000         # a larger brief is not sent
+  gap_atr: 1.5                     # the 08:45 check: an overnight gap this many ATR
+  name_move_atr: 2.0               # intraday trigger: a held name +/- this ATR
+  index_shock_pct: 2.0             # intraday trigger: SPY or QQQ -this %
+  probability_questions: 5         # §11.4: the guardrail's count
+  workdir: ~/.cache/ibkr-mastermind   # where the headless calls run (outside the repo)

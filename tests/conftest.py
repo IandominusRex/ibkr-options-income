@@ -108,6 +108,18 @@ def _hedge_view_in_tmp(monkeypatch, tmp_path_factory):
     )
 
 
+@pytest.fixture(autouse=True)
+def _mastermind_db_in_tmp(monkeypatch, tmp_path_factory):
+    """The trading path reads the plan through src/common/plan_view.py (Mastermind B2). No test
+    may read or write the operator's data/mastermind.db: by default the views point at a file
+    that does not exist (no plan) and the store at a per-session temp file; a test that needs a
+    plan patches ``_path`` / ``_resolve_url`` itself."""
+    base = tmp_path_factory.getbasetemp()
+    monkeypatch.setattr(
+        "src.mastermind.store._resolve_url", lambda: f"sqlite:///{base / 'mm' / 'mastermind.db'}"
+    )
+
+
 @pytest.fixture()
 def hedge_db(tmp_path, monkeypatch):
     """An isolated trading DB with src/common/hedge_view.py reading the same file (Task 33)."""
