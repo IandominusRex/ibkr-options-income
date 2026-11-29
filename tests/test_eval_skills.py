@@ -134,6 +134,11 @@ _ENRICHMENT_ONLY = (
     "src.common.value_text",
     # The fact layer as prompt text (Mastermind B1 Task 15): prompt text only
     "src.claude.fact_context",
+    # The Mastermind, the window onto its briefs for everyone else and the PLAN block (Mastermind B2
+    # Task 2; the last two arrive in Tasks 5 and 13)
+    "src.mastermind",
+    "src.common.brief_view",
+    "src.claude.plan_context",
 )
 
 

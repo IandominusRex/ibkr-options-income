@@ -62,6 +62,7 @@ After Section F's Task 19 and after Section H's Task 25: spawn **one opus** suba
 | **A0 setup** | done | (with this row) | Worktree `.claude/worktrees/mastermind-b2` on `feat/mastermind-b2` from `main` 756bb32; `.venv` and `web/node_modules` symlinked; `init_db()` run (the worktree's own `data/income_system.db`, no private config, no `.env`). Baseline: `pytest -q` **7093 passed, 1 skipped, 0 failed**; `ruff check .` clean; `ruff format --check .` 960 files already formatted; `mypy src` clean (437 files); the eight fence files **121 passed** (the B2 fence does not exist yet) | 2026-11-29 | none |
 | **Section A entry** | passed | (with this row) | Check 1: the A0 row above. Check 2: every daemon in `ps` started 2026-11-29 22:48-22:49 JST, after 2d87734 (2026-11-25 22:59 +0900); `main` 756bb32 is one commit on 4d7c05a touching only this plan file. Check 3: `claude_cut` `:918`, `class Config(BaseModel)` `:3204`, `capture_once` `:295`, all as written | 2026-11-29 | none |
 | **Task 1** (database and config) | done | (with this row) | G1: `pytest -q` **7097 passed, 2 skipped, 0 failed** (a first full run of the same tree failed one test, `tests/test_qualify_cache.py::test_answers_are_kept_when_the_symbol_is_cancelled_mid_qualification`: a 0.3 s `wait_for` around a SQLite-backed cache write, in code this task does not touch; the file passed 8 of 8 times alone and the unchanged full re-run was green). G2: `ruff check .` clean, `ruff format --check` clean on the 5 touched Python files. G3: `mypy src` clean (439 files). G4: the eight fence files **121 passed** (the B2 fence arrives in Task 2). `tests/test_mastermind_store.py` 4 passed, 1 skipped (Task 5) | 2026-11-29 | (1) `get_config()` also builds the field (`mastermind=MastermindCfg(**(settings.get("mastermind") or {}))`): the file list names the field, not the loader, and `Config` is built keyword by keyword, so without it the operator's `mastermind:` block (and `enabled: true`) would be ignored; one added test, `test_get_config_reads_the_mastermind_block`, seen failing without the line. *Cost if wrong:* none, one loader line. |
+| **Task 2** (the B2 fence) | done | (with this row) | G1: `pytest -q` **7106 passed, 7 skipped, 0 failed**. G2: `ruff check .` clean, `ruff format --check` clean on the 3 touched files. G3: `mypy src` clean (439 files). G4: the nine fence files **130 passed, 5 skipped** (the Task 5 and Task 6 marks). Guards checked against temporary violating modules (removed): all 8 un-skipped B2 guards that can fail did, and so did the two list edits (`test_eval_skills`, `test_regime_fence`) | 2026-11-29 | (1) `import pytest` added to the given fence file: the code block omits it and the step's skip marks need it. *Cost if wrong:* none. |
 
 ## Roadmap
 
@@ -609,7 +610,7 @@ def _mastermind_db_in_tmp(monkeypatch, tmp_path_factory):
 
 **Interfaces:** Produces the fence constants later tasks extend: `FORBIDDEN_FOR_MASTERMIND`, `CLAUDE_ALLOWED`, `NOT_MASTERMIND`, `TRANSITIVE_ALLOWED`, `VIEWS`.
 
-- [ ] **Step 1: Write `tests/test_mastermind_b2_fence.py`** exactly as below (prototyped green against Tasks 1, 4-6). In this commit decorate with `@pytest.mark.skip(reason="Task 5")` `test_the_views_are_read_only_plain_sql_and_import_only_config`, `test_plan_view_returns_only_clamped_ints_enums_and_letters` and `test_an_ollama_plan_never_yields_a_cap_or_an_hp_letter`, and with `@pytest.mark.skip(reason="Task 6")` `test_the_send_time_regate_rereads_plan_view` and `test_claude_cuts_plan_input_ignores_a_non_cli_backend`; Tasks 5 and 6 remove the decorators.
+- [x] **Step 1: Write `tests/test_mastermind_b2_fence.py`** exactly as below (prototyped green against Tasks 1, 4-6). In this commit decorate with `@pytest.mark.skip(reason="Task 5")` `test_the_views_are_read_only_plain_sql_and_import_only_config`, `test_plan_view_returns_only_clamped_ints_enums_and_letters` and `test_an_ollama_plan_never_yields_a_cap_or_an_hp_letter`, and with `@pytest.mark.skip(reason="Task 6")` `test_the_send_time_regate_rereads_plan_view` and `test_claude_cuts_plan_input_ignores_a_non_cli_backend`; Tasks 5 and 6 remove the decorators.
 
 ```python
 """Mastermind B2's fence (spec §12, hard lines 7-11; plan Global Constraints), in the style of
@@ -829,8 +830,8 @@ def test_importing_the_mastermind_loads_no_wheel_layer_and_no_ib_async() -> None
     assert bad == []
 ```
 
-- [ ] **Step 2: Run** it and the three edited fence files. Expected: PASS (the import probe sees only `src.mastermind` and `src.mastermind.store`).
-- [ ] **Step 3: Commit** `test(mastermind): the B2 fence`, with the Progress log row.
+- [x] **Step 2: Run** it and the three edited fence files. Expected: PASS (the import probe sees only `src.mastermind` and `src.mastermind.store`).
+- [x] **Step 3: Commit** `test(mastermind): the B2 fence`, with the Progress log row.
 
 ### Task 3: The hedge capture funnel (the QQQ diagnosis)
 

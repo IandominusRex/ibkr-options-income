@@ -30,6 +30,9 @@ ENRICHMENT = (
     "src.analytics.market_conditions",
     "src.analytics.sentiment",
     "src.analytics.sector_context",
+    # Mastermind B2 Task 2: the brief is enrichment; the trading side reads it only through
+    # src/common/plan_view.py
+    "src.mastermind",
 )
 # The deterministic regime, ladder and sizing modules (the plan's Global Constraints list).
 # `breakout.py` arrives with the covered-call timing work; it is picked up when it exists.
@@ -99,6 +102,14 @@ DETERMINISTIC = sorted(
         SRC / "execution" / "discretionary_orders.py",
         # Mastermind B1 Task 23: Claude's rungs (the engine reads one only as a plain bool)
         SRC / "storage" / "claude_rungs.py",
+        # Mastermind B2 Task 5: the trading path's read-only view of the plan
+        SRC / "common" / "plan_view.py",
+        # Mastermind B2 Task 6: the plan input's availability log
+        SRC / "storage" / "plan_caps.py",
+        # Mastermind B2 Task 11: the intraday triggers the trading process writes
+        SRC / "storage" / "mastermind_triggers.py",
+        # Mastermind B2 Task 20: the paper put budget's state
+        SRC / "storage" / "hp_state.py",
     }
 )
 
