@@ -8,7 +8,7 @@ row written by the Claude CLI (``backend == "cli"``) and not failed is read: an 
 failed or missing plan returns nothing, which means the deterministic system (§3 line 7, §9.3).
 Nothing here raises: an unreadable file reads as no plan.
 
-It is re-read at send time (``src/execution/executor.py``): a plan built at 17:30 applies at
+It is re-read at send time (``src/execution/approval.py``): a plan built at 17:30 applies at
 15:00 the next day under a possibly different regime.
 """
 

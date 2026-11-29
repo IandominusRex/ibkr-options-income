@@ -1339,3 +1339,41 @@ class DiscretionaryIntentRow(Base):
     numbers: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     order_ref: Mapped[str | None] = mapped_column(String(48), nullable=True)
     result: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class PlanCapRecordRow(Base):
+    """The plan input's availability log (Mastermind B2 Task 6; spec §10.1, D1): one row per
+    auto-opened cash-secured put the sender considered (``phase="queue"``) and per send-time
+    re-read of the plan (``phase="send"``). ``plan_stance`` / ``plan_cap`` / ``brief_id`` are
+    today's CLI plan item for the name (null: no plan item; ``plan_state`` says whether the day
+    had a plan at all), ``plan_room`` the cap less what the name already opened today,
+    ``review_cut`` what the review alone gives, ``with_plan`` what both give
+    (``min(det, review, plan)``), ``plan_attr`` / ``review_attr`` the contracts each input takes,
+    plan first and the review on the remainder, and ``applied`` whether the plan's part changed
+    what was queued or sent (the ``plan_cap`` rung above R0). Written only by
+    ``src/storage/plan_caps.py``; nothing on the trading path reads a row back."""
+
+    __tablename__ = "plan_cap_records"
+    __table_args__ = (
+        UniqueConstraint("candidate_id", "phase", "day", name="uq_plan_cap_records_key"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)  # naive UTC
+    day: Mapped[date] = mapped_column(Date, index=True)  # the ET session
+    phase: Mapped[str] = mapped_column(String(8))  # queue | send
+    candidate_id: Mapped[str] = mapped_column(String(64), index=True)
+    underlying: Mapped[str] = mapped_column(String(16), index=True)
+    deterministic: Mapped[int] = mapped_column(Integer)
+    plan_state: Mapped[str] = mapped_column(String(8))  # plan | none (no CLI plan item today)
+    plan_stance: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    plan_cap: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    plan_room: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    brief_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    review_backend: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    review_cut: Mapped[int] = mapped_column(Integer)
+    with_plan: Mapped[int] = mapped_column(Integer)
+    plan_attr: Mapped[int] = mapped_column(Integer, default=0)
+    review_attr: Mapped[int] = mapped_column(Integer, default=0)
+    applied: Mapped[bool] = mapped_column(Boolean, default=False)
+    why: Mapped[str | None] = mapped_column(String(24), nullable=True)

@@ -915,23 +915,43 @@ def sizing_note(
     )
 
 
-def claude_cut(deterministic: int, suggested: int | None, backend: str | None) -> int:
-    """The contract count to send after Claude's size suggestion: the deterministic size, or a
-    smaller number Claude chose. The one place an LLM value reaches a size, and it can only lower.
+def claude_cut(
+    deterministic: int,
+    suggested: int | None,
+    backend: str | None,
+    *,
+    plan_cap: int | None = None,
+    plan_backend: str | None = None,
+) -> int:
+    """The contract count to send after Claude's size suggestion and the plan's cap: the
+    deterministic size, or a smaller number. The one place an LLM value reaches a size, and it
+    can only lower: ``min(deterministic, review_cut, plan_cap)`` (Mastermind spec §10.1, D1).
 
-    Returns *suggested* only when the review came from the Claude CLI (``backend == "cli"``: a
-    local model's number is never applied), *suggested* is a plain integer (not a bool, a float or
-    text) and ``0 <= suggested <= deterministic``. Everything else (a missing value, a negative, a
-    number above the card, an unknown or absent backend) returns *deterministic*. ``0`` means "not
-    now". Pure: takes plain values, imports nothing from the reasoning layer.
+    The review's *suggested* counts only when the review came from the Claude CLI (``backend ==
+    "cli"``: a local model's number is never applied), is a plain integer (not a bool, a float or
+    text) and ``0 <= suggested <= deterministic``. The plan's *plan_cap* (the clamped cap
+    ``src/common/plan_view.py`` returns, less what the name already opened today) counts only when
+    the plan came from the CLI (``plan_backend == "cli"``) and is a plain integer ``>= 0``; above
+    *deterministic* it changes nothing. Everything else returns what the other input allows, and
+    with neither, *deterministic*. ``0`` means "not now". Pure: takes plain values, imports
+    nothing from the reasoning layer.
     """
-    if backend != "cli":
-        return deterministic
-    if not isinstance(suggested, int) or isinstance(suggested, bool):
-        return deterministic
-    if not 0 <= suggested <= deterministic:
-        return deterministic
-    return suggested
+    n = deterministic
+    if (
+        backend == "cli"
+        and isinstance(suggested, int)
+        and not isinstance(suggested, bool)
+        and 0 <= suggested <= deterministic
+    ):
+        n = suggested
+    if (
+        plan_backend == "cli"
+        and isinstance(plan_cap, int)
+        and not isinstance(plan_cap, bool)
+        and plan_cap >= 0
+    ):
+        n = min(n, plan_cap)
+    return n
 
 
 def cut_applies(

@@ -11,8 +11,8 @@ import hashlib
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import IntegrityError
@@ -20,8 +20,10 @@ from sqlalchemy.orm import Session
 from telegram import Bot as TelegramBot
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from src.common import plan_view
 from src.common.config import ClaudeCutCfg, get_claude_cut_cfg, get_config
 from src.common.market_hours import today_et
+from src.common.plan_view import PlanCap
 from src.common.schemas import (
     AccountSnapshot,
     ApprovalStatus,
@@ -48,7 +50,7 @@ from src.notify.formatters import (
 )
 from src.notify.robust_bot import RobustBot as Bot
 from src.regime.actions import record_action
-from src.storage import claude_rungs
+from src.storage import claude_rungs, plan_caps
 from src.storage.db import session_scope
 from src.storage.models import ApprovalRow, OrderRow, SizingActionRow
 from src.storage.orders import has_active_order
@@ -421,6 +423,10 @@ class _CutPlan:
     sent: int
     reason: str
     announce: bool = False  # worth a line in the auto summary
+    plan_record: plan_caps.PlanCapRecord | None = None  # the plan input's availability row
+    # Frozen on the order for the send-time re-read (src/execution/approval.py), which reads no
+    # rung, switch or breaker: "apply" only where the plan input may change a size now.
+    plan_input: Literal["record", "apply"] = "record"
 
 
 def _load_cut_day() -> _CutDay | None:
@@ -470,24 +476,93 @@ def _plan_claude_cut(
     *,
     is_live: bool,
     rung_applied: bool = True,
+    plan: PlanCap | None = None,
+    plan_room: int | None = None,
+    plan_applied: bool = False,
 ) -> _CutPlan | None:
-    """Read Claude's size suggestion for one auto candidate. None: leave the candidate alone.
+    """Read Claude's size suggestion and today's plan cap for one auto candidate. None: leave the
+    candidate alone.
 
-    Only an opening cash-secured put with a review is looked at: covered calls and rolls are never
-    cut. ``claude_cut`` (pure, in the engine package) is the only thing that turns the review's
-    number into a size, and it can only lower it. The counters in *day* move as a side effect.
+    Only an opening cash-secured put is looked at: covered calls and rolls are never cut.
+    ``claude_cut`` (pure, in the engine package) is the only thing that turns the review's number
+    and the plan's cap into a size, and it can only lower it (``min(det, review, plan)``, spec
+    §10.1). *plan* is today's CLI plan item for the name (``plan_view``), *plan_room* its cap less
+    what the name already opened today; the plan's part changes the size only when
+    *plan_applied* (the ``plan_cap`` rung above R0, read by the caller). Every opening CSP gets
+    its availability row (``plan_record``), with a plan or without, applied or not: the log is
+    the evidence the plan input is promoted on (D1). ``plan_input`` is ``"apply"`` only when
+    *plan_applied* and ``cut_applies`` allows this candidate a cut now, whether or not there is
+    one to make: live record-only, the paper switch and the breaker govern the send-time re-read
+    through it. The counters in *day* move as a side effect.
     """
-    if review is None or c.strategy != Strategy.CASH_SECURED_PUT or c.roll_from is not None:
+    if c.strategy != Strategy.CASH_SECURED_PUT or c.roll_from is not None:
         return None
+    backend = review.backend if review is not None else None
+    plan_backend = "cli" if plan is not None else None
+    applied_room = plan_room if plan_applied else None
+    # The review's number is read only as a claude_cut argument, and every count that can reach
+    # the order is claude_cut's (tests/test_regime_fence.py): n is what is sent, n_review the
+    # review alone, n_both both inputs whether or not the plan's part applies.
+    if review is not None:
+        n_review = claude_cut(c.contracts, review.max_contracts, backend)
+        n_both = claude_cut(
+            c.contracts,
+            review.max_contracts,
+            backend,
+            plan_cap=plan_room,
+            plan_backend=plan_backend,
+        )
+        n = claude_cut(
+            c.contracts,
+            review.max_contracts,
+            backend,
+            plan_cap=applied_room,
+            plan_backend=plan_backend,
+        )
+    else:
+        n_review = claude_cut(c.contracts, None, None)
+        n_both = claude_cut(c.contracts, None, None, plan_cap=plan_room, plan_backend=plan_backend)
+        n = claude_cut(c.contracts, None, None, plan_cap=applied_room, plan_backend=plan_backend)
+    counted = backend == "cli" or (plan_applied and plan is not None and plan_room is not None)
     reviewed_before = len(day.reviewed - {c.candidate_id})
-    if review.backend == "cli" and c.candidate_id not in day.reviewed:
+    if counted and c.candidate_id not in day.reviewed:
         day.reviewed.add(c.candidate_id)
         day.dirty = True
-    n = claude_cut(c.contracts, review.max_contracts, review.backend)
+
+    # cut_applies governs the combined number (R-B4): the override below and, frozen on the
+    # order, what the send-time re-read may do. It is pure: asking it raises no alert.
+    applies, why = cut_applies(
+        is_live=is_live,
+        zeroed_today=len(day.zeroed - {c.candidate_id}),
+        reviewed_today=reviewed_before,
+        cfg=cfg,
+        rung_applied=rung_applied,
+    )
+    send_input: Literal["record", "apply"] = "apply" if plan_applied and applies else "record"
+
+    def _record(applied: bool, why: str | None) -> plan_caps.PlanCapRecord:
+        return plan_caps.PlanCapRecord(
+            day=date.fromisoformat(day.day),
+            phase="queue",
+            candidate_id=c.candidate_id,
+            underlying=c.underlying,
+            deterministic=c.contracts,
+            plan_stance=plan.stance if plan is not None else None,
+            plan_cap=plan.cap if plan is not None else None,
+            plan_room=plan_room,
+            brief_id=plan.brief_id if plan is not None else None,
+            review_backend=backend,
+            review_cut=n_review,
+            with_plan=n_both,
+            applied=applied and plan_applied and n_both < n_review,
+            why=why if n_both < n_review else None,
+        )
+
     if n >= c.contracts:
         # Nothing to override. If an earlier review of this candidate today cut it, the record
         # must say that a later one did not, or it would claim a trade that was in fact sent.
         day.zeroed.discard(c.candidate_id)
+        rung_why = None if plan_applied else "rung_r0"
         if c.candidate_id in day.cut_rows:
             return _CutPlan(
                 c,
@@ -496,16 +571,23 @@ def _plan_claude_cut(
                 c.contracts,
                 c.contracts,
                 "a later review kept the deterministic size",
+                plan_record=_record(False, rung_why),
+                plan_input=send_input,
             )
-        return None
-    detail = review.size_reason or "no reason given"
-    applies, why = cut_applies(
-        is_live=is_live,
-        zeroed_today=len(day.zeroed - {c.candidate_id}),
-        reviewed_today=reviewed_before,
-        cfg=cfg,
-        rung_applied=rung_applied,
-    )
+        return _CutPlan(
+            c,
+            True,
+            "",
+            c.contracts,
+            c.contracts,
+            "",
+            plan_record=_record(False, rung_why),
+            plan_input=send_input,
+        )
+    plan_bound = plan_applied and n_both < n_review
+    detail = review.size_reason if review is not None and review.size_reason else "no reason given"
+    if plan_bound and plan is not None:
+        detail = f"plan {plan.stance} (brief {plan.brief_id}, room {plan_room}); review: {detail}"
     if not applies:
         if why == "breaker" and not day.breaker_alerted:
             day.breaker_alerted = True
@@ -518,6 +600,8 @@ def _plan_claude_cut(
             c.contracts,
             c.contracts,
             f"{why}: Claude suggested {n}: {detail}",
+            plan_record=_record(False, why),
+            plan_input=send_input,
         )
     announce = n > 0 or c.candidate_id not in day.zeroed
     if n == 0:
@@ -525,8 +609,11 @@ def _plan_claude_cut(
     else:
         day.zeroed.discard(c.candidate_id)
     day.cut_rows.add(c.candidate_id)
+    rec = _record(True, None if plan_applied else "rung_r0")
     if n == 0:
-        return _CutPlan(c, False, "claude_cut", c.contracts, 0, detail, announce)
+        return _CutPlan(
+            c, False, "claude_cut", c.contracts, 0, detail, announce, rec, plan_input=send_input
+        )
     cut = c.model_copy(
         update={
             "contracts": n,
@@ -534,7 +621,9 @@ def _plan_claude_cut(
             "sizing": with_claude_cut(c.sizing, c.contracts, n, detail),
         }
     )
-    return _CutPlan(cut, True, "claude_cut", c.contracts, n, detail, announce)
+    return _CutPlan(
+        cut, True, "claude_cut", c.contracts, n, detail, announce, rec, plan_input=send_input
+    )
 
 
 def _join_notifications(base: str, extra: str) -> str:
@@ -597,7 +686,17 @@ async def _auto_queue_candidates(
     cut_cfg: ClaudeCutCfg | None = None
     cut_day: _CutDay | None = None
     rung_applied = True
-    if review_map:
+    # The plan input (Mastermind B2, spec §10.1): today's CLI plan caps for the opening CSPs, read
+    # through plan_view, applied only while both the cut rung and the plan_cap rung are above R0.
+    csp_names = [
+        c.underlying
+        for c in candidates
+        if c.strategy == Strategy.CASH_SECURED_PUT and c.roll_from is None
+    ]
+    plan_map: dict[str, PlanCap] = {}
+    plan_applied = False
+    opened: dict[str, int] = {}
+    if review_map or csp_names:
         try:
             cut_cfg = get_claude_cut_cfg()
             cut_day = _load_cut_day()
@@ -605,6 +704,12 @@ async def _auto_queue_candidates(
         except Exception:
             logger.warning("Claude cut: config unreadable — no cut applied", exc_info=True)
             cut_cfg = cut_day = None
+        try:
+            plan_map = plan_view.csp_caps(csp_names)
+            plan_applied = rung_applied and claude_rungs.applies("plan_cap")
+        except Exception:
+            logger.warning("plan input: unreadable — no plan cap", exc_info=True)
+            plan_map, plan_applied = {}, False
 
     with session_scope() as s:
         for candidate in candidates:
@@ -619,7 +724,15 @@ async def _auto_queue_candidates(
                 )
                 continue
             plan: _CutPlan | None = None
+            name = candidate.underlying.upper()
             if cut_cfg is not None and cut_day is not None:
+                item = plan_map.get(name)
+                room: int | None = None
+                if item is not None and item.cap is not None:
+                    if name not in opened:
+                        day_et = date.fromisoformat(cut_day.day)
+                        opened[name] = plan_caps.opened_today(s, [name], day_et).get(name, 0)
+                    room = max(0, item.cap - opened[name])
                 plan = _plan_claude_cut(
                     candidate,
                     review_map.get(candidate.candidate_id),
@@ -627,7 +740,24 @@ async def _auto_queue_candidates(
                     cut_day,
                     is_live=bool(cfg.is_live),  # type: ignore[attr-defined]
                     rung_applied=rung_applied,
+                    plan=item,
+                    plan_room=room,
+                    plan_applied=plan_applied,
                 )
+            if plan is not None and plan.plan_record is not None:
+                try:
+                    with s.begin_nested():
+                        plan_caps.record(plan.plan_record, s)
+                except Exception:
+                    logger.warning("plan cap record failed for %s", candidate.candidate_id)
+            if candidate.strategy == Strategy.CASH_SECURED_PUT and candidate.roll_from is None:
+                # Frozen for the send-time re-read (src/execution/approval.py): the executor may
+                # not read a rung, so the sender's reading travels with the order. No reading
+                # (the cut config or the day record unreadable) is "record".
+                send_input = plan.plan_input if plan is not None else "record"
+                candidate = candidate.model_copy(update={"plan_input": send_input})
+                if plan is not None:
+                    plan.candidate = plan.candidate.model_copy(update={"plan_input": send_input})
             if plan is not None and not plan.send:
                 # Claude's cut to zero is applied: nothing is queued, the override is recorded.
                 record_action(
@@ -682,10 +812,16 @@ async def _auto_queue_candidates(
                 )
                 continue
             queued.append(candidate)
+            if (
+                name in opened
+                and candidate.strategy == Strategy.CASH_SECURED_PUT
+                and candidate.roll_from is None
+            ):
+                opened[name] += candidate.contracts  # a later lot on the name today is charged
             logger.info(
                 "Auto-queued candidate %s (approval_id=%s)", candidate.candidate_id, approval.id
             )
-            if plan is not None:
+            if plan is not None and plan.kind:
                 # The override is recorded against the order that carries it (applied or not).
                 record_action(
                     cand=card,

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
 from ib_async import IB
@@ -21,6 +21,7 @@ from telegram import Bot
 
 from src.analytics.fundamentals import get_fundamental_stats
 from src.claude.memory import EXPIRED, RISK_REJECTED, record_outcome
+from src.common import plan_view
 from src.common.config import (
     get_cc_timing_cfg,
     get_claude_cut_cfg,
@@ -29,7 +30,7 @@ from src.common.config import (
     get_regime_cfg,
 )
 from src.common.envelope_types import EnvelopeRoom, ShockInputs
-from src.common.market_hours import is_rth
+from src.common.market_hours import is_rth, today_et
 from src.common.schemas import (
     AccountSnapshot,
     ApprovalStatus,
@@ -42,6 +43,7 @@ from src.common.schemas import (
 )
 from src.data.factory import get_price_provider
 from src.engine.regime_limits import (
+    claude_cut,
     hard_max_contracts,
     per_trade_cap,
     scaled_budget_fit,
@@ -60,6 +62,7 @@ from src.ibkr.portfolio import get_account_snapshot_async, get_positions
 from src.regime.actions import link_order, record_action, record_envelope_verdicts
 from src.regime.context import build_sizing_context
 from src.regime.refresh import refresh_regime_cached
+from src.storage import plan_caps
 from src.storage.db import session_scope
 from src.storage.models import ApprovalRow, CandidateRow, OrderRow
 from src.storage.system_settings import (
@@ -311,6 +314,82 @@ def _trim_to_regime(
         order_id=order_row.id,
         session=session,
     )
+    return trimmed, text
+
+
+def _trim_to_plan(
+    session: Session, order_row: OrderRow, candidate: TradeCandidate, today: date
+) -> tuple[TradeCandidate, str | None]:
+    """The plan's cap re-read at send time (Mastermind B2 Task 6; spec §12): returns
+    ``(candidate, note)``.
+
+    Only an auto-opened CSP whose frozen ``plan_input`` is ``record`` or ``apply`` is read
+    (``plan_view.csp_cap``; a roll, a call and a human-tapped card are ``off``). The cap is
+    charged against what the name already opened today, this order left out. Every read writes
+    the ``send`` row of the availability log. Only ``apply`` changes the order, and only
+    downward (``claude_cut``): fewer contracts replace the frozen snapshot; zero cancels the
+    order. The sizing action is recorded as the queue-time cut is. Never raises: a failed read
+    leaves the order as it is.
+    """
+    if (
+        candidate.plan_input == "off"
+        or candidate.strategy != Strategy.CASH_SECURED_PUT
+        or candidate.roll_from is not None
+    ):
+        return candidate, None
+    name = candidate.underlying.upper()
+    try:
+        item = plan_view.csp_cap(name)
+        room: int | None = None
+        if item is not None and item.cap is not None:
+            used = plan_caps.opened_today(session, [name], today, exclude=[order_row.id])
+            room = max(0, item.cap - used.get(name, 0))
+        old = candidate.contracts
+        n = claude_cut(old, None, None, plan_cap=room, plan_backend="cli" if item else None)
+        apply = candidate.plan_input == "apply" and n < old
+        with session.begin_nested():
+            plan_caps.record(
+                plan_caps.PlanCapRecord(
+                    day=today,
+                    phase="send",
+                    candidate_id=candidate.candidate_id,
+                    underlying=name,
+                    deterministic=old,
+                    plan_stance=item.stance if item is not None else None,
+                    plan_cap=item.cap if item is not None else None,
+                    plan_room=room,
+                    brief_id=item.brief_id if item is not None else None,
+                    review_backend=None,
+                    review_cut=old,
+                    with_plan=n,
+                    applied=apply,
+                    why=None if n >= old else ("rung_r0" if not apply else None),
+                ),
+                session,
+            )
+    except Exception:
+        log.warning("plan cap at send: unreadable for order_id=%s", order_row.id, exc_info=True)
+        return candidate, None
+    if not apply or item is None:
+        return candidate, None
+    text = f"the plan's cap read at send time ({item.stance}, brief {item.brief_id}): {old} -> {n}"
+    trimmed = candidate.model_copy(
+        update={"contracts": n, "collateral": candidate.strike * n * 100}
+    )
+    record_action(
+        cand=candidate,
+        kind="claude_cut",
+        deterministic=old,
+        sent=n,
+        reason=text,
+        order_id=order_row.id,
+        session=session,
+    )
+    if n == 0:
+        order_row.state = OrderState.CANCELLED
+        order_row.detail = text
+    else:
+        order_row.snapshot = trimmed.model_dump(mode="json")
     return trimmed, text
 
 
@@ -681,6 +760,19 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
                     )
                 retrimmed.append((order_row, candidate))
             pending = retrimmed
+
+        # --- The plan's cap, re-read at send time (Mastermind B2, spec §12): it can only shrink
+        # the order, and only while the frozen plan_input says "apply"; every read is logged. ---
+        planned: list[tuple[OrderRow, TradeCandidate]] = []
+        for order_row, candidate in pending:
+            candidate, plan_text = _trim_to_plan(session, order_row, candidate, today_et())
+            if plan_text is not None:
+                notify_msgs.append(
+                    f"Order {candidate.underlying} {candidate.strike:g}P {plan_text}."
+                )
+            if candidate.contracts > 0:
+                planned.append((order_row, candidate))
+        pending = planned
 
         # --- Second Rules Engine pass (batched, cumulative-aware) ---
         # Sort by blended_score desc so the greedy cumulative budgets are consumed in

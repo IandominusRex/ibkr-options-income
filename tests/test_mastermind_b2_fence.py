@@ -14,8 +14,6 @@ import sys
 import typing
 from pathlib import Path
 
-import pytest
-
 from tests.test_spreads_fence import _reaches, imported_modules
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -167,7 +165,6 @@ def test_plan_view_returns_only_clamped_ints_enums_and_letters() -> None:
     } == {"PlanCap", "csp_caps", "csp_cap", "amended_since", "hp_letter"}
 
 
-@pytest.mark.skip(reason="Task 6")
 def test_the_send_time_regate_rereads_plan_view() -> None:
     """The send-time pass in ``process_queued_orders`` calls ``_trim_to_plan``, which reads
     ``plan_view.csp_cap`` again (a plan built at 17:30 applies at 15:00 the next day)."""
@@ -178,7 +175,6 @@ def test_the_send_time_regate_rereads_plan_view() -> None:
     assert "_trim_to_plan(" in body
 
 
-@pytest.mark.skip(reason="Task 6")
 def test_claude_cuts_plan_input_ignores_a_non_cli_backend() -> None:
     from src.engine.regime_limits import claude_cut
 

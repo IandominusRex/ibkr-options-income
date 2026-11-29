@@ -68,6 +68,7 @@ After Section F's Task 19 and after Section H's Task 25: spawn **one opus** suba
 | **Section B entry** | passed | (with this row) | Check 1: the Section A verification row; the stop answered (above). Check 2: `import src.mastermind.store` exits 0; `_plan_claude_cut` `:465`, `pending = retrimmed` `:683`, `tap_only` `:858`, all as written | 2026-11-29 | none |
 | **Task 4** (the plan's validator) | done | (with this row) | G1: `pytest -q` **7120 passed, 7 skipped, 0 failed** (re-run 00:06-00:15 JST on the unchanged tree). The first run, started about 23:56 JST on 2026-11-29, read 7118 passed, 7 skipped, **2 failed**: `tests/test_write_path_invariants.py::test_no_promote_path_exists_for_a_gate_rejected_contract` and `::test_the_promote_handler_runs_the_real_rules_engine`. Cause: the run crossed local midnight: `tests/test_drain_promote.py:38` fixes `_EXPIRY = date.today() + 24` at collection and `_FakeChain.will_price` (`:92`) calls `date.today()` again at run time, so the two expiries differed by a day (`contract_not_priced`); the file passed 16 of 16 alone. G2: `ruff check .` clean, `ruff format --check` clean on the 2 files. G3: `mypy src` clean (440 files). G4: the nine fence files **130 passed, 5 skipped**. `tests/test_mastermind_plan.py` 11 passed (seen failing first) | 2026-11-30 | (1) Orchestrator ruling: committed on the green re-run; the two failures are the midnight crossing, in tests and code this task does not touch. *Cost if wrong:* a real fault in the promote tests would show again on a run that does not cross midnight (every later gate run). |
 | **Task 5** (the two views) | done | (with this row) | G1: `pytest -q` **7155 passed, 3 skipped, 0 failed**. G2: `ruff check .` clean, `ruff format --check` clean on the 6 touched files. G3: `mypy src` clean (442 files). G4: the nine fence files **134 passed, 2 skipped** (the Task 6 marks). `tests/test_plan_view.py` 15 passed (the 14 given plus one), `tests/test_brief_view.py` 15 passed; both files seen failing first, and the added `plan_view` test seen failing against the query as the plan writes it | 2026-11-30 | (1) Orchestrator ruling: `amended_since` filters `failed = 0` (R-B3; the given query lacked it). *Cost if wrong:* after a failed amendment the lot waits out the 20 minutes instead of queueing at once; inert at R0. (2) `brief_view.latest_window` reads `kind = 'brief'` only: an amendment is not a brief. *Cost if wrong:* an amendment on another model would not move the window. (3) `day_state` reads `("plan", None)` when any CLI row for the day that did not fail stored items, an amendment's included, as `plan_view` does. *Cost if wrong:* a day whose brief failed counts as a plan day once an amendment planned a name. (4) "The brief whose plan day follows *day*" (`views`, `brief_for_views`) is the CLI brief with a later plan day that was written on ET date *day* (`mm_briefs.created_at`) or holds views of *day*: the view may import only config, so it has no trading calendar, and a later day's brief never stands in for a failed one. *Cost if wrong:* a brief whose `created_at` is not the run's instant and that holds no view is not found, and the day's episodes read the run's cause; Task 9 stamps `created_at` from the run |
+| **Task 6** (the plan input at queue and send time) | done | (with this row) | G1: `pytest -q` **7196 passed, 1 skipped, 0 failed**. G2: `ruff check .` clean, `ruff format --check .` 973 files. G3: `mypy src` clean (443 files). G4: the nine fence files **136 passed**, none skipped (the Task 6 marks removed, and the fence file's now unused `import pytest`). Step 9's files 237 passed. `tests/test_plan_input.py` 39 passed (the 30 given plus 9 for the rulings; seen failing first, then 7 of the 9 seen failing against the code exactly as the plan writes it, the 30 given passing against it) | 2026-11-30 | (1) Orchestrator ruling: the sender freezes `plan_input="apply"` only when both rungs apply, the cut config and the day record were readable, and `cut_applies` with the day's counters for this candidate returns True, so live record-only, `apply_in_paper: false` and a tripped breaker freeze `"record"`; it is judged for every opening CSP, one with no queue-time cut too, with no new alert or counter. `_trim_to_plan` is as written and reads no breaker (R-B7). The given code froze it from the rungs alone, against R-B4 (`cut_applies` governs the combined number), spec §10.1 (the breaker covers both inputs) and the core invariant (live record-only). It only narrows what Claude applies. *Cost if wrong:* a `send` row's `why` may read `rung_r0` for any record-only freeze (the `queue` row holds the real reason when the plan bound at queue time), and a breaker-refused lot is not re-cut at send. (2) Orchestrator ruling: `opened[name]` grows only for an opening CSP (R-B2; the given line also charged a covered call or a roll queued on the name in the same batch). *Cost if wrong:* a `hold` cap read as looser than a reading that counts every contract on the name. (3) Two comments in the given code (`TradeCandidate.plan_input`, `plan_view`'s docstring) and one in the sender named `src/execution/executor.py` for the send-time re-read; they name `approval.py`, where it is. *Cost if wrong:* none |
 
 ## Roadmap
 
@@ -1610,7 +1611,7 @@ def hp_letter(menu_id: int, letters: Collection[str], now: datetime | None = Non
 - Consumes: `plan_view.csp_caps`, `plan_view.csp_cap`, `plan_view.PlanCap` (Task 5); `claude_rungs.applies` (B1).
 - Produces: `claude_cut(deterministic, suggested, backend, *, plan_cap=None, plan_backend=None) -> int`; `TradeCandidate.plan_input: Literal["off", "record", "apply"] = "off"`; `PlanCapRecordRow` (`plan_cap_records`); `plan_caps.attribution(deterministic, review_cut, with_plan, plan_room) -> tuple[int, int]`, `plan_caps.opened_today(session, names, day, *, exclude=()) -> dict[str, int]`, `plan_caps.PlanCapRecord`, `plan_caps.record(rec, session) -> None`; `_CutPlan.plan_record`; `_plan_claude_cut(..., plan=None, plan_room=None, plan_applied=False)`; `approval._trim_to_plan(session, order_row, candidate, today) -> tuple[TradeCandidate, str | None]`.
 
-- [ ] **Step 1: Write `tests/test_plan_input.py`** exactly (prototyped; it reuses `tests/test_claude_cut.py`'s `_Harness`, `_csp`, `_cc`, `_review`). Move the six send-time imports to the file's top import block when you copy it (the prototype appended them):
+- [x] **Step 1: Write `tests/test_plan_input.py`** exactly (prototyped; it reuses `tests/test_claude_cut.py`'s `_Harness`, `_csp`, `_cc`, `_review`). Move the six send-time imports to the file's top import block when you copy it (the prototype appended them):
 
 ```python
 """Mastermind B2 Task 6: the plan's cap as the second input to the claude_cut clamp (spec §10.1,
@@ -1898,8 +1899,8 @@ def test_send_time_unreadable_plan_leaves_the_order(db, monkeypatch) -> None:
         assert out.contracts == 5 and note is None
 ```
 
-- [ ] **Step 2: Run** it. Expected: FAIL (`claude_cut() got an unexpected keyword argument 'plan_cap'`).
-- [ ] **Step 3: `claude_cut`** in `src/engine/regime_limits.py`, replacing `:918-934` exactly:
+- [x] **Step 2: Run** it. Expected: FAIL (`claude_cut() got an unexpected keyword argument 'plan_cap'`).
+- [x] **Step 3: `claude_cut`** in `src/engine/regime_limits.py`, replacing `:918-934` exactly:
 
 ```python
 def claude_cut(
@@ -1941,7 +1942,7 @@ def claude_cut(
     return n
 ```
 
-- [ ] **Step 4: `TradeCandidate.plan_input`** after `tap_only` in `src/common/schemas.py`:
+- [x] **Step 4: `TradeCandidate.plan_input`** after `tap_only` in `src/common/schemas.py`:
 
 ```python
     # Auto-opened CSP only (Mastermind B2 Task 6): the sender's reading of the plan input when it
@@ -1951,7 +1952,7 @@ def claude_cut(
     plan_input: Literal["off", "record", "apply"] = "off"
 ```
 
-- [ ] **Step 5: `PlanCapRecordRow`** appended to `src/storage/models.py` exactly:
+- [x] **Step 5: `PlanCapRecordRow`** appended to `src/storage/models.py` exactly:
 
 ```python
 class PlanCapRecordRow(Base):
@@ -1992,7 +1993,7 @@ class PlanCapRecordRow(Base):
     why: Mapped[str | None] = mapped_column(String(24), nullable=True)
 ```
 
-- [ ] **Step 6: Create `src/storage/plan_caps.py`** exactly:
+- [x] **Step 6: Create `src/storage/plan_caps.py`** exactly:
 
 ```python
 """The plan input's availability log and today's opened contracts per name (Mastermind B2 Task 6;
@@ -2116,7 +2117,7 @@ def record(rec: PlanCapRecord, session: Session) -> None:
     row.why = (rec.why or None) and str(rec.why)[:24]
 ```
 
-- [ ] **Step 7: The sender.** Imports: replace `from src.storage import claude_rungs` (`:51`) with
+- [x] **Step 7: The sender.** Imports: replace `from src.storage import claude_rungs` (`:51`) with
 
 ```python
 from src.common import plan_view
@@ -2355,7 +2356,7 @@ def _plan_claude_cut(
 ```
 
   and the override record's guard (`:688`) becomes `if plan is not None and plan.kind:` (a `_CutPlan` with `kind == ""` carries only the availability row).
-- [ ] **Step 8: The send-time re-read** in `src/execution/approval.py`. Imports: `from datetime import UTC, date, datetime`; `from src.common import plan_view` and `from src.common.market_hours import is_rth, today_et` (replacing `:32`); `claude_cut,` first in the `src.engine.regime_limits` import (`:44`); `from src.storage import plan_caps` before `from src.storage.db import session_scope` (`:63`). Insert before `def _persist_gate_tags(` exactly:
+- [x] **Step 8: The send-time re-read** in `src/execution/approval.py`. Imports: `from datetime import UTC, date, datetime`; `from src.common import plan_view` and `from src.common.market_hours import is_rth, today_et` (replacing `:32`); `claude_cut,` first in the `src.engine.regime_limits` import (`:44`); `from src.storage import plan_caps` before `from src.storage.db import session_scope` (`:63`). Insert before `def _persist_gate_tags(` exactly:
 
 ```python
 def _trim_to_plan(
@@ -2451,8 +2452,8 @@ def _trim_to_plan(
         pending = planned
 ```
 
-- [ ] **Step 9: Run** `tests/test_plan_input.py tests/test_claude_cut.py tests/test_claude_rungs_wiring.py tests/test_autonomy.py tests/test_regime_send_time.py tests/test_write_path_invariants.py tests/test_drain_promote.py` and the fence files. Expected: PASS (`test_plan_input.py` 30 passed).
-- [ ] **Step 10: Commit** `feat: the plan's cap as the second claude_cut input, logged at queue and send time (R0)`, with the Progress log row.
+- [x] **Step 9: Run** `tests/test_plan_input.py tests/test_claude_cut.py tests/test_claude_rungs_wiring.py tests/test_autonomy.py tests/test_regime_send_time.py tests/test_write_path_invariants.py tests/test_drain_promote.py` and the fence files. Expected: PASS (`test_plan_input.py` 30 passed).
+- [x] **Step 10: Commit** `feat: the plan's cap as the second claude_cut input, logged at queue and send time (R0)`, with the Progress log row.
 
 ### Task 7: The `plan_cap` lever
 

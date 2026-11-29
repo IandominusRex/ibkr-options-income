@@ -856,6 +856,11 @@ class TradeCandidate(BaseModel):
     # level, never auto-queued. Set on a leveraged-ETF covered call written below its cost basis
     # (the E12 carve-out) while the ``leveraged_cc_auto`` switch is off.
     tap_only: bool = False
+    # Auto-opened CSP only (Mastermind B2 Task 6): the sender's reading of the plan input when it
+    # queued the order, frozen so the send-time re-read (src/execution/approval.py) knows whether
+    # the plan's cap may lower the size ("apply") or is only recorded ("record"); "off" for every
+    # other order. The executor never reads a rung itself.
+    plan_input: Literal["off", "record", "apply"] = "off"
 
 
 RepairKind = Literal["cc_overlay", "stop_adding", "trim", "delever"]
