@@ -69,6 +69,19 @@ class PlanItemView:
 
 
 @dataclass(frozen=True, slots=True)
+class FalsifierView:
+    """One stored falsifier of a plan day: the thesis's (``symbol`` None) or a name item's, with
+    the key of the level fact it cites in the brief row that stored it (whose level it is)."""
+
+    symbol: str | None
+    fact: str  # the fact id the brief showed (positional: it means nothing outside that call)
+    key: str  # that fact's semantic key
+    direction: str  # above | below
+    level: float
+    brief_id: int
+
+
+@dataclass(frozen=True, slots=True)
 class QuestionView:
     brief_id: int
     key: str
@@ -321,6 +334,57 @@ def thesis(day: date) -> tuple[str, str | None, bool | None] | None:
         return None
     text, read, ease = rows[0]
     return str(text or ""), str(read) if read else None, None if ease is None else bool(ease)
+
+
+def _falsifier(
+    raw: object, facts: dict[str, Any] | None, symbol: str | None, brief_id: int
+) -> FalsifierView | None:
+    """A stored ``{fact, direction, level}`` with its fact's key, or None when any part is missing
+    (an unknown direction, no level, a fact the row did not store)."""
+    if not isinstance(raw, dict) or facts is None:
+        return None
+    fact, direction, level = raw.get("fact"), raw.get("direction"), raw.get("level")
+    stored = facts.get(fact) if isinstance(fact, str) else None
+    if direction not in ("above", "below") or not isinstance(level, int | float):
+        return None
+    if isinstance(level, bool) or not isinstance(stored, list) or not stored:
+        return None
+    return FalsifierView(symbol, str(fact), str(stored[0]), direction, float(level), brief_id)
+
+
+def falsifiers(day: date) -> list[FalsifierView]:
+    """Every falsifier of plan day *day*: the thesis's (the newest CLI brief that did not fail;
+    an amendment carries none), then each name's newest item's by symbol (an amendment supersedes
+    the brief, as in ``plan_items``)."""
+    iso = day.isoformat()
+    try:
+        found: list[FalsifierView | None] = []
+        for brief_id, raw, facts in _rows(
+            "SELECT id, falsifiers, facts FROM mm_briefs "
+            "WHERE kind = 'brief' AND day = ? AND backend = 'cli' AND failed = 0 "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            (iso,),
+        ):
+            entries = _json(raw)
+            for entry in entries if isinstance(entries, list) else []:
+                found.append(_falsifier(entry, _mapping(facts), None, int(brief_id)))
+        newest: dict[str, tuple[object, object, int]] = {}
+        for symbol, stance, raw, facts, brief_id in _rows(
+            "SELECT i.symbol, i.stance, i.falsifier, b.facts, b.id "
+            "FROM mm_plan_items i JOIN mm_briefs b ON b.id = i.brief_id "
+            "WHERE i.day = ? AND b.day = ? AND b.backend = 'cli' AND b.failed = 0 "
+            "ORDER BY b.created_at, b.id, i.id",
+            (iso, iso),
+        ):
+            if stance in _STANCES:
+                newest[str(symbol).upper()] = (raw, facts, int(brief_id))  # later rows win
+        for symbol in sorted(newest):
+            raw, facts, brief_id = newest[symbol]
+            found.append(_falsifier(_mapping(raw), _mapping(facts), symbol, brief_id))
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return []
+    return [f for f in found if f is not None]
 
 
 def questions(due_on_or_before: date) -> list[QuestionView]:

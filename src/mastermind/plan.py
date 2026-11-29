@@ -70,6 +70,24 @@ def parse_falsifier(raw: object, shown: Mapping[str, Fact]) -> Falsifier | None:
     return Falsifier(str(fid), direction, float(fact.values[0]))
 
 
+def level_symbol(key: str) -> str | None:
+    """The symbol a Python level's fact key belongs to (``name.NVDA.support.1`` -> NVDA,
+    ``gex.SPY.put_wall`` -> SPY): whose price a falsifier on it is judged against."""
+    if key.startswith("name.") and ".support." in key:
+        return key.removeprefix("name.").rsplit(".support.", 1)[0] or None
+    parts = key.split(".")
+    return parts[1] if len(parts) == 3 and parts[0] == "gex" else None
+
+
+def falsifier_state(direction: str, level: float, price: float | None) -> str:
+    """``"fired"`` when *price* is beyond *level* in *direction*, else ``"held"``;
+    ``"unmeasured"`` with no price (never fired)."""
+    if price is None or direction not in ("above", "below"):
+        return "unmeasured"
+    fired = price < level if direction == "below" else price > level
+    return "fired" if fired else "held"
+
+
 def _reasons(raw: object, shown: Mapping[str, Fact]) -> tuple[tuple[str, ...], int]:
     if not isinstance(raw, list):
         return (), 0

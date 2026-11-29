@@ -204,6 +204,7 @@ def test_thesis_is_the_days_brief(mmdb: Path) -> None:
     _brief(failed=True, at=later, thesis="failed")
     assert brief_view.thesis(D2) == ("Breadth is thinning.", "cautious", False)
     assert brief_view.thesis(D1) is None
+    assert brief_view.falsifiers(D1) == []
     _brief(day=D3, thesis="no read")
     assert brief_view.thesis(D3) == ("no read", None, None)
 
@@ -302,6 +303,43 @@ def test_runs_since_a_day(mmdb: Path) -> None:
         brief_view.RunView("brief", D2, "ok", None),
         brief_view.RunView("amend", D3, "missing", "budget"),
     ]
+
+
+def test_falsifiers_are_the_briefs_then_each_names_newest_item(mmdb: Path) -> None:
+    """Task 8: the morning check and yesterday's booleans need the stored falsifiers, each with
+    the key of the level fact it cites in the row that stored it."""
+    facts = {
+        "MK3": ["gex.SPY.put_wall", "SPY put wall", [600.0], True],
+        "NM4": ["name.NVDA.support.1", "NVDA support", [95.0], True],
+    }
+    wall = {"fact": "MK3", "direction": "below", "level": 600.0}
+    old = {"fact": "NM4", "direction": "below", "level": 95.0}
+    brief = _brief(facts=facts, falsifiers=[wall, "junk", {"fact": "MK3"}])
+    _item(brief, "NVDA", falsifier=old)
+    _item(brief, "AMD", falsifier=wall)
+    _item(brief, "TQQQ")  # no falsifier
+    amend = _brief(
+        kind="amend",
+        at=datetime(2026, 12, 2, 13, 45),
+        facts={"NM1": ["name.NVDA.support.2", "NVDA support", [88.0], True]},
+        falsifiers=[wall],  # an amendment's are never the thesis
+    )
+    _item(amend, "NVDA", falsifier={"fact": "NM1", "direction": "above", "level": 88.0})
+    assert brief_view.falsifiers(D2) == [
+        brief_view.FalsifierView(None, "MK3", "gex.SPY.put_wall", "below", 600.0, brief),
+        brief_view.FalsifierView("AMD", "MK3", "gex.SPY.put_wall", "below", 600.0, brief),
+        brief_view.FalsifierView("NVDA", "NM1", "name.NVDA.support.2", "above", 88.0, amend),
+    ]
+    assert brief_view.falsifiers(D3) == []
+
+
+def test_falsifiers_of_an_ollama_or_failed_brief_are_not_read(mmdb: Path) -> None:
+    wall = {"fact": "MK3", "direction": "below", "level": 600.0}
+    facts = {"MK3": ["gex.SPY.put_wall", "SPY put wall", [600.0], True]}
+    for kw in ({"backend": "ollama"}, {"failed": True}):
+        brief = _brief(facts=facts, falsifiers=[wall], **kw)  # type: ignore[arg-type]
+        _item(brief, "NVDA", falsifier=wall)
+    assert brief_view.falsifiers(D2) == []
 
 
 @pytest.mark.parametrize("content", [None, b"not a database"])

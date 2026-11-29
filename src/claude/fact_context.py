@@ -1,12 +1,13 @@
-"""The fact layer as prompt text, for the two reviews that read it (Mastermind B1 Task 15).
+"""The fact layer as prompt text, for the two reviews and the Mastermind's brief that read it
+(Mastermind B1 Task 15; B2 Task 8).
 
 The five blocks of spec section 8 (BOOK, MARKET STATE, EVENTS, NAMES, TRACK RECORD) are built by
 deterministic, read-only code in ``src/reporting/`` and ``src/analytics/``; this module only calls
 the builders, trims each block to its token budget (ruling R-E1), renders them (each prints as
 ``=== BOOK (as of ...; source) ===`` and so on) and returns the text with the ids it shows, so the runner can ground what Claude cites (``src/common/grounding.py``).
 
-Enrichment tier: the text reaches the candidate review and the roll review prompts and nothing
-else. It is never imported by ``engine/``, ``execution/``, ``strategies/`` or ``spreads/``, and the
+Enrichment tier: the text reaches the candidate review, the roll review and the Mastermind's
+brief and amendment prompts and nothing else. It is never imported by ``engine/``, ``execution/``, ``strategies/`` or ``spreads/``, and the
 local Ollama reviewer gets no fact block (R-E2: a 4B model's window). Nothing here raises: a block
 whose builder fails is replaced by ``=== <NAME> (unavailable) ===`` and the failure is logged.
 ``claude.facts.enabled: false`` returns an empty context, which restores the prompts as they were.
@@ -57,6 +58,8 @@ FACT_RULES = (
 # 3,000 (BOOK 800, MARKET 400, EVENTS 300, NAMES 400, TRACK 1,100), the roll ceiling 2,000.
 REVIEW_BUDGETS = {"BOOK": 800, "MARKET": 400, "EVENTS": 300, "NAMES": 400, "TRACK": 1100}
 ROLL_BUDGETS = {"BOOK": 500, "MARKET": 300, "EVENTS": 200, "NAMES": 300, "TRACK": 700}
+# B2 R-C4: the Mastermind's brief, scaled to ``mastermind.facts_max_tokens``.
+BRIEF_BUDGETS = {"BOOK": 3500, "MARKET": 1500, "EVENTS": 2500, "NAMES": 6000, "TRACK": 1500}
 
 # The names the blocks print, so a block whose builder failed reads the same as one that built.
 _NAMES = {
@@ -181,6 +184,27 @@ def roll_context(underlying: str, now: datetime) -> FactContext:
             "TRACK": lambda b: build_track_block(now, ns, max_tokens=b),
         },
         ROLL_BUDGETS,
+        total,
+        now,
+    )
+
+
+def brief_context(names: Sequence[str], now: datetime) -> FactContext:
+    """The fact blocks for the Mastermind's brief or an amendment about *names*, each trimmed to
+    its brief budget. Empty when ``mastermind.facts_max_tokens`` is 0."""
+    total = int(get_config().mastermind.facts_max_tokens)
+    if total <= 0:
+        return _empty()
+    ns = list(names)
+    return _assemble(
+        {
+            "BOOK": lambda _b: build_book_block(now, ns),
+            "MARKET": lambda _b: build_market_block(now),
+            "EVENTS": lambda _b: build_events_block(now, ns),
+            "NAMES": lambda _b: build_names_block(now, ns),
+            "TRACK": lambda b: build_track_block(now, ns, max_tokens=b),
+        },
+        BRIEF_BUDGETS,
         total,
         now,
     )

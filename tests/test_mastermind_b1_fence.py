@@ -107,8 +107,9 @@ def test_the_retired_book_block_is_gone_and_the_fact_context_replaces_it() -> No
 
 
 def test_only_the_runner_and_the_prompt_tests_import_the_fact_context() -> None:
-    """The fact context reaches prompts through the runner; no other module of the trading, news,
-    spreads or value packages imports it (the engine side is in test_eval_skills)."""
+    """The fact context reaches prompts through the runner and, since B2, the Mastermind's brief
+    context; no other module of the trading, news, spreads or value packages imports it (the
+    engine side is in test_eval_skills)."""
     importers = [
         p.relative_to(ROOT).as_posix()
         for p in (ROOT / "src").rglob("*.py")
@@ -116,7 +117,7 @@ def test_only_the_runner_and_the_prompt_tests_import_the_fact_context() -> None:
         or "from src.claude import fact_context" in p.read_text(encoding="utf-8")
         or ", fact_context" in p.read_text(encoding="utf-8")
     ]
-    assert set(importers) <= {"src/claude/runner.py"}, importers
+    assert set(importers) <= {"src/claude/runner.py", "src/mastermind/context.py"}, importers
 
 
 def test_only_the_episode_recorder_writes_episode_rows() -> None:
