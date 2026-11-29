@@ -71,7 +71,7 @@ NOT_MASTERMIND = (
 # the P7 gate's pure rule): no order path, no gate on an order, no broker. Nothing else of the
 # engine may load with the Mastermind.
 TRANSITIVE_ALLOWED = {"src.engine", "src.engine.stabilisation"}
-VIEWS = ("plan_view.py",)
+VIEWS = ("plan_view.py", "brief_view.py")
 
 
 def test_the_mastermind_package_exists() -> None:
@@ -136,7 +136,6 @@ def test_only_src_mastermind_constructs_mastermind_rows() -> None:
     assert writers == set(), writers
 
 
-@pytest.mark.skip(reason="Task 5")
 def test_the_views_are_read_only_plain_sql_and_import_only_config() -> None:
     for name in VIEWS:
         path = SRC / "common" / name
@@ -150,7 +149,6 @@ def test_the_views_are_read_only_plain_sql_and_import_only_config() -> None:
             assert writer not in text, (name, writer)
 
 
-@pytest.mark.skip(reason="Task 5")
 def test_plan_view_returns_only_clamped_ints_enums_and_letters() -> None:
     """§12: the trading path reads validated ints and enums for today's date, nothing else (no
     prose, no float, no reason). The return types are pinned; the values are pinned by
@@ -189,11 +187,18 @@ def test_claude_cuts_plan_input_ignores_a_non_cli_backend() -> None:
     assert claude_cut(5, None, None, plan_cap=0, plan_backend="cli") == 0
 
 
-@pytest.mark.skip(reason="Task 5")
 def test_an_ollama_plan_never_yields_a_cap_or_an_hp_letter() -> None:
     """The view reads only ``backend = 'cli'`` rows; an Ollama row is no plan (hard line 7)."""
     text = (SRC / "common" / "plan_view.py").read_text(encoding="utf-8")
     assert text.count("b.backend = 'cli'") >= 2 and text.count("b.failed = 0") >= 2
+
+
+def test_the_trading_path_never_names_brief_view() -> None:
+    """R-B8: the trading path reads the plan only through ``plan_view``; ``brief_view`` is
+    everyone else's window (a substring check, as B1's trading-path checks are)."""
+    for pkg in ("engine", "execution", "strategies", "hedge"):
+        for p in sorted((SRC / pkg).rglob("*.py")):
+            assert "brief_view" not in p.read_text(encoding="utf-8"), p
 
 
 def test_the_engine_and_execution_never_read_the_rungs_for_the_plan() -> None:

@@ -1,0 +1,435 @@
+"""Everyone else's read-only window onto the Mastermind (Mastermind B2 Task 5; spec §12, R-B8).
+
+``data/mastermind.db`` opened ``mode=ro`` with plain SQL, the ``plan_view`` pattern; imports only
+the standard library and ``src.common.config``. It serves the episode recorder, the API, the
+reviewer's plan block, the ``plan_cap`` lever's measurement window and the reports: briefs, plan
+items with their text, Claude's views, the guardrail's questions, the paper put budget letters,
+the hedge stances and why a run produced nothing. The trading path (engine, execution,
+strategies, the hedge package) never names this module (a fence test): it reads ``plan_view``.
+
+Whatever Claude wrote is read only from a row written by the Claude CLI (``backend = 'cli'``)
+that did not fail. ``day`` is always an ET session. Timestamps come back as aware UTC. Nothing
+here raises: a missing or unreadable file reads as the empty value.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from src.common.config import get_config
+
+log = logging.getLogger(__name__)
+
+_ET = ZoneInfo("America/New_York")
+_STANCES = ("add", "hold", "no_adds", "reduce")
+_UNREADABLE = "brief_view: mastermind.db unreadable"
+
+
+@dataclass(frozen=True, slots=True)
+class BriefStamp:
+    """One brief or amendment call's identity and measurement stamp. ``day`` is its plan day."""
+
+    brief_id: int
+    kind: str  # brief | amend
+    day: date
+    created_at: datetime
+    model: str
+    effort: str
+    prompt_version: str
+    prompt_hash: str
+    context_version: str
+    backend: str
+    failed: bool
+    error: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class PlanItemView:
+    """One name's item as stored: the lots are Claude's count, not clamped (``plan_view`` clamps
+    for the trading path); ``falsifier`` is the stored mapping."""
+
+    symbol: str
+    stance: str
+    max_new_lots: int
+    until_day: date | None
+    until_event: str | None
+    reasons: tuple[str, ...]
+    falsifier: dict[str, Any] | None
+    note: str
+    brief_id: int
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class QuestionView:
+    brief_id: int
+    key: str
+    symbol: str
+    level: float
+    resolve_on: date
+    market_p: float
+    claude_p: float | None
+    outcome: int | None  # 1: the close was at or above the level
+    resolved_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class HpLetterView:
+    brief_id: int
+    day: date
+    menu_id: int
+    letter: str
+    reasons: tuple[str, ...]
+    falsifier: dict[str, Any] | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class StanceView:
+    brief_id: int
+    day: date
+    stance: str
+    menu_id: int | None
+    letter: str
+    reasons: tuple[str, ...]
+    falsifier: dict[str, Any] | None
+
+
+@dataclass(frozen=True, slots=True)
+class RunView:
+    kind: str  # brief | check | amend
+    day: date
+    status: str  # ok | missing | running
+    cause: str | None
+
+
+def _path() -> Path:
+    url = get_config().mastermind_db_url_abs()
+    return Path(url[len("sqlite:///") :] if url.startswith("sqlite:///") else url)
+
+
+def _rows(sql: str, params: tuple[object, ...] = ()) -> list[tuple[Any, ...]]:
+    """The query's rows on a read-only connection; no file reads as no rows. Raises on an
+    unreadable file: every caller catches it and returns its empty value."""
+    path = _path()
+    if not path.exists():
+        return []
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    try:
+        return con.execute(sql, params).fetchall()
+    finally:
+        con.close()
+
+
+def _utc(raw: object) -> datetime:
+    at = datetime.fromisoformat(str(raw))
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def _day(raw: object) -> date:
+    return date.fromisoformat(str(raw)[:10])
+
+
+def _json(raw: object) -> Any:
+    return json.loads(raw) if isinstance(raw, str) and raw else None
+
+
+def _ids(raw: object) -> tuple[str, ...]:
+    items = _json(raw)
+    return tuple(str(x) for x in items) if isinstance(items, list) else ()
+
+
+def _mapping(raw: object) -> dict[str, Any] | None:
+    value = _json(raw)
+    return value if isinstance(value, dict) else None
+
+
+def latest_window() -> dict[str, str] | None:
+    """The measurement window of the newest brief: ``{model, effort, prompt_hash,
+    context_version}`` of the newest CLI brief that did not fail (an amendment is not a brief),
+    or None."""
+    try:
+        rows = _rows(
+            "SELECT model, effort, prompt_hash, context_version FROM mm_briefs "
+            "WHERE kind = 'brief' AND backend = 'cli' AND failed = 0 "
+            "ORDER BY created_at DESC, id DESC LIMIT 1"
+        )
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return None
+    if not rows:
+        return None
+    model, effort, prompt_hash, context_version = (str(x) for x in rows[0])
+    return {
+        "model": model,
+        "effort": effort,
+        "prompt_hash": prompt_hash,
+        "context_version": context_version,
+    }
+
+
+def day_state(day: date) -> tuple[str, str | None]:
+    """``("plan", None)`` when a CLI brief or amendment for *day* that did not fail stored items,
+    else ``("missing", cause)``: the cause of the day's newest brief run, or ``no_plan``."""
+    iso = day.isoformat()
+    try:
+        if _rows(
+            "SELECT 1 FROM mm_plan_items i JOIN mm_briefs b ON b.id = i.brief_id "
+            "WHERE i.day = ? AND b.day = ? AND b.backend = 'cli' AND b.failed = 0 LIMIT 1",
+            (iso, iso),
+        ):
+            return "plan", None
+        runs_ = _rows(
+            "SELECT cause FROM mm_runs WHERE kind = 'brief' AND day = ? "
+            "ORDER BY started_at DESC, id DESC LIMIT 1",
+            (iso,),
+        )
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return "missing", "no_plan"
+    cause = runs_[0][0] if runs_ else None
+    return "missing", str(cause) if cause else "no_plan"
+
+
+def plan_items(day: date, names: Iterable[str]) -> list[PlanItemView]:
+    """*day*'s plan items for *names*, the newest per symbol (an amendment supersedes the brief),
+    ordered by symbol. The rows ``plan_view`` reads: CLI, not failed, a known stance and a plain
+    count."""
+    wanted = {n.upper() for n in names if n}
+    if not wanted:
+        return []
+    iso = day.isoformat()
+    try:
+        rows = _rows(
+            "SELECT i.symbol, i.stance, i.max_new_lots, i.until_day, i.until_event, i.reasons, "
+            "i.falsifier, i.note, i.brief_id, i.created_at "
+            "FROM mm_plan_items i JOIN mm_briefs b ON b.id = i.brief_id "
+            "WHERE i.day = ? AND b.day = ? AND b.backend = 'cli' AND b.failed = 0 "
+            "ORDER BY b.created_at, b.id, i.id",
+            (iso, iso),
+        )
+        out: dict[str, PlanItemView] = {}
+        for sym, stance, lots, until, event, reasons, falsifier, note, brief_id, at in rows:
+            symbol = str(sym).upper()
+            if symbol not in wanted or stance not in _STANCES:
+                continue
+            if not isinstance(lots, int) or lots < 0:
+                continue
+            out[symbol] = PlanItemView(  # later rows win
+                symbol=symbol,
+                stance=str(stance),
+                max_new_lots=lots,
+                until_day=_day(until) if until else None,
+                until_event=str(event) if event else None,
+                reasons=_ids(reasons),
+                falsifier=_mapping(falsifier),
+                note=str(note or ""),
+                brief_id=int(brief_id),
+                created_at=_utc(at),
+            )
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return []
+    return [out[s] for s in sorted(out)]
+
+
+def _brief_after(day: date) -> BriefStamp | None:
+    """The brief that viewed ET day *day*'s rows: a CLI brief, not failed, whose plan day follows
+    *day*, written on *day* (ET: the post-close brief) or holding views of *day* (one that
+    finished after midnight). Never a later day's brief standing in for one that failed."""
+    iso = day.isoformat()
+    rows = _rows(
+        "SELECT id, kind, day, created_at, model, effort, prompt_version, prompt_hash, "
+        "context_version, backend, failed, error FROM mm_briefs "
+        "WHERE kind = 'brief' AND backend = 'cli' AND failed = 0 AND day > ? "
+        "ORDER BY day, created_at DESC, id DESC",
+        (iso,),
+    )
+    if not rows:
+        return None
+    holders = {r[0] for r in _rows("SELECT brief_id FROM mm_views WHERE day = ?", (iso,))}
+    for row in rows:
+        brief_id, created = int(row[0]), _utc(row[3])
+        if brief_id in holders or created.astimezone(_ET).date() == day:
+            return BriefStamp(
+                brief_id=brief_id,
+                kind=str(row[1]),
+                day=_day(row[2]),
+                created_at=created,
+                model=str(row[4]),
+                effort=str(row[5]),
+                prompt_version=str(row[6]),
+                prompt_hash=str(row[7]),
+                context_version=str(row[8]),
+                backend=str(row[9]),
+                failed=bool(row[10]),
+                error=str(row[11]) if row[11] else None,
+            )
+    return None
+
+
+def brief_for_views(day: date) -> BriefStamp | None:
+    """The brief whose plan day follows *day* (it holds Claude's views of *day*), or None."""
+    try:
+        return _brief_after(day)
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return None
+
+
+def views(day: date, kind: str) -> dict[str, tuple[str, tuple[str, ...], int]]:
+    """Claude's views of ET day *day*'s menu of *kind* (``blocked`` or ``repair``):
+    ``{ref: (pick, reasons, brief_id)}`` from the brief ``brief_for_views`` names; empty when
+    there is none."""
+    try:
+        brief = _brief_after(day)
+        if brief is None:
+            return {}
+        rows = _rows(
+            "SELECT ref, pick, reasons FROM mm_views "
+            "WHERE brief_id = ? AND day = ? AND kind = ? ORDER BY id",
+            (brief.brief_id, day.isoformat(), kind),
+        )
+        return {str(ref): (str(pick), _ids(why), brief.brief_id) for ref, pick, why in rows}
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return {}
+
+
+def thesis(day: date) -> tuple[str, str | None, bool | None] | None:
+    """``(thesis, regime read, would ease)`` of the newest CLI brief for plan day *day* that did
+    not fail, or None."""
+    try:
+        rows = _rows(
+            "SELECT thesis, regime_read, would_ease FROM mm_briefs "
+            "WHERE kind = 'brief' AND day = ? AND backend = 'cli' AND failed = 0 "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            (day.isoformat(),),
+        )
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return None
+    if not rows:
+        return None
+    text, read, ease = rows[0]
+    return str(text or ""), str(read) if read else None, None if ease is None else bool(ease)
+
+
+def questions(due_on_or_before: date) -> list[QuestionView]:
+    """The guardrail's questions that resolve on or before *due_on_or_before*, resolved or not,
+    in resolution order."""
+    try:
+        rows = _rows(
+            "SELECT q.brief_id, q.key, q.symbol, q.level, q.resolve_on, q.market_p, q.claude_p, "
+            "q.outcome, q.resolved_at "
+            "FROM mm_probabilities q JOIN mm_briefs b ON b.id = q.brief_id "
+            "WHERE q.resolve_on <= ? AND b.backend = 'cli' AND b.failed = 0 "
+            "ORDER BY q.resolve_on, q.id",
+            (due_on_or_before.isoformat(),),
+        )
+        return [
+            QuestionView(
+                brief_id=int(brief_id),
+                key=str(key),
+                symbol=str(symbol),
+                level=float(level),
+                resolve_on=_day(resolve_on),
+                market_p=float(market_p),
+                claude_p=None if claude_p is None else float(claude_p),
+                outcome=None if outcome is None else int(outcome),
+                resolved_at=_utc(resolved_at) if resolved_at else None,
+            )
+            for (
+                brief_id,
+                key,
+                symbol,
+                level,
+                resolve_on,
+                market_p,
+                claude_p,
+                outcome,
+                resolved_at,
+            ) in rows
+        ]
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return []
+
+
+def hp_letters(day: date) -> list[HpLetterView]:
+    """The paper put budget letters for ET day *day*, oldest first."""
+    try:
+        rows = _rows(
+            "SELECT h.brief_id, h.day, h.menu_id, h.letter, h.reasons, h.falsifier, h.created_at "
+            "FROM mm_hp_letters h JOIN mm_briefs b ON b.id = h.brief_id "
+            "WHERE h.day = ? AND b.backend = 'cli' AND b.failed = 0 "
+            "ORDER BY b.created_at, b.id, h.id",
+            (day.isoformat(),),
+        )
+        return [
+            HpLetterView(
+                brief_id=int(brief_id),
+                day=_day(row_day),
+                menu_id=int(menu_id),
+                letter=str(letter),
+                reasons=_ids(reasons),
+                falsifier=_mapping(falsifier),
+                created_at=_utc(at),
+            )
+            for brief_id, row_day, menu_id, letter, reasons, falsifier, at in rows
+        ]
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return []
+
+
+def stances(day: date) -> list[StanceView]:
+    """The hedge stances for ET day *day*, oldest first."""
+    try:
+        rows = _rows(
+            "SELECT s.brief_id, s.day, s.stance, s.menu_id, s.letter, s.reasons, s.falsifier "
+            "FROM mm_stances s JOIN mm_briefs b ON b.id = s.brief_id "
+            "WHERE s.day = ? AND b.backend = 'cli' AND b.failed = 0 "
+            "ORDER BY b.created_at, b.id, s.id",
+            (day.isoformat(),),
+        )
+        return [
+            StanceView(
+                brief_id=int(brief_id),
+                day=_day(row_day),
+                stance=str(stance),
+                menu_id=None if menu_id is None else int(menu_id),
+                letter=str(letter),
+                reasons=_ids(reasons),
+                falsifier=_mapping(falsifier),
+            )
+            for brief_id, row_day, stance, menu_id, letter, reasons, falsifier in rows
+        ]
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return []
+
+
+def runs(since: date) -> list[RunView]:
+    """Every Mastermind run for a day on or after *since*, in day and start order."""
+    try:
+        rows = _rows(
+            "SELECT kind, day, status, cause FROM mm_runs WHERE day >= ? "
+            "ORDER BY day, started_at, id",
+            (since.isoformat(),),
+        )
+        return [
+            RunView(str(kind), _day(day), str(status), str(cause) if cause else None)
+            for kind, day, status, cause in rows
+        ]
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return []

@@ -115,6 +115,8 @@ def _mastermind_db_in_tmp(monkeypatch, tmp_path_factory):
     that does not exist (no plan) and the store at a per-session temp file; a test that needs a
     plan patches ``_path`` / ``_resolve_url`` itself."""
     base = tmp_path_factory.getbasetemp()
+    monkeypatch.setattr("src.common.plan_view._path", lambda: base / "no_plan" / "mastermind.db")
+    monkeypatch.setattr("src.common.brief_view._path", lambda: base / "no_plan" / "mastermind.db")
     monkeypatch.setattr(
         "src.mastermind.store._resolve_url", lambda: f"sqlite:///{base / 'mm' / 'mastermind.db'}"
     )
