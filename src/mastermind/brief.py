@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -25,7 +26,7 @@ from src.common.config import get_config
 from src.common.fact_types import Fact, tokens
 from src.common.grounding import ground_text
 from src.common.market_hours import next_session
-from src.mastermind import context, governor, prompts
+from src.mastermind import context, governor, prompts, questions
 from src.mastermind.context import BriefInputs
 from src.mastermind.plan import (
     Validated,
@@ -41,6 +42,8 @@ from src.mastermind.store import (
     MmViewRow,
     mastermind_session,
 )
+
+log = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
 _RETRYABLE = ("timeout", "cli_error", "bad_envelope")
@@ -280,10 +283,16 @@ def _add_plan(
 
 
 def run_brief(now: datetime) -> int:
-    """One post-close brief at *now*, planning the next trading session. Returns the run's id."""
+    """One post-close brief at *now*, planning the next trading session. It first settles the
+    probability questions due by today, whether or not it may call. Returns the run's id."""
     at = now if now.tzinfo else now.replace(tzinfo=UTC)
-    plan_day = next_session(at.astimezone(_ET).date())
+    today = at.astimezone(_ET).date()
+    plan_day = next_session(today)
     run_id = governor.open_run("brief", plan_day, at)
+    try:
+        questions.resolve(today)
+    except Exception:  # the guardrail's record never stops a brief
+        log.warning("brief: the due probability questions were not settled", exc_info=True)
     try:
         with mastermind_session() as s:
             calls = governor.calls_left("brief", plan_day, intraday=False, session=s)
