@@ -3,7 +3,10 @@
 Starts the long-running services as subprocesses and supervises them —
 auto-restarting any that crash with exponential back-off. Also schedules the
 end-of-day report itself: at the configured ET time on each trading day it
-spawns a one-shot ``scripts.run_eod`` subprocess. **No cron job is required.**
+spawns a one-shot ``scripts.run_eod`` subprocess. **No cron job is required.** While
+``mastermind.enabled`` is true it also spawns the Mastermind's one-shots
+(``scripts.run_mastermind``): the post-close brief, the 08:45 ET check and, between
+``intraday_from`` and ``intraday_until``, an amendment poll every ``trigger_poll_minutes``.
 
 Covers the two IBKR daemons (approval service, intraday monitor) plus the web
 API and research worker, which hold no ``ib_async`` connection or clientId and
@@ -21,6 +24,7 @@ Usage:
     python -m scripts.start --no-news      # skip the news service
     python -m scripts.start --no-value     # skip the value book's nightly service
     python -m scripts.start --no-eod       # skip the built-in EOD scheduler
+    python -m scripts.start --no-mastermind  # skip the Mastermind's scheduled runs
 
 The EOD report fires at ``scheduler.eod_report`` (config/settings.yaml, default
 16:15 ET) on NYSE trading days only. The last-run date is persisted to
@@ -28,6 +32,10 @@ The EOD report fires at ``scheduler.eod_report`` (config/settings.yaml, default
 already run does not fire it a second time (which would duplicate the journal
 row + Telegram summary). If the launcher starts *after* the EOD time on a
 trading day and the report has not yet run, it fires immediately (catch-up).
+
+At most one Mastermind run is alive at a time and one past ``mastermind.run_timeout_minutes`` is
+killed. The day a brief or check was spawned is kept in
+``data/mastermind_scheduler_state.json``, so neither a kill nor a restart fires it twice.
 
 A running EOD report is itself bounded by ``scheduler.eod_timeout_minutes`` (default 60,
 config/settings.yaml). Past that, the launcher kills it (SIGTERM, then SIGKILL after
@@ -105,6 +113,13 @@ EOD_LABEL = "eod_report"
 EOD_MODULE = "scripts.run_eod"
 EOD_LOG = PROJECT_ROOT / "logs" / "eod.log"
 EOD_STATE_FILE = PROJECT_ROOT / "data" / "eod_scheduler_state.json"
+
+# The Mastermind's one-shots (Mastermind B2; spec §12, plan R-C7), scheduled like the EOD report.
+MASTERMIND_LABEL = "mastermind"
+MASTERMIND_MODULE = "scripts.run_mastermind"
+MASTERMIND_LOG = PROJECT_ROOT / "logs" / "mastermind.log"
+MASTERMIND_STATE_FILE = PROJECT_ROOT / "data" / "mastermind_scheduler_state.json"
+_ET = ZoneInfo("America/New_York")
 
 # Grace pause before launching daemons, so a fast stop→start cycle gives IB Gateway time to
 # release the previous session's client IDs. Without it, the new exec/scan/monitor connects can
@@ -190,6 +205,7 @@ def _find_stale_pids() -> list[int]:
     patterns: set[str] = {
         "scripts.start",
         EOD_MODULE,
+        MASTERMIND_MODULE,
         *(str(cfg["module"]) for cfg in SERVICES.values()),
     }
     try:
@@ -322,15 +338,17 @@ def _eod_timeout_minutes() -> int:
     return get_config().scheduler.eod_timeout_minutes
 
 
-def _kill_hung_eod(proc: subprocess.Popen, grace_seconds: float) -> None:
-    """Escalate a hung EOD subprocess: SIGTERM, then SIGKILL if it hasn't exited after
-    *grace_seconds*. Mirrors ``_stop_all``'s termination sequence for the supervised daemons."""
+def _kill_hung_eod(proc: subprocess.Popen, grace_seconds: float, label: str = "EOD") -> None:
+    """Escalate a hung one-shot (the EOD report, or a Mastermind run): SIGTERM, then SIGKILL if
+    it hasn't exited after *grace_seconds*. Mirrors ``_stop_all``'s termination sequence for the
+    supervised daemons."""
     proc.terminate()
     try:
         proc.wait(timeout=grace_seconds)
     except subprocess.TimeoutExpired:
         log.warning(
-            "EOD PID %d did not exit within %.0fs of SIGTERM — sending SIGKILL",
+            "%s PID %d did not exit within %.0fs of SIGTERM — sending SIGKILL",
+            label,
             proc.pid,
             grace_seconds,
         )
@@ -416,6 +434,131 @@ def _start_eod() -> subprocess.Popen:
     return proc
 
 
+# --- Mastermind scheduling ------------------------------------------------
+
+
+def _read_mastermind_state() -> dict[str, date]:
+    """The ET day each daily slot (``brief``, ``check``) was last spawned. Tolerant of a missing
+    or damaged file."""
+    try:
+        raw = json.loads(MASTERMIND_STATE_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+    out: dict[str, date] = {}
+    for kind in ("brief", "check"):
+        try:
+            out[kind] = date.fromisoformat(raw[kind])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def _write_mastermind_state(state: dict[str, date]) -> None:
+    MASTERMIND_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    MASTERMIND_STATE_FILE.write_text(json.dumps({k: d.isoformat() for k, d in state.items()}))
+
+
+def _mastermind_due(
+    now_et: datetime,
+    state: dict[str, date],
+    last_amend_poll: float | None,
+    now_monotonic: float,
+    mcfg,
+) -> str | None:
+    """Pure decision: the Mastermind run due at *now_et* (aware, ET). The brief, then the check,
+    each once on a trading day at or after its time; else an amendment poll inside the intraday
+    window once the last one is ``trigger_poll_minutes`` old. None while disabled."""
+    from src.common.market_hours import is_trading_day
+
+    today = now_et.date()
+    if not mcfg.enabled or not is_trading_day(today):
+        return None
+    clock = now_et.strftime("%H:%M")  # the configured times are zero-padded HH:MM
+    for kind, at in (("brief", mcfg.brief_time), ("check", mcfg.check_time)):
+        if state.get(kind) != today and clock >= at:
+            return kind
+    if not mcfg.intraday_from <= clock < mcfg.intraday_until:
+        return None
+    wait = mcfg.trigger_poll_minutes * 60
+    if last_amend_poll is not None and now_monotonic - last_amend_poll < wait:
+        return None
+    return "amend"
+
+
+def _start_mastermind(kind: str) -> subprocess.Popen:
+    # The child keeps its own copy of the log handle; ours is closed at once, or a poll every few
+    # minutes would leak one each time.
+    with _open_log(MASTERMIND_LOG) as log_fh:
+        proc = subprocess.Popen(
+            [PYTHON, "-m", MASTERMIND_MODULE, "--kind", kind],
+            cwd=PROJECT_ROOT,
+            stdout=log_fh,
+            stderr=log_fh,
+        )
+    level = logging.DEBUG if kind == "amend" else logging.INFO
+    log.log(level, "Started %s %s  PID=%d  → %s", MASTERMIND_LABEL, kind, proc.pid, MASTERMIND_LOG)
+    return proc
+
+
+def _supervise_mastermind(
+    proc: subprocess.Popen | None,
+    start_time: float | None,
+    timeout_minutes: float,
+    now_monotonic: float,
+) -> tuple[subprocess.Popen | None, float | None]:
+    """``_supervise_eod``'s logic for a Mastermind run: free the slot once it has exited, or once
+    it is killed for running past *timeout_minutes*."""
+    if proc is None:
+        return None, None
+    rc = proc.poll()
+    if rc is not None:
+        level = logging.DEBUG if rc == 0 else logging.WARNING
+        log.log(level, "%s finished (rc=%d)", MASTERMIND_LABEL, rc)
+        return None, None
+    started_at = start_time if start_time is not None else now_monotonic
+    if (now_monotonic - started_at) / 60.0 > timeout_minutes:
+        log.error("%s exceeded %d min — killed", MASTERMIND_LABEL, timeout_minutes)
+        _kill_hung_eod(proc, STOP_GRACE_SECONDS, MASTERMIND_LABEL)
+        return None, None
+    return proc, start_time
+
+
+def _mastermind_tick(
+    proc: subprocess.Popen | None,
+    start_time: float | None,
+    state: dict[str, date],
+    last_poll: float | None,
+    *,
+    now_et: datetime,
+    now_monotonic: float,
+    mcfg,
+    start_fn=None,
+) -> tuple[subprocess.Popen | None, float | None, dict[str, date], float | None]:
+    """One scheduler-loop pass for the Mastermind: supervise a running run, then spawn at most
+    one that is due. A brief or check slot is marked used when it is spawned, so neither a kill
+    nor a restart fires it twice that day."""
+    if start_fn is None:
+        start_fn = _start_mastermind
+    proc, start_time = _supervise_mastermind(
+        proc, start_time, mcfg.run_timeout_minutes, now_monotonic
+    )
+    if proc is not None:
+        return proc, start_time, state, last_poll
+    kind = _mastermind_due(now_et, state, last_poll, now_monotonic, mcfg)
+    if kind is None:
+        return None, None, state, last_poll
+    proc = start_fn(kind)
+    if kind == "amend":
+        last_poll = now_monotonic
+    else:
+        state = {**state, kind: now_et.date()}
+        try:
+            _write_mastermind_state(state)
+        except OSError:
+            log.warning("%s: could not save the scheduler state", MASTERMIND_LABEL, exc_info=True)
+    return proc, now_monotonic, state, last_poll
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="IBKR daemon launcher")
     parser.add_argument("--no-monitor", action="store_true", help="Skip intraday monitor")
@@ -430,6 +573,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--no-value", action="store_true", help="Skip the value book's nightly service"
     )
     parser.add_argument("--no-eod", action="store_true", help="Skip the built-in EOD scheduler")
+    parser.add_argument(
+        "--no-mastermind", action="store_true", help="Skip the Mastermind's scheduled runs"
+    )
     return parser
 
 
@@ -459,6 +605,19 @@ def main() -> None:
         eod_hh, eod_mm, eod_tz = _eod_time()
         eod_timeout_minutes = _eod_timeout_minutes()
 
+    # The Mastermind's one-shots, one at a time (neither supervised nor restarted); nothing is
+    # spawned while mastermind.enabled is false.
+    mm_proc: subprocess.Popen | None = None
+    mm_start: float | None = None
+    mm_poll: float | None = None
+    mm_state: dict[str, date] = {}
+    mcfg = None
+    if not args.no_mastermind:
+        from src.common.config import get_config
+
+        mcfg = get_config().mastermind
+        mm_state = _read_mastermind_state()
+
     def _stop_all(signum, frame):
         log.info("Received signal %s — stopping all daemons…", signum)
         targets: list[subprocess.Popen] = []
@@ -471,6 +630,10 @@ def main() -> None:
             log.info("Terminating %s (PID %d)", EOD_LABEL, eod_proc.pid)
             eod_proc.terminate()
             targets.append(eod_proc)
+        if mm_proc and mm_proc.poll() is None:
+            log.info("Terminating %s (PID %d)", MASTERMIND_LABEL, mm_proc.pid)
+            mm_proc.terminate()
+            targets.append(mm_proc)
 
         # SIGTERM alone doesn't guarantee an exit — a hung shutdown (e.g. an unbounded await
         # in cleanup) can ignore it indefinitely. Wait up to STOP_GRACE_SECONDS total (shared
@@ -518,6 +681,14 @@ def main() -> None:
             eod_mm,
             eod_tz.key,
         )
+    if mcfg is not None and mcfg.enabled:
+        log.info(
+            "Mastermind on trading days (ET): brief %s, check %s, amendment polls %s to %s.",
+            mcfg.brief_time,
+            mcfg.check_time,
+            mcfg.intraday_from,
+            mcfg.intraday_until,
+        )
 
     while True:
         time.sleep(10)
@@ -554,6 +725,21 @@ def main() -> None:
                 eod_mm=eod_mm,
                 eod_timeout_minutes=eod_timeout_minutes,
             )
+
+        if not args.no_mastermind:
+            try:
+                mm_proc, mm_start, mm_state, mm_poll = _mastermind_tick(
+                    mm_proc,
+                    mm_start,
+                    mm_state,
+                    mm_poll,
+                    now_et=datetime.now(_ET),
+                    now_monotonic=time.monotonic(),
+                    mcfg=mcfg,
+                )
+            except Exception:
+                # a scheduling fault must never take the daemons' supervisor down
+                log.exception("Mastermind scheduler tick failed")
 
 
 if __name__ == "__main__":
