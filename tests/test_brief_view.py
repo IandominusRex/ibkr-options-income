@@ -376,3 +376,33 @@ def test_a_missing_or_corrupt_file_reads_empty(
     assert brief_view.stances(D1) == []
     assert brief_view.runs(D1) == []
     assert path.exists() is (content is not None)  # a read never creates the file
+
+
+def test_view_picks_are_keyed_by_the_row_they_are_about(mmdb: Path) -> None:
+    """Task 14: the episode recorder matches a view to its row by ``ref_id``, not the prompt id."""
+    b = _brief()
+    _view(b, "BL1", "blocked", "deterministic")  # ref_id 7
+    _view(b, "RP1", "repair", "take")
+    assert brief_view.view_picks(D1, "blocked") == {7: ("deterministic", b)}
+    assert brief_view.view_picks(D1, "repair") == {7: ("take", b)}
+    assert brief_view.view_picks(D2, "blocked") == {}
+
+
+def test_brief_by_id_reads_one_stamp(mmdb: Path) -> None:
+    good = _brief(model="opus", prompt_hash="aaa", effort="high", context_version="ctx")
+    amend = _brief(kind="amend", model="sonnet")
+    failed = _brief(failed=True)
+    local = _brief(backend="ollama")
+    stamp = brief_view.brief_by_id(good)
+    assert stamp is not None
+    assert (stamp.brief_id, stamp.kind, stamp.day) == (good, "brief", D2)
+    assert (stamp.model, stamp.effort, stamp.prompt_hash, stamp.context_version) == (
+        "opus",
+        "high",
+        "aaa",
+        "ctx",
+    )
+    other = brief_view.brief_by_id(amend)
+    assert other is not None and (other.kind, other.model) == ("amend", "sonnet")
+    assert brief_view.brief_by_id(failed) is None and brief_view.brief_by_id(local) is None
+    assert brief_view.brief_by_id(999) is None

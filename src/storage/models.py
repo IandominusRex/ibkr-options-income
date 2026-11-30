@@ -1185,8 +1185,9 @@ class DecisionEpisodeRow(Base):
     decided and a menu of items could have been picked instead. ``kind`` is ``entry`` (a
     gate-passed cash-secured put of the verdict ledger; menu ``"0"``..``"B"`` contracts), ``roll``
     (a short's first policy decision of the ET day; menu ``policy`` / ``close`` / ``hold`` and
-    ``roll`` when the policy rolled), ``blocked`` (a non-Claude ``sizing_actions`` row) or
-    ``repair`` (a ``repair_proposals`` row). ``episode_key`` is ``<kind>:<ref>:<ET day>``, so a
+    ``roll`` when the policy rolled), ``blocked`` (a non-Claude ``sizing_actions`` row),
+    ``repair`` (a ``repair_proposals`` row) or ``plan`` (Mastermind B2: an auto-opened put with the
+    plan's cap as its pick; menu as ``entry``). ``episode_key`` is ``<kind>:<ref>:<ET day>``, so a
     re-run of the EOD records nothing twice. ``baseline`` / ``claude_pick`` / ``dumb_pick`` /
     ``skip_pick`` are menu items (``claude_pick`` is null with a ``missing_cause`` when no valid
     CLI pick exists); ``inputs`` is what the valuation needs, ``window`` the model, effort, prompt
@@ -1200,7 +1201,8 @@ class DecisionEpisodeRow(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)  # naive UTC
     episode_key: Mapped[str] = mapped_column(String(120), unique=True)
-    kind: Mapped[str] = mapped_column(String(8), index=True)  # entry | roll | blocked | repair
+    # entry | roll | blocked | repair | plan
+    kind: Mapped[str] = mapped_column(String(8), index=True)
     run: Mapped[int] = mapped_column(Integer)
     day: Mapped[date] = mapped_column(Date, index=True)  # the ET day
     cluster: Mapped[str] = mapped_column(String(40))  # entries: the ET day; rolls: the short

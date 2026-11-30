@@ -20,8 +20,22 @@ Kinds (R-F1), each from its own stored rows, never before run 2's boundary insta
   family; a ``roll`` against a non-roll policy is off the menu and scores as no pick. The dumb rule
   is ``close``, always-skip ``hold``. Cluster: the short's symbol.
 * ``blocked``: a non-Claude ``sizing_actions`` row (menu ``sent`` / ``deterministic``) and
-  ``repair``: a ``repair_proposals`` row (menu ``take`` / ``skip``). Claude is not asked; their
-  values are copied from the stored shadow values.
+  ``repair``: a ``repair_proposals`` row (menu ``take`` / ``skip``). Their values are copied from
+  the stored shadow values. A proposal is built by the EOD run after it records the day's
+  episodes, so a later run records it, under the proposal's own day.
+
+Mastermind B2 (Task 14; pre-registration ``b2-v1``, plan rulings R-D2 to R-D4) adds:
+
+* ``plan``: an auto-opened cash-secured put of the plan input's availability log
+  (``plan_cap_records``, its ``queue`` row) that is also an ``entry`` that day. Menu ``"0"``..
+  ``"B"`` contracts (``B`` the size the sender capped), baseline ``B``, Claude's pick the plan
+  alone (``min(B, room)``; ``B`` for an ``add`` item), the entry's dumb rule and always-skip,
+  valued exactly as an ``entry``. A lot held back for an amendment is missing ``paused``; one with
+  no item on a day with a plan, ``omitted``; on a day with none, the brief run's cause.
+* the Mastermind's views on ``blocked`` and ``repair`` (``attach_views``): the post-close brief of
+  the viewed day answers them, and a later EOD run attaches its picks.
+
+A pick's window is the stamp of the brief that made it, under ``b2-v1``.
 
 Item values (R-F2) are dollars per episode, in the ``[rules, expiry]`` pair of the fixed valuation
 (``valuation.py``): ``rules`` is the primary (§11.3), ``expiry`` the sensitivity. An item that
@@ -44,7 +58,10 @@ from sqlalchemy.orm import Session
 from src.claude.eval import valuation
 from src.claude.eval.episode_stats import Episode
 from src.claude.eval.sizing_counterfactual import _closes as _load_closes
+from src.common import brief_view
+from src.common.brief_view import BriefStamp
 from src.common.config import get_config, get_regime_cfg
+from src.common.market_hours import next_session
 from src.common.schemas import OptionRight
 from src.common.universe import is_leveraged_etf
 from src.engine.regime_limits import claude_cut
@@ -58,6 +75,7 @@ from src.storage.models import (
     DecisionEpisodeRow,
     FillRow,
     OrderRow,
+    PlanCapRecordRow,
     PortfolioSnapshotRow,
     RepairProposalRow,
     ReviewOutcomeRow,
@@ -78,9 +96,14 @@ MARK_MAX_AGE = timedelta(minutes=30)
 # How long after a decision a roll review call's outcome row is still read as that decision's call.
 OUTCOME_WINDOW = timedelta(minutes=15)
 _CLAUDE_KINDS = frozenset({"claude_cut", "claude_cut_unapplied"})
+# The non-Claude sizing actions the brief's blocked-lot menu leaves out
+# (``src/mastermind/trading_read.py``; a test keeps the two equal): Claude is never asked.
+_UNSHOWN_BLOCKED = frozenset({"cc_breakout_floor"})
 # The pre-registration this record is read under (R-F5; Task 22 writes it); every row's window
 # names it. The report re-exports it.
 PREREG_VERSION = "b1-v1"
+# The Mastermind's records (R-D6): ``docs/runs/run-2/preregistration-mastermind-b2.md``.
+PREREG_B2 = "b2-v1"
 
 
 # --------------------------------------------------------------------------- #
@@ -133,7 +156,9 @@ def _window(model: Any, effort: Any, prompt_hash: Any, context_version: Any, ctx
 
 
 def record_episodes(day: date) -> int:
-    """Write the episodes of ET *day* from the stored rows; the number of rows written.
+    """Write the episodes of ET *day* from the stored rows (and any earlier repair proposal not
+    yet recorded), then attach the Mastermind's views to earlier days' episodes
+    (``attach_views``); the number of rows written.
 
     Idempotent on ``episode_key`` (``<kind>:<ref>:<ET day>``): a second call writes nothing new,
     which is what the EOD re-run needs. Nothing is recorded before run 2's boundary instant (none
@@ -155,6 +180,7 @@ def record_episodes(day: date) -> int:
     )
     steps: tuple[tuple[str, Callable[[Session, date, _Ctx], int]], ...] = (
         ("entry", _record_entries),
+        ("plan", _record_plans),  # after the entries: a plan episode needs the day's own
         ("roll", _record_rolls),
         ("blocked", _record_blocked),
         ("repair", _record_repairs),
@@ -168,6 +194,7 @@ def record_episodes(day: date) -> int:
             log.warning("episodes: %s episodes not recorded for %s", name, day, exc_info=True)
     if written:
         log.info("episodes: recorded %d episode(s) for %s", written, day)
+    attach_views(day)
     return written
 
 
@@ -345,6 +372,93 @@ def _record_entries(s: Session, day: date, ctx: _Ctx) -> int:
             written += 1
         except Exception:
             log.warning("episodes: entry %s not recorded", lr.candidate_id, exc_info=True)
+    return written
+
+
+def _brief_window(stamp: BriefStamp) -> dict:
+    """The measurement window of a pick the Mastermind made: its brief's stamp under ``b2-v1``."""
+    return {
+        "model": stamp.model,
+        "effort": stamp.effort,
+        "prompt_hash": stamp.prompt_hash,
+        "context_version": stamp.context_version,
+        "prereg_version": PREREG_B2,
+    }
+
+
+def _plan_pick(row: PlanCapRecordRow, size: int) -> tuple[str | None, str | None, dict]:
+    """``(Claude's pick, missing cause, window)`` of a plan episode (R-D2): the plan alone."""
+    unstamped = {
+        **dict.fromkeys(("model", "effort", "prompt_hash", "context_version")),
+        "prereg_version": PREREG_B2,
+    }
+    if row.why == "paused":  # held back for an amendment: never judged against the plan
+        return None, "paused", unstamped
+    if row.plan_state != "plan":
+        state, cause = brief_view.day_state(row.day)
+        return None, (cause or "no_plan") if state == "missing" else "omitted", unstamped
+    stamp = brief_view.brief_by_id(row.brief_id) if row.brief_id is not None else None
+    if stamp is None:  # a pick that cannot be placed in a window is no pick
+        return None, "no_plan", unstamped
+    room = size if row.plan_room is None else max(0, row.plan_room)  # no room: an "add" item
+    return str(min(size, room)), None, _brief_window(stamp)
+
+
+def _record_plans(s: Session, day: date, ctx: _Ctx) -> int:
+    """R-D2: one ``plan`` episode per ``queue`` row of the availability log whose candidate is an
+    ``entry`` episode of the day (so the ledger, the run boundary and the card's premium and IV
+    are the entry's)."""
+    existing = _existing_keys(s, day)
+    rows = s.scalars(
+        select(PlanCapRecordRow)
+        .where(PlanCapRecordRow.day == day, PlanCapRecordRow.phase == "queue")
+        .order_by(PlanCapRecordRow.id)
+    ).all()
+    written = 0
+    for r in rows:
+        key = f"plan:{r.candidate_id}:{day.isoformat()}"
+        if key in existing or r.deterministic < 1:
+            continue
+        entry = s.scalar(
+            select(DecisionEpisodeRow).where(
+                DecisionEpisodeRow.episode_key == f"entry:{r.candidate_id}:{day.isoformat()}"
+            )
+        )
+        if entry is None:
+            continue
+        try:
+            with s.begin_nested():
+                size = int(r.deterministic)  # what the sender capped, not a later re-scan's card
+                pick, cause, window = _plan_pick(r, size)
+                halved = entry.dumb_pick != entry.baseline
+                s.add(
+                    DecisionEpisodeRow(
+                        episode_key=key,
+                        kind="plan",
+                        run=entry.run,
+                        day=day,
+                        cluster=day.isoformat(),
+                        underlying=entry.underlying,
+                        ref=entry.ref,
+                        baseline=str(size),
+                        claude_pick=pick,
+                        dumb_pick=str(size // 2 if halved else size),
+                        skip_pick="0",
+                        size=size,
+                        missing_cause=cause[:16] if cause else None,
+                        inputs={
+                            **entry.inputs,
+                            "contracts": size,
+                            "plan_room": r.plan_room,
+                            "brief_id": r.brief_id,
+                            "applied": bool(r.applied),
+                        },
+                        window=window,
+                    )
+                )
+            written += 1
+        except Exception:
+            log.warning("episodes: plan %s not recorded", r.candidate_id, exc_info=True)
     return written
 
 
@@ -586,15 +700,19 @@ def _record_blocked(s: Session, day: date, ctx: _Ctx) -> int:
 
 
 def _record_repairs(s: Session, day: date, ctx: _Ctx) -> int:
-    existing = _existing_keys(s, day)
+    """Every proposal of a day up to *day* with no episode yet, under its own day: the EOD run
+    builds the day's proposals after it records the day's episodes."""
+    existing = set(
+        s.scalars(select(DecisionEpisodeRow.episode_key).where(DecisionEpisodeRow.kind == "repair"))
+    )
     rows = s.scalars(
         select(RepairProposalRow)
-        .where(RepairProposalRow.day == day, RepairProposalRow.created_at >= ctx.floor)
+        .where(RepairProposalRow.day <= day, RepairProposalRow.created_at >= ctx.floor)
         .order_by(RepairProposalRow.id)
     ).all()
     written = 0
     for r in rows:
-        key = f"repair:{r.id}:{day.isoformat()}"
+        key = f"repair:{r.id}:{r.day.isoformat()}"
         if key in existing:
             continue
         s.add(
@@ -602,8 +720,8 @@ def _record_repairs(s: Session, day: date, ctx: _Ctx) -> int:
                 episode_key=key,
                 kind="repair",
                 run=ctx.run_of(r.created_at),
-                day=day,
-                cluster=day.isoformat(),
+                day=r.day,
+                cluster=r.day.isoformat(),
                 underlying=r.symbol,
                 ref=str(r.id),
                 baseline="take",
@@ -618,6 +736,94 @@ def _record_repairs(s: Session, day: date, ctx: _Ctx) -> int:
         )
         written += 1
     return written
+
+
+# --------------------------------------------------------------------------- #
+# The Mastermind's views on blocked lots and repair proposals (R-D3, R-D4)
+# --------------------------------------------------------------------------- #
+
+
+def first_brief_day() -> date | None:
+    """The first session a Mastermind brief was run for, whatever came of it; None while it has
+    never run (no ``data/mastermind.db``, as shipped)."""
+    return min((r.day for r in brief_view.runs(date.min) if r.kind == "brief"), default=None)
+
+
+def _was_on_the_menu(s: Session, row: DecisionEpisodeRow, at: datetime) -> bool:
+    """True when *row*'s lot or proposal existed, undecided, at the brief's instant *at*."""
+    if row.kind == "blocked":
+        action = s.get(SizingActionRow, int(row.inputs["action_id"]))
+        return action is not None and _naive_utc(action.created_at) <= _naive_utc(at)
+    proposal = s.get(RepairProposalRow, int(row.inputs["proposal_id"]))
+    if proposal is None or _naive_utc(proposal.created_at) > _naive_utc(at):
+        return False
+    return proposal.decided_at is None or _naive_utc(proposal.decided_at) > _naive_utc(at)
+
+
+def _attach(s: Session, row: DecisionEpisodeRow, started: date) -> bool:
+    """Attach the view of *row*'s day to it, or why there is none; True when the row changed."""
+    if row.kind == "blocked" and row.inputs.get("action_kind") in _UNSHOWN_BLOCKED:
+        return False
+    brief = brief_view.brief_for_views(row.day)
+    if brief is None:
+        plan_day = next_session(row.day)
+        if plan_day < started:  # before the Mastermind ran at all: it was never asked
+            return False
+        # that session's brief run, and never a later one's
+        runs = [r for r in brief_view.runs(plan_day) if r.kind == "brief" and r.day == plan_day]
+        row.missing_cause = ((runs[-1].cause if runs else None) or "no_plan")[:16]
+        return True
+    ref_id = row.inputs["action_id" if row.kind == "blocked" else "proposal_id"]
+    found = brief_view.view_picks(row.day, row.kind).get(int(ref_id))
+    if found is not None:
+        row.claude_pick, row.missing_cause = found[0][:16], None
+        row.window = _brief_window(brief)
+        return True
+    if _was_on_the_menu(s, row, brief.created_at):
+        row.missing_cause = "omitted"
+        return True
+    return False
+
+
+def attach_views(today: date) -> int:
+    """Give every ``blocked`` and ``repair`` episode of a day before *today* that was not yet
+    asked the view the Mastermind's brief of that day gave on it; the number of rows changed.
+
+    A view matched by its row's id sets Claude's pick and the brief's window. A lot or proposal on
+    that brief's menu with no view is ``omitted``; one that was not on it (the covered-call floor,
+    a row made after the brief ran, a proposal already decided) stays ``not_asked``. A day whose
+    next session got no brief takes that run's cause, or ``no_plan``. Days from before the
+    Mastermind first ran are left alone, so nothing changes while it is off. Idempotent: a row
+    that has a pick or a cause of its own is never touched again. Never raises.
+    """
+    changed = 0
+    try:
+        started = first_brief_day()
+        if started is None:
+            return 0
+        with session_scope() as s:
+            rows = s.scalars(
+                select(DecisionEpisodeRow)
+                .where(
+                    DecisionEpisodeRow.kind.in_(("blocked", "repair")),
+                    DecisionEpisodeRow.claude_pick.is_(None),
+                    DecisionEpisodeRow.missing_cause == "not_asked",
+                    DecisionEpisodeRow.day < today,
+                )
+                .order_by(DecisionEpisodeRow.id)
+            ).all()
+            for row in rows:
+                try:
+                    with s.begin_nested():
+                        changed += _attach(s, row, started)
+                except Exception:
+                    log.warning("episodes: no view for %s", row.episode_key, exc_info=True)
+    except Exception:
+        log.warning("episodes: the Mastermind's views were not attached", exc_info=True)
+        return 0
+    if changed:
+        log.info("episodes: %d episode(s) took the Mastermind's view or why there is none", changed)
+    return changed
 
 
 # --------------------------------------------------------------------------- #
@@ -864,7 +1070,7 @@ def _repair_menu(s: Session, row: DecisionEpisodeRow) -> Menu | None:
 def _resolve_one(
     s: Session, row: DecisionEpisodeRow, today: date
 ) -> tuple[Menu, float | None] | None:
-    if row.kind == "entry":
+    if row.kind in ("entry", "plan"):  # a plan episode is valued exactly as an entry (R-D2)
         return _resolve_entry(s, row, today)
     if row.kind == "roll":
         return _resolve_roll(s, row, today)
@@ -948,9 +1154,10 @@ def _to_episode(row: DecisionEpisodeRow) -> Episode | None:
         needed.append(row.claude_pick)
     if not items or any(n not in items for n in needed):
         return None
+    kind = "entry" if row.kind == "plan" else row.kind  # scored as the entry it is
     return Episode(
         row.episode_key,
-        row.kind,  # type: ignore[arg-type]
+        kind,  # type: ignore[arg-type]
         row.cluster,
         row.day,
         items,

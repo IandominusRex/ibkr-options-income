@@ -31,6 +31,10 @@ log = logging.getLogger(__name__)
 _ET = ZoneInfo("America/New_York")
 _STANCES = ("add", "hold", "no_adds", "reduce")
 _UNREADABLE = "brief_view: mastermind.db unreadable"
+_STAMP_COLUMNS = (  # the order ``_to_stamp`` reads
+    "id, kind, day, created_at, model, effort, prompt_version, prompt_hash, context_version, "
+    "backend, failed, error"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,14 +281,31 @@ def planned_names(day: date) -> list[str]:
     )
 
 
+def _to_stamp(row: tuple[Any, ...]) -> BriefStamp:
+    """One ``mm_briefs`` row selected as ``_STAMP_COLUMNS``."""
+    return BriefStamp(
+        brief_id=int(row[0]),
+        kind=str(row[1]),
+        day=_day(row[2]),
+        created_at=_utc(row[3]),
+        model=str(row[4]),
+        effort=str(row[5]),
+        prompt_version=str(row[6]),
+        prompt_hash=str(row[7]),
+        context_version=str(row[8]),
+        backend=str(row[9]),
+        failed=bool(row[10]),
+        error=str(row[11]) if row[11] else None,
+    )
+
+
 def _brief_after(day: date) -> BriefStamp | None:
     """The brief that viewed ET day *day*'s rows: a CLI brief, not failed, whose plan day follows
     *day*, written on *day* (ET: the post-close brief) or holding views of *day* (one that
     finished after midnight). Never a later day's brief standing in for one that failed."""
     iso = day.isoformat()
     rows = _rows(
-        "SELECT id, kind, day, created_at, model, effort, prompt_version, prompt_hash, "
-        "context_version, backend, failed, error FROM mm_briefs "
+        f"SELECT {_STAMP_COLUMNS} FROM mm_briefs "
         "WHERE kind = 'brief' AND backend = 'cli' AND failed = 0 AND day > ? "
         "ORDER BY day, created_at DESC, id DESC",
         (iso,),
@@ -295,21 +316,22 @@ def _brief_after(day: date) -> BriefStamp | None:
     for row in rows:
         brief_id, created = int(row[0]), _utc(row[3])
         if brief_id in holders or created.astimezone(_ET).date() == day:
-            return BriefStamp(
-                brief_id=brief_id,
-                kind=str(row[1]),
-                day=_day(row[2]),
-                created_at=created,
-                model=str(row[4]),
-                effort=str(row[5]),
-                prompt_version=str(row[6]),
-                prompt_hash=str(row[7]),
-                context_version=str(row[8]),
-                backend=str(row[9]),
-                failed=bool(row[10]),
-                error=str(row[11]) if row[11] else None,
-            )
+            return _to_stamp(row)
     return None
+
+
+def brief_by_id(brief_id: int) -> BriefStamp | None:
+    """The stamp of the CLI brief or amendment *brief_id* that did not fail, or None."""
+    try:
+        rows = _rows(
+            f"SELECT {_STAMP_COLUMNS} FROM mm_briefs "
+            "WHERE id = ? AND backend = 'cli' AND failed = 0",
+            (int(brief_id),),
+        )
+        return _to_stamp(rows[0]) if rows else None
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return None
 
 
 def brief_for_views(day: date) -> BriefStamp | None:
@@ -335,6 +357,24 @@ def views(day: date, kind: str) -> dict[str, tuple[str, tuple[str, ...], int]]:
             (brief.brief_id, day.isoformat(), kind),
         )
         return {str(ref): (str(pick), _ids(why), brief.brief_id) for ref, pick, why in rows}
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return {}
+
+
+def view_picks(day: date, kind: str) -> dict[int, tuple[str, int]]:
+    """:func:`views` keyed by the trading-database row each view is about (``ref_id``, a
+    ``sizing_actions`` or ``repair_proposals`` id): ``{ref_id: (pick, brief_id)}``."""
+    try:
+        brief = _brief_after(day)
+        if brief is None:
+            return {}
+        rows = _rows(
+            "SELECT ref_id, pick FROM mm_views "
+            "WHERE brief_id = ? AND day = ? AND kind = ? ORDER BY id",
+            (brief.brief_id, day.isoformat(), kind),
+        )
+        return {int(ref_id): (str(pick), brief.brief_id) for ref_id, pick in rows}
     except Exception:
         log.warning(_UNREADABLE, exc_info=True)
         return {}
