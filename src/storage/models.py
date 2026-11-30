@@ -1377,3 +1377,26 @@ class PlanCapRecordRow(Base):
     review_attr: Mapped[int] = mapped_column(Integer, default=0)
     applied: Mapped[bool] = mapped_column(Boolean, default=False)
     why: Mapped[str | None] = mapped_column(String(24), nullable=True)
+
+
+class MastermindTriggerRow(Base):
+    """One intraday trigger for the Mastermind (Mastermind B2 Task 11; spec §9.1, §12; plan R-C6),
+    recorded by the approval service's intraday loop: a regime change, a breaker, an index shock or
+    a held name's large move. ``names`` is the trigger's subject (the index, the held name,
+    nothing for a breaker) and ``key`` those names sorted and joined by commas: one row per (kind,
+    key, ET day). Written only by ``src/storage/mastermind_triggers.py``; read by the amendment
+    poll and, while the plan input applies, by the sender's pause. Nothing sizes, prices or places
+    an order from it."""
+
+    __tablename__ = "mastermind_triggers"
+    __table_args__ = (
+        UniqueConstraint("kind", "key", "day", name="uq_mastermind_triggers_kind_key_day"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)  # naive UTC
+    day: Mapped[date] = mapped_column(Date, index=True)  # the ET session
+    kind: Mapped[str] = mapped_column(String(16))  # regime | breaker | index_shock | name_move
+    names: Mapped[list] = mapped_column(JSON, default=list)
+    key: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[str] = mapped_column(Text, default="")

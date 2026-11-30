@@ -2302,6 +2302,16 @@ async def _intraday_scan_loop(
             except Exception:
                 logger.exception("Intraday loop: hedge cycle failed")
 
+            # 1a'''''. Mastermind triggers (B2, spec §9.1): regime change, breaker, index shock, a held
+            #     name's 2-ATR move, recorded for the one-shot amendment the launcher spawns. Nothing
+            #     on the order path waits for it.
+            try:
+                from src.storage.mastermind_triggers import detect
+
+                await asyncio.to_thread(detect, datetime.now(UTC))
+            except Exception:
+                logger.exception("Intraday loop: Mastermind triggers failed")
+
             # 1a'''. LES share buys and trend-break sells (risk-envelope Task 32a): after 10:00 ET,
             #     behind the leveraged_entry switch (record: written to sizing_actions, nothing
             #     sent; on, paper only: gated twice and sent on the exec connection).

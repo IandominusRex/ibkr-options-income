@@ -4,7 +4,10 @@ spec §10.1, D1). Deterministic tier: reads and writes the trading DB only, impo
 ``attribution`` splits a combined cut between the two inputs, plan first and then the review on
 the remainder (§10.1). ``opened_today`` is what a ``hold`` cap is charged against: contracts of
 cash-secured puts on the name in orders created today (ET) that are queued, working or filled.
-``record`` writes one ``plan_cap_records`` row (idempotent per candidate, phase and day).
+``record`` writes one ``plan_cap_records`` row (idempotent per candidate, phase and day). A lot the
+sender holds back while an amendment is pending (the pause, R-C8) writes a ``queue`` row with
+``why="paused"`` and ``with_plan == deterministic``, so no contract is attributed to either input;
+the day's next ``queue`` record for the candidate replaces it.
 """
 
 from __future__ import annotations

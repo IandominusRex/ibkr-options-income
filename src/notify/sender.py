@@ -50,7 +50,7 @@ from src.notify.formatters import (
 )
 from src.notify.robust_bot import RobustBot as Bot
 from src.regime.actions import record_action
-from src.storage import claude_rungs, plan_caps
+from src.storage import claude_rungs, mastermind_triggers, plan_caps
 from src.storage.db import session_scope
 from src.storage.models import ApprovalRow, OrderRow, SizingActionRow
 from src.storage.orders import has_active_order
@@ -468,6 +468,20 @@ def _save_cut_day(state: _CutDay, session: Session) -> None:
     )
 
 
+def _cut_may_apply(
+    c: TradeCandidate, cfg: ClaudeCutCfg, day: _CutDay, *, is_live: bool, rung_applied: bool
+) -> tuple[bool, str | None]:
+    """``cut_applies`` for *c* against the day's counters, the candidate itself left out: whether
+    Claude's inputs may change its size now, and why not."""
+    return cut_applies(
+        is_live=is_live,
+        zeroed_today=len(day.zeroed - {c.candidate_id}),
+        reviewed_today=len(day.reviewed - {c.candidate_id}),
+        cfg=cfg,
+        rung_applied=rung_applied,
+    )
+
+
 def _plan_claude_cut(
     c: TradeCandidate,
     review: ClaudeReview | None,
@@ -531,13 +545,7 @@ def _plan_claude_cut(
 
     # cut_applies governs the combined number (R-B4): the override below and, frozen on the
     # order, what the send-time re-read may do. It is pure: asking it raises no alert.
-    applies, why = cut_applies(
-        is_live=is_live,
-        zeroed_today=len(day.zeroed - {c.candidate_id}),
-        reviewed_today=reviewed_before,
-        cfg=cfg,
-        rung_applied=rung_applied,
-    )
+    applies, why = _cut_may_apply(c, cfg, day, is_live=is_live, rung_applied=rung_applied)
     send_input: Literal["record", "apply"] = "apply" if plan_applied and applies else "record"
 
     def _record(applied: bool, why: str | None) -> plan_caps.PlanCapRecord:
@@ -727,6 +735,57 @@ async def _auto_queue_candidates(
             name = candidate.underlying.upper()
             if cut_cfg is not None and cut_day is not None:
                 item = plan_map.get(name)
+                # The pause (B2 R-C8, spec §9.1): only while the plan input applies to this lot,
+                # the condition frozen on its order as plan_input="apply", so a record-only input
+                # (a rung at R0, live, the paper switch, a tripped breaker) never pauses. A trigger
+                # younger than the pause, with no amendment naming the lot since, holds it for
+                # this cycle.
+                if (
+                    plan_applied
+                    and item is not None
+                    and candidate.strategy == Strategy.CASH_SECURED_PUT
+                    and candidate.roll_from is None
+                    and _cut_may_apply(
+                        candidate,
+                        cut_cfg,
+                        cut_day,
+                        is_live=bool(cfg.is_live),  # type: ignore[attr-defined]
+                        rung_applied=rung_applied,
+                    )[0]
+                ):
+                    since = datetime.now(UTC) - timedelta(
+                        minutes=get_config().mastermind.pause_minutes
+                    )
+                    hit = mastermind_triggers.recent(name, since)
+                    if hit is not None and not plan_view.amended_since(name, hit):
+                        try:
+                            with s.begin_nested():
+                                plan_caps.record(  # the availability log says why the lot waited
+                                    plan_caps.PlanCapRecord(
+                                        day=date.fromisoformat(cut_day.day),
+                                        phase="queue",
+                                        candidate_id=candidate.candidate_id,
+                                        underlying=name,
+                                        deterministic=candidate.contracts,
+                                        plan_stance=item.stance,
+                                        plan_cap=item.cap,
+                                        plan_room=None,
+                                        brief_id=item.brief_id,
+                                        review_backend=None,
+                                        review_cut=candidate.contracts,
+                                        with_plan=candidate.contracts,
+                                        applied=False,
+                                        why="paused",
+                                    ),
+                                    s,
+                                )
+                        except Exception:
+                            logger.warning("plan cap record failed for %s", candidate.candidate_id)
+                        logger.info(
+                            "Auto-queue paused %s: a Mastermind trigger awaits its amendment",
+                            candidate.candidate_id,
+                        )
+                        continue
                 room: int | None = None
                 if item is not None and item.cap is not None:
                     if name not in opened:
