@@ -254,6 +254,29 @@ def plan_items(day: date, names: Iterable[str]) -> list[PlanItemView]:
     return [out[s] for s in sorted(out)]
 
 
+def planned_names(day: date) -> list[str]:
+    """The names with an item in plan day *day*'s plan (the rows ``plan_items`` reads), sorted:
+    the names a market-wide trigger affects."""
+    iso = day.isoformat()
+    try:
+        rows = _rows(
+            "SELECT i.symbol, i.stance, i.max_new_lots "
+            "FROM mm_plan_items i JOIN mm_briefs b ON b.id = i.brief_id "
+            "WHERE i.day = ? AND b.day = ? AND b.backend = 'cli' AND b.failed = 0",
+            (iso, iso),
+        )
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return []
+    return sorted(
+        {
+            str(symbol).upper()
+            for symbol, stance, lots in rows
+            if stance in _STANCES and isinstance(lots, int) and lots >= 0
+        }
+    )
+
+
 def _brief_after(day: date) -> BriefStamp | None:
     """The brief that viewed ET day *day*'s rows: a CLI brief, not failed, whose plan day follows
     *day*, written on *day* (ET: the post-close brief) or holding views of *day* (one that

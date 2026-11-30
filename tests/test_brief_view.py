@@ -205,6 +205,7 @@ def test_thesis_is_the_days_brief(mmdb: Path) -> None:
     assert brief_view.thesis(D2) == ("Breadth is thinning.", "cautious", False)
     assert brief_view.thesis(D1) is None
     assert brief_view.falsifiers(D1) == []
+    assert brief_view.planned_names(D1) == []
     _brief(day=D3, thesis="no read")
     assert brief_view.thesis(D3) == ("no read", None, None)
 
@@ -340,6 +341,20 @@ def test_falsifiers_of_an_ollama_or_failed_brief_are_not_read(mmdb: Path) -> Non
         brief = _brief(facts=facts, falsifiers=[wall], **kw)  # type: ignore[arg-type]
         _item(brief, "NVDA", falsifier=wall)
     assert brief_view.falsifiers(D2) == []
+
+
+def test_planned_names_are_the_days_items(mmdb: Path) -> None:
+    """Task 10: a market-wide trigger amends every name in the day's plan."""
+    brief = _brief()
+    _item(brief, "NVDA")
+    _item(brief, "amd")
+    amend = _brief(kind="amend", at=datetime(2026, 12, 2, 13, 45))
+    _item(amend, "NVDA")
+    _item(amend, "TQQQ")
+    _item(_brief(backend="ollama"), "PLTR")
+    _item(_brief(failed=True), "HIMS")
+    assert brief_view.planned_names(D2) == ["AMD", "NVDA", "TQQQ"]
+    assert brief_view.planned_names(D3) == []
 
 
 @pytest.mark.parametrize("content", [None, b"not a database"])

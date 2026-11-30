@@ -18,9 +18,6 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
-
-from src.analytics.technicals import atr14_series
 from src.common.config import get_config
 from src.storage.regime_state import STATE_KEY as REGIME_KEY
 
@@ -191,6 +188,11 @@ def atr14(symbol: str) -> float | None:
     if len(rows) < _ATR_MIN_BARS:
         return None
     try:
+        # imported here: the idle amendment poll reads this module and must stay light (R-C7)
+        import pandas as pd
+
+        from src.analytics.technicals import atr14_series
+
         frame = pd.DataFrame(rows[::-1], columns=["high", "low", "close"], dtype=float)
         value = float(atr14_series(frame["high"], frame["low"], frame["close"]).iloc[-1])
     except Exception:
