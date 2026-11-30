@@ -36,8 +36,10 @@ from src.analytics.sentiment import SentimentScorer
 from src.analytics.shock import measure as measure_shock
 from src.analytics.shock_inputs import build_inputs, hedge_lines, stored_ivs
 from src.analytics.technicals import _fetch_last_price, get_technical_stats
+from src.claude import plan_context
 from src.claude.dossier_context import dossier_block, load_dossiers, prose_key
 from src.claude.picture_context import load_picture, picture_key, render_picture_block
+from src.claude.plan_context import NO_PLAN, PlanBlock
 from src.claude.prompts.strategist import PROMPT_VERSION
 from src.claude.runner import ReviewCall, review_candidates, review_candidates_call
 from src.common.books import les_by_name_for_envelope, value_exposure
@@ -350,15 +352,17 @@ def _persist_memory(
 
 @dataclass
 class _ReviewContext:
-    """What the reviewer reads besides the candidates: the market picture and the reviewed names'
+    """What the reviewer reads besides the candidates: the market picture, the reviewed names'
     dossier notes (``dossier_keys``: what each shown note's prose and events are, for the
-    review-reuse fingerprint). The fact layer (book, market state, events, names, track record)
-    is built by the runner itself (``claude.fact_context``)."""
+    review-reuse fingerprint) and today's plan as this scan may see it. The fact layer (book,
+    market state, events, names, track record) is built by the runner itself
+    (``claude.fact_context``)."""
 
     picture: MarketPicture | None
     picture_block: str
     dossier_block: str = ""
     dossier_keys: dict[str, str | None] = field(default_factory=dict)
+    plan: PlanBlock = NO_PLAN
 
 
 def _build_review_context(
@@ -367,12 +371,17 @@ def _build_review_context(
     spots: dict[str, float] | None,
     *,
     compact: bool = True,
+    run_id: str | None = None,
 ) -> _ReviewContext:
     """Read the stored market picture and dossiers (news.db, read-only) and render their blocks.
 
     The notes are for the reviewed underlyings in the candidates' priority order, each once: a
     compact note per name capped at ``news.dossier.max_names_in_review`` for a full scan, or
     (``compact=False``, the one-name ``/scan TICKER``) the full note with no cap.
+
+    *run_id* is the full scan's own id: with it today's plan is read too (``plan_context.build``,
+    which holds a share of scans out by that id, Mastermind B2). The ``/scan TICKER`` deep-dive
+    passes none and is shown no plan.
 
     Blocking small reads: callers run it off the event loop. Every part degrades on its own (no
     picture reads "(unavailable)", no notes leave the block out), so this never raises.
@@ -390,6 +399,7 @@ def _build_review_context(
         picture_block=render_picture_block(picture, now=now),
         dossier_block=dossier_block(names, dossiers, now=now, compact=compact, max_names=cap),
         dossier_keys={n: prose_key(d) for n in shown if (d := dossiers.get(n)) is not None},
+        plan=plan_context.build(names, now, run_id) if run_id else NO_PLAN,
     )
 
 
@@ -439,6 +449,7 @@ def _review_fingerprint(
     regime: str = "normal",
     picture_version: str | None = None,
     dossier_key: str | None = None,
+    plan: str | None = None,
 ) -> dict:
     """What would make a fresh review read differently, in buckets small enough that a bucket
     means "the same trade". Deliberately NOT ``_signal_vector`` (that one is frozen at full
@@ -452,8 +463,11 @@ def _review_fingerprint(
     The name's dossier enters as ``dossier_key`` (`dossier_context.prose_key`: when its prose was
     written and its events), **not** its version, which changes with every hourly numbers refresh
     and would defeat the reuse (ruling 43). A reused review is thus never older than the prose and
-    events it read."""
-    return {
+    events it read.
+
+    *plan* is today's plan as the scan sees it (``PlanBlock.key``: which plan, shown or held out).
+    With no plan the fingerprint carries nothing."""
+    fingerprint = {
         "contracts": c.contracts,
         "per_trade_cap": c.sizing.per_trade_cap if c.sizing is not None else None,
         "regime": regime,
@@ -480,6 +494,9 @@ def _review_fingerprint(
         "tags": sorted(c.rationale_tags),
         "vix": _coarse(vix, 0.5),
     }
+    if plan and plan != NO_PLAN.key:
+        fingerprint["plan"] = plan
+    return fingerprint
 
 
 def _candidates_review_hash(
@@ -488,6 +505,7 @@ def _candidates_review_hash(
     *,
     picture_version: str | None = None,
     dossier_keys: dict[str, str | None] | None = None,
+    plan_version: str | None = None,
 ) -> str:
     """Stable hash of the top candidates' coarse fingerprints (S5).
 
@@ -496,7 +514,8 @@ def _candidates_review_hash(
     intraday loop reuses the persisted ``ClaudeReview`` instead of re-invoking ``claude -p``.
     Each candidate's regime is the one on its own sizing note; the picture version (or its stale
     marker, ``picture_context.picture_key``) is the call's; each candidate carries the prose key
-    of its own underlying's note (*dossier_keys*, only for the names the model was shown).
+    of its own underlying's note (*dossier_keys*, only for the names the model was shown);
+    *plan_version* is the call's plan key.
     """
     payload = sorted(
         (
@@ -508,6 +527,7 @@ def _candidates_review_hash(
                     regime=c.sizing.regime.value if c.sizing is not None else "normal",
                     picture_version=picture_version,
                     dossier_key=(dossier_keys or {}).get(c.underlying.upper()),
+                    plan=plan_version,
                 ),
             )
             for c in top
@@ -601,6 +621,18 @@ def _load_prior(candidate_ids: list[str]) -> dict[str, tuple[ClaudeReview, _Prio
     except Exception:
         log.warning("S5: failed to load prior reviews — running a fresh review", exc_info=True)
     return out
+
+
+def _read_the_same_plan(
+    cached: dict[str, tuple[ClaudeReview, _PriorStamp]], plan: PlanBlock
+) -> bool:
+    """True when every stored review about to be reused read what this scan's reviewer would of
+    today's plan (R-D1: a reused review never read another plan). The fingerprint alone does not
+    say so: ``_load_prior`` takes the newest review of each candidate, which need not be the call
+    the fingerprint matched, so a held-out scan could be handed a review that was shown the plan.
+    A review with no outcome row read no plan that is known of."""
+    want = (plan.shown, plan.brief_id)
+    return all(review_outcomes.plan_of(stamp.outcome_id) == want for _r, stamp in cached.values())
 
 
 def _load_prior_reviews(candidate_ids: list[str]) -> dict[str, ClaudeReview]:
@@ -2082,9 +2114,11 @@ async def _run_scan_body(
                 for sym, (_iv, tech, _fund) in analytics_map.items()
                 if tech.price  # drop missing/zero spot
             }
-            # The market picture and the name notes the reviewer reads (small local reads, off the loop).
+            # The market picture, the name notes and today's plan the reviewer reads (small local
+            # reads, off the loop). The scan's own id decides whether it is held out of the plan.
             review_ctx = await loop.run_in_executor(
-                None, _build_review_context, top, positions, spot_prices
+                None,
+                lambda: _build_review_context(top, positions, spot_prices, run_id=result.run_id),
             )
             # S5: skip the LLM when the top set + signals are unchanged from the prior cycle
             # (intraday loop only — manual /scan always reviews fresh).
@@ -2094,11 +2128,12 @@ async def _run_scan_body(
                 vix,
                 picture_version=picture_key(review_ctx.picture),
                 dossier_keys=review_ctx.dossier_keys,
+                plan_version=review_ctx.plan.key,
             )
             reuse_minutes = get_config().claude.review_reuse_minutes
             if intraday and _review_is_reusable(review_hash, _utcnow(), reuse_minutes):
                 cached = _load_prior([c.candidate_id for c in top])
-                if len(cached) == len(top):
+                if len(cached) == len(top) and _read_the_same_plan(cached, review_ctx.plan):
                     result.reviews = [cached[c.candidate_id][0] for c in top]
                     reused_stamps = {cid: stamp for cid, (_r, stamp) in cached.items()}
                     reused_reviews = True
@@ -2123,6 +2158,7 @@ async def _run_scan_body(
                         analytics=analytics_map,
                         picture_block=review_ctx.picture_block,
                         dossier_block=review_ctx.dossier_block,
+                        plan_block=review_ctx.plan,
                     ),
                 )
                 result.reviews = review_call.reviews

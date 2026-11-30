@@ -1122,6 +1122,10 @@ class ReviewOutcomeRow(Base):
     facts: Mapped[dict] = mapped_column(JSON, default=dict)
     ungrounded: Mapped[int] = mapped_column(Integer, default=0)
     invalid_ids: Mapped[int] = mapped_column(Integer, default=0)
+    # Mastermind B2 (R-D1): True shown today's plan, False not shown although one existed (held
+    # out, or the local reviewer), None no plan (and every roll review).
+    plan_shown: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    plan_brief_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class RollReviewRow(Base):

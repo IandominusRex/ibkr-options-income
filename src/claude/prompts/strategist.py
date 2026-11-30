@@ -21,7 +21,7 @@ AnalyticsMap = dict[str, tuple[IVStats, TechnicalStats, FundamentalStats]]
 
 # Prompt version, bumped by hand with any edit to the prompts in this module (a test pins the
 # format: ``YYYY-MM-DD.N``). Stored on every review row beside the model that produced it.
-PROMPT_VERSION = "2026-11-25.1"
+PROMPT_VERSION = "2026-12-01.1"
 
 # Compact universe knowledge injected into every review prompt: tiers and structural rules only
 # (no price, no IV rank, no dated research banner: a figure written once goes stale, and the
@@ -462,6 +462,7 @@ def build_prompt(
     fact_block: str | None = None,
     dossier_block: str | None = None,
     value_block: str | None = None,
+    plan_block: str | None = None,
 ) -> str:
     """Build the full prompt string sent to the reasoning backend.
 
@@ -502,6 +503,10 @@ def build_prompt(
     value_block: optional pre-rendered ``=== VALUE NOTE ===`` block
         (:func:`src.claude.value_context.load_value_block`): what the value book thinks of each
         reviewed name it knows. Context only; it ends with its own rule line and moves no gate.
+    plan_block: optional pre-rendered ``=== PLAN ===`` block
+        (:func:`src.claude.plan_context.build`, Mastermind B2): today's plan, labelled as a
+        language model's prose, after the fact blocks. A held-out scan passes none, and so does
+        the local reviewer. Context only; it moves no gate.
     """
     if not candidates:
         return ""
@@ -584,6 +589,10 @@ def build_prompt(
     # events, the names' levels and the run's track record, each with an id Claude can cite.
     if fact_block:
         lines += [fact_block, ""]
+
+    # Today's plan (a language model's prose, labelled so), unless this scan is held out of it.
+    if plan_block:
+        lines += [plan_block, ""]
 
     # Each reviewed name's situation (the news process keeps a dossier per name): after the
     # picture and the book, before the candidates it is about.

@@ -22,6 +22,7 @@ from src.claude.dossier_context import load_dossier_block
 from src.claude.fact_context import FactContext
 from src.claude.parser import parse_claude_output, parse_journal_output, parse_roll_output
 from src.claude.picture_context import load_picture_block
+from src.claude.plan_context import PlanBlock
 from src.claude.prompts.eod import build_eod_prompt
 from src.claude.prompts.roll import build_roll_prompt
 from src.claude.prompts.strategist import build_prompt
@@ -191,7 +192,10 @@ class ReviewCall:
     """One candidate-review call and what came of it (Mastermind B1 Task 16): the reviews (after
     grounding), the cause when none came back (R-F6), the backend that served them, the R-E5 stamp
     (``model``, ``effort``, ``prompt_version``, ``prompt_hash``, the fact layer's ``context_version``
-    inside ``ctx``), the fact snapshot the prompt showed (``ctx``) and what grounding removed."""
+    inside ``ctx``), the fact snapshot the prompt showed (``ctx``) and what grounding removed.
+    ``plan_shown`` (Mastermind B2, R-D1) is True when this call's reviewer was shown today's plan,
+    False when it was not although a plan existed (a held-out scan, or the local reviewer, which is
+    shown none) and None when there was no plan; ``plan_brief_id`` is that plan's newest brief."""
 
     reviews: list[ClaudeReview]
     error: str | None
@@ -204,6 +208,8 @@ class ReviewCall:
     ungrounded: int
     invalid_ids: int
     n_requested: int = 0
+    plan_shown: bool | None = None
+    plan_brief_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -321,6 +327,7 @@ def review_candidates_call(
     picture_block: str | None = None,
     dossier_block: str | None = None,
     value_block: str | None = None,
+    plan_block: PlanBlock | None = None,
 ) -> ReviewCall:
     """Review candidates via the configured `claude.backend` and report the whole call.
 
@@ -340,6 +347,9 @@ def review_candidates_call(
     value_block: the VALUE NOTE on the reviewed names (``value_context``); when not given it is
     read here (value.db, read-only; behind ``value.prompt_note.enabled``; never raises) and shown
     to either backend. Prompt text only: it moves no gate.
+    plan_block: today's plan as this scan's reviewer may see it (``plan_context.build``: empty
+    when the scan is held out). Its text reaches the CLI prompt only; the call records whether it
+    was shown. Prompt text only: it moves no gate.
 
     With ``claude.facts.enabled`` every grounded text field (R-D3) loses each sentence holding a
     number the prompt did not show, and ``evidence`` keeps only ids the prompt showed; the counts
@@ -383,8 +393,24 @@ def review_candidates_call(
             for r in reviews
         ]
         model, effort, version, phash = _stamp_fields(cfg, "review", backend)
+        plan_id = plan_block.brief_id if plan_block is not None else None
+        plan_shown = plan_block.shown if plan_block is not None else None
+        if backend == "ollama" and plan_id is not None:
+            plan_shown = False  # the local reviewer is shown no plan
         return ReviewCall(
-            reviews, error, backend, model, effort, version, phash, ctx, ungrounded, invalid, n
+            reviews,
+            error,
+            backend,
+            model,
+            effort,
+            version,
+            phash,
+            ctx,
+            ungrounded,
+            invalid,
+            n,
+            plan_shown,
+            plan_id,
         )
 
     def _local() -> tuple[list[ClaudeReview], str]:
@@ -401,6 +427,8 @@ def review_candidates_call(
     ctx = _review_ctx(cfg, [c.underlying for c in candidates])
     sink: list[str] = []
     extra: dict[str, Any] = {"prompt_sink": sink} if facts_on else {}
+    if plan_block is not None and plan_block.text:
+        extra["plan_block"] = plan_block.text
     reviews, error = _review_candidates_cli_outcome(**kwargs, fact_block=ctx.text or None, **extra)
     if not reviews and cfg.backend == "cli_then_ollama" and should_fall_back(error):
         log.warning("claude unavailable (%s) — using ollama", error)
@@ -478,11 +506,13 @@ def _review_candidates_cli_outcome(
     value_block: str | None = None,
     fact_block: str | None = None,
     prompt_sink: list[str] | None = None,
+    plan_block: str | None = None,
 ) -> tuple[list[ClaudeReview], str | None]:
     """Shell out to `claude -p`, parse output → (list[ClaudeReview], error). [] on any failure.
 
-    picture_block / dossier_block / fact_block: the pre-rendered market picture, name notes and
-    fact layer (enrichment, prompt text only). The reviews returned are stamped ``backend="cli"``.
+    picture_block / dossier_block / fact_block / plan_block: the pre-rendered market picture, name
+    notes, fact layer and today's plan (enrichment, prompt text only). The reviews returned are
+    stamped ``backend="cli"``.
     market_conditions: optional macro snapshot (VIX) injected as enrichment context.
     spot_prices: optional scan-time {symbol: spot} so Claude reasons from current levels rather
     than the stale static universe anchors (N17).
@@ -510,6 +540,7 @@ def _review_candidates_cli_outcome(
         fact_block=fact_block,
         dossier_block=dossier_block,
         value_block=value_block,
+        plan_block=plan_block,
     )
 
     if prompt_sink is not None:

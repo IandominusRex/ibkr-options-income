@@ -47,6 +47,8 @@ _ADDED_COLUMNS: dict[str, dict[str, str]] = {
     "iv_history": {"flagged": "INTEGER DEFAULT 0"},
     # A captured hedge leg's model IV (risk-envelope Task 33): the BS fallback of a hedge mark.
     "hedge_quotes": {"iv": "FLOAT"},
+    # Whether a review call's reviewer was shown today's plan, and which (Mastermind B2 Task 13).
+    "review_outcomes": {"plan_shown": "BOOLEAN", "plan_brief_id": "INTEGER"},
     # The S20 admission limit a measurement was compared with (Run 2 foundations Task 8, R7).
     "envelope_snapshots": {"s20_limit": "FLOAT"},
     "repair_proposals": {"hold_reason": "TEXT"},  # P5 (b), Run 2 foundations Task 19
