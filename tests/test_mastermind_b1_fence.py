@@ -82,6 +82,19 @@ def test_the_trading_path_never_imports_the_fact_layer() -> None:
                 assert needle not in text, f"{path} names {needle}"
 
 
+def test_the_trading_path_only_writes_the_review_records() -> None:
+    """The scan and the monitor record what a review call did and never read that record back: no
+    order, size or review reuse may depend on the measurement (CLAUDE.md, the B1 fence). The
+    substring test above covers the engine; this one covers the processes that call the store."""
+    for pkg in ("orchestrator", "monitor", "notify"):
+        for path in (ROOT / "src" / pkg).rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            assert "ReviewOutcomeRow" not in text, f"{path} names the review record's row"
+            assert "src.storage.review_outcomes" not in _imports(path), f"{path} imports a reader"
+            used = set(re.findall(r"review_outcomes\.([a-z_]+)", text))
+            assert used <= {"record"}, f"{path} reads the review record: {used - {'record'}}"
+
+
 _GROUNDING_ALLOWED = {
     "__future__",
     "re",

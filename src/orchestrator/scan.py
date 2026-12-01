@@ -587,6 +587,7 @@ class _PriorStamp:
     context_version: str | None
     backend: str | None
     outcome_id: int | None
+    plan_key: str | None = None
 
 
 def _load_prior(candidate_ids: list[str]) -> dict[str, tuple[ClaudeReview, _PriorStamp]]:
@@ -614,6 +615,7 @@ def _load_prior(candidate_ids: list[str]) -> dict[str, tuple[ClaudeReview, _Prio
                                 row.context_version,
                                 row.backend,
                                 row.outcome_id,
+                                row.plan_key,
                             ),
                         )
                     except Exception:
@@ -630,9 +632,16 @@ def _read_the_same_plan(
     today's plan (R-D1: a reused review never read another plan). The fingerprint alone does not
     say so: ``_load_prior`` takes the newest review of each candidate, which need not be the call
     the fingerprint matched, so a held-out scan could be handed a review that was shown the plan.
-    A review with no outcome row read no plan that is known of."""
-    want = (plan.shown, plan.brief_id)
-    return all(review_outcomes.plan_of(stamp.outcome_id) == want for _r, stamp in cached.values())
+    A review stored with no plan key read no plan."""
+    return all((stamp.plan_key or NO_PLAN.key) == plan.key for _r, stamp in cached.values())
+
+
+def _plan_key(call: ReviewCall) -> str | None:
+    """What *call*'s reviewer read of today's plan, as ``PlanBlock.key`` spells it; None with no
+    plan. A call the local model served was shown none, whatever the scan's own split said."""
+    if call.plan_brief_id is None:
+        return None
+    return f"{'shown' if call.plan_shown else 'held'}:{call.plan_brief_id}"
 
 
 def _load_prior_reviews(candidate_ids: list[str]) -> dict[str, ClaudeReview]:
@@ -724,7 +733,8 @@ def _persist_candidates(
 
     *call* and *outcome_id* (Mastermind B1 Task 16) are the review call that produced *reviews*
     and its ``review_outcomes`` row: each ClaudeReviewRow is stamped with the call's effort,
-    prompt hash, fact-layer context version and backend and carries the row's id. A reused review
+    prompt hash, fact-layer context version, backend and what its reviewer read of today's plan,
+    and carries the row's id. A reused review
     (no call this cycle) copies the stamp of the row it was loaded from (*reused*, by candidate id),
     so an entry episode built from it reads the original call's window (review I3).
 
@@ -780,6 +790,7 @@ def _persist_candidates(
                         ),
                         backend=prior.backend if prior else review.backend,
                         outcome_id=prior.outcome_id if prior else (outcome_id if call else None),
+                        plan_key=prior.plan_key if prior else (_plan_key(call) if call else None),
                     )
                 )
 

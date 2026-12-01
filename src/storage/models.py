@@ -112,6 +112,9 @@ class ClaudeReviewRow(Base):
     context_version: Mapped[str | None] = mapped_column(String(12), nullable=True)
     backend: Mapped[str | None] = mapped_column(String(8), nullable=True)
     outcome_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # What the call's reviewer read of today's plan (Mastermind B2, R-D1): "shown:<brief id>" or
+    # "held:<brief id>", null with no plan. The scan compares it before it reuses the review.
+    plan_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
 

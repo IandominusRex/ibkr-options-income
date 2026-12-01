@@ -10,11 +10,10 @@ fact snapshot the prompt showed and what grounding removed (``ungrounded`` sente
 (``plan_shown``, ``plan_brief_id``; Mastermind B2).
 
 The only writer is this module, called by the scan and the monitor. Nothing on the trading path
-reads a row back to decide anything about an order: the measurement (Section F) and the blinded
-audit (Section H) read them, and the scan reads ``plan_of`` only to refuse the reuse of a stored
-review that read another plan. A write swallows and logs its error: a record must never break a
-scan or the monitor. *call* is the runner's ``ReviewCall`` or ``RollCall`` (read by attribute, so
-this module imports nothing from the reasoning layer).
+reads a row back to decide anything: the measurement (Section F) and the blinded audit (Section
+H) read them. A write swallows and logs its error: a record must never break a scan or the
+monitor. *call* is the runner's ``ReviewCall`` or ``RollCall`` (read by attribute, so this module
+imports nothing from the reasoning layer).
 """
 
 from __future__ import annotations
@@ -97,23 +96,6 @@ def latest_window(kind: str) -> dict[str, str] | None:
     except Exception:
         log.warning("review_outcomes: could not read the latest %s window", kind, exc_info=True)
         return None
-
-
-def plan_of(outcome_id: int | None) -> tuple[bool | None, int | None]:
-    """``(plan_shown, plan_brief_id)`` of the outcome row *outcome_id*; ``(None, None)`` when
-    there is no such row or it cannot be read. The scan reuses a stored review only when this
-    matches the plan its own reviewer would be shown. Never raises."""
-    if outcome_id is None:
-        return None, None
-    try:
-        with session_scope() as s:
-            row = s.get(ReviewOutcomeRow, outcome_id)
-            if row is None:
-                return None, None
-            return row.plan_shown, row.plan_brief_id
-    except Exception:
-        log.warning("review_outcomes: could not read the plan of row %s", outcome_id, exc_info=True)
-        return None, None
 
 
 def for_run(run_id: str) -> ReviewOutcomeRow | None:

@@ -62,6 +62,8 @@ _ADDED_COLUMNS: dict[str, dict[str, str]] = {
         "context_version": "VARCHAR(12)",
         "backend": "VARCHAR(8)",
         "outcome_id": "INTEGER",
+        # What the call's reviewer read of today's plan (Mastermind B2), compared before reuse.
+        "plan_key": "VARCHAR(32)",
     },
     # risk_verdicts existed as an empty, unwired table long before anything wrote to it, so
     # deployed databases already have the original three-column shape. These are the columns

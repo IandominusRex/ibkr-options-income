@@ -22,7 +22,7 @@ from src.common import brief_view
 from src.common.config import get_config
 from src.mastermind import store
 from src.storage import review_outcomes
-from src.storage.models import ReviewOutcomeRow
+from src.storage.models import ClaudeReviewRow, ReviewOutcomeRow
 from tests.review_call_helpers import review_call
 from tests.test_claude import _make_account, _make_candidate
 
@@ -353,9 +353,6 @@ def test_the_outcome_row_records_shown_and_the_brief(db) -> None:  # noqa: ANN00
         rows = {r.id: r for r in s.scalars(select(ReviewOutcomeRow))}
         assert (rows[shown].plan_shown, rows[shown].plan_brief_id) == (True, 7)
         assert (rows[none].plan_shown, rows[none].plan_brief_id) == (None, None)
-    assert review_outcomes.plan_of(shown) == (True, 7)
-    assert review_outcomes.plan_of(none) == (None, None)
-    assert review_outcomes.plan_of(None) == review_outcomes.plan_of(999) == (None, None)
 
 
 def test_an_old_review_outcomes_table_gains_the_columns(db) -> None:  # noqa: ANN001
@@ -446,6 +443,30 @@ async def test_a_reused_review_never_read_another_plan(tmp_path, monkeypatch) ->
         result = await scanmod.run_scan(MagicMock(), bot=object(), chat_id="1", intraday=True)
     assert given == [held, shown, held]
     assert result.reused_reviews is False
+
+
+async def test_a_reused_review_keeps_its_plan_across_cycles(tmp_path, monkeypatch) -> None:
+    """A reused review's new row carries the plan arm of the call that made it, so the cycle
+    after next can still tell what it read."""
+    held = PlanBlock("", False, 4, "held:4")
+    scanmod, given, _ = _stub_plan_scan(tmp_path, monkeypatch, [held, held, held])
+    for _ in range(3):
+        result = await scanmod.run_scan(MagicMock(), bot=object(), chat_id="1", intraday=True)
+    assert given == [held] and result.reused_reviews is True
+    with scanmod.session_scope() as s:
+        keys = [r.plan_key for r in s.scalars(select(ClaudeReviewRow).order_by(ClaudeReviewRow.id))]
+    assert keys == ["held:4"] * 3
+
+
+def test_an_old_claude_reviews_table_gains_the_plan_key(db) -> None:  # noqa: ANN001
+    import src.storage.db as dbmod
+
+    engine = dbmod._engine
+    assert engine is not None
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE claude_reviews DROP COLUMN plan_key"))
+    dbmod.init_db()
+    assert "plan_key" in {c["name"] for c in inspect(engine).get_columns("claude_reviews")}
 
 
 async def test_without_a_plan_the_scan_reuses_as_before(tmp_path, monkeypatch) -> None:
