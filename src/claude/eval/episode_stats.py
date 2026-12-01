@@ -14,7 +14,8 @@ dumb rule and always-skip.
   flattered by a smaller one).
 * **The matched placebo** trades as much as Claude without choosing. Entries: Claude's mean kept
   fraction of the deterministic size, applied to every episode's full size. Rolls: Claude's rate of
-  departure from the policy, spread evenly over the non-policy items.
+  departure from the policy, spread evenly over the non-policy items. Blocked lots and repair
+  proposals (Mastermind B2) as rolls: the departure rate over the non-baseline item.
 * **Inference:** a cluster bootstrap (entries by ET day, rolls by the short), 2,000 resamples,
   seed 20261120; the lower bound is the 5th percentile of Claude's edge over a control, and it
   must clear 0 against every control (§11.5: the controls, not zero, are the bar).
@@ -40,8 +41,8 @@ _V = {"rules": 0, "expiry": 1}
 @dataclass(frozen=True, slots=True)
 class Episode:
     key: str
-    kind: Literal["entry", "roll"]
-    cluster: str  # entries: the ET day; rolls: the short's symbol
+    kind: Literal["entry", "roll", "blocked", "repair"]
+    cluster: str  # entries, blocked, repair: the ET day; rolls: the short's symbol
     day: date
     items: Mapping[str, tuple[float, float]]  # item -> (rules $, expiry $)
     ru: float  # the baseline item's risk-unit-days
@@ -56,9 +57,10 @@ class Episode:
 
 
 def _placebo_rate(eps: Sequence[Episode]) -> tuple[float, float]:
-    """(entries' mean kept fraction, rolls' departure rate) over the episodes Claude picked."""
+    """(entries' mean kept fraction, the other kinds' departure rate) over the episodes Claude
+    picked. A set of episodes is of one kind."""
     kept = [int(e.claude) / e.size for e in eps if e.kind == "entry" and e.claude and e.size]
-    left = [e.claude != e.baseline for e in eps if e.kind == "roll" and e.claude]
+    left = [e.claude != e.baseline for e in eps if e.kind != "entry" and e.claude]
     return (sum(kept) / len(kept) if kept else 1.0), (sum(left) / len(left) if left else 0.0)
 
 
@@ -91,6 +93,14 @@ def tail_loss(eps: Sequence[Episode], policy: Policy, v: Valuation) -> float:
     sums = sorted(daily.values())
     q = sums[max(0, -(-len(sums) * 5 // 100) - 1)]
     return max(0.0, -q)
+
+
+def total(eps: Sequence[Episode], policy: Policy, v: Valuation = "rules") -> float:
+    """The summed dollars of *policy*'s picks over the scored episodes (a description, for the
+    records whose episodes carry no risk-unit-days)."""
+    scored = _scored(eps)
+    rates = _placebo_rate(scored)
+    return sum((value(e, policy, v, rates) for e in scored), 0.0)
 
 
 def metric(eps: Sequence[Episode], policy: Policy, v: Valuation = "rules") -> float | None:

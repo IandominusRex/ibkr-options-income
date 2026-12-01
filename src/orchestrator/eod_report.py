@@ -788,8 +788,13 @@ async def _apply_envelope_reports() -> None:
 
 
 # The pre-registered levers the EOD run reads (Mastermind B1 R-G3): (lever, episode kind). Exits
-# sits at R0 in B1, so its rule has nothing to demote until a rung is ever granted.
-_RUNG_RECORDS: tuple[tuple[str, str], ...] = (("cut", "entry"), ("exits", "roll"))
+# sits at R0 in B1, so its rule has nothing to demote until a rung is ever granted. ``plan_cap``
+# (B2) is demoted by the same two rules over its own ``plan`` episodes.
+_RUNG_RECORDS: tuple[tuple[str, str], ...] = (
+    ("cut", "entry"),
+    ("exits", "roll"),
+    ("plan_cap", "plan"),
+)
 
 
 async def _demote_rungs_from_the_record(today: date) -> list[str]:

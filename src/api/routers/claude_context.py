@@ -362,7 +362,7 @@ def sizing(_: OwnerUser, db: TradingDb, day: date | None = None) -> SizingAction
 _ROOT = Path(__file__).resolve().parents[3]
 _EPISODE_REPORT_DIR = _ROOT / "data" / "episode_reports"
 # The levers ``src/claude/eval/episode_report.py`` reports on (a test keeps the two equal).
-_EPISODE_LEVERS = ("cut", "exits")
+_EPISODE_LEVERS = ("cut", "exits", "plan_cap", "ease", "repair")
 _BLOCK_NAMES = dict(
     zip(PREFIXES, ("BOOK", "MARKET STATE", "EVENTS", "NAMES", "TRACK RECORD"), strict=True)
 )

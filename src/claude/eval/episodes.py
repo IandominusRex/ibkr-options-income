@@ -52,7 +52,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from src.claude.eval import valuation
@@ -62,7 +62,7 @@ from src.common import brief_view
 from src.common.brief_view import BriefStamp
 from src.common.config import get_config, get_regime_cfg
 from src.common.market_hours import next_session
-from src.common.schemas import OptionRight
+from src.common.schemas import OptionRight, OrderState
 from src.common.universe import is_leveraged_etf
 from src.engine.regime_limits import claude_cut
 from src.reporting.legs import fill_economics
@@ -104,6 +104,8 @@ _UNSHOWN_BLOCKED = frozenset({"cc_breakout_floor"})
 PREREG_VERSION = "b1-v1"
 # The Mastermind's records (R-D6): ``docs/runs/run-2/preregistration-mastermind-b2.md``.
 PREREG_B2 = "b2-v1"
+# The order states that mean a lot was queued and stayed so (``storage.orders``' active set).
+_ACTIVE_ORDER = (OrderState.QUEUED, OrderState.SUBMITTED, OrderState.FILLED, OrderState.PARTIAL)
 
 
 # --------------------------------------------------------------------------- #
@@ -1205,6 +1207,79 @@ def load_all(kind: str, since: date, until: date) -> list[Loaded]:
                 )
             )
     return out
+
+
+@dataclass(frozen=True, slots=True)
+class PlanLot:
+    """One ``queue`` row of the plan input's availability log as the ``plan_cap`` report reads
+    it. ``plan_shown`` is whether the Claude review the row read was shown the plan: None when
+    there was no such review or no plan at its call."""
+
+    day: date
+    plan_state: str
+    why: str | None
+    deterministic: int
+    plan_room: int | None
+    review_backend: str | None
+    review_cut: int
+    with_plan: int
+    plan_shown: bool | None
+
+
+def _holdout_arm(s: Session, row: PlanCapRecordRow) -> bool | None:
+    """The plan arm of the review *row* read: the candidate's newest Claude review that ET day,
+    no later than the order the lot became if it was queued (a later scan's review of a queued
+    lot is not the one the sender read)."""
+    if row.review_backend != "cli":
+        return None
+    start, end = _et_bounds(row.day)
+    queued = s.scalar(
+        select(func.min(OrderRow.created_at)).where(
+            OrderRow.candidate_id == row.candidate_id,
+            OrderRow.state.in_(_ACTIVE_ORDER),
+            OrderRow.created_at >= start,
+            OrderRow.created_at < end,
+        )
+    )
+    stmt = select(ClaudeReviewRow.outcome_id).where(
+        ClaudeReviewRow.candidate_id == row.candidate_id,
+        ClaudeReviewRow.backend == "cli",
+        ClaudeReviewRow.created_at >= start,
+        ClaudeReviewRow.created_at < end,
+    )
+    if queued is not None:
+        stmt = stmt.where(ClaudeReviewRow.created_at <= queued)
+    outcome_id = s.scalar(stmt.order_by(ClaudeReviewRow.id.desc()).limit(1))
+    outcome = s.get(ReviewOutcomeRow, outcome_id) if outcome_id is not None else None
+    return outcome.plan_shown if outcome is not None else None
+
+
+def plan_lots(since: date, until: date) -> list[PlanLot]:
+    """The availability log's ``queue`` rows of ET days *since* to *until*, oldest first."""
+    with session_scope() as s:
+        rows = s.scalars(
+            select(PlanCapRecordRow)
+            .where(
+                PlanCapRecordRow.phase == "queue",
+                PlanCapRecordRow.day >= since,
+                PlanCapRecordRow.day <= until,
+            )
+            .order_by(PlanCapRecordRow.day, PlanCapRecordRow.id)
+        ).all()
+        return [
+            PlanLot(
+                day=r.day,
+                plan_state=r.plan_state,
+                why=r.why,
+                deterministic=r.deterministic,
+                plan_room=r.plan_room,
+                review_backend=r.review_backend,
+                review_cut=r.review_cut,
+                with_plan=r.with_plan,
+                plan_shown=_holdout_arm(s, r),
+            )
+            for r in rows
+        ]
 
 
 def worst_applied_loss(loaded: Sequence[Loaded]) -> float | None:

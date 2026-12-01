@@ -191,11 +191,15 @@ def test_the_engine_never_imports_the_rungs() -> None:
 
 
 def test_the_prereg_versions_agree() -> None:
-    from src.claude.eval import episode_report
+    from src.claude.eval import episode_report, episodes
     from src.storage import claude_rungs
 
     assert claude_rungs.PREREG_VERSION == episode_report.PREREG_VERSION == "b1-v1"
     assert (ROOT / "docs" / "runs" / "run-2" / "preregistration-mastermind-b1.md").is_file()
+    # Mastermind B2: the plan input's record has its own pre-registration
+    assert episodes.PREREG_B2 == claude_rungs.LEVERS["plan_cap"].prereg == "b2-v1"
+    assert episode_report.PREREG_BY_LEVER["plan_cap"] == episodes.PREREG_B2
+    assert (ROOT / "docs" / "runs" / "run-2" / "preregistration-mastermind-b2.md").is_file()
 
 
 def test_the_rung_module_is_on_the_regime_fence_list() -> None:

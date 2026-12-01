@@ -124,7 +124,9 @@ def _episode(key: str, kind: str, *, resolved: bool, cause: str | None = None) -
 
 def test_episodes_without_reports_or_rows(b1_client) -> None:
     body = b1_client.get("/claude/episodes", headers=OWNER).json()
-    assert [(x["lever"], x["report"]) for x in body["levers"]] == [("cut", None), ("exits", None)]
+    assert [(x["lever"], x["report"]) for x in body["levers"]] == [
+        (lever, None) for lever in ("cut", "exits", "plan_cap", "ease", "repair")
+    ]
     assert body["counts"] == {}
 
 
