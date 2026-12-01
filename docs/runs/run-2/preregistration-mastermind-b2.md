@@ -3,7 +3,7 @@
 Written 2026-12-01 for Mastermind B2 Task 16 (plan
 `docs/superpowers/plans/2026-11-28-mastermind-b2-brief-and-authority.md`, rulings R-B2 to R-B7, R-C3, R-D1 to R-D6 and
 the Section D entry rulings P1 to P5; spec `docs/superpowers/specs/2026-11-12-mastermind-design.md` §5.1, §7, §10.1,
-§10.5, §11 and §16.0). The version string is `b2-v1`: `src/claude/eval/episodes.py::PREREG_B2` and the `plan_cap`
+§10.5, §11 and §16.0), and amended on 2026-12-02 by your rulings in section 9. The version string is `b2-v1`: `src/claude/eval/episodes.py::PREREG_B2` and the `plan_cap`
 lever in `src/storage/claude_rungs.py` carry it, and a signed evidence report is valid only under the version it names.
 
 These records are read by a person. Nothing here is an input to a gate, a weight or a size. A rung moves only by your
@@ -116,10 +116,15 @@ For `plan_cap`:
 | `down_leg_ge_10`, `up_or_calm_leg_ge_10` | the market stretches of section 8 |
 | `one_window` | section 12 |
 | `sessions_ge_60` | the session count of section 8 |
-| `binds_where_review_did_not_or_holdout` | either of two things. (a) On at least one put the plan's cap was below what the review alone allowed, and there was no review or the review kept the full size. (b) The holdout reading of section 14 |
-| `claim_audit_4_weeks` | the claim audit of section 14, as it stands when the report is built |
+| `binds_where_review_did_not` | on at least 10 puts over at least 5 different days, the plan's cap was below what the review alone allowed, and there was no review or the review kept the full size. A put counts once a day. A put the review cut at all does not count, even where the plan's cap was lower still |
+| `claim_audit_4_recent_weeks` | the claim audit of section 14: enough passing weeks, recent enough on the day the report is built |
 
 After the bars comes your own judgment of the report. `ease` and `repair` have no bars and can never read as met.
+
+Your rulings of 2026-12-02 changed two of these bars before the window opened. The spec's second route to the binding
+bar, the holdout showing the reviewer ignoring the plan, is removed: as first built it passed whenever the first route
+failed, even in a record where the cap never took a contract. The first route needed one put and now needs the numbers
+above, which are a judgment, not the result of a simulation. The claim audit must now be recent.
 
 ## 10. Promotion
 
@@ -131,8 +136,8 @@ Promotion is refused unless all of these hold:
   window and says `bars_met: true`;
 - in live, `claude_cut.apply_live` is `true`.
 
-`automation.paper_skip_promotion_gate` never applies. Signing does not rebuild the report or read the claim audit again:
-check both are current when you sign.
+`automation.paper_skip_promotion_gate` never applies. Signing does not rebuild the report or read the claim audit
+again, and the audit's age is judged on the day the report was built: build the report when you are about to sign.
 
 At R1 the plan's cap becomes a second input to the existing cut: the smallest of Python's size, the review's cut and the
 plan's cap. It applies only while the `cut` rung is also above R0, only to cash-secured puts that automation opens, only
@@ -199,16 +204,16 @@ arise here, with three of B2's own):
 review is reused only by a scan that would show the same plan, or hold the same plan out. `/scan TICKER` is never shown
 the plan.
 
-**The holdout reading (provisional until you rule on it).** Take the puts the plan restricted (room below B) whose
-Claude review recorded whether the plan was shown. The reviewer is read as ignoring the plan when the share it cut with
-the plan shown is fewer than 10 percentage points above the share it cut with the plan held out, with at least 20 lots
-in each arm. The report prints both shares and both counts. The plan document's Task 16 sentence reads the other way
-(the review cutting more when shown the plan); this follows the spec, §5.1 and D1.
+**The holdout figures (to read; no bar uses them).** For the puts the plan restricted (room below B) whose Claude
+review recorded whether the plan was shown, the report prints, for the group shown the plan and the group held out, how
+many puts there were, how many the review cut and that share. The figures say whether the review cut at all, not how
+deep, so two groups reading the same do not show that the reviewer ignored the plan.
 
 **The claim audit.** b1-v1's rule: two reviews a week are judged claim by claim; a week passes with at least 8 factual
 claims judged, none hallucinated, and overstated plus understated at most 10%. The bar needs 4 consecutive passing
-weeks, counted back from the newest answered week, however long ago that was. The audit samples the candidate and roll
-reviews, not the Mastermind's briefs.
+weeks, counted back from the newest answered week, and the newest of them must have ended (on its Sunday) no more than
+21 days before the day the report is built, New York date. The audit samples the candidate and roll reviews, not the
+Mastermind's briefs.
 
 ## 15. HP
 

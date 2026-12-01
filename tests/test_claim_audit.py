@@ -391,6 +391,20 @@ def test_a_week_with_nothing_sampled_or_a_pending_week_breaks_the_run(db, tmp_pa
     assert claim_audits.consecutive_passes() == 1
 
 
+def test_the_passing_run_names_the_day_its_newest_week_ended(db, tmp_path) -> None:
+    assert claim_audits.passing_run() == (0, None)
+    _answer_week(db, tmp_path, 2026, 47, supported=8)
+    _answer_week(db, tmp_path, 2026, 48, supported=8)
+    _sample_for(db, tmp_path, 2026, 49)  # sampled, not yet answered: not part of the run
+    assert claim_audits.passing_run() == (2, date.fromisocalendar(2026, 48, 7))
+
+
+def test_a_failed_newest_week_leaves_the_run_without_a_date(db, tmp_path) -> None:
+    _answer_week(db, tmp_path, 2026, 47, supported=8)
+    _answer_week(db, tmp_path, 2026, 48, supported=3)
+    assert claim_audits.passing_run() == (0, None)
+
+
 def test_an_unanswered_week_is_pending(db, tmp_path) -> None:
     assert claim_audits.week_verdicts() == [] and claim_audits.consecutive_passes() == 0
     _sample_for(db, tmp_path, 2026, 48)

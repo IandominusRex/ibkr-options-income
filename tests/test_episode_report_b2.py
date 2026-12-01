@@ -1,6 +1,6 @@
-"""Mastermind B2 Task 16: the plan_cap, ease and repair reports, the holdout reading (the Section D
-entry rulings P3 to P5) and the plan_cap rung's demotion. Pre-registration:
-``docs/runs/run-2/preregistration-mastermind-b2.md``."""
+"""Mastermind B2 Task 16: the plan_cap, ease and repair reports, the holdout figures and the
+plan_cap rung's demotion, with the operator's rulings of 2026-12-02 on the binding and claim-audit
+bars. Pre-registration: ``docs/runs/run-2/preregistration-mastermind-b2.md``."""
 
 from __future__ import annotations
 
@@ -13,12 +13,7 @@ import pytest
 
 from src.claude.eval import episode_report, episodes
 from src.claude.eval import episode_stats as stats
-from src.claude.eval.episode_report import (
-    build_report,
-    render_text,
-    reviewer_ignores_the_plan,
-    write_report,
-)
+from src.claude.eval.episode_report import build_report, render_text, write_report
 from src.claude.eval.episode_stats import Episode
 from src.claude.eval.episodes import Loaded, PlanLot, plan_lots
 from src.common import brief_view
@@ -41,6 +36,7 @@ from tests.test_episode_report import _benchmark, _weekdays
 ROOT = Path(__file__).resolve().parents[1]
 SINCE = date(2026, 12, 1)
 UNTIL = date(2027, 3, 31)
+BUILT = date(2027, 4, 2)  # the day a patched report is built on
 DAY = date(2026, 12, 7)
 AT = datetime(2026, 12, 7, 15, 0)  # naive UTC, 10:00 ET
 STAMP = {"model": "opus", "effort": "high", "prompt_hash": "p1", "context_version": "c1"}
@@ -126,7 +122,8 @@ def _patch(
     monkeypatch.setattr(episode_report, "load_all", lambda kind, since, until: loaded)
     monkeypatch.setattr(episode_report, "plan_lots", lambda since, until: lots)
     monkeypatch.setattr(episode_report, "first_brief_day", lambda: first)
-    monkeypatch.setattr(episode_report, "consecutive_passes", lambda: passes)
+    monkeypatch.setattr(episode_report, "today_et", lambda: BUILT)
+    monkeypatch.setattr(episode_report, "passing_run", lambda: (passes, BUILT - timedelta(days=5)))
 
 
 def _lots_over(n_days: int, **kw: object) -> list[PlanLot]:
@@ -172,7 +169,7 @@ def test_plan_cap_reports_under_b2_v1(db, monkeypatch) -> None:  # noqa: ANN001
 
 
 def test_only_plan_cap_has_the_plan_cap_bars(db) -> None:  # noqa: ANN001
-    extra = {"sessions_ge_60", "binds_where_review_did_not_or_holdout", "claim_audit_4_weeks"}
+    extra = {"sessions_ge_60", "binds_where_review_did_not", "claim_audit_4_recent_weeks"}
     cut = build_report("cut", SINCE, UNTIL, resamples=10)
     plan = build_report("plan_cap", SINCE, UNTIL, resamples=10)
     assert extra <= set(plan["bars"]) and not extra & set(cut["bars"])
@@ -185,15 +182,15 @@ def test_only_plan_cap_has_the_plan_cap_bars(db) -> None:  # noqa: ANN001
 # --------------------------------------------------------------------------- #
 
 
-def test_the_plan_cap_bars_need_sixty_sessions_and_availability_or_holdout(monkeypatch) -> None:  # noqa: ANN001
+def test_the_plan_cap_bars_need_sixty_sessions_and_a_binding_record(monkeypatch) -> None:  # noqa: ANN001
     _patch(monkeypatch, [], _lots_over(59))
     report = build_report("plan_cap", SINCE, UNTIL, resamples=10)
     assert report["sessions"] == 59 and report["bars"]["sessions_ge_60"] is False
     _patch(monkeypatch, [], _lots_over(60) + _lots_over(60))  # two lots a day: still 60
     report = build_report("plan_cap", SINCE, UNTIL, resamples=10)
     assert report["sessions"] == 60 and report["bars"]["sessions_ge_60"] is True
-    # the plan bound where the review kept the size: the availability route
-    assert report["bars"]["binds_where_review_did_not_or_holdout"] is True
+    # the plan bound where the review kept the size, on far more than the bar asks
+    assert report["bars"]["binds_where_review_did_not"] is True
 
 
 def test_sessions_count_from_the_first_brief(monkeypatch) -> None:  # noqa: ANN001
@@ -217,11 +214,34 @@ def test_sessions_count_from_the_first_brief(monkeypatch) -> None:  # noqa: ANN0
         ({"room": 4}, False),
     ],
 )
-def test_the_availability_route(monkeypatch, lot: dict, binds: bool) -> None:  # noqa: ANN001
+def test_what_counts_as_binding_where_the_review_did_not(
+    monkeypatch, lot: dict, binds: bool
+) -> None:  # noqa: ANN001
     _patch(monkeypatch, [], [_lot(**lot)])
     report = build_report("plan_cap", SINCE, UNTIL, resamples=10)
-    assert report["bars"]["binds_where_review_did_not_or_holdout"] is binds
     assert report["availability"]["binds_where_review_did_not"] == int(binds)
+    assert report["availability"]["binds_where_review_did_not_days"] == int(binds)
+    assert report["bars"]["binds_where_review_did_not"] is False  # one put meets nothing
+
+
+@pytest.mark.parametrize(
+    ("puts", "days", "met"),
+    [(9, 9, False), (10, 4, False), (40, 4, False), (10, 5, True), (12, 12, True)],
+)
+def test_the_binding_bar_needs_ten_puts_on_five_days(
+    monkeypatch, puts: int, days: int, met: bool
+) -> None:  # noqa: ANN001
+    on = _weekdays(SINCE, UNTIL)[:days]
+    lots = [_lot(day=on[i % days]) for i in range(puts)]
+    lots += [_lot(room=1, review_cut=2) for _ in range(30)]  # the review cut these: not counted
+    _patch(monkeypatch, [], lots)
+    report = build_report("plan_cap", SINCE, UNTIL, resamples=10)
+    availability = report["availability"]
+    assert availability["binds_where_review_did_not"] == puts
+    assert report["bars"]["binds_where_review_did_not"] is met
+    assert f"on {puts} put(s) over {availability['binds_where_review_did_not_days']} day(s)" in (
+        render_text(report)
+    )
 
 
 def test_the_availability_counts(monkeypatch) -> None:  # noqa: ANN001
@@ -241,38 +261,18 @@ def test_the_availability_counts(monkeypatch) -> None:  # noqa: ANN001
         "would_bind": 3,
         "would_bind_with_no_cli_review": 1,
         "binds_where_review_did_not": 2,
+        "binds_where_review_did_not_days": 1,
     }
     text = render_text(report)
     assert "would bind on 3 lot(s), 1 of them with no CLI review" in text
 
 
 # --------------------------------------------------------------------------- #
-# The holdout reading (P3)
+# The holdout figures (printed to be read; no bar uses them)
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize(
-    ("shown_cut", "shown", "held_cut", "held", "ignores"),
-    [
-        (5, 20, 5, 20, True),  # the same share: showing the plan changed nothing
-        (2, 20, 8, 20, True),  # cut less when shown
-        (7, 20, 6, 20, True),  # 5 points above
-        (8, 20, 6, 20, False),  # exactly 10 points above: not "less than 10"
-        (30, 100, 20, 100, False),  # exactly 10 points, where floats would read 9.999...
-        (29, 100, 20, 100, True),
-        (12, 20, 2, 20, False),  # the reviewer follows the plan
-        (0, 19, 0, 20, False),  # too few shown
-        (0, 20, 0, 19, False),  # too few held out
-        (0, 0, 0, 0, False),
-    ],
-)
-def test_the_holdout_rule(
-    shown_cut: int, shown: int, held_cut: int, held: int, ignores: bool
-) -> None:
-    assert reviewer_ignores_the_plan(shown_cut, shown, held_cut, held) is ignores
-
-
-def test_the_holdout_route_reads_only_restricted_lots_with_a_known_arm(monkeypatch) -> None:  # noqa: ANN001
+def test_the_holdout_figures_read_only_restricted_lots_with_a_known_arm(monkeypatch) -> None:  # noqa: ANN001
     """A lot counts when the plan restricted it (room below the card's size), the review was the
     CLI's and its call recorded whether the plan was shown."""
     lots = []
@@ -287,20 +287,20 @@ def test_the_holdout_route_reads_only_restricted_lots_with_a_known_arm(monkeypat
     holdout = report["holdout"]
     assert holdout["shown"] == {"lots": 20, "review_cut": 20, "share": pytest.approx(1.0)}
     assert holdout["held_out"]["lots"] == 20
-    assert (holdout["min_lots"], holdout["margin_points"]) == (20, 10)
+    assert set(holdout) == {"shown", "held_out"}  # figures only, no verdict
 
 
-def test_the_holdout_route_alone_meets_the_bar(monkeypatch) -> None:  # noqa: ANN001
+def test_the_holdout_figures_cannot_meet_the_binding_bar(monkeypatch) -> None:  # noqa: ANN001
     # the review cut every restricted lot, as far or further than the plan, shown or not: the
-    # plan never bound where the review did not, and showing it changed nothing
+    # plan's cap never took a contract, so nothing may read it as adding something
     lots = [_lot(room=3, review_cut=2, shown=shown) for shown in (True, False) for _ in range(20)]
     _patch(monkeypatch, [], lots)
     report = build_report("plan_cap", SINCE, UNTIL, resamples=10)
-    assert report["availability"]["binds_where_review_did_not"] == 0
-    assert report["holdout"]["ignores_the_plan"] is True
-    assert report["bars"]["binds_where_review_did_not_or_holdout"] is True
+    assert report["availability"]["would_bind"] == 0
+    assert report["bars"]["binds_where_review_did_not"] is False
     text = render_text(report)
     assert "shown 20 of 20 (100%)" in text and "held out 20 of 20 (100%)" in text
+    assert "no bar uses it" in text and "ignoring the plan" not in text
 
 
 # --------------------------------------------------------------------------- #
@@ -408,7 +408,7 @@ def test_the_first_brief_day(db, mm) -> None:  # noqa: ANN001
     assert episodes.first_brief_day() == date(2026, 12, 4)
 
 
-def test_the_claim_audit_bar_reads_the_audit_record(db, monkeypatch) -> None:  # noqa: ANN001
+def test_the_claim_audit_bar_needs_four_passing_weeks_that_are_recent(db, monkeypatch) -> None:  # noqa: ANN001
     def week(iso: str, verdict: str = "supported") -> None:
         with db() as s:
             sample = ClaimAuditSampleRow(week=iso, outcome_id=int(iso[-2:]), packet_path="x")
@@ -421,14 +421,23 @@ def test_the_claim_audit_bar_reads_the_audit_record(db, monkeypatch) -> None:  #
                     )
                 )
 
+    def built_on(day: date) -> dict:
+        monkeypatch.setattr(episode_report, "today_et", lambda: day)
+        return build_report("plan_cap", SINCE, UNTIL, resamples=10)
+
     for iso in ("2026-W50", "2026-W51", "2026-W52"):
         week(iso)
-    report = build_report("plan_cap", SINCE, UNTIL, resamples=10)
+    report = built_on(date(2027, 1, 4))
     assert report["claim_audit_passes"] == 3
-    assert report["bars"]["claim_audit_4_weeks"] is False
-    week("2026-W53")
-    report = build_report("plan_cap", SINCE, UNTIL, resamples=10)
-    assert report["claim_audit_passes"] == 4 and report["bars"]["claim_audit_4_weeks"] is True
+    assert report["bars"]["claim_audit_4_recent_weeks"] is False
+    week("2026-W53")  # ends Sunday 2027-01-03
+    report = built_on(date(2027, 1, 4))
+    assert report["claim_audit_passes"] == 4
+    assert report["claim_audit_newest_week_end"] == "2027-01-03"
+    assert report["bars"]["claim_audit_4_recent_weeks"] is True
+    assert "the newest ended 2027-01-03" in render_text(report)
+    assert built_on(date(2027, 1, 24))["bars"]["claim_audit_4_recent_weeks"] is True  # 21 days
+    assert built_on(date(2027, 1, 25))["bars"]["claim_audit_4_recent_weeks"] is False  # 22
 
 
 def test_a_record_that_meets_every_bar_can_be_signed_off(db, monkeypatch, tmp_path) -> None:  # noqa: ANN001
@@ -668,9 +677,10 @@ def test_the_preregistrations_numbers_are_the_codes() -> None:
         f"{episode_stats.RESAMPLES:,} resamples",
         f"seed {episode_stats.SEED}",
         f"{cfg.mastermind.holdout_pct}%",
-        f"fewer than {episode_report.HOLDOUT_MARGIN_PTS} percentage points",
-        f"at least {episode_report.HOLDOUT_MIN_LOTS} lots in each arm",
+        f"at least {episode_report.MIN_BINDING_LOTS} puts",
+        f"at least {episode_report.MIN_BINDING_DAYS} different days",
         f"{episode_report.AUDIT_WEEKS} consecutive passing weeks",
+        f"no more than {episode_report.AUDIT_MAX_AGE_DAYS} days",
         f"at least {claim_audits.MIN_FACTUAL_CLAIMS} factual claims",
         f"${cfg.claude.rungs.tail_demotion_usd:,.0f}",
         f"up to {cfg.mastermind.probability_questions} questions",

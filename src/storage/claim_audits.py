@@ -403,16 +403,18 @@ def week_verdicts() -> list[WeekVerdict]:
         return out
 
 
-def consecutive_passes() -> int:
-    """The run of passing weeks ending at the newest answered week. Each week in the run must be the
-    ISO week directly before the next: a week that failed, is still unanswered or was never sampled
-    ends the run."""
+def passing_run() -> tuple[int, date | None]:
+    """``(weeks, end)`` of the run of passing weeks ending at the newest answered week: how many
+    weeks, and the Sunday that ended its newest one (None when the run is empty). Each week in the
+    run must be the ISO week directly before the next: a week that failed, is still unanswered or
+    was never sampled ends the run."""
     verdicts = week_verdicts()
     newest = max((i for i, v in enumerate(verdicts) if v.passed is not None), default=None)
     if newest is None:
-        return 0
+        return 0, None
     count = 0
     later: date | None = None
+    end: date | None = None
     for v in reversed(verdicts[: newest + 1]):
         if v.passed is not True:
             break
@@ -422,4 +424,11 @@ def consecutive_passes() -> int:
             break
         count += 1
         later = monday
-    return count
+        if end is None:
+            end = date.fromisocalendar(year, number, 7)
+    return count, end
+
+
+def consecutive_passes() -> int:
+    """The number of weeks in ``passing_run``."""
+    return passing_run()[0]

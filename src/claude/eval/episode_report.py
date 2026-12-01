@@ -12,9 +12,12 @@ up-or-calm leg of at least 10 sessions each, from the 50/50 SPY and QQQ benchmar
 20-session return: at or above +3% up, at or below -3% down, else calm; the classification of a
 session reads the 20 sessions before it, as ``scoreboard.legs_excess`` does).
 
-``plan_cap`` adds three bars (R-D6): at least 60 sessions of record, the plan input binding where
-the review did not or the holdout showing the reviewer ignoring the plan
-(``reviewer_ignores_the_plan``), and the claim audit's four consecutive passing weeks.
+``plan_cap`` adds three bars (R-D6, as the operator ruled on 2026-12-02): at least 60 sessions of
+record; the plan input binding where the review did not on at least 10 puts over at least 5 days;
+and the claim audit's four consecutive passing weeks, the newest ended at most 21 days before the
+report is built. The spec's second binding route, the holdout showing the reviewer ignoring the
+plan, was removed that day (as built it passed whenever the first route failed): the report prints
+the holdout's figures and no bar reads them.
 
 ``ease`` and ``repair`` are records only (D9; P10: a proposal stays tap-only): they have no bar and
 never read met. Their episodes carry no risk-unit-days, so the lever metric reads n/a and the
@@ -45,8 +48,9 @@ from src.claude.eval.episodes import (
     plan_lots,
 )
 from src.common.benchmark_view import adjusted_closes
+from src.common.market_hours import today_et
 from src.reporting.scoreboard import benchmark_returns
-from src.storage.claim_audits import consecutive_passes
+from src.storage.claim_audits import passing_run
 from src.storage.stabilisation import mandate_days
 
 Lever = Literal["cut", "exits", "plan_cap", "ease", "repair"]
@@ -67,9 +71,10 @@ PREREG_BY_LEVER: dict[str, str] = {
 # The records no bar can grant, and why (pre-registration b2-v1, section 2).
 GRANTS: dict[str, str] = {"ease": "never (D9)", "repair": "tap-only (P10)"}
 MIN_PLAN_SESSIONS = 60
-HOLDOUT_MIN_LOTS = 20  # in each arm
-HOLDOUT_MARGIN_PTS = 10
+MIN_BINDING_LOTS = 10  # puts the plan bound on where the review did not (a put counts once a day)
+MIN_BINDING_DAYS = 5  # over at least this many ET days
 AUDIT_WEEKS = 4
+AUDIT_MAX_AGE_DAYS = 21  # from the end of the newest passing week to the day the report is built
 MIN_SCORED = 100
 MIN_LEG_SESSIONS = 10
 LEG_WINDOW = 20
@@ -138,21 +143,11 @@ def _mandate(since: date, until: date) -> dict[str, int]:
     return {state: counts.get(state, 0) for state in _MANDATE_STATES}
 
 
-def reviewer_ignores_the_plan(shown_cut: int, shown: int, held_cut: int, held: int) -> bool:
-    """The holdout route of the ``plan_cap`` binding bar (spec §5.1 R1, D1; provisional until the
-    operator rules on it): of the lots the plan restricted, the share the review cut when it was
-    shown the plan is fewer than ``HOLDOUT_MARGIN_PTS`` percentage points above the share when
-    the plan was held out, with at least ``HOLDOUT_MIN_LOTS`` lots in each arm. Whole numbers
-    only, so exactly the margin is not under it."""
-    if min(shown, held) < HOLDOUT_MIN_LOTS:
-        return False
-    return (shown_cut * held - held_cut * shown) * 100 < HOLDOUT_MARGIN_PTS * shown * held
-
-
 def _availability(lots: Sequence[PlanLot]) -> dict[str, Any]:
     """The availability counts (§10.1): where the plan's cap would have taken contracts the
     review had not."""
     binding = [x for x in lots if x.with_plan < x.review_cut]
+    alone = [x for x in binding if x.review_backend is None or x.review_cut == x.deterministic]
     states = Counter(x.plan_state for x in lots)
     return {
         "queue_rows": len(lots),
@@ -160,15 +155,15 @@ def _availability(lots: Sequence[PlanLot]) -> dict[str, Any]:
         "paused": sum(x.why == "paused" for x in lots),
         "would_bind": len(binding),
         "would_bind_with_no_cli_review": sum(x.review_backend != "cli" for x in binding),
-        "binds_where_review_did_not": sum(
-            x.review_backend is None or x.review_cut == x.deterministic for x in binding
-        ),
+        "binds_where_review_did_not": len(alone),
+        "binds_where_review_did_not_days": len({x.day for x in alone}),
     }
 
 
 def _holdout(lots: Sequence[PlanLot]) -> dict[str, Any]:
     """Both arms of the holdout over the lots the plan restricted whose Claude review recorded
-    whether it was shown the plan: the lots, how many the review cut and that share."""
+    whether it was shown the plan: the lots, how many the review cut and that share. Figures for
+    a person to read; no bar uses them. They say whether the review cut, not how deep."""
     restricted = [
         x
         for x in lots
@@ -183,15 +178,7 @@ def _holdout(lots: Sequence[PlanLot]) -> dict[str, Any]:
             "review_cut": cut,
             "share": cut / len(arm) if arm else None,
         }
-    a, b = arms["shown"], arms["held_out"]
-    return {
-        **arms,
-        "min_lots": HOLDOUT_MIN_LOTS,
-        "margin_points": HOLDOUT_MARGIN_PTS,
-        "ignores_the_plan": reviewer_ignores_the_plan(
-            a["review_cut"], a["lots"], b["review_cut"], b["lots"]
-        ),
-    }
+    return arms
 
 
 def _plan_cap_record(since: date, until: date) -> tuple[dict[str, Any], dict[str, bool]]:
@@ -202,19 +189,22 @@ def _plan_cap_record(since: date, until: date) -> tuple[dict[str, Any], dict[str
     sessions = len({x.day for x in lots if started is not None and x.day >= started})
     availability = _availability(lots)
     holdout = _holdout(lots)
-    passes = consecutive_passes()
+    passes, newest = passing_run()
+    recent = newest is not None and (today_et() - newest).days <= AUDIT_MAX_AGE_DAYS
     extra = {
         "sessions": sessions,
         "availability": availability,
         "holdout": holdout,
         "claim_audit_passes": passes,
+        "claim_audit_newest_week_end": newest.isoformat() if newest is not None else None,
     }
     bars = {
         "sessions_ge_60": sessions >= MIN_PLAN_SESSIONS,
-        "binds_where_review_did_not_or_holdout": (
-            availability["binds_where_review_did_not"] > 0 or holdout["ignores_the_plan"]
+        "binds_where_review_did_not": (
+            availability["binds_where_review_did_not"] >= MIN_BINDING_LOTS
+            and availability["binds_where_review_did_not_days"] >= MIN_BINDING_DAYS
         ),
-        "claim_audit_4_weeks": passes >= AUDIT_WEEKS,
+        "claim_audit_4_recent_weeks": passes >= AUDIT_WEEKS and recent,
     }
     return extra, bars
 
@@ -241,7 +231,7 @@ def build_report(
     5th-percentile ``lower``) with the sign of the same edge under the expiry valuation, ``legs``
     the longest down and up-or-calm runs in sessions, ``bars`` the pre-registered bars and
     ``bars_met`` true only when every one is. ``plan_cap`` also carries ``sessions``,
-    ``availability``, ``holdout`` and ``claim_audit_passes``; ``ease`` and ``repair`` carry
+    ``availability``, ``holdout``, ``claim_audit_passes`` and ``claim_audit_newest_week_end``; ``ease`` and ``repair`` carry
     ``grant``, ``dollars`` and ``picks``, no bar, and ``bars_met`` false.
     """
     loaded = load_all(KINDS[lever], since, until)
@@ -324,14 +314,15 @@ def _plan_cap_lines(report: Mapping[str, Any]) -> list[str]:
         f"sessions of record: {report['sessions']}",
         f"availability: {a['queue_rows']} lot(s) considered ({states}; paused {a['paused']}); "
         f"the plan would bind on {a['would_bind']} lot(s), {a['would_bind_with_no_cli_review']} "
-        f"of them with no CLI review; on {a['binds_where_review_did_not']} where the review "
-        "did not",
-        "holdout, lots the plan restricted: the review cut the lot with the plan shown "
-        f"{_arm(h['shown'])}, with the plan held out {_arm(h['held_out'])}",
-        f"the reviewer reads as ignoring the plan (fewer than {h['margin_points']} points more "
-        f"cuts when shown, at least {h['min_lots']} lots in each arm): "
-        f"{'yes' if h['ignores_the_plan'] else 'no'}",
-        f"claim audit: {report['claim_audit_passes']} consecutive passing week(s)",
+        "of them with no CLI review",
+        f"binding where the review did not: on {a['binds_where_review_did_not']} put(s) over "
+        f"{a['binds_where_review_did_not_days']} day(s); the bar needs {MIN_BINDING_LOTS} puts "
+        f"over {MIN_BINDING_DAYS} days",
+        "holdout (to read; no bar uses it), lots the plan restricted: the review cut the lot "
+        f"with the plan shown {_arm(h['shown'])}, with the plan held out {_arm(h['held_out'])}",
+        f"claim audit: {report['claim_audit_passes']} consecutive passing week(s), the newest "
+        f"ended {report['claim_audit_newest_week_end'] or 'n/a'}; the bar needs {AUDIT_WEEKS}, "
+        f"the newest no more than {AUDIT_MAX_AGE_DAYS} days ago",
     ]
 
 
