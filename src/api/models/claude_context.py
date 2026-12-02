@@ -200,3 +200,90 @@ class AuditsResponse(Envelope):
     weeks: list[WeekVerdictOut] = Field(default_factory=list)
     consecutive_passes: int = 0
     needed: int = 4
+
+
+# --- Mastermind B2 (plan Task 17, R-E1): the day's plan, read-only ---------------------------------
+# The response carries none of a brief's positional ids (``EV3``, a fact id, an item's reasons): a
+# falsifier is its fact's key, direction and level; an event end is a flag; a date is a date.
+
+
+class PlanBriefOut(BaseModel):
+    """The call that wrote the day's thesis: its stamp and what it cost (None: not measured)."""
+
+    model: str
+    effort: str
+    prompt_version: str
+    created_at: datetime
+    latency_ms: int | None = None
+    cost_usd: float | None = None
+
+
+class PlanFalsifierOut(BaseModel):
+    """What would show the plan wrong: the level fact's key, the side and the level."""
+
+    key: str
+    direction: Literal["above", "below"]
+    level: float
+
+
+class PlanItemOut(BaseModel):
+    symbol: str
+    stance: Literal["add", "hold", "no_adds", "reduce"]
+    max_new_lots: int  # Claude's count as stored; only ``hold`` reads it
+    until: date | None = None  # the plan item ends on this day
+    until_event: bool = False  # ... or at a scheduled event (the event itself is not shown)
+    falsifier: PlanFalsifierOut | None = None
+
+
+class PlanCheckFalsifierOut(PlanFalsifierOut):
+    symbol: str | None = None  # None: the thesis's falsifier
+    state: str  # fired | held | unmeasured
+
+
+class PlanFlagOut(BaseModel):
+    symbol: str | None = None
+    cause: str
+    detail: str
+
+
+class PlanCheckOut(BaseModel):
+    """The 08:45 pre-open check: its flags, every falsifier's state and what it could not read."""
+
+    at: datetime
+    flags: list[PlanFlagOut] = Field(default_factory=list)
+    falsifiers: list[PlanCheckFalsifierOut] = Field(default_factory=list)
+    unmeasured: list[str] = Field(default_factory=list)
+
+
+class PlanDayOut(BaseModel):
+    day: date
+    state: Literal["plan", "missing"]
+    cause: str | None = None
+
+
+class PlanAvailabilityOut(BaseModel):
+    """The plan input's availability log over its last 20 sessions with a queue row: where the
+    plan's cap would have taken contracts the review kept (the report's own definition)."""
+
+    sessions: int
+    rows: int
+    would_bind: int
+    would_bind_without_review: int
+
+
+class PlanResponse(Envelope):
+    day: date  # the plan day shown
+    enabled: bool  # ``mastermind.enabled``: false means no brief is scheduled at all
+    state: Literal["plan", "missing"]
+    cause: str | None = None
+    brief: PlanBriefOut | None = None
+    thesis: str | None = None
+    regime_read: str | None = None
+    would_ease: bool | None = None
+    items: list[PlanItemOut] = Field(default_factory=list)
+    check: PlanCheckOut | None = None
+    days: list[PlanDayOut] = Field(
+        default_factory=list
+    )  # the 20 sessions up to *day*, oldest first
+    availability: PlanAvailabilityOut
+    hp: dict[str, Any] | None = None  # Part 2 fills this in

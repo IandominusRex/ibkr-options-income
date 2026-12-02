@@ -3496,6 +3496,62 @@
         ]
       }
     },
+    "/claude/plan": {
+      "get": {
+        "tags": [
+          "claude"
+        ],
+        "summary": "Plan",
+        "description": "The Mastermind's plan for one session, record-only today: the day's state and cause, the\nnewest brief's stamp, thesis and items, the 08:45 check, the last 20 days' state and the\nplan input's availability counts.",
+        "operationId": "plan_claude_plan_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "day",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/spreads/positions": {
       "get": {
         "tags": [
@@ -12703,6 +12759,441 @@
         ],
         "title": "PictureStory",
         "description": "A multi-week story the picture is tracking. Identity (id, title, start date) is kept by\nPython; the description is the model's one-sentence tie to the numbered facts."
+      },
+      "PlanAvailabilityOut": {
+        "properties": {
+          "sessions": {
+            "type": "integer",
+            "title": "Sessions"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "would_bind": {
+            "type": "integer",
+            "title": "Would Bind"
+          },
+          "would_bind_without_review": {
+            "type": "integer",
+            "title": "Would Bind Without Review"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sessions",
+          "rows",
+          "would_bind",
+          "would_bind_without_review"
+        ],
+        "title": "PlanAvailabilityOut",
+        "description": "The plan input's availability log over its last 20 sessions with a queue row: where the\nplan's cap would have taken contracts the review kept (the report's own definition)."
+      },
+      "PlanBriefOut": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "effort": {
+            "type": "string",
+            "title": "Effort"
+          },
+          "prompt_version": {
+            "type": "string",
+            "title": "Prompt Version"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "effort",
+          "prompt_version",
+          "created_at"
+        ],
+        "title": "PlanBriefOut",
+        "description": "The call that wrote the day's thesis: its stamp and what it cost (None: not measured)."
+      },
+      "PlanCheckFalsifierOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "above",
+              "below"
+            ],
+            "title": "Direction"
+          },
+          "level": {
+            "type": "number",
+            "title": "Level"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "direction",
+          "level",
+          "state"
+        ],
+        "title": "PlanCheckFalsifierOut"
+      },
+      "PlanCheckOut": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "flags": {
+            "items": {
+              "$ref": "#/components/schemas/PlanFlagOut"
+            },
+            "type": "array",
+            "title": "Flags"
+          },
+          "falsifiers": {
+            "items": {
+              "$ref": "#/components/schemas/PlanCheckFalsifierOut"
+            },
+            "type": "array",
+            "title": "Falsifiers"
+          },
+          "unmeasured": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unmeasured"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at"
+        ],
+        "title": "PlanCheckOut",
+        "description": "The 08:45 pre-open check: its flags, every falsifier's state and what it could not read."
+      },
+      "PlanDayOut": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "plan",
+              "missing"
+            ],
+            "title": "State"
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "state"
+        ],
+        "title": "PlanDayOut"
+      },
+      "PlanFalsifierOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "above",
+              "below"
+            ],
+            "title": "Direction"
+          },
+          "level": {
+            "type": "number",
+            "title": "Level"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "direction",
+          "level"
+        ],
+        "title": "PlanFalsifierOut",
+        "description": "What would show the plan wrong: the level fact's key, the side and the level."
+      },
+      "PlanFlagOut": {
+        "properties": {
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "cause": {
+            "type": "string",
+            "title": "Cause"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cause",
+          "detail"
+        ],
+        "title": "PlanFlagOut"
+      },
+      "PlanItemOut": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "stance": {
+            "type": "string",
+            "enum": [
+              "add",
+              "hold",
+              "no_adds",
+              "reduce"
+            ],
+            "title": "Stance"
+          },
+          "max_new_lots": {
+            "type": "integer",
+            "title": "Max New Lots"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          },
+          "until_event": {
+            "type": "boolean",
+            "title": "Until Event",
+            "default": false
+          },
+          "falsifier": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanFalsifierOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "stance",
+          "max_new_lots"
+        ],
+        "title": "PlanItemOut"
+      },
+      "PlanResponse": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "plan",
+              "missing"
+            ],
+            "title": "State"
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "brief": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanBriefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thesis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thesis"
+          },
+          "regime_read": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regime Read"
+          },
+          "would_ease": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Would Ease"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlanItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanCheckOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/PlanDayOut"
+            },
+            "type": "array",
+            "title": "Days"
+          },
+          "availability": {
+            "$ref": "#/components/schemas/PlanAvailabilityOut"
+          },
+          "hp": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "day",
+          "enabled",
+          "state",
+          "availability"
+        ],
+        "title": "PlanResponse"
       },
       "PnlBucket": {
         "properties": {

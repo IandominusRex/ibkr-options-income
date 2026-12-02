@@ -42,6 +42,15 @@ from src.api.models.claude_context import (
     KnowledgeResponse,
     KnowledgeSnapshotOut,
     LeveragedLimitOut,
+    PlanAvailabilityOut,
+    PlanBriefOut,
+    PlanCheckFalsifierOut,
+    PlanCheckOut,
+    PlanDayOut,
+    PlanFalsifierOut,
+    PlanFlagOut,
+    PlanItemOut,
+    PlanResponse,
     RegimeLimitOut,
     RungOut,
     SizingActionOut,
@@ -52,6 +61,7 @@ from src.api.models.common import as_utc, as_utc_opt
 from src.api.news_db import news_read_session
 from src.api.portfolio_source import read_portfolio
 from src.api.settings_read import read_setting
+from src.common import brief_view
 from src.common.books import is_spreads_underlying
 from src.common.config import (
     get_claude_cut_cfg,
@@ -60,11 +70,17 @@ from src.common.config import (
     get_regime_cfg,
 )
 from src.common.fact_types import PREFIXES
+from src.common.market_hours import is_trading_day, next_session, previous_session
 from src.common.schemas import RegimeState
 from src.common.universe import effective_universe
 from src.news.schemas import TriageView
 from src.news.store import queries
-from src.storage.models import DecisionEpisodeRow, ReviewOutcomeRow, SizingActionRow
+from src.storage.models import (
+    DecisionEpisodeRow,
+    PlanCapRecordRow,
+    ReviewOutcomeRow,
+    SizingActionRow,
+)
 from src.storage.regime_state import STATE_KEY, SUSPENDED_KEY
 
 log = logging.getLogger(__name__)
@@ -521,4 +537,154 @@ def audits(_: OwnerUser) -> AuditsResponse:
         ],
         consecutive_passes=consecutive_passes(),
         needed=_AUDITS_NEEDED,
+    )
+
+
+# --- Mastermind B2 (plan Task 17, R-E1): the day's plan, read-only ---------------------------------
+# The plan reads through ``src.common.brief_view`` (``mode=ro``); the availability counts read
+# ``plan_cap_records`` through this API's own read-only session (never ``src.claude.eval``).
+
+_PLAN_STRIP_DAYS = 20  # the missing-day strip and the availability window
+
+
+def _plan_day(now: datetime, day: date | None) -> date:
+    """The plan day shown: the one asked for, else today's ET date when it is a session, else the
+    next session (E1)."""
+    if day is not None:
+        return day
+    today = now.astimezone(ET).date()
+    return today if is_trading_day(today) else next_session(today)
+
+
+def _plan_strip(day: date) -> list[date]:
+    """The 20 sessions ending at *day* (its own date is shown as is), oldest first."""
+    out = [day]
+    while len(out) < _PLAN_STRIP_DAYS:
+        out.append(previous_session(out[-1]))
+    return out[::-1]
+
+
+def _plan_check(day: date) -> PlanCheckOut | None:
+    """The day's 08:45 check, its falsifier states joined to the falsifiers' keys, directions and
+    levels. A state whose fact the day's briefs no longer carry is left out: its stored id means
+    nothing outside the call that wrote it."""
+    stored = brief_view.check(day)
+    if stored is None:
+        return None
+    unused = list(brief_view.falsifiers(day))
+    joined: list[PlanCheckFalsifierOut] = []
+    for entry in stored.falsifiers:
+        match = next((f for f in unused if f.fact == entry.get("fact")), None)
+        if match is None:
+            continue
+        unused.remove(match)
+        joined.append(
+            PlanCheckFalsifierOut(
+                symbol=match.symbol,
+                key=match.key,
+                direction=match.direction,  # type: ignore[arg-type]
+                level=match.level,
+                state=str(entry.get("state") or "unmeasured"),
+            )
+        )
+    return PlanCheckOut(
+        at=as_utc(stored.created_at),
+        flags=[
+            PlanFlagOut(
+                symbol=f.get("symbol") if isinstance(f.get("symbol"), str) else None,
+                cause=str(f.get("cause") or ""),
+                detail=str(f.get("detail") or ""),
+            )
+            for f in stored.flags
+        ],
+        falsifiers=joined,
+        unmeasured=list(stored.unmeasured),
+    )
+
+
+def _plan_availability(db: Session) -> PlanAvailabilityOut:
+    """The plan input's availability over the last 20 sessions that have a ``queue`` row: a lot
+    *would bind* when the plan's cap left fewer contracts than the review alone; *without the
+    review* when the review was absent or kept the deterministic size (the report's definition)."""
+    sessions = db.scalars(
+        select(PlanCapRecordRow.day)
+        .where(PlanCapRecordRow.phase == "queue")
+        .distinct()
+        .order_by(PlanCapRecordRow.day.desc())
+        .limit(_PLAN_STRIP_DAYS)
+    ).all()
+    if not sessions:
+        return PlanAvailabilityOut(sessions=0, rows=0, would_bind=0, would_bind_without_review=0)
+    rows = db.scalars(
+        select(PlanCapRecordRow).where(
+            PlanCapRecordRow.phase == "queue", PlanCapRecordRow.day >= min(sessions)
+        )
+    ).all()
+    binding = [r for r in rows if r.with_plan < r.review_cut]
+    alone = [r for r in binding if r.review_backend is None or r.review_cut == r.deterministic]
+    return PlanAvailabilityOut(
+        sessions=len(sessions),
+        rows=len(rows),
+        would_bind=len(binding),
+        would_bind_without_review=len(alone),
+    )
+
+
+@router.get("/plan", response_model=PlanResponse)
+def plan(_: OwnerUser, db: TradingDb, day: date | None = None) -> PlanResponse:
+    """The Mastermind's plan for one session, record-only today: the day's state and cause, the
+    newest brief's stamp, thesis and items, the 08:45 check, the last 20 days' state and the
+    plan input's availability counts."""
+    now = _now()
+    shown = _plan_day(now, day)
+    state, cause = brief_view.day_state(shown)
+    falsifiers = {f.symbol: f for f in brief_view.falsifiers(shown) if f.symbol is not None}
+    limit = int(get_config().mastermind.max_new_lots)
+    items = [
+        PlanItemOut(
+            symbol=i.symbol,
+            stance=i.stance,  # type: ignore[arg-type]
+            # ``plan_view`` clamps a hold's count; the card shows the count that is read.
+            max_new_lots=min(i.max_new_lots, limit) if i.stance == "hold" else i.max_new_lots,
+            until=i.until_day,
+            until_event=i.until_event is not None,
+            falsifier=(
+                PlanFalsifierOut(key=f.key, direction=f.direction, level=f.level)  # type: ignore[arg-type]
+                if (f := falsifiers.get(i.symbol)) is not None
+                else None
+            ),
+        )
+        for i in brief_view.plan_items(shown, brief_view.planned_names(shown))
+    ]
+    stamp = brief_view.plan_brief(shown)
+    cost = brief_view.brief_cost(stamp.brief_id) if stamp is not None else None
+    thesis = brief_view.thesis(shown)
+    return PlanResponse(
+        as_of=now,
+        day=shown,
+        enabled=get_config().mastermind.enabled,
+        state=state,  # type: ignore[arg-type]
+        cause=cause,
+        brief=(
+            PlanBriefOut(
+                model=stamp.model,
+                effort=stamp.effort,
+                prompt_version=stamp.prompt_version,
+                created_at=as_utc(stamp.created_at),
+                latency_ms=cost[0] if cost else None,
+                cost_usd=cost[1] if cost else None,
+            )
+            if stamp is not None
+            else None
+        ),
+        thesis=thesis[0] if thesis else None,
+        regime_read=thesis[1] if thesis else None,
+        would_ease=thesis[2] if thesis else None,
+        items=items,
+        check=_plan_check(shown),
+        days=[
+            PlanDayOut(day=d, state=st, cause=c)  # type: ignore[arg-type]
+            for d, st, c in brief_view.day_states(_plan_strip(shown))
+        ],
+        availability=_plan_availability(db),
     )

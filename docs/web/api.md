@@ -1801,14 +1801,37 @@ What Claude sees, its record, its rungs and its audit (Mastermind B1 Task 27). A
   `{ name, as_of, stale, facts: [{ id, text }] }`. The snapshot stores only the facts the prompt showed, so `as_of` is
   always `null` and `stale` is true when the prompt showed none of the block's ids (stale, unbuildable or empty); a
   snapshot with no fact at all (facts disabled) has `blocks: []`.
-- `GET /claude/episodes` -> `EpisodesResponse`: `levers` (`cut` and `exits`, each `{ lever, report }` with the newest
+- `GET /claude/episodes` -> `EpisodesResponse`: `levers` (`cut`, `exits`, `plan_cap`, `ease` and `repair`, each `{ lever, report }` with the newest
   `data/episode_reports/episode-report_<lever>_*.json` as parsed, or `null` when there is none or it is unreadable) and
   `counts` (per episode kind: `recorded`, `resolved`, `missing_by_cause`).
 - `GET /claude/rungs` -> a list of `RungOut` `{ lever, rung, granted_rung, source, set_at, blockers }`, one per lever
-  (`cut`, `select`, `exits`, `repair`); `blockers` lists what stands between the rung and the granted one, empty at the
+  (`cut`, `select`, `exits`, `repair`, `plan_cap`); `blockers` lists what stands between the rung and the granted one, empty at the
   granted rung, and reads as one sentence if the check itself fails.
 - `GET /claude/audits` -> `AuditsResponse`: `weeks` (`{ week, samples, factual, hallucinated, misstated, passed }`, `passed`
   `null` while a sample of the week is unanswered), `consecutive_passes` and `needed` (4, B2's gate).
+
+### `GET /claude/plan`
+
+The Mastermind's plan for one session (Mastermind B2 Task 17; record-only: the plan reaches a size only through
+`claude_cut`, at rung R0 today). Read-only and owner-only (`src/api/routers/claude_context.py`): the plan comes from
+`data/mastermind.db` through `src/common/brief_view.py` (`mode=ro`), the availability counts from
+`plan_cap_records` through the API's own read-only session; nothing is written. Optional `?day=YYYY-MM-DD`; the
+default is today's New York date when it is a trading session, else the next session.
+
+**Response — `PlanResponse`:** `as_of`, `day` (the plan day shown), `enabled` (`mastermind.enabled`: false means no
+brief is scheduled at all, so "missing" is expected), `state` (`plan` when a brief or amendment stored items for the
+day, else `missing`) with `cause` (the day's newest brief run's cause, or `no_plan`; `null` for a plan), `brief`
+(`{ model, effort, prompt_version, created_at, latency_ms, cost_usd }` of the call that wrote the thesis; the last two
+`null` when not measured), `thesis`, `regime_read` (`normal` | `cautious` | `stressed` | `crisis`, or `null`), `would_ease`, `items`
+(`{ symbol, stance (add | hold | no_adds | reduce), max_new_lots, until (a date or null), until_event (true when the
+item ends at an event; the event is not shown), falsifier ({ key, direction, level } or null) }`, ordered by symbol),
+`check` (the 08:45 check or `null`: `{ at, flags: [{ symbol, cause, detail }], falsifiers: [{ symbol, key, direction,
+level, state (fired | held | unmeasured) }], unmeasured }`, `symbol` `null` for the thesis's own falsifier),
+`days` (the 20 sessions up to `day`, oldest first, each `{ day, state, cause }`), `availability` (`{ sessions, rows,
+would_bind, would_bind_without_review }` over the last 20 sessions that have a `queue` row: `would_bind` is a lot whose
+`with_plan` is below its `review_cut`, `would_bind_without_review` the same where the review was absent or kept the
+deterministic size) and `hp` (`null`; Part 2 fills it). No positional id of a brief (`EV3`, a fact id, an item's
+reasons) is in the response.
 
 ---
 

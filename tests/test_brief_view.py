@@ -406,3 +406,68 @@ def test_brief_by_id_reads_one_stamp(mmdb: Path) -> None:
     assert other is not None and (other.kind, other.model) == ("amend", "sonnet")
     assert brief_view.brief_by_id(failed) is None and brief_view.brief_by_id(local) is None
     assert brief_view.brief_by_id(999) is None
+
+
+# --- the readers the web plan route needs (Task 17, E3) -----------------------------------------
+
+
+def test_brief_cost_reads_the_latency_and_cost_of_a_brief(mmdb: Path) -> None:
+    assert brief_view.brief_cost(1) is None
+    with_cost = _brief(latency_ms=91_000, cost_usd=1.25)
+    without = _brief(at=datetime(2026, 12, 2, 22, 31))
+    assert brief_view.brief_cost(with_cost) == (91_000, 1.25)
+    assert brief_view.brief_cost(without) == (None, None)
+
+
+def test_plan_brief_is_the_newest_cli_brief_that_did_not_fail(mmdb: Path) -> None:
+    assert brief_view.plan_brief(D2) is None
+    older = _brief(model="opus")
+    later = datetime(2026, 12, 2, 22, 30)
+    _brief(failed=True, at=later)
+    _brief(backend="ollama", at=later)
+    _brief(kind="amend", at=later)
+    _brief(day=D3, at=later)
+    stamp = brief_view.plan_brief(D2)
+    assert stamp is not None and stamp.brief_id == older and stamp.model == "opus"
+
+
+def test_check_is_the_newest_row_of_the_day(mmdb: Path) -> None:
+    assert brief_view.check(D2) is None
+    _add(store.MmCheckRow(run_id=1, day=D2, created_at=datetime(2026, 12, 2, 13, 45)))
+    newest = _add(
+        store.MmCheckRow(
+            run_id=2,
+            day=D2,
+            created_at=datetime(2026, 12, 2, 13, 50),
+            flags=[{"symbol": "NVDA", "cause": "gap", "detail": "pre-market 120 against 110"}],
+            falsifiers=[{"fact": "LV1", "state": "held"}],
+            unmeasured=["news"],
+        )
+    )
+    _add(store.MmCheckRow(run_id=3, day=D3, created_at=datetime(2026, 12, 3, 13, 45)))
+    got = brief_view.check(D2)
+    assert got is not None and newest
+    assert got.flags == (
+        {"symbol": "NVDA", "cause": "gap", "detail": "pre-market 120 against 110"},
+    )
+    assert got.falsifiers == ({"fact": "LV1", "state": "held"},)
+    assert got.unmeasured == ("news",)
+    assert got.created_at == datetime(2026, 12, 2, 13, 50, tzinfo=UTC)
+
+
+def test_check_reads_empty_when_the_file_is_unreadable(mmdb: Path) -> None:
+    mmdb.write_bytes(b"not a database")
+    assert brief_view.check(D2) is None
+    assert brief_view.plan_brief(D2) is None
+    assert brief_view.brief_cost(1) is None
+
+
+def test_day_states_gives_each_days_state_and_cause(mmdb: Path) -> None:
+    brief = _brief()
+    _item(brief, "NVDA")
+    _run(D3, "budget")
+    assert brief_view.day_states([D1, D2, D3]) == [
+        (D1, "missing", "no_plan"),
+        (D2, "plan", None),
+        (D3, "missing", "budget"),
+    ]

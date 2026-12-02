@@ -121,6 +121,18 @@ class StanceView:
 
 
 @dataclass(frozen=True, slots=True)
+class CheckView:
+    """One 08:45 check as stored: the flags (``{symbol, cause, detail}``), every falsifier's
+    state (``{fact, state}``: ``fact`` is the brief's positional id) and what could not be read."""
+
+    day: date
+    created_at: datetime
+    flags: tuple[dict[str, Any], ...]
+    falsifiers: tuple[dict[str, Any], ...]
+    unmeasured: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RunView:
     kind: str  # brief | check | amend
     day: date
@@ -378,6 +390,67 @@ def view_picks(day: date, kind: str) -> dict[int, tuple[str, int]]:
     except Exception:
         log.warning(_UNREADABLE, exc_info=True)
         return {}
+
+
+def plan_brief(day: date) -> BriefStamp | None:
+    """The stamp of the newest CLI brief (not an amendment) for plan day *day* that did not fail,
+    or None: the call whose thesis :func:`thesis` returns."""
+    try:
+        rows = _rows(
+            f"SELECT {_STAMP_COLUMNS} FROM mm_briefs "
+            "WHERE kind = 'brief' AND day = ? AND backend = 'cli' AND failed = 0 "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            (day.isoformat(),),
+        )
+        return _to_stamp(rows[0]) if rows else None
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return None
+
+
+def brief_cost(brief_id: int) -> tuple[int | None, float | None] | None:
+    """``(latency in ms, cost in USD)`` of CLI brief or amendment *brief_id* that did not fail
+    (either may be None: it was not measured), or None when there is no such row."""
+    try:
+        rows = _rows(
+            "SELECT latency_ms, cost_usd FROM mm_briefs "
+            "WHERE id = ? AND backend = 'cli' AND failed = 0",
+            (int(brief_id),),
+        )
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return None
+    if not rows:
+        return None
+    latency, cost = rows[0]
+    return (None if latency is None else int(latency)), (None if cost is None else float(cost))
+
+
+def check(day: date) -> CheckView | None:
+    """The newest 08:45 check recorded for plan day *day*, or None."""
+    try:
+        rows = _rows(
+            "SELECT created_at, flags, falsifiers, unmeasured FROM mm_checks WHERE day = ? "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            (day.isoformat(),),
+        )
+        if not rows:
+            return None
+        at, flags, states, unmeasured = rows[0]
+
+        def entries(raw: object) -> tuple[dict[str, Any], ...]:
+            found = _json(raw)
+            return tuple(e for e in found if isinstance(e, dict)) if isinstance(found, list) else ()
+
+        return CheckView(_day(day), _utc(at), entries(flags), entries(states), _ids(unmeasured))
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return None
+
+
+def day_states(days: Iterable[date]) -> list[tuple[date, str, str | None]]:
+    """:func:`day_state` for each of *days*, in the order given: ``(day, state, cause)``."""
+    return [(d, *day_state(d)) for d in days]
 
 
 def thesis(day: date) -> tuple[str, str | None, bool | None] | None:
