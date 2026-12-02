@@ -131,6 +131,28 @@ hedge:
     vxn_window_sessions: 252    # the ^VXN window, in stored sessions (one year)
   max_hedge_delta_share: 0.5    # H5: the hedge's beta-weighted delta at most this share of the book's
   t_minus_close_sessions: 2     # a QQQ hedge is closed this many sessions before expiry (then a lapse instruction)
+  hp:                           # Claude's paper put budget, HP (Mastermind B2, spec §10.7): paper only; Python builds, gates and sends, Claude names a menu letter
+    enabled: false              # ships off: no menu is built and nothing is sent until true (and `python -m scripts.hp start --yes` was run)
+    instrument: XND             # the one underlying HP's menu is built on (XND, or QQQ under the hedge book's QQQ route)
+    nlv0_usd: null              # the dollars one unit is a share of; null = the Run 2 boundary's net liquidation
+    unit_pct_nlv0: 0.1          # one unit, in % of NLV0 (0.1 = 0.1%)
+    accrual_days: 30            # one unit accrues every this many days from `scripts.hp start` (one on the start day)
+    bank_max: 3                 # at most this many units banked (an accrual over the cap is lost)
+    open_units_max: 3           # at most this many units open at cost
+    session_buys_max: 1         # at most this many buys a session
+    year_buys_max: 12           # at most this many buys in any 365 days
+    tenors: [[30, 45], [60, 90]]            # days to expiry on the send day, one menu column each
+    delta_bands: [[0.25, 0.35], [0.15, 0.20]]   # the long leg's |delta| band, one menu column each (tenors x bands x {outright, vertical} is at most 8)
+    dte_floor: 30               # never an item under this many days to expiry (at least 30)
+    long_delta: [0.10, 0.35]    # the gate's |delta| band for the long put (its low edge is the menu's floor)
+    quote_max_spread_pct: 10.0  # every leg's (ask - bid) / mid at most this % (at most 10)
+    vertical_min_width_pct: 10.0   # a vertical is at least this % of spot wide (at least 10)
+    send_window_et: ["10:00", "10:30"]   # Python sends in this window the session after the letter
+    amend_send_minutes: 30      # or within this many minutes of an amendment that carried a letter
+    exit_dte: 21                # Python sells a position at this many days to expiry or fewer
+    breaker_loss_units: 6.0     # record-only at this many units lost (realised and marked) since the start
+    breaker_trail_units: 4.0    # ... or this many units behind the schedule control ...
+    breaker_trail_months: 6     # ... over any rolling window of this many months
 
 # --- IV sanity check on iv_history writes (risk-envelope Task 10, 2026-11-14) ---
 # An implausible daily IV observation is stored but flagged, and every reader skips flagged rows

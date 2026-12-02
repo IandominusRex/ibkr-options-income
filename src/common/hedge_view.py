@@ -10,10 +10,15 @@ it without importing ``src.hedge``. Only ``src/hedge/`` writes these tables.
   a settlement or a lapse subtracts) plus any opening order still working (0 contracts, its legs
   held for the clash rules). ``None`` when the file exists but cannot be read (callers fail
   closed); an empty list when it, or the tables, do not exist yet (no hedge was ever placed).
+  ``source`` (Mastermind B2 Task 20, R-G7) tells the bridge's positions from Claude's paper put
+  budget's (HP): a position whose id starts ``hp`` is HP's. Every reader that is not the bridge's
+  own budget or HP's own budget keeps ``"all"``: every hedge leg is a hedge leg.
 * ``hedge_con_ids()`` -> the ``conId`` of every leg in ``open_hedges()``.
 * ``marks_today(day)`` / ``pnl_today(day)`` -> the day's marks and the book's P&L for the ET day
   (latest mark today less the latest before it, plus the day's cash flows), signed.
-* ``spend()`` -> premium paid less received over every fill (the H3 net premium).
+* ``spend()`` -> premium paid less received over every fill (the H3 net premium); ``source``
+  as for ``open_hedges``.
+* ``hp_buys()`` -> the ET day of each HP opening order that spent a unit (HP's pace and bank).
 * ``latest_programme()`` -> the bridge programme's latest row as a plain mapping.
 * ``leg_quotes(con_ids)`` -> each contract's newest captured quote (the envelope's net lines).
 """
@@ -26,7 +31,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from src.common.config import get_config
@@ -36,6 +41,18 @@ log = logging.getLogger(__name__)
 _ET = ZoneInfo("America/New_York")
 _WORKING = ("submitted", "working")  # "partial" is final: part filled, the rest cancelled
 _EPS = 1e-9
+HP_ID_PREFIX = "hp"  # Claude's paper put budget's hedge ids (``hp<YYYYMMDD>-<hex>``); the bridge's start ``h2``
+
+Source = Literal["all", "bridge", "hp"]
+
+
+def is_hp(hedge_id: str) -> bool:
+    """True for a position of Claude's paper put budget (R-G7): its id starts ``hp``."""
+    return str(hedge_id).startswith(HP_ID_PREFIX)
+
+
+def _of_source(hedge_id: str, source: Source) -> bool:
+    return source == "all" or is_hp(hedge_id) == (source == "hp")
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +171,7 @@ def _read(fn: Any) -> Any:
         con.close()
 
 
-def _open(con: sqlite3.Connection | None) -> list[OpenHedge]:
+def _open(con: sqlite3.Connection | None, source: Source = "all") -> list[OpenHedge]:
     if con is None:
         return []
     orders = con.execute(
@@ -179,6 +196,8 @@ def _open(con: sqlite3.Connection | None) -> list[OpenHedge]:
             working.add(hid)
     out: list[OpenHedge] = []
     for hid, (instrument, kind, mult, legs, created) in opening.items():
+        if not _of_source(hid, source):
+            continue
         n = qty.get(hid, 0.0)
         if n <= _EPS and hid not in working:
             continue
@@ -199,9 +218,10 @@ def _open(con: sqlite3.Connection | None) -> list[OpenHedge]:
     return out
 
 
-def open_hedges() -> list[OpenHedge] | None:
-    """The open hedge positions and working openings; None when the database cannot be read."""
-    return _read(_open)
+def open_hedges(*, source: Source = "all") -> list[OpenHedge] | None:
+    """The open hedge positions and working openings (*source*: the bridge's, HP's or all); None
+    when the database cannot be read."""
+    return _read(lambda con: _open(con, source))
 
 
 def hedge_con_ids() -> frozenset[int] | None:
@@ -233,14 +253,42 @@ def last_order_day() -> date | None:
     return _read(run)
 
 
-def spend() -> float | None:
-    """Premium paid less premium received (sales, settlements) over every hedge fill, dollars."""
+def spend(*, source: Source = "all") -> float | None:
+    """Premium paid less premium received (sales, settlements) over every hedge fill of *source*
+    (the bridge's, HP's or all), dollars."""
 
     def run(con: sqlite3.Connection | None) -> float:
         if con is None:
             return 0.0
-        row = con.execute("SELECT COALESCE(SUM(cash), 0) FROM hedge_fills").fetchone()
-        return -float(row[0] or 0.0)
+        total = 0.0
+        for hid, cash in con.execute("SELECT hedge_id, cash FROM hedge_fills").fetchall():
+            if _of_source(str(hid), source):
+                total += float(cash or 0.0)
+        return -total
+
+    return _read(run)
+
+
+def hp_buys() -> list[date] | None:
+    """The ET day of each HP opening order that spent a unit: one with a fill, or one still
+    submitted or working (so a second buy is never sent while one works). An order that was
+    cancelled or rejected with no fill spent none. None when the database cannot be read."""
+
+    def run(con: sqlite3.Connection | None) -> list[date]:
+        if con is None:
+            return []
+        out: list[date] = []
+        for hid, created, state, filled in con.execute(
+            "SELECT hedge_id, created_at, state, filled_qty FROM hedge_orders "
+            "WHERE intent = 'open' ORDER BY id"
+        ).fetchall():
+            if not is_hp(str(hid)):
+                continue
+            if float(filled or 0.0) > _EPS or state in (*_WORKING, "filled", "partial"):
+                day = _et_day(created)
+                if day is not None:
+                    out.append(day)
+        return out
 
     return _read(run)
 

@@ -7,6 +7,9 @@
   state, its orders (each written **before** the order is sent), their fills and booked settlements or
   lapses, and its daily marks. The wheel's ``orders`` and ``fills`` never receive a hedge row.
   Everyone outside ``src/hedge/`` reads these through ``src/common/hedge_view.py`` (``mode=ro``).
+* ``hedge_hp_menus``, ``hedge_hp_decisions`` (Mastermind B2 Task 20): Claude's paper put budget's
+  menu for each session and what Python did with the letter it read (HP orders themselves are
+  ordinary ``hedge_orders`` whose ids start ``hp``).
 
 Timestamps are stored naive-UTC, like the trading DB. Deterministic tier: imports no enrichment.
 """
@@ -24,6 +27,8 @@ from src.common.schemas import HedgeCandidate
 from src.storage.db import session_scope
 from src.storage.models import (
     HedgeFillRow,
+    HedgeHpDecisionRow,
+    HedgeHpMenuRow,
     HedgeMarkRow,
     HedgeOrderRow,
     HedgeProgrammeRow,
@@ -392,3 +397,155 @@ def last_mark_at(hedge_id: str) -> datetime | None:
             .limit(1)
         ).scalar_one_or_none()
     return at.replace(tzinfo=UTC) if at is not None else None
+
+
+# --------------------------------------------------------------------------- #
+# Claude's paper put budget: menus and decisions (Mastermind B2 Task 20)
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True, slots=True)
+class HpMenuRecord:
+    id: int
+    created_at: datetime  # tz-aware UTC
+    session_date: date
+    send_day: date
+    instrument: str
+    spot: float
+    unit_usd: float
+    items: list[dict[str, Any]]  # the lettered items, as stored
+
+
+@dataclass(frozen=True, slots=True)
+class HpDecisionRecord:
+    id: int
+    created_at: datetime  # tz-aware UTC
+    session_date: date
+    menu_id: int
+    letter: str
+    status: str
+    reasons: list[str]
+    hedge_id: str | None
+    order_id: int | None
+    contracts: int
+    debit: float | None
+    unit_usd: float | None
+    vix_close: float | None
+
+
+def _menu_record(r: HedgeHpMenuRow) -> HpMenuRecord:
+    return HpMenuRecord(
+        id=r.id,
+        created_at=r.created_at.replace(tzinfo=UTC),
+        session_date=r.session_date,
+        send_day=r.send_day,
+        instrument=r.instrument,
+        spot=float(r.spot),
+        unit_usd=float(r.unit_usd),
+        items=[dict(i) for i in (r.items or []) if isinstance(i, dict)],
+    )
+
+
+def record_hp_menu(
+    *,
+    session_date: date,
+    send_day: date,
+    instrument: str,
+    spot: float,
+    unit_usd: float,
+    items: list[dict[str, Any]],
+    created_at: datetime | None = None,
+) -> int:
+    """Write one session's HP menu (an empty ``items`` list is a menu with no item that fits a
+    unit); the row id the Mastermind's letter names."""
+    with session_scope() as s:
+        row = HedgeHpMenuRow(
+            created_at=_naive(created_at or datetime.now(UTC)),
+            session_date=session_date,
+            send_day=send_day,
+            instrument=instrument.upper(),
+            spot=float(spot),
+            unit_usd=float(unit_usd),
+            items=items,
+        )
+        s.add(row)
+        s.flush()
+        return int(row.id)
+
+
+def load_hp_menu(send_day: date) -> HpMenuRecord | None:
+    """The newest HP menu built for *send_day*, or None."""
+    with session_scope() as s:
+        row = s.execute(
+            select(HedgeHpMenuRow)
+            .where(HedgeHpMenuRow.send_day == send_day)
+            .order_by(HedgeHpMenuRow.id.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        return _menu_record(row) if row is not None else None
+
+
+def record_hp_decision(
+    *,
+    session_date: date,
+    menu_id: int,
+    letter: str,
+    status: str,
+    reasons: Iterable[str] = (),
+    hedge_id: str | None = None,
+    order_id: int | None = None,
+    contracts: int = 0,
+    debit: float | None = None,
+    unit_usd: float | None = None,
+    vix_close: float | None = None,
+    created_at: datetime | None = None,
+) -> int:
+    """Write one HP decision (``sent`` | ``shadow`` | ``no_buy`` | ``refused`` | ``error``)."""
+    with session_scope() as s:
+        row = HedgeHpDecisionRow(
+            created_at=_naive(created_at or datetime.now(UTC)),
+            session_date=session_date,
+            menu_id=int(menu_id),
+            letter=letter,
+            status=status,
+            reasons=list(dict.fromkeys(reasons)),
+            hedge_id=hedge_id,
+            order_id=order_id,
+            contracts=int(contracts),
+            debit=debit,
+            unit_usd=unit_usd,
+            vix_close=vix_close,
+        )
+        s.add(row)
+        s.flush()
+        return int(row.id)
+
+
+def hp_decisions(
+    *, since: date | None = None, menu_id: int | None = None
+) -> list[HpDecisionRecord]:
+    """Stored HP decisions, oldest first: those decided on or after ET day *since*, or one menu's."""
+    stmt = select(HedgeHpDecisionRow).order_by(HedgeHpDecisionRow.id)
+    if since is not None:
+        stmt = stmt.where(HedgeHpDecisionRow.session_date >= since)
+    if menu_id is not None:
+        stmt = stmt.where(HedgeHpDecisionRow.menu_id == menu_id)
+    with session_scope() as s:
+        return [
+            HpDecisionRecord(
+                id=r.id,
+                created_at=r.created_at.replace(tzinfo=UTC),
+                session_date=r.session_date,
+                menu_id=r.menu_id,
+                letter=r.letter,
+                status=r.status,
+                reasons=[str(x) for x in (r.reasons or [])],
+                hedge_id=r.hedge_id,
+                order_id=r.order_id,
+                contracts=int(r.contracts or 0),
+                debit=r.debit,
+                unit_usd=r.unit_usd,
+                vix_close=r.vix_close,
+            )
+            for r in s.execute(stmt).scalars()
+        ]

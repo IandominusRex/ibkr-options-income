@@ -1409,3 +1409,49 @@ class MastermindTriggerRow(Base):
     names: Mapped[list] = mapped_column(JSON, default=list)
     key: Mapped[str] = mapped_column(String(200))
     detail: Mapped[str] = mapped_column(Text, default="")
+
+
+class HedgeHpMenuRow(Base):
+    """One session's menu for Claude's paper put budget, HP (Mastermind B2 Task 20; spec §10.7):
+    what ``src/hedge/hp_menu.py`` built from the day's last capture, for the session Python would
+    send in (``send_day``). ``items`` is the JSON list of the lettered items (``letter``,
+    ``item_key``, ``kind``, ``expiry``, ``dte``, ``legs``, ``debit``, ``contracts``, ``cost``,
+    ``payoff_per_dollar``); an empty list is a menu with no item that fits a unit. ``unit_usd`` is
+    the unit the contract counts were set from. Written by ``src/hedge/store.py`` only; the
+    Mastermind reads it through ``src/common/hedge_view.py`` and answers with a letter of it."""
+
+    __tablename__ = "hedge_hp_menus"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    session_date: Mapped[date] = mapped_column(Date, index=True)  # the ET session captured
+    send_day: Mapped[date] = mapped_column(Date, index=True)  # the session HP would send in
+    instrument: Mapped[str] = mapped_column(String(8))
+    spot: Mapped[float] = mapped_column(Float)
+    unit_usd: Mapped[float] = mapped_column(Float)
+    items: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class HedgeHpDecisionRow(Base):
+    """One HP decision (Mastermind B2 Task 20; spec §10.7, §11.12): the letter Python read for a
+    menu and what it did with it. ``status`` is ``sent`` (an order went out), ``shadow`` (the P7
+    gate or HP's own record-only state kept it from sending: the letter is valued in shadow),
+    ``no_buy`` (the letter was ``N``), ``refused`` (a re-quote, the count or the gate said no) or
+    ``error``. ``reasons`` are the gate's or the cycle's codes; ``hedge_id`` and ``order_id`` name
+    the position and order of a sent buy. Written by ``src/hedge/store.py`` only."""
+
+    __tablename__ = "hedge_hp_decisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, index=True)
+    session_date: Mapped[date] = mapped_column(Date, index=True)  # the ET session decided in
+    menu_id: Mapped[int] = mapped_column(Integer, index=True)
+    letter: Mapped[str] = mapped_column(String(1))
+    status: Mapped[str] = mapped_column(String(8))  # sent | shadow | no_buy | refused | error
+    reasons: Mapped[list] = mapped_column(JSON, default=list)
+    hedge_id: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    order_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    contracts: Mapped[int] = mapped_column(Integer, default=0)
+    debit: Mapped[float | None] = mapped_column(Float, nullable=True)  # per share, the fresh mid
+    unit_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    vix_close: Mapped[float | None] = mapped_column(Float, nullable=True)

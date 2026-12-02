@@ -3042,6 +3042,103 @@ class HedgeStressCfg(_KeyedCfg):
     vxn_window_sessions: int = Field(default=252, ge=20)
 
 
+class HedgeHpCfg(_KeyedCfg):
+    """Claude's paper put budget, HP (Mastermind spec §10.7, H13, H14, D29; Mastermind B2 Task 20).
+
+    Fixed terms the operator sets (hard line 10): one ``unit_pct_nlv0`` unit of NLV0 (the Run 2
+    boundary's NLV unless ``nlv0_usd`` is set), accruing one per ``accrual_days`` from
+    ``python -m scripts.hp start``, at most ``bank_max`` banked, at most ``open_units_max`` units
+    open at cost, at most ``session_buys_max`` buy a session. Python's menu on ``instrument``:
+    the ``tenors`` (days to expiry on the send day) x the ``delta_bands`` x {outright, vertical at
+    least ``vertical_min_width_pct`` of spot wide}, each item on the menu only when one unit buys a
+    whole contract; floors ``dte_floor``, ``long_delta[0]`` and ``quote_max_spread_pct``. Python
+    sends in ``send_window_et`` the next session (within ``amend_send_minutes`` of an amendment),
+    sells at ``exit_dte`` days left, and drops HP to record-only on ``breaker_loss_units`` units
+    lost since the start or ``breaker_trail_units`` behind the schedule over
+    ``breaker_trail_months``. ``validate_hedge`` refuses every ``hedge:claude:`` order in live and
+    while the P7 gate is shut. ``enabled`` false (shipped) builds no menu and sends nothing."""
+
+    KEYS: ClassVar[tuple[str, ...]] = (
+        "enabled",
+        "instrument",
+        "nlv0_usd",
+        "unit_pct_nlv0",
+        "accrual_days",
+        "bank_max",
+        "open_units_max",
+        "session_buys_max",
+        "year_buys_max",
+        "tenors",
+        "delta_bands",
+        "dte_floor",
+        "long_delta",
+        "quote_max_spread_pct",
+        "vertical_min_width_pct",
+        "send_window_et",
+        "amend_send_minutes",
+        "exit_dte",
+        "breaker_loss_units",
+        "breaker_trail_units",
+        "breaker_trail_months",
+    )
+
+    enabled: bool = False
+    instrument: str = "XND"
+    nlv0_usd: float | None = Field(default=None, gt=0)
+    unit_pct_nlv0: float = Field(default=0.1, gt=0, le=0.5)
+    accrual_days: int = Field(default=30, ge=1)
+    bank_max: int = Field(default=3, ge=1, le=3)
+    open_units_max: int = Field(default=3, ge=1, le=3)
+    session_buys_max: int = Field(default=1, ge=1, le=1)
+    year_buys_max: int = Field(default=12, ge=1, le=12)  # buys in any 365 days (1.2% of NLV0)
+    tenors: list[tuple[int, int]] = Field(default_factory=lambda: [(30, 45), (60, 90)])
+    delta_bands: list[tuple[float, float]] = Field(
+        default_factory=lambda: [(0.25, 0.35), (0.15, 0.20)]
+    )
+    dte_floor: int = Field(default=30, ge=30)
+    long_delta: tuple[float, float] = (0.10, 0.35)
+    quote_max_spread_pct: float = Field(default=10.0, gt=0, le=10.0)
+    vertical_min_width_pct: float = Field(default=10.0, ge=10.0)
+    send_window_et: tuple[str, str] = ("10:00", "10:30")
+    amend_send_minutes: int = Field(default=30, ge=1)
+    exit_dte: int = Field(default=21, ge=1)
+    breaker_loss_units: float = Field(default=6.0, gt=0)
+    breaker_trail_units: float = Field(default=4.0, gt=0)
+    breaker_trail_months: int = Field(default=6, ge=1)
+
+    @field_validator("instrument")
+    @classmethod
+    def _upper(cls, v: str) -> str:
+        return v.upper()
+
+    @field_validator("send_window_et")
+    @classmethod
+    def _window(cls, v: tuple[str, str]) -> tuple[str, str]:
+        lo, hi = _hhmm(v[0]), _hhmm(v[1])
+        if not lo < hi:
+            raise ValueError(f"hedge.hp.send_window_et {list(v)} must open before it closes")
+        return (lo, hi)
+
+    @model_validator(mode="after")
+    def _menu_fits_its_letters(self) -> HedgeHpCfg:
+        for lo, hi in self.tenors:
+            if not 0 < lo <= hi:
+                raise ValueError(f"hedge.hp.tenors {[lo, hi]} must satisfy 0 < low <= high")
+        for lo_d, hi_d in self.delta_bands:
+            if not 0.0 < lo_d <= hi_d < 1.0:
+                raise ValueError(
+                    f"hedge.hp.delta_bands {[lo_d, hi_d]} must satisfy 0 < low <= high < 1"
+                )
+        lo_l, hi_l = self.long_delta
+        if not 0.0 < lo_l <= hi_l < 1.0:
+            raise ValueError(f"hedge.hp.long_delta {[lo_l, hi_l]} must satisfy 0 < low <= high < 1")
+        if len(self.tenors) * len(self.delta_bands) * 2 > 8:
+            raise ValueError(
+                "hedge.hp: tenors x delta_bands x {outright, vertical} is at most 8 letters"
+            )
+        return self
+
+
 class HedgeCfg(_KeyedCfg):
     """The index hedge's settings (risk-envelope Tasks 16, 33-36; spec §3.10.3-§3.10.9, H3-H6, H9).
 
@@ -3071,6 +3168,7 @@ class HedgeCfg(_KeyedCfg):
         "stress",
         "max_hedge_delta_share",
         "t_minus_close_sessions",
+        "hp",
     )
 
     # Task 33 (H9): the underlyings the hedge book may trade. An index underlying (XND) is the
@@ -3091,6 +3189,8 @@ class HedgeCfg(_KeyedCfg):
     stress: HedgeStressCfg = Field(default_factory=HedgeStressCfg)
     max_hedge_delta_share: float = Field(default=0.5, gt=0, le=1)
     t_minus_close_sessions: int = Field(default=2, ge=0, le=10)
+    # Mastermind B2 Task 20: Claude's paper put budget (spec §10.7); ships off.
+    hp: HedgeHpCfg = Field(default_factory=HedgeHpCfg)
 
     @field_validator("underlyings")
     @classmethod

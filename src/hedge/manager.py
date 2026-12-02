@@ -349,7 +349,7 @@ async def run_hedge_cycle(
         hcfg = get_hedge_cfg()
         today = _now_et(now)
         programme = store.load_programme()
-        book = hedge_view.open_hedges()
+        book = hedge_view.open_hedges(source="bridge")  # HP's positions are not the bridge's
         if book is None:
             log.warning("hedge: the hedge book is unreadable; the cycle does nothing")
             return HedgeCycle("unreadable")
@@ -426,7 +426,7 @@ async def _cycle(
         )
         out.notices.append(text)
         await say(text)
-    book_now = hedge_view.open_hedges() or []
+    book_now = hedge_view.open_hedges(source="bridge") or []
     working = any(h.working for h in book_now)
     state = PlanState(
         today=today,
@@ -508,11 +508,11 @@ class _Shared:
         return self.programme.instrument if self.programme is not None else ""
 
     def budget_left(self) -> float:
-        hedges = hedge_view.open_hedges() or []
+        hedges = hedge_view.open_hedges(source="bridge") or []
         return sizing.budget_room(
             self.hcfg,
             nlv0=self.nlv0,
-            spent=hedge_view.spend() or 0.0,
+            spent=hedge_view.spend(source="bridge") or 0.0,
             open_at_cost=sum(h.cost for h in hedges),
             months=self.months(),
         )
@@ -552,7 +552,10 @@ async def _act(action: Action, sh: _Shared) -> str | None:
         return await _review(sh)
     if action.kind == "buy":
         return await _buy(sh)
-    h = next((x for x in hedge_view.open_hedges() or [] if x.hedge_id == action.hedge_id), None)
+    h = next(
+        (x for x in hedge_view.open_hedges(source="bridge") or [] if x.hedge_id == action.hedge_id),
+        None,
+    )
     if h is None:
         return None
     if action.kind == "settle":

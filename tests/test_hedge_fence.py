@@ -42,6 +42,8 @@ ROW_CLASSES = (
     "HedgeOrderRow(",
     "HedgeFillRow(",
     "HedgeMarkRow(",
+    "HedgeHpMenuRow(",
+    "HedgeHpDecisionRow(",
 )
 
 

@@ -157,8 +157,9 @@ async def build_context(
         now=now,
         nlv0=nlv0,
         months_elapsed=months,
-        net_premium_spent=hedge_view.spend() or 0.0,
-        open_premium_at_cost=sum(h.cost for h in hedges or []),
+        # the bridge's H3 budget reads the bridge's own premium (R-G7); HP spends its own unit
+        net_premium_spent=hedge_view.spend(source="bridge") or 0.0,
+        open_premium_at_cost=sum(h.cost for h in hedges or [] if not hedge_view.is_hp(h.hedge_id)),
         halted=is_halted(),
         slow_breaker_tripped=slow_breaker.blocks_new_entries(),
         vix_close=stress.vix_close,
