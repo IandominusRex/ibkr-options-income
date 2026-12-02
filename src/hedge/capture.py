@@ -9,6 +9,13 @@ report (``scripts/hedge_capture_report.py``) reads them after 20 sessions.
 Capture only: this module places no order. ``quote_menu`` (Task 36) quotes the same menu for the
 bridge's buy and roll, on the hedge's own connection; the order goes through ``executor.py``.
 
+At the last slot of a session, with ``hedge.hp.enabled``, ``capture_hp`` also builds Claude's paper
+put budget's menu (Mastermind B2 Task 21; ``src/hedge/hp_menu.py``) for the next session and stores
+it (``hedge_hp_menus``), and quotes the legs of HP's open positions and of its shadow decisions
+still above ``exit_dte`` (at most ``HP_MARK_MAX`` contracts) as ``hedge_quotes`` rows whose
+``item_key`` is ``hp-mark``: captured mids to value them on (``src/hedge/hp_record.py``). Never a
+default item, so the H4 report and the instrument gate do not read them.
+
 Every capture also counts what survived each stage between the listed chain and a priced menu item
 (``Funnel``; Mastermind B2 Task 3, ruling R-A4), logs it and keeps the last one per instrument in
 ``system_settings`` (``hedge_capture_report --funnel`` prints them), so an empty menu names the
@@ -32,14 +39,16 @@ import logging
 import math
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from ib_async import IB, Index, Option, Stock
 
-from src.common.config import HedgeCfg, HedgeInstrumentCfg, get_hedge_cfg
+from src.common import hedge_view
+from src.common.config import HedgeCfg, HedgeHpCfg, HedgeInstrumentCfg, get_hedge_cfg
 from src.hedge import store
+from src.hedge.hp_menu import build_hp_menu, hp_strikes, item_json
 from src.hedge.menu import (
     HedgeMenuItem,
     HedgeQuote,
@@ -56,12 +65,14 @@ log = logging.getLogger(__name__)
 _ET = ZoneInfo("America/New_York")
 LAST_KEY = "hedge_capture_last"  # system_settings: the slot ("YYYY-MM-DD HH:MM", ET) last attempted
 FUNNEL_KEY = "hedge_capture_funnel"  # system_settings: JSON, the last funnel per instrument
+HP_MARK_KEY = "hp-mark"  # hedge_quotes.item_key of HP's own mark capture (Task 21)
+HP_MARK_MAX = 20  # contracts the mark capture quotes at most
 _POLL_SECONDS = 0.1
 _CHUNK_TIMEOUT_SECONDS = (
     6.0  # a chunk waits this long for bid/ask/size/delta, then reads what it has
 )
 _SPOT_TIMEOUT_SECONDS = 8.0
-_RUN_TIMEOUT_SECONDS = 240.0  # the whole capture, both instruments
+_RUN_TIMEOUT_SECONDS = 360.0  # the whole capture: both instruments and HP's menu and marks
 
 
 def _num(x: Any) -> float | None:
@@ -336,9 +347,11 @@ async def quote_menu(
         return None
 
 
-async def _menu(
-    ib: IB, name: str, icfg: HedgeInstrumentCfg, cfg: HedgeCfg, now: datetime
-) -> tuple[float, list[HedgeMenuItem], Funnel]:
+async def _underlying_chain(
+    ib: IB, name: str, icfg: HedgeInstrumentCfg
+) -> tuple[float, Any, list[date]]:
+    """The underlying qualified and its spot, the listed chain of the instrument's trading class
+    and that chain's expiries. Raises when any of them cannot be had."""
     und = underlying_contract(name, icfg)
     qualified = await ib.qualifyContractsAsync(und)
     if not qualified or not getattr(und, "conId", 0):
@@ -350,10 +363,17 @@ async def _menu(
     chain = _pick_chain(list(params), icfg.trading_class)
     if chain is None:
         raise RuntimeError(f"{name}: no option chain with tradingClass {icfg.trading_class}")
-    today = now.astimezone(_ET).date()
     expirations = [
         date(int(e[:4]), int(e[4:6]), int(e[6:8])) for e in chain.expirations if len(e) == 8
     ]
+    return spot, chain, expirations
+
+
+async def _menu(
+    ib: IB, name: str, icfg: HedgeInstrumentCfg, cfg: HedgeCfg, now: datetime
+) -> tuple[float, list[HedgeMenuItem], Funnel]:
+    spot, chain, expirations = await _underlying_chain(ib, name, icfg)
+    today = now.astimezone(_ET).date()
     wanted = candidate_strikes(chain.strikes, expirations, spot, cfg, today=today)
     if not wanted:
         raise RuntimeError(f"{name}: no expiry in the {list(cfg.dte_window)}-day window")
@@ -383,6 +403,152 @@ class CaptureOutcome:
     rows: dict[str, int] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
     funnels: dict[str, Funnel] = field(default_factory=dict)
+    hp_menu_id: int | None = None  # the stored HP menu's id, when this capture built one
+
+
+def _put(name: str, icfg: HedgeInstrumentCfg, expiry: date, strike: float) -> Option:
+    return Option(
+        name,
+        f"{expiry:%Y%m%d}",
+        strike,
+        "P",
+        "SMART",
+        multiplier=str(icfg.multiplier),
+        tradingClass=icfg.trading_class,
+    )
+
+
+def is_last_slot(now: datetime, times: list[str]) -> bool:
+    """True when the newest capture time that has passed (ET) is the day's last one: the capture
+    that runs it, however late the cycle reached it, is the day's last."""
+    passed = [t for t in times if t <= now.astimezone(_ET).strftime("%H:%M")]
+    return bool(passed) and max(passed) == max(times)
+
+
+def _mark_targets(hcfg: HedgeHpCfg, today: date) -> list[tuple[date, float, str]]:
+    """The (expiry, strike, leg) contracts HP's marks quote: the legs of its open positions on the
+    HP instrument, then the legs of its shadow decisions still above ``exit_dte`` days, newest
+    decision first; each contract once, at most ``HP_MARK_MAX``."""
+    seen: dict[tuple[date, float], str] = {}
+    for h in hedge_view.open_hedges(source="hp") or []:
+        if h.instrument != hcfg.instrument or h.contracts <= 0:
+            continue
+        for leg in h.legs:
+            seen.setdefault(
+                (leg.expiry, float(leg.strike)), "long" if leg.action == "BUY" else "short"
+            )
+    menus: dict[int, store.HpMenuRecord | None] = {}
+    for d in reversed(
+        store.hp_decisions(since=today - timedelta(days=max(hi for _, hi in hcfg.tenors) + 10))
+    ):
+        if d.status != "shadow":
+            continue
+        if d.menu_id not in menus:
+            menus[d.menu_id] = store.load_hp_menu_by_id(d.menu_id)
+        menu = menus[d.menu_id]
+        item = next((i for i in menu.items if i.get("letter") == d.letter), None) if menu else None
+        if menu is None or item is None or menu.instrument != hcfg.instrument:
+            continue
+        expiry = date.fromisoformat(str(item["expiry"]))
+        if (expiry - today).days <= hcfg.exit_dte:
+            continue
+        for leg in item["legs"]:
+            seen.setdefault(
+                (expiry, float(leg["strike"])), "long" if leg["action"] == "BUY" else "short"
+            )
+    return [(e, k, label) for (e, k), label in seen.items()][:HP_MARK_MAX]
+
+
+async def _capture_hp_marks(
+    ib: IB, cfg: HedgeCfg, icfg: HedgeInstrumentCfg, spot: float, now: datetime
+) -> int:
+    """HP's mark capture: the legs of its open positions and shadow decisions quoted now, written
+    as ``hp-mark`` rows beside the day's captures. The rows written."""
+    hcfg = cfg.hp
+    session = now.astimezone(_ET).date()
+    targets = _mark_targets(hcfg, session)
+    if not targets:
+        return 0
+    labels = {(e, k): label for e, k, label in targets}
+    contracts = [_put(hcfg.instrument, icfg, e, k) for e, k, _ in targets]
+    good = await qualify_options_async(ib, contracts, chunk_size=cfg.capture_max_lines)
+    quotes = await quote_contracts(ib, list(good), max_lines=cfg.capture_max_lines)
+    rows = [
+        store.QuoteRecord(
+            captured_at=now.astimezone(UTC),
+            session_date=session,
+            instrument=hcfg.instrument,
+            item_key=HP_MARK_KEY,
+            leg=labels.get((q.expiry, q.strike), "long"),
+            is_default=False,
+            con_id=q.con_id,
+            strike=q.strike,
+            right=q.right,
+            expiry=q.expiry,
+            spot=spot,
+            bid=q.bid,
+            ask=q.ask,
+            bid_size=q.bid_size,
+            ask_size=q.ask_size,
+            mid=q.mid,
+            delta=q.delta,
+            iv=q.iv,
+        )
+        for q in quotes
+    ]
+    return store.record_capture(rows)
+
+
+async def capture_hp(ib: IB, now: datetime, cfg: HedgeCfg | None = None) -> int | None:
+    """Build and store Claude's paper put budget's menu for the next session (the id of the
+    ``hedge_hp_menus`` row), then take the marks of HP's open and shadow legs. One row is written
+    even when no item fits a unit, so the brief can say so. None when HP is off. Raises when the
+    instrument's spot or chain cannot be had (the caller logs it; the bridge's capture is done)."""
+    from src.common.market_hours import next_session
+    from src.storage import hp_state, run_boundary
+
+    cfg = cfg or get_hedge_cfg()
+    hcfg = cfg.hp
+    if not hcfg.enabled:
+        return None
+    icfg = cfg.instruments.get(hcfg.instrument)
+    if icfg is None:
+        raise RuntimeError(f"hp: {hcfg.instrument} is not a configured hedge instrument")
+    session = now.astimezone(_ET).date()
+    send_day = next_session(session)
+    spot, chain, expirations = await _underlying_chain(ib, hcfg.instrument, icfg)
+    wanted = hp_strikes(chain.strikes, expirations, spot, hcfg, send_day=send_day)
+    quotes: list[HedgeQuote] = []
+    if wanted:
+        contracts = [_put(hcfg.instrument, icfg, e, k) for e, k in wanted]
+        good = await qualify_options_async(ib, contracts, chunk_size=cfg.capture_max_lines)
+        quotes = await quote_contracts(ib, list(good), max_lines=cfg.capture_max_lines)
+    boundary = run_boundary.current()
+    unit = hp_state.unit_usd(hcfg, boundary.nlv_usd if boundary is not None else None)
+    menu = build_hp_menu(
+        quotes, spot, hcfg, send_day=send_day, unit_usd=unit, multiplier=icfg.multiplier
+    )
+    menu_id = store.record_hp_menu(
+        session_date=session,
+        send_day=send_day,
+        instrument=hcfg.instrument,
+        spot=spot,
+        unit_usd=unit,
+        items=[item_json(m) for m in menu],
+        created_at=now,
+    )
+    log.info(
+        "hedge capture: HP menu %d for %s: %d item(s), unit $%.2f",
+        menu_id,
+        send_day,
+        len(menu),
+        unit,
+    )
+    try:
+        await _capture_hp_marks(ib, cfg, icfg, spot, now)
+    except Exception:  # the marks are the record's; a failure never loses the menu
+        log.warning("hedge capture: HP marks failed", exc_info=True)
+    return menu_id
 
 
 async def capture_once(ib: IB, now: datetime, *, cfg: HedgeCfg | None = None) -> CaptureOutcome:
@@ -412,6 +578,12 @@ async def capture_once(ib: IB, now: datetime, *, cfg: HedgeCfg | None = None) ->
         except Exception as exc:
             log.warning("hedge capture: %s failed", name, exc_info=True)
             out.errors[name] = f"{type(exc).__name__}: {exc}"
+    if cfg.hp.enabled and is_last_slot(now, cfg.capture_times_et):
+        try:
+            out.hp_menu_id = await capture_hp(ib, now, cfg)
+        except Exception as exc:  # HP's menu never stops what the bridge's capture wrote
+            log.warning("hedge capture: the HP menu failed", exc_info=True)
+            out.errors["hp"] = f"{type(exc).__name__}: {exc}"
     return out
 
 

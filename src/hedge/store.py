@@ -485,6 +485,13 @@ def load_hp_menu(send_day: date) -> HpMenuRecord | None:
         return _menu_record(row) if row is not None else None
 
 
+def load_hp_menu_by_id(menu_id: int) -> HpMenuRecord | None:
+    """One stored HP menu by its row id, or None."""
+    with session_scope() as s:
+        row = s.get(HedgeHpMenuRow, int(menu_id))
+        return _menu_record(row) if row is not None else None
+
+
 def record_hp_decision(
     *,
     session_date: date,
