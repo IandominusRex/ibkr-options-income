@@ -971,8 +971,8 @@ class HedgeCandidate(BaseModel):
     lose in dollars (an opening's equals its debit x 100 x contracts, checked by the gate).
     ``scenario_credits`` is the order's gain per contract in each envelope scenario, in dollars.
 
-    ``order_ref`` is ``hedge:<hedge_id>`` for the programme; ``hedge:claude:<id>`` is reserved for
-    the Mastermind's paper put budget and refused by this build. ``closes`` names the open
+    ``order_ref`` is ``hedge:<hedge_id>`` for the programme; ``hedge:claude:<id>`` is Claude's paper
+    put budget's (HP) and passes ``validate_hedge`` only with HP's own context. ``closes`` names the open
     position a closing order sells; ``roll_of`` names the position a roll's opening buy replaces
     (its sale's proceeds are ``roll_proceeds`` and its contracts ``roll_contracts``: the stress
     block lets only a self-funding roll through, H6)."""
@@ -1023,6 +1023,23 @@ class HedgeCandidate(BaseModel):
         )
 
 
+class HpContext(BaseModel):
+    """Claude's paper put budget as ``validate_hedge`` reads it (Mastermind B2 Task 23; spec §10.7),
+    built fresh at decision and send time by ``src/hedge/hp.py``. ``p7_open`` is the P7 gate
+    (D29); ``record_only`` HP's own breaker or an HP never started; ``unit_usd`` one unit in
+    dollars; ``units_banked`` the units accrued less those spent; ``open_at_cost`` HP's open puts
+    at cost; ``buys_this_session`` HP buys sent this ET session; ``buys_last_365`` in the last 365
+    days."""
+
+    p7_open: bool = False
+    record_only: bool = True
+    unit_usd: float = 0.0
+    units_banked: int = 0
+    open_at_cost: float = 0.0
+    buys_this_session: int = 0
+    buys_last_365: int = 0
+
+
 class HedgeContext(BaseModel):
     """Everything ``risk_engine.validate_hedge`` reads beside the candidate (risk-envelope Task 34),
     read fresh at decision time and again at send time (``src/hedge/context.py``).
@@ -1055,6 +1072,9 @@ class HedgeContext(BaseModel):
     wheel_underlyings: list[str] = Field(default_factory=list)
     held_contracts: dict[str, float] = Field(default_factory=dict)
     hedge_book_readable: bool = True
+    # Claude's paper put budget (Task 23): None for the bridge's own context, which can therefore
+    # never carry a ``hedge:claude:`` order past the gate (``hedge_claude_reserved``).
+    hp: HpContext | None = None
 
 
 class RiskVerdict(BaseModel):

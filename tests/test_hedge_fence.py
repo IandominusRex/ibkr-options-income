@@ -168,5 +168,6 @@ def test_validate_hedge_lives_in_the_rules_engine_and_refuses_claude_refs() -> N
     text = (SRC / "engine" / "risk_engine.py").read_text(encoding="utf-8")
     assert "def validate_hedge(" in text and "hedge_claude_reserved" in text
     assert "hedge_paper_only" in text
+    assert "hp_gate_shut" in text and "hedge_claude_live" in text
     for p in sorted((SRC / "hedge").rglob("*.py")):
         assert "def validate_hedge" not in p.read_text(encoding="utf-8"), p.name

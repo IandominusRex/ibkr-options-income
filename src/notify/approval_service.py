@@ -2302,6 +2302,16 @@ async def _intraday_scan_loop(
             except Exception:
                 logger.exception("Intraday loop: hedge cycle failed")
 
+            # 1a''''' HP. Claude's paper put budget (Mastermind B2, spec §10.7): Python sends a letter
+            #     of its own menu at a fixed unit, paper only, only while the P7 gate is open, gated by
+            #     risk_engine.validate_hedge at decision and send time, on clientId 32.
+            try:
+                from src.hedge.hp import run_hp_cycle
+
+                await run_hp_cycle(scan_running=bool(bot_data.get("scan_running")))
+            except Exception:
+                logger.exception("Intraday loop: HP cycle failed")
+
             # 1a'''''. Mastermind triggers (B2, spec §9.1): regime change, breaker, index shock, a held
             #     name's 2-ATR move, recorded for the one-shot amendment the launcher spawns. Nothing
             #     on the order path waits for it.

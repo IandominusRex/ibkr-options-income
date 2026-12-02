@@ -1206,16 +1206,85 @@ def _hedge_structure_reasons(cand: HedgeCandidate) -> list[str]:
     return reasons
 
 
+def _widest_spread_pct(cand: HedgeCandidate) -> float:
+    """The widest leg's (ask - bid) / mid, in percent (0.0 when no leg is two-sided)."""
+    worst = 0.0
+    for leg in cand.legs:
+        m = leg.mid
+        if m is not None and leg.ask is not None and leg.bid is not None:
+            worst = max(worst, (leg.ask - leg.bid) / m * 100.0)
+    return worst
+
+
+def _hp_reasons(cand: HedgeCandidate, ctx: HedgeContext, long_delta: float | None) -> list[str]:
+    """Claude's paper put budget's own terms for an opening ``hedge:claude:`` buy (Mastermind
+    spec §10.7, H13, H14, D29), in place of the bridge's windows, budget and stress block. The
+    common checks (structure, quotes, max loss, the clash rules, the delta cap, the halt and the
+    slow breaker) still run in ``validate_hedge``.
+
+    ``hp_gate_shut`` while the P7 gate is shut (D29: letters are shadow-valued until it opens);
+    ``hp_record_only`` while HP's breaker holds or HP was never started; ``hp_no_unit`` with no
+    banked unit; ``hp_spend`` above one unit; ``hp_open_cap`` above ``open_units_max`` units open at
+    cost; ``hp_pace`` past ``session_buys_max`` buys this session; ``hp_year_cap`` past
+    ``year_buys_max`` in 365 days; ``hp_dte`` outside
+    [``dte_floor``, the last tenor's end]; ``hp_delta`` outside ``long_delta``; ``hp_quote_wide``
+    past ``quote_max_spread_pct``; ``hp_vertical_width`` for a vertical under
+    ``vertical_min_width_pct`` of spot; ``hp_budget_unmeasured`` with no unit."""
+    hcfg = get_hedge_cfg().hp
+    hp = ctx.hp
+    if hp is None:
+        return []  # refused as hedge_claude_reserved
+    out: list[str] = []
+    if not hp.p7_open:
+        out.append("hp_gate_shut")
+    if hp.record_only:
+        out.append("hp_record_only")
+    unit = hp.unit_usd
+    if not unit > 0:
+        out.append("hp_budget_unmeasured")
+    else:
+        if hp.units_banked < 1:
+            out.append("hp_no_unit")
+        if cand.cost > unit + 1e-6:
+            out.append("hp_spend")
+        if hp.open_at_cost + cand.cost > hcfg.open_units_max * unit + 1e-6:
+            out.append("hp_open_cap")
+    if hp.buys_this_session >= hcfg.session_buys_max:
+        out.append("hp_pace")
+    if hp.buys_last_365 >= hcfg.year_buys_max:
+        out.append("hp_year_cap")
+    top = max(hi for _, hi in hcfg.tenors)
+    if cand.dte is None or not hcfg.dte_floor <= cand.dte <= top:
+        out.append("hp_dte")
+    lo, hi = hcfg.long_delta
+    if long_delta is None or not lo - 1e-9 <= long_delta <= hi + 1e-9:
+        out.append("hp_delta")
+    if _widest_spread_pct(cand) > hcfg.quote_max_spread_pct + 1e-9:
+        out.append("hp_quote_wide")
+    shorts = [leg for leg in cand.legs if leg.action == "SELL"]
+    long = cand.long_leg
+    if shorts and long is not None:
+        width = (long.strike - shorts[0].strike) / cand.spot * 100.0 if cand.spot else 0.0
+        if width < hcfg.vertical_min_width_pct - 1e-9:
+            out.append("hp_vertical_width")
+    return out
+
+
 def validate_hedge(cand: HedgeCandidate, ctx: HedgeContext) -> RiskVerdict:
     """The Rules Engine's gate for a hedge order (risk-envelope Task 34; spec §3.10.10 item 4).
 
     Deterministic, no LLM, no I/O but config: run at decision time and again at send time on a
     fresh quote (``src/hedge/executor.py``). Nothing an LLM produces reaches it.
 
-    Every order: ``hedge_paper_only`` in live (the hedge is paper only); ``hedge_claude_reserved``
-    for a ``hedge:claude:`` ref (reserved for the Mastermind's paper put budget, refused by this
-    build) and also ``hedge_claude_live`` under ``LIVE_TRADING=true``; ``hedge_bad_ref`` without a
-    ``hedge:`` ref; ``hedge_underlying`` outside ``hedge.underlyings``; ``no_contracts``;
+    Every order: ``hedge_paper_only`` in live (the hedge is paper only); a ``hedge:claude:`` ref is
+    Claude's paper put budget's (HP, Mastermind spec §10.7): ``hedge_claude_reserved`` without HP's
+    own context (``ctx.hp``: the bridge's context can never carry one), ``hedge_claude_live`` under
+    ``LIVE_TRADING=true``, and HP's own terms (``_hp_reasons``: ``hp_gate_shut`` while the P7 gate
+    is shut, ``hp_record_only``, ``hp_no_unit``, ``hp_spend``, ``hp_open_cap``, ``hp_pace``,
+    ``hp_year_cap``, ``hp_dte``, ``hp_delta``, ``hp_quote_wide``, ``hp_vertical_width``,
+    ``hp_budget_unmeasured``) in place of the bridge's windows, budget and stress block (H14: HP is
+    exempt from the VIX/VXN block, in paper only); ``hedge_bad_ref`` without a ``hedge:`` ref;
+    ``hedge_underlying`` outside ``hedge.underlyings``; ``no_contracts``;
     ``hedge_quote_one_sided`` / ``hedge_quote_stale`` (two-sided and fresh, every leg);
     ``hedge_not_a_put`` / ``hedge_structure`` / ``hedge_naked_short`` (one long put, at most one
     short put of the same expiry below it, 1:1: no naked short leg).
@@ -1243,8 +1312,10 @@ def validate_hedge(cand: HedgeCandidate, ctx: HedgeContext) -> RiskVerdict:
     ref = cand.order_ref or ""
     if ctx.is_live:
         reasons.append("hedge_paper_only")
-    if ref.startswith(HEDGE_CLAUDE_PREFIX):
-        reasons.append("hedge_claude_reserved")
+    is_hp = ref.startswith(HEDGE_CLAUDE_PREFIX)
+    if is_hp:
+        if ctx.hp is None:
+            reasons.append("hedge_claude_reserved")  # only HP's own context may carry one
         if ctx.is_live:
             reasons.append("hedge_claude_live")
     elif not ref.startswith(HEDGE_ORDER_PREFIX):
@@ -1277,20 +1348,19 @@ def validate_hedge(cand: HedgeCandidate, ctx: HedgeContext) -> RiskVerdict:
         cand.max_loss - cand.cost
     ) > 0.01 * max(1.0, cand.cost):
         reasons.append("hedge_max_loss")
-    lo, hi = cfg.dte_window
-    if cand.dte is None or not max(lo, cfg.dte_floor) <= cand.dte <= hi:
-        reasons.append("hedge_dte_window")
     long = cand.long_leg
-    dlo, dhi = cfg.long_delta
     ld = abs(long.delta) if long is not None and long.delta is not None else None
-    if ld is None or not (max(dlo, 0.15) - 1e-9 <= ld <= dhi + 1e-9):
-        reasons.append("hedge_delta_window")
-    for leg in cand.legs:
-        m = leg.mid
-        if m is not None and leg.ask is not None and leg.bid is not None:
-            if (leg.ask - leg.bid) / m * 100.0 > cfg.quote_max_spread_pct + 1e-9:
-                reasons.append("hedge_quote_wide")
-                break
+    if is_hp:
+        reasons += _hp_reasons(cand, ctx, ld)
+    else:
+        lo, hi = cfg.dte_window
+        if cand.dte is None or not max(lo, cfg.dte_floor) <= cand.dte <= hi:
+            reasons.append("hedge_dte_window")
+        dlo, dhi = cfg.long_delta
+        if ld is None or not (max(dlo, 0.15) - 1e-9 <= ld <= dhi + 1e-9):
+            reasons.append("hedge_delta_window")
+        if _widest_spread_pct(cand) > cfg.quote_max_spread_pct + 1e-9:
+            reasons.append("hedge_quote_wide")
     clash_ids = set(ctx.other_books_con_ids)
     clash_keys = {(u.upper(), r, round(float(k), 4), e) for u, r, k, e in ctx.other_books_contracts}
     if any(
@@ -1301,7 +1371,9 @@ def validate_hedge(cand: HedgeCandidate, ctx: HedgeContext) -> RiskVerdict:
     if inst in {n.upper() for n in ctx.wheel_underlyings}:
         reasons.append("hedge_qqq_route")
 
-    if not ctx.nlv0 > 0 or not ctx.hedge_book_readable:
+    if is_hp:
+        pass  # HP spends its own fixed unit (_hp_reasons), never the bridge's budget (§10.7)
+    elif not ctx.nlv0 > 0 or not ctx.hedge_book_readable:
         reasons.append("hedge_budget_unmeasured")
     else:
         net_cap, pace_cap, open_cap = cfg.budget.caps(ctx.nlv0, ctx.months_elapsed)
@@ -1332,7 +1404,9 @@ def validate_hedge(cand: HedgeCandidate, ctx: HedgeContext) -> RiskVerdict:
 
     if not cand.self_funding_roll:
         s = cfg.stress
-        if ctx.vix_close is None or ctx.vxn_close is None or ctx.vxn_p90 is None:
+        if is_hp:
+            pass  # H14: HP is exempt from the VIX/VXN block, in paper only (live refuses above)
+        elif ctx.vix_close is None or ctx.vxn_close is None or ctx.vxn_p90 is None:
             # fewer than 126 stored ^VXN closes (no p90) is unmeasured, never "calm": no new size
             reasons.append("hedge_stress_unmeasured")
         elif ctx.vix_close >= s.vix_close or ctx.vxn_close >= ctx.vxn_p90:
