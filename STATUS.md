@@ -343,23 +343,58 @@ MCP so the headless `claude -p` subprocess can do ad-hoc lookups (`ib_portfolio`
 | **Live trading for the spreads system; flow-based GEX; spreads web pages** | **Deliberately not built.** `src/spreads/service.py::run()` refuses `LIVE_TRADING=true` (shadow/paper only until a separate live plan exists). Intraday flow-based GEX needs a paid vendor feed — the map uses prior-close open interest. The spreads book has no web pages beyond the ledger's Book filter; `scripts.spreads_report` and the Telegram thread are its read side. |
 | **E3: the spreads book to SPXW/XSP and SPY to the wheel (risk-envelope plan Task 39)** | **Deferred until its PASS notice.** Runs only after Task 17's cost report sets `spxw_ready` and the SPXW/XSP exchange fees are filled, from a fresh worktree off `main`, with the spreads book flat in SPY. Until then `SPY` stays reserved for the spreads book and `config/universe.yaml` may not hold it. |
 | **Research sessions E10 and H5** | **Not built as scripts, on purpose.** The wheel-faithful index-class replay (switch `index_1x`) and the hedge monetisation replay (switch `hedge_monetisation`) are Claude Code research sessions that write an `EnvelopeReportResult` to `data/envelope_reports/`; until they do those switches stay `off` / `none`. |
-| **Live trading for the bridge hedge** | **Deliberately not built.** `validate_hedge` refuses every `hedge:` order in live and the manager idles; going live needs its own plan and ruling. Claude's hedge roles and the `hedge:claude:` budget are reserved for the Mastermind and refused here. |
+| **Live trading for the bridge hedge** | **Deliberately not built.** `validate_hedge` refuses every `hedge:` order in live and the manager idles; going live needs its own plan and ruling. The `hedge:claude:` budget is HP, Claude's paper put budget (the third written exception, built in B2 Part 2): paper only, behind the P7 gate, disabled until the operator sets `hedge.hp.enabled`; live stays refused (`hedge_claude_live`). |
 | **Stock orders without a tap** | **Deliberately not built (P10).** Repair proposals, trims and de-levers are tap-only at every autonomy level; the one automatic stock path is the Leveraged Entry Signal's TQQQ/SOXL buys and sells (`src/execution/les.py`), paper only, behind `leveraged_entry`. The operator's own `/buy` and `/sell` (the `manual:` source, Run 2 foundations) are tap-only too, and over the 5-point discretionary budget need a second tap and a typed reason. |
-| **P5 (c), the live escalation; Plan B (the Mastermind knowledge layer)** | **P5 (c) deferred; Plan B split in two (2026-11-25).** The 15% escalation is paper only and reads `off` in live; P5 (c) is a live precondition with its own plan. **B1 is built** (the fact layer in both reviews, the structured roll review and X1, the measurement substrate, rungs and the blinded audit: see the Built entry of 2026-11-25), on `feat/mastermind-b1`, unmerged until the operator rules. **B2 Part 1 is built** (the brief, the check, amendments, the plan cap at R0, the call governor and the probability guardrail: see the Built entry of 2026-12-02, on `feat/mastermind-b2`, unmerged, shipping off); **Part 2 stays deferred** (the hedge roles, Track D shadow, HP, R1), gated on Part 1 merged and running, the instrument gate and the operator's ruling; B3 (C2-C4, Track D, the L1 promotion) after that. Hard line 12's CLAUDE.md text (D10) waits for B2; its mechanism, the switch refusal and now the rung blockers, is built. |
+| **P5 (c), the live escalation; Plan B (the Mastermind knowledge layer)** | **P5 (c) deferred; Plan B split in two (2026-11-25).** The 15% escalation is paper only and reads `off` in live; P5 (c) is a live precondition with its own plan. **B1 is built** (the fact layer in both reviews, the structured roll review and X1, the measurement substrate, rungs and the blinded audit: see the Built entry of 2026-11-25), on `feat/mastermind-b1`, unmerged until the operator rules. **B2 Part 1 is built** (the brief, the check, amendments, the plan cap at R0, the call governor and the probability guardrail: see the Built entry of 2026-12-02, on `feat/mastermind-b2`, unmerged, shipping off); **B2 Part 2 is built** (HP, Claude's paper put budget, paper only and behind the P7 gate, shipping disabled, and C1, record only: see the Built entry of 2026-12-02 above, on `feat/mastermind-b2-hedge`, unmerged; the instrument gate was waived and a re-review is owed before `hedge.hp.enabled` is set); B3 (C2-C4, Track D, the L1 promotion) stays deferred. The permanent hard lines (D10) are in `CLAUDE.md`; hard line 12's mechanism, the switch refusal and the rung blockers, is built. |
 | **Trade ledger web dashboard** (`/ledger`, `/ledger/trades`, `/ledger/ticker/[symbol]`, `/ledger/import`) | **Built (Tasks 13-16 of docs/superpowers/plans/2026-10-05-trade-ledger.md, on `feat/trade-ledger`).** Overview (tiles, cumulative-P&L curve, monthly bars, ticker table), the filterable trades table with CSV export and a trade panel that edits annotations (`ledger_annotate`), the per-ticker drill-down (wheel cost-basis walk, lots, dividends, every trade) and the import page (CSV upload via `ledger_import`, feed status, corporate actions with a mark-reviewed button, import history). All reads go through `GET /ledger/*`; all writes through the command queue. See `web/CLAUDE.md`/`ARCHITECTURE.md` `web/`. |
 | **Trade ledger fence test** (`tests/test_web_fence.py::test_the_trading_path_never_imports_the_ledger`, `::test_the_ledger_never_imports_the_enrichment_layer`, `::test_only_the_ledger_package_writes_the_ledger_tables`) | **Built (Task 17 Step 1).** Asserts `engine/`/`execution/`/`strategies/` never import `src.ledger` or `trade_ledger`, `src/ledger/` imports nothing from `src.claude`, and only `src/ledger/` (plus the ORM definitions in `models.py`) constructs the six ledger-table rows. `test_reporting_never_writes_anything` separately covers `trade_ledger.py`'s no-writes rule. |
 Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_note:` blocks and `config/examples/settings.yaml`'s `watchdog.value_grace_hours` into the private copies (the defaults load without them), then `./ibkr restart` (trading service before the API). |
 
 ---
 
-## Mastermind B2 Part 2 (2026-12-02, in progress): the hedge roles HP and C1, built with the instrument gate waived. **A re-review is owed.**
+## Built (2026-12-02 — Mastermind B2 Part 2: HP, Claude's paper put budget, and C1; built with the instrument gate waived). **A re-review is owed.**
 
-Plan `docs/superpowers/plans/2026-11-28-mastermind-b2-brief-and-authority.md` (Part 2: Tasks 20-25) on `feat/mastermind-b2-hedge`. The plan's entry gate (R-G3) was
-**not met** and the operator waived it (paper account): HP's instrument, XND, had a priced default item in 5 of the 7 sessions with a capture on 2026-12-02 (the gate
+Plan `docs/superpowers/plans/2026-11-28-mastermind-b2-brief-and-authority.md` (Part 2: Tasks 20-25) on `feat/mastermind-b2-hedge`, unmerged until the operator rules. The plan's entry gate (R-G3)
+was **not met** and the operator waived it (paper account): HP's instrument, XND, had a priced default item in 5 of the 7 sessions with a capture on 2026-12-02 (the gate
 needs 15 of the last 20), and the capture funnel did not exist until the merged code runs. **Re-review owed:** once at least 15 of the last 20 captured sessions carry a
 priced XND default item, check HP's menu against the real captures (`hedge_hp_menus`, `python -m scripts.hedge_capture_report --funnel`): that a unit of 0.1% of NLV0 buys a
 whole contract on each tenor and delta band, that quotes sit within 10% of mid, and that C1's valuation reads real marks; then re-run an Opus review of Part 2 against that
 record, **before `hedge.hp.enabled` is set**. HP ships disabled, and sends nothing in any case while the P7 gate is shut (4 of 10 canary sessions on 2026-12-02).
+
+- **Built.**
+  1. *HP, Claude's paper put budget (the third written exception, `CLAUDE.md`).* In paper only, Claude names a letter of a menu Python built from the
+     day's captured quotes (`src/hedge/hp_menu.py`, up to eight items on XND, `N` the default; stored in `hedge_hp_menus`); Python sets the contract
+     count from one fixed unit (0.1% of NLV0; `src/storage/hp_state.py`: one unit on the start day and every 30 days, at most 3 banked, at most one buy a
+     session, 3 units open at cost, 12 buys in 365 days), recomputes it downward only at send time, gates the order with `risk_engine.validate_hedge` at
+     decision and send time and sells it at 21 days to expiry (`src/hedge/hp.py`, run once per intraday cycle after the bridge's, clientId 32). **Paper
+     only and behind the P7 gate:** the Rules Engine refuses every `hedge:claude:` order in live, without HP's own context and while the gate is shut (the
+     decision is then stored `shadow` and valued from captured quotes). **`hedge.hp.enabled` ships `false`** and HP starts only with `python -m scripts.hp
+     start --yes`. HP's breaker (6 units lost, 4 behind the schedule over 6 months, any account breaker) drops it to record-only until `python -m
+     scripts.hp reset --yes`. HP's puts earn no headroom. `src/common/plan_view.py::hp_letter` and `hp_amended_since` are the only way the hedge package reads
+     Claude; the brief and the amendments are shown the menu and store the letter in `mm_hp_letters` (`src/mastermind/`, prompt version `2026-12-b2.2`).
+  2. *C1, the bridge stance (record only).* `hold`, `add`, `cash_in` or `none` in the brief (`mm_stances`); `add` names a letter of the same HP menu and is valued
+     against none; nothing sends it, and `hold` and `cash_in` are counted, not scored, until a bridge runs (no bridge menu exists).
+  3. *The record.* `src/hedge/hp_record.py` and `python -m scripts.hp_report`: each decision valued per unit on captured mids of the same contract (Black-Scholes at the
+     last captured IV, labelled, where a session has none; never `iv_history`), the four controls (the schedule, random timing with Claude's percentile, no hedge, the VIX >= 25
+     block counterfactual) and HP's breaker. Pre-registered in `docs/runs/run-2/preregistration-mastermind-b2.md` section 15; **nothing in it promotes HP to live.**
+  4. *The hedge book's split.* `hedge_view.open_hedges(source=)` and `spend(source=)` (`all`, `bridge`, `hp`) keep the bridge's H3 budget and programme off HP's positions.
+  5. *The permanent hard lines (spec §3, D10, D22) and the HP exception are written into `CLAUDE.md`* and restated in `.opencode/agent/ibkr.md`.
+- **Deferred on purpose.** HP's live use (a separate ruling and a change to hard line 11), B3 (C2-C4, Track D, the L1 promotion), a bridge-dependent C2-C4 and any C1 use beyond
+  the record (no bridge menu exists: R-G1), raising the unit, and HP in live under `LIVE_TRADING=true`.
+- **Known limitations and open items** (from the Section G verification and the Task 20-24 rows; for the Part 2 review).
+  1. **The instrument gate was waived** (the re-review above).
+  2. **HP's open positions are not written to `hedge_marks`** (only the bridge marks), so the daily loss leg sees an HP buy as cash on the buy day and nothing after (the pessimistic
+     side); the envelope's net measures read HP's legs from the `hp-mark` quotes.
+  3. **A QQQ HP position past expiry is left to a human**; only a cash-settled index position (XND) is booked at expiry, at the last captured spot (an estimate).
+  4. **The breaker's trailing-schedule test counts only sent buys** against the schedule control and can fire when HP did nothing in a rally. It trips again at the next session's first
+     cycle after a `reset` if the figure still stands.
+  5. **The amendment window relies on `created_at` ordering** between a decision row and an amendment row, and a decision that raised after the order may have reached the broker
+     records `error` (a working order still counts as a spent unit until it settles).
+  6. **The prompt shows an amendment the HP menu when one exists:** check the token cost on the first enabled day. `hp_record.marks()` loads every stored quote each call.
+  7. **Merging Part 2 changes the brief's `prompt_hash`**: a new b2-v1 measurement window for `plan_cap`; merging early costs the least. A malformed amendment cannot withdraw a buy (the brief's
+     letter stands).
+  8. **Nothing in Part 2 ran against a broker or the live database:** every quote and order object in the tests is a fake. The first enabled day should be watched (the menu build, the
+     letter, the re-quote and the first shadow row).
 
 ## Built (2026-12-02 — Mastermind B2 Part 1: the brief, record-only)
 
@@ -407,9 +442,9 @@ applied. Part 2 (the hedge roles) is a separate branch, gated.
 - **Fixed in B1's record.** The end-of-day run used to record episodes before its repair step built that day's proposals (the only
   writer), so B1 recorded **no `repair` episode** in its daily flow. `_record_repairs` now takes every unrecorded proposal of a day up
   to the run's under its own day; the **first run after the merge backfills** from Run 2's boundary.
-- **Deferred on purpose.** Part 2 (the hedge roles: C1 and HP, gated on the instrument gate and the operator's ruling) and B3 (C2-C4,
-  Track D, the L1 promotion). `mm_hp_letters` and `mm_stances` exist in `data/mastermind.db` but nothing writes them yet (Part 2), and
-  `plan_view.hp_letter` is called by nothing. Hard lines 1-12 into CLAUDE.md wait for Part 2.
+- **Deferred on purpose (Part 1's view; Part 2 is built above).** Part 2 (the hedge roles: C1 and HP) and B3 (C2-C4,
+  Track D, the L1 promotion). In Part 1 `mm_hp_letters` and `mm_stances` existed in `data/mastermind.db` with nothing writing them; Part 2's brief writes both
+  and `plan_view.hp_letter` is called by the HP cycle. The hard lines 1-12 are now in CLAUDE.md (Part 2, Task 25).
 - **Known limitations and open items.**
   1. **The brief's cost and latency at its context are unmeasured until it runs** (Operator to-do 8): the prompt can hold 16,000
      tokens of facts and a larger prompt than `prompt_max_tokens` is not sent.
@@ -489,7 +524,7 @@ in live), every other lever is R0.
   8. *The page.* Four read-only routes (`/claude/knowledge`, `/episodes`, `/rungs`, `/audits`) and four sections on `/more/claude`.
   9. *Housekeeping.* `mark --run 1` after Run 2 is allowed (the order check is on runs and instants together); the Run 1 line reads
      the run's own record (`src/reporting/run_record.py`); the sizing record's valuation moved to `valuation.py` unchanged in effect.
-- **Deferred to B2, on purpose** (the plan's Roadmap): `data/mastermind.db` and `src/mastermind/` with `scripts/run_mastermind.py
+- **Deferred to B2, on purpose** (the plan's Roadmap; B2 Parts 1 and 2 have since built most of it, see their entries above, and C2-C4 and Track D went to B3): `data/mastermind.db` and `src/mastermind/` with `scripts/run_mastermind.py
   --kind brief|check|amend`; the ~17:30 ET post-close brief, the 08:45 pre-open check and conditional amendments; the L1 plan cap as
   a second input to the `claude_cut` clamp (record-only first); the 20-minute pause on amendments; the plan-blind holdout; the
   probability guardrail; the per-kind call governor; the hedge roles C1-C4, HP and Track D; Claude's endorsement of repair
@@ -665,7 +700,7 @@ ruff and mypy.
   plan and ruling. (4) **The stock path's tap-only rule (P10):** a repair proposal, a trim and a de-lever never go
   out without a human tap at any autonomy level; this is a ruling, not a gap, and the only automatic stock path is
   LES, paper only, behind `leveraged_entry`. (5) Claude's hedge roles and the `hedge:claude:` budget (the Mastermind;
-  reserved and refused here). (6) Continuing the bridge past its review record needs a fresh ruling (E4).
+  reserved and refused here when this was written; HP, built in B2 Part 2, is the `hedge:claude:` budget now, paper only and gated). (6) Continuing the bridge past its review record needs a fresh ruling (E4).
 - **Known gaps and what needs verifying.** (1) **No replay has been run on real data**: the harness, the rule
   backtests, the slow-breaker, sleeve, covered-call floor and LES replays were built and tested on synthetic inputs;
   until they run there are no result files and no switch is turned on by a report. (2) **`config/breadth_constituents.yaml`
@@ -919,7 +954,7 @@ unmerged; the daemons capture nothing until a merge and `./ibkr restart`. Captur
   loss = debit, no naked short leg, `hedge.underlyings`, the contract clash both ways, the QQQ-route rule both
   ways, the H5 DTE and delta windows, a two-sided fresh quote within 8% of mid, the H6 stress block with the
   self-funding roll carve-out, halt and slow breaker, hedge delta at most 50% of the book's beta-delta, every
-  `hedge:` order refused in live and `hedge:claude:` refused always); scoped out of the income gates.
+  `hedge:` order refused in live and `hedge:claude:` refused always when this was written; since B2 Part 2 a `hedge:claude:` order passes only under HP's own context, in paper, with the P7 gate open); scoped out of the income gates.
 - **Hedge orders** (Task 35): `order_builder.build_hedge_order` (a BUY limit at mid to open, a SELL to close; a
   BAG for a vertical via `build_hedge_combo`) and `src/hedge/executor.py::execute_hedge` on clientId 32
   (`ibkr.client_ids.hedge`; client ids are now refused at load if two share one): every leg qualified, fresh
@@ -940,8 +975,7 @@ unmerged; the daemons capture nothing until a merge and `./ibkr restart`. Captur
   `python -m scripts.hedge_report [--review]`; `tests/test_hedge_fence.py` complete (`ast` imports, a `sys.modules`
   probe, the only-writer rule, `placeOrder` only in the executor); the CLAUDE.md hedge-fence section.
 - **Deferred (the bridge):** the live hedge (refused in live by `validate_hedge` and idle in the manager; going live
-  needs its own plan and ruling); Claude's hedge roles and the `hedge:claude:` budget (reserved, refused here; the
-  Mastermind); monetisation (behind `hedge_monetisation`, `none` until the H5 research replay); the record's
+  needs its own plan and ruling); Claude's hedge roles and the `hedge:claude:` budget (reserved and refused when this was written; built since as HP, B2 Part 2); monetisation (behind `hedge_monetisation`, `none` until the H5 research replay); the record's
   equal-S10 trim and always-on comparisons (need index option history: the H5 research session).
 - **Known limitations (the bridge):** a CSV-only import of a QQQ hedge execution (no orderRef) lands in the ledger as
   `manual`; the stress block needs at least 126 stored ^VXN closes, else no new size; the hedge and LES cycles run

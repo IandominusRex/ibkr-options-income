@@ -2538,6 +2538,57 @@ instrument. **The default is off**: continuing needs a fresh ruling. Stop it by 
 | `python -m scripts.hedge_report` | The bridge's record (read-only): premium paid, received and net against NLV0; each down leg (the index at least one 60-session sigma below its 60-session high) with the hedge's value and the book's change at the trough and at exit and the cover ratio; execution against the approved mid; the rolling 60-session R² of NLV on the instrument. |
 | `python -m scripts.hedge_report --review` | Prints the one-page review record and posts it to the account thread ("Default: off"). |
 
+### Claude's paper put budget, HP (Mastermind B2 Part 2, paper only)
+
+A small, separate way for the system to buy index puts, **in paper only**, where **Claude chooses when and which**, and Python does
+everything else. After each close the Mastermind's brief (§23) is shown a menu Python built from the day's captured quotes (up to
+eight items: puts and put verticals on the hedge's instrument, XND, 30-45 and 60-90 days out, long delta about 0.30 or
+0.15-0.20; each lettered A-H, every price and size Python's). Claude names one letter or `N` (no buy). The next session between
+10:00 and 10:30 ET (or within 30 minutes of an amendment that named a letter) Python re-quotes the item, sets the contract
+count from **one fixed unit** (0.1% of NLV0, where NLV0 is the Run 2 boundary's net liquidation), checks it with the Rules Engine
+(`validate_hedge`) and again on a fresh quote when it sends, and sends a limit order at the mid. It sells the put at 21 days to
+expiry. Claude never sets a unit, a count, a strike, a price, a tenor or an exit. **It is not the bridge (above)**: HP has its own
+unit, its own pace and its own ref (`hedge:claude:<id>`), earns no headroom and is exempt from the bridge's VIX block.
+
+**The limits** (all in `hedge.hp`): one unit accrues on the day you start it and one more every 30 days, at most 3 banked; at most
+one buy a session, 3 units open at cost, 12 buys in any 365 days.
+
+**It sends nothing until all of these hold:**
+
+1. `hedge.hp.enabled: true` in your **private** `config/risk_limits.yaml`. **It ships `false`**: no menu is built and nothing is
+   sent. Copy the `hedge.hp:` block from `config/examples/risk_limits.yaml` (git-ignored; never `git add` it).
+2. `ibkr.client_ids.hedge` is set (HP connects as clientId 32 for one cycle, like the bridge).
+3. You ran `python -m scripts.hp start --yes`, which fixes the start day. **HP starts only with this command**; until then it is
+   record-only.
+4. The P7 stabilisation gate is open (`python -m scripts.envelope gate`). While it is shut, a letter is **recorded as a shadow
+   decision** and valued from captured quotes, and nothing is sent. In live HP does nothing at all (the Rules Engine refuses every
+   `hedge:claude:` order under `LIVE_TRADING=true`), and nothing here turns it on.
+5. The Mastermind is on (§23) and names a letter. A missing, malformed, stale, failed or Ollama-written answer is no buy.
+
+**Before you turn it on (re-review owed):** Part 2 was built with the hedge instrument gate waived (2026-12-02). Check HP's menu
+against the real captures (`python -m scripts.hedge_capture_report --funnel`, `hedge_hp_menus`) once at least 15 of the last 20
+captured sessions carry a priced XND default item, then set `hedge.hp.enabled`.
+
+**Its breaker.** At HP's first cycle each session it checks: 6 units lost since the start (realised and marked), or 4 units behind
+the schedule control over any rolling 6 months, or any circuit-breaker halt or the slow breaker. A trip sets HP record-only
+(a Telegram notice in the account thread) and only you clear it, with `python -m scripts.hp reset --yes`; it trips again at the next
+session's first cycle if the figure still stands.
+
+| Command | What it does |
+|---|---|
+| `python -m scripts.hp show` | HP's state (started, record-only and why), the unit and where NLV0 came from, the bank, buys in 365 days, the open cost and the P7 gate. Writes nothing. |
+| `python -m scripts.hp start --yes` | Fixes the start day once (one unit that day). Without `--yes` it prints what it would do and returns 1. |
+| `python -m scripts.hp stop --yes` | Record-only by hand (`operator`): letters are valued in shadow, nothing is sent. |
+| `python -m scripts.hp reset --yes` | Clears record-only after a breaker and keeps the start. The only way to clear it. |
+| `python -m scripts.hp_report [--since DATE]` | HP's and C1's record on captured quotes (read-only, no IBKR connection): decisions by status, net per unit under Python's exit with the expiry value beside it, the split by VIX state, the four controls (the schedule, random timing with Claude's percentile, no hedge, the block counterfactual), the stance record and the breaker. |
+
+**The 12-month review.** HP is paper only and nothing in the record promotes it. After a year (`docs/runs/run-2/preregistration-mastermind-b2.md`
+section 15) read `hp_report`: it shows the cost, the state mix, execution and gross failures, and nothing more. Going live, or
+raising the unit, is a separate ruling and a change to the permanent hard lines (`CLAUDE.md`).
+
+**C1 (the bridge stance) is record only.** The brief also writes `hold`, `add`, `cash_in` or `none` for the bridge (`mm_stances`);
+`add` names a letter of the same menu and is valued against none in `hp_report`. Nothing sends it.
+
 ### After the merge: your checklist (risk envelope)
 
 The daemons do not hot-reload, and your private configs are git-ignored, so nothing below happens by itself.
@@ -2817,6 +2868,8 @@ regime change, a circuit breaker, an SPY or QQQ drop of `mastermind.index_shock_
 Nothing the Mastermind writes is a number Claude typed into a gate: a falsifier is a level Python showed, a menu answer is a
 letter Python offered, and a sentence with a number no shown fact carries is dropped. **It ships off** (`mastermind.enabled:
 false`): with it off the launcher schedules nothing, the process exits at once and the trading process records no triggers.
+**Part 2 adds a `hedge` answer** to the brief and the amendments: a letter of HP's menu (Claude's paper put budget, §20) and C1's stance
+on the bridge. It is shown only with `hedge.hp.enabled`, and a letter reaches an order only as §20 describes.
 
 ### What it changes: nothing, until you promote it
 
@@ -2928,6 +2981,17 @@ runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scrip
 4. When you turn it on, pin `mastermind.model` to a full id if you want an update to start a new window, and watch
    `./ibkr logs mastermind` for the first brief's cost and latency (`python -m scripts.claude_usage`).
 
+### After the merge: your checklist (B2 Part 2: HP and C1)
+
+1. `./ibkr restart`, trading processes first, so `init_db()` adds the `hedge_hp_menus` and `hedge_hp_decisions` tables before the
+   approval service runs the HP cycle and the capture builds a menu. **The brief's prompt changed** (it now shows HP's menu and
+   asks for a `hedge` object), so a new `plan_cap` measurement window opens at the first brief after the restart (the b2-v1
+   pre-registration, section 12): sessions recorded before it do not count toward the 60.
+2. Copy the `hedge.hp:` block from `config/examples/risk_limits.yaml` into your private `config/risk_limits.yaml` and leave
+   `enabled: false`. With it off no menu is built, the brief is not shown one and nothing is sent.
+3. Turn HP on only as §20 ("Claude's paper put budget, HP") describes: the re-review of the menu against real captures first, then
+   `enabled: true` and `python -m scripts.hp start --yes`. It sends nothing while the P7 gate is shut.
+
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
@@ -2958,6 +3022,7 @@ runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scrip
 | `mm_runs` shows a run stuck at `running`, or the launcher logged `mastermind exceeded 20 min - killed` | The run was killed (by the launcher's `run_timeout_minutes`, a restart or a crash) before it recorded its end. It reads as a missing day (cause `no_plan`) and its in-flight call is not counted against the budget | Nothing to repair. The launcher marked the brief's or check's slot used when it spawned it, so it does not fire again that day; the next scheduled run is independent |
 | `claim_audit report` says fewer than 4 weeks and the `plan_cap` report shows `claim_audit_4_recent_weeks: false` although you passed 4 weeks | The 4 passing weeks must be in a row, ending at the newest answered week, and the newest must have ended no more than 21 days before the report is built | Sample and answer the latest week (§22), then build the report again |
 | `scripts.claude_rungs promote --lever plan_cap` is refused | The P7 gate reads shut (it always does in a live process), the report is not the `plan_cap` report under `b2-v1`, its window is not the current one (a prompt, model, effort or fact-block change since), it says `bars_met: false`, or in live `claude_cut.apply_live` is false | The refusal prints each blocker and writes nothing. Promotion is never forced |
+| HP (Claude's paper put budget) names a letter but nothing is sent; `python -m scripts.hp show` says record-only or the P7 gate is shut | By design: HP sends only while it is started (`scripts.hp start --yes`), not record-only, `hedge.hp.enabled` is true, it is paper and the P7 gate is open. The decision is stored `shadow` with the gate's reasons | Read `python -m scripts.hp show` and `python -m scripts.envelope gate`. A breaker trip is cleared only by `python -m scripts.hp reset --yes` |
 | `hedge_capture_report --funnel` shows `no funnel stored yet` for an instrument | No capture has run since this build, or the instrument's last capture raised before it had counted anything (no expiry in the window, nothing wanted): then the older funnel stays and the capture's own error line is the cause | Wait for the next capture session; `./ibkr logs approval` has the error |
 | No posts in the News topic | The news service is not running, `TELEGRAM_THREAD_NEWS` is wrong, or every source is failing | `./ibkr logs news`; `GET /news/status` (heartbeat age, last successful poll per source); `python -m scripts.news_probe`. With `TELEGRAM_BOT_TOKEN`/`CHAT_ID` unset the service still stores posts (the web `/news` page shows them) but sends nothing |
 | News cards end with *"🧠 off (daily cap)"* | `news.llm.max_calls_per_day` (40) is used up for the ET day | Raise it in `config/news.yaml`, or accept deterministic cards until midnight ET. *"🧠 unavailable"* instead means both LLM backends failed or returned invalid JSON twice |

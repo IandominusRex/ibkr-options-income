@@ -179,6 +179,40 @@ and Claude selects, sizes, prices and gates nothing in it: with `value.claude.ap
 reads as Python's baseline in live, the book idles in live in any case, and `value.book.enabled`
 ships `false`.
 
+**A third written exception: HP, Claude's paper put budget (Mastermind B2 Part 2, 2026-12-02 —
+`docs/superpowers/specs/2026-11-12-mastermind-design.md` §10.7, D29, H13, H14).** **In paper only,** Claude may
+cause an *opening buy* of an index put (an outright or a vertical) on the hedge book's instrument (`hedge.hp.instrument`,
+XND shipped). It chooses *when* to spend one fixed unit and *which* letter of a menu Python built, valued and gated
+from captured quotes (`src/hedge/hp_menu.py`: at most eight items, lettered A-H in a fixed order, `N` for no buy always
+there and the default). The unit is 0.1% of NLV0 (`hedge.hp.unit_pct_nlv0`; NLV0 is the Run 2 boundary's net
+liquidation unless `hedge.hp.nlv0_usd` is set). Units accrue from `python -m scripts.hp start --yes`: one that day and
+one more every 30 days, at most 3 banked, an accrual over the cap lost. A buy spends one unit; **at most one buy a
+session, at most 3 units open at cost, at most 12 buys in any 365 days.** Python sets the contract count from the unit
+(the whole contracts one unit buys) and **at send time recomputes it downward only** (`src/hedge/hp.py::contracts_now`),
+sends a `LimitOrder` at mid on `qualifyContractsAsync`-ed contracts quoted through `req_fresh_mkt_data`, gates it with
+`risk_engine.validate_hedge` at decision time and again at send time on a fresh quote (`executor.execute_hedge`), and
+**sells it at 21 days to expiry or fewer** (`hedge.hp.exit_dte`); a sale needs only what the book holds. Claude never
+sets a unit, a count, a strike, a price, a tenor or an exit. The letter reaches the hedge package only through
+`src/common/plan_view.py::hp_letter`, which returns a letter of the menu the hedge side passes or `N` (another day's or
+another menu's letter, a non-CLI or failed row, an unknown letter and an unreadable store all read `N`): an
+Ollama-produced, malformed, stale or missing answer is no buy.
+**The Rules Engine refuses every `hedge:claude:` order** in live (`hedge_paper_only` and `hedge_claude_live`), without
+HP's own context (`hedge_claude_reserved`: the bridge's context can never carry one), **while the P7 gate is shut**
+(`hp_gate_shut`: the decision is then recorded `shadow`, when no other HP term refuses it, and the letter is valued in shadow from captured quotes) and
+while HP is record-only (`hp_record_only`, which an HP never started also reads); its own terms (`hp_no_unit`,
+`hp_spend`, `hp_open_cap`, `hp_pace`, `hp_year_cap`, `hp_dte`, `hp_delta`, `hp_quote_wide`, `hp_vertical_width`,
+`hp_budget_unmeasured`) stand in for the bridge's windows, budget and stress block, and every common check still binds
+(structure, two-sided fresh quotes, max loss, the clash rules, the QQQ route, the delta cap, the halt and the slow
+breaker). **HP is exempt from the VIX / VXN stress block in paper only.** HP's puts earn **no headroom** (S10_gross and
+U_ew leave the whole hedge book out; only the net display counts them). **HP's breaker** (`hp_record.breaker_reasons`,
+checked at HP's first cycle each session) sets it record-only at 6 units lost since the start (realised and marked),
+or 4 units behind the schedule control over any rolling 6 months, or any breaker halt or the slow breaker; it can only
+lower HP, and **only `python -m scripts.hp reset --yes` clears it** (`scripts.hp stop` sets it by hand). The cycle idles
+in live, and with `hedge.hp.enabled` false (shipped) no menu is built and nothing is sent. Nothing promotes HP to live:
+a live opening buy caused by Claude needs its own later ruling (hard line 11). Enforced by
+`tests/test_validate_hedge_hp.py`, `tests/test_hp_state.py`, `tests/test_hedge_fence.py` and
+`tests/test_mastermind_b2_fence.py`; the record is `python -m scripts.hp_report`.
+
 **The stock order path (risk envelope Section I, 2026-11-15 — plan Tasks 31, 32, 32a; rulings P10, L5-L7).**
 The wheel sends a share order through exactly one module, `src/execution/stock_orders.py`: a `LimitOrder` at the
 mid of a fresh quote (`req_fresh_mkt_data`, a `qualifyContractsAsync`-ed contract), gated by
@@ -205,6 +239,55 @@ No LLM output selects, sizes, prices or gates it, and the shares stay in the whe
 `OrderRow`, so the ledger tags the fills `system`, not `manual`; the `manual:` ref is what `src/storage/share_origin.py` reads
 to count them as manual-origin shares; TWS orders stay ungated, as before). `discretionary_orders.py` and `src/storage/discretionary.py`
 are on the deterministic list.
+
+**The permanent hard lines (Mastermind spec §3, D10, D22 — the core invariant's second half).** These never move,
+at any rung; changing one is a change to the core invariant and needs its own ruling. The written exceptions above
+are bounded by them (lines 1, 2, 10 and 11 in particular).
+
+1. **The Rules Engine is the only path to an order**, at decision time and again at send time on a fresh quote;
+   orders are `LimitOrder` at mid on qualified contracts quoted through `req_fresh_mkt_data`
+   (`tests/test_eval_skills.py::test_skills_never_reach_the_engine`, `tests/test_hedge_fence.py`).
+2. **The channel: Claude never types a number that reaches an order.** It chooses one item of a menu Python built,
+   valued and gated; an integer in `0..B` against a Python-computed `B` counts as a menu (`claude_cut`). The value
+   book's clamped drivers are the one grandfathered departure, under the second written exception until converted
+   (`tests/test_claude_cut.py`, `tests/test_mastermind_b2_fence.py::test_plan_view_returns_only_clamped_ints_enums_and_letters`,
+   `tests/test_value_fence.py::test_the_analyst_returns_no_number`).
+3. **The envelope is set in fixed terms** (dollars, risk units, % of NLV, contract counts), never as a multiple of a
+   Python estimate; a menu may be built relative to Python's baseline, but the envelope that bounds every menu may not
+   be (no single test: HP's terms are fixed config keys, `tests/test_hp_state.py::test_the_shipped_config_is_off_and_matches_the_spec_terms`).
+4. **Survivability before every grant.** Before a rung is granted Python replays the history with a decider that
+   always picks the most aggressive allowed option and computes the analytic worst case (index -10%, single name -40%,
+   the gap scenarios); the book must stay inside the operator's drawdown and margin bounds. The harness is built
+   (`src/reporting/survivability.py`, `tests/test_survivability.py`) and read by a human; no code refuses a rung on its
+   result.
+5. **Breakers are deterministic and human-held:** the daily loss leg, the drawdown leg, the slow breaker, the kill
+   switch and `LIVE_TRADING` (`tests/test_circuit_breakers.py`). HP's own breaker only lowers HP, and only a human
+   reset clears it (`tests/test_hp_state.py`).
+6. **Humans only:** `apply_live`, every rung change, the envelope, config, the universe, risk limits and the primary
+   metric; Claude never edits its own envelope, metric, breakers or promotion state, and the evaluation machinery never
+   feeds a gate, a weight or a size (`tests/test_claude_rungs.py`, `tests/test_mastermind_b1_fence.py`,
+   `tests/test_eval_skills.py`, `tests/test_web_fence.py::test_the_api_still_writes_exactly_one_table`).
+7. **Fallback is Python's baseline** for an Ollama-produced, malformed, ungrounded, stale or missing output, and
+   Ollama never produces a lever value or a plan
+   (`tests/test_mastermind_b2_fence.py::test_an_ollama_plan_never_yields_a_cap_or_an_hp_letter`,
+   `::test_mastermind_never_calls_ollama`, `::test_claude_cuts_plan_input_ignores_a_non_cli_backend`).
+8. **Isolation:** a call that decides has no tools, and untrusted text (news, web) never sits in the context of a
+   tool-bearing call that can also decide (`tests/test_claude_cli.py::test_build_cmd_is_slim_by_default` pins the
+   headless call's `--tools ""`).
+9. **Long options earn no headroom.** Every admission test reads S10_gross, which counts no long option from any
+   source (the hedge book, HP's puts, a Track D item, a put bought by hand in TWS); S10_net is display and
+   survivability only (`tests/test_hedge_bridge.py::test_the_hedge_book_creates_no_headroom`).
+10. **Premium is spent only from fixed-terms budgets the operator sets** (the bridge's and HP's unit); Claude never
+    sets a budget, a unit, a contract count, a strike, a price, a tenor or an exit for a bought option, only a menu
+    letter or "no buy" (`tests/test_validate_hedge_hp.py::test_one_unit_is_the_most_a_buy_may_spend`).
+11. **No live opening buy is caused by Claude.** HP is refused by the Rules Engine under `LIVE_TRADING=true`; going
+    live needs its own later ruling (`tests/test_validate_hedge_hp.py::test_hp_is_refused_in_live_whatever_its_context`).
+12. **Authority follows compliance (the P7 gate).** While `src/storage/stabilisation.py::gate_open()` reads shut, no
+    Claude rung above R0 is granted or promoted and no automatic order path that adds risk leaves `record`; record-only
+    work continues and demotion stays free (`tests/test_stabilisation_gate.py`,
+    `tests/test_claude_rungs.py::test_promotion_needs_the_gate`,
+    `tests/test_envelope_switches.py::test_a_shut_gate_refuses_risk_adding_switches`,
+    `tests/test_validate_hedge_hp.py::test_hp_waits_for_the_p7_gate_d29`).
 
 ## The fence — the enrichment learning loop may not touch the deterministic layer
 
@@ -300,7 +383,7 @@ hedge package never name. `src/claude/plan_context.py` (the reviewer's `=== PLAN
 enrichment tier: prompt text only, labelled as a language model's prose. The two trading-side stores, `src/storage/plan_caps.py`
 (the availability log, `plan_cap_records`) and `src/storage/mastermind_triggers.py` (the intraday triggers), are deterministic
 tier and may not import the Mastermind. Nothing on the trading path reads a plan item, a brief or a view to decide anything
-but the cap above, and the scan, the monitor and the notifier only **write** the review records
+but the cap above and, in paper, HP's letter (the third written exception, read through `plan_view.hp_letter`), and the scan, the monitor and the notifier only **write** the review records
 (`review_outcomes.record`). Enforced by `tests/test_mastermind_b2_fence.py`, `tests/test_mastermind_b1_fence.py`,
 `tests/test_regime_fence.py` and `tests/test_eval_skills.py`. A change to the brief's prompt file, the configured model or effort, or the fact blocks is a new
 measurement window for `plan_cap` (pre-registration section 12).
@@ -699,8 +782,10 @@ Enforced by `tests/test_value_fence.py` — keep it green.
 
 `src/hedge/` (docs/superpowers/plans/2026-11-14-risk-envelope.md Tasks 16 and 33-37; spec §3.10) is the
 index-hedge package: the quote capture (`menu.py`, `capture.py`), the book's store (`store.py`), the size rule
-(`sizing.py`), the gate's inputs (`context.py`), the executor (`executor.py`) and the Python-run bridge
-(`manager.py`). The rules, enforced by `tests/test_hedge_fence.py` and `tests/test_regime_fence.py`:
+(`sizing.py`), the gate's inputs (`context.py`), the executor (`executor.py`), the Python-run bridge
+(`manager.py`) and, since Mastermind B2 Part 2, HP, Claude's paper put budget (`hp.py` the cycle, `hp_menu.py` the menu,
+`hp_record.py` the record and breaker; the third written exception above). The rules, enforced by
+`tests/test_hedge_fence.py` and `tests/test_regime_fence.py`:
 
 - **Placement.** `validate_hedge` lives in the Rules Engine (`src/engine/risk_engine.py`) and is the only gate in
   front of a hedge order: pure, deterministic, no LLM, run at decision time and again at send time on a fresh quote.
@@ -709,15 +794,21 @@ index-hedge package: the quote capture (`menu.py`, `capture.py`), the book's sto
   `LimitOrder` at mid built only by `src/execution/order_builder.py` (`build_hedge_order`, a BAG from
   `build_hedge_combo` for a vertical, chased within the approved debit x 1.05), every leg `qualifyContractsAsync`-ed,
   quotes through `req_fresh_mkt_data` only, `placeOrder` only in `executor.py`. Python sizes, prices, selects and
-  gates everything; **no LLM output reaches any of it.**
+  gates everything; **no LLM output reaches any of it** but HP's menu letter, which only chooses an item Python built
+  (the third written exception). HP's cycle (`hp.run_hp_cycle`) runs after the bridge's, on the same clientId 32.
 - **Paper only.** `validate_hedge` refuses every `hedge:` order in live (`hedge_paper_only`) and the manager idles
   in live (`Config.is_live`). The bridge starts only when `envelope_enforce` reads `on` and the `hedge_instrument`
   switch is set; it ends at the glide's end and posts a review record whose default is off.
 - **Refs and the book.** Every hedge order carries `orderRef = "hedge:<id>"`, written to `hedge_orders` before
   `placeOrder`; the ledger tags it `book="hedge"` (by the ref, or by an index underlying only the hedge trades,
-  XND). `hedge:claude:<id>` is **reserved** for the Mastermind's paper put budget (Mastermind §10.7):
-  `validate_hedge` refuses it in this build (`hedge_claude_reserved`, and `hedge_claude_live` under
-  `LIVE_TRADING=true`).
+  XND). `hedge:claude:<id>` is **HP's** (Mastermind §10.7; the third written exception): `hedge_id` starts `hp`, the
+  order is gated by `validate_hedge` under HP's own context only (`hedge_claude_reserved` without it, so the bridge
+  can never send one), refused in live (`hedge_claude_live`) and while the P7 gate is shut (`hp_gate_shut`).
+  **The hedge package reads Claude's letter only through `src/common/plan_view.py`** (`hp_letter`, and
+  `hp_amended_since` for the amendment window), which returns a letter of the menu the hedge side passes or `N`;
+  `src.mastermind` never imports `src.hedge` and the reverse
+  (`tests/test_mastermind_b2_fence.py::test_the_hedge_package_and_the_mastermind_never_import_each_other`). HP's rows
+  (`hedge_hp_menus`, `hedge_hp_decisions`) are among the tables only `src/hedge/` constructs.
 - **Isolation.** The hedge book has its own tables (`hedge_programme`, `hedge_orders`, `hedge_fills`, `hedge_marks`,
   `hedge_quotes`): **only `src/hedge/` constructs them**, and the wheel's `orders` / `fills` never hold a hedge row.
   `reconcile_external_closes` skips an execution whose ref starts `hedge:`. `get_positions()` drops hedge contracts

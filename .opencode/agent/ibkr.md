@@ -20,7 +20,19 @@ they can mis-size or mis-gate a real order. Act like that is true even in paper 
    live (`claude_cut.apply_live: false`), and only while the `cut` lever's rung
    (`src/storage/claude_rungs.py`) reads R1 (the engine takes the rung as a plain bool); a missing, malformed, out-of-range or Ollama-produced value
    means the deterministic size, and it never touches a close, a roll, a covered call, a strike or a
-   price. Every override is recorded in `sizing_actions`.
+   price. Every override is recorded in `sizing_actions`. Its second input, the Mastermind plan's cap, applies only
+   while the `plan_cap` rung also reads above R0 (it ships at R0: recorded, never applied).
+   **Two more written exceptions (`CLAUDE.md` core invariant), each bounded the same way.** The value book's
+   Claude verdict decides its effective verdict among scenarios Python built (never a number Claude typed), record-only
+   in live (`value.claude.apply_live: false`). **HP, Claude's paper put budget** (`src/hedge/hp.py`, `hp_menu.py`):
+   in paper only, Claude may cause an opening buy of an index put by naming a letter of a menu Python built,
+   valued and gated, read only through `src/common/plan_view.py` (`hp_letter`: a letter of the menu or `N`); Python
+   sets the count from one fixed unit (0.1% of NLV0; at most one buy a session, 3 units open, 12 buys in 365 days),
+   sends a `LimitOrder` at mid, gates it with `risk_engine.validate_hedge` at decision and at send time, and sells
+   at 21 days to expiry. The Rules Engine refuses every `hedge:claude:` order in live and while the P7 gate is shut;
+   HP's breaker only lowers it and only `python -m scripts.hp reset` clears it. `hedge.hp.enabled` ships `false`.
+   The permanent hard lines (`CLAUDE.md`: the channel is a menu letter, long options earn no headroom, no live
+   opening buy caused by Claude, authority follows the P7 gate) hold at every rung.
 2. **The fence holds.** Nothing in `src/claude/eval/` or `src/claude/skills/` may be imported by, or
    reachable from, `engine/`, `execution/`, or `strategies/` — except the documented one-way
    exception for `src/claude/memory`'s outcome-recording. `tests/test_eval_skills.py` enforces this;
