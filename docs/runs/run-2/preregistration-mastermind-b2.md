@@ -217,14 +217,49 @@ Mastermind's briefs.
 
 ## 15. HP
 
-To be filled by Task 24 before HP's first send. Outline (spec §11.12):
+Filled by Mastermind B2 Task 24 on 2026-12-02, before HP's first send (spec §10.7, §11.11, §11.12; plan rulings R-G4, R-G8
+and R-G9). The code is `src/hedge/hp_record.py` and `scripts/hp_report.py`. They are read by a person and by HP's own
+breaker, and by nothing else: no gate, weight or size reads them. HP spends one fixed unit, 0.1% of NLV0, of a small
+paper budget on an index put when Claude names a letter of Python's menu; at most 3 units are banked, one a session,
+3 open at cost and 12 in any 365 days. Python sets the size, sends, gates twice and sells. HP applies only while the P7
+gate is open; until then each letter is recorded and valued in shadow, as the same record without the fills (D29).
 
-- primary: net profit or loss per unit spent, valued on captured quotes with Python's exits; the value at expiry beside
-  it;
-- controls at equal spend on the same instrument and menu: the schedule (one unit on each accrual day, the default
-  item); random timing, within each VIX state, with Claude's item mix and with the default item, 1,000 draws; no hedge;
-  and the record without the buys made under the stress block;
-- for each down stretch: the value at the low and at exit against the book's loss;
-- the split by VIX state beside the S&P figures given in spec §11.12;
-- a year can show cost, the state mix, execution and gross failures, nothing more;
-- nothing in this record promotes HP to live.
+- **What is one observation.** A decision whose status is `sent` (a letter Python sent) or `shadow` (a letter that would
+  have been sent but for the shut P7 gate, HP's own record-only state or an account breaker, and for no other reason). A
+  letter that also failed a unit, pace, cap or band rule is `refused`, because a real HP would not have bought it, and is
+  not valued. A letter of `N` is a `no_buy` and is counted.
+- **Primary: net profit or loss per unit spent.** One unit is the day's `unit_usd`. The position is entered at the
+  re-quoted mid plus the measured half-spread of each leg (taken from the menu's capture), and sold under Python's rule at
+  the first session at or under 21 days to expiry, at the mid less each leg's half-spread (the longs at the bid, the shorts
+  at the ask). The value at expiry (the intrinsic value at the last captured spot) is printed beside it. Every figure is
+  valued on the captured mid of the same contract; a contract not captured on a session reads Black-Scholes at its last
+  captured implied volatility and that session's captured spot, labelled `bs_fallback`. The stored implied-volatility
+  history is never read. A position with no measured exit is open: it is counted and valued nowhere.
+- **Controls, all at equal spend, on the same instrument and menu.**
+  1. The schedule: one unit on the first session with a menu on or after each accrual day (the start day and every 30
+     days), the default item. The default item is the one with the best minimum, over the five scenarios of the hedge
+     menu, of the payoff per premium dollar, ties to the lower cost and then the letter.
+  2. Random timing: for each VIX state (below 15, 15 to 25, 25 or more), the same number of buys as Claude made in that
+     state with a measured exit, on sessions drawn at random from those of that state on which a unit was banked,
+     valued (a) as Claude's item mix (the item of the same kind, the same tenor band, short or long, and the same
+     long-delta band, near or far, on the drawn session's menu) and (b) as the default item. A drawn session whose menu
+     has no such item, or whose position has no measured exit, adds zero. 1,000 draws, seed 20261128. Claude's
+     percentile among the draws is reported for each state.
+  3. No hedge: zero.
+  4. The block counterfactual: the record with every buy made at VIX 25 or more removed.
+- **Down stretches.** For each stretch in which the index was at least one 60-session standard deviation below its
+  60-session high: HP's profit or loss at the stretch's low and at exit, as a share of the book's loss in that stretch
+  (spec §11.11), over the buys sent. A figure that is not measured prints a dash; with no sent position the report says
+  so.
+- **The state split,** beside the S&P figures of spec §11.12 (payoff per premium dollar 0.43 below VIX 15, 0.70 from 15
+  to 25, 0.20 at 25 or more), is the primary figure by VIX state with the number of buys in each.
+- **C1.** Each `add` stance of the brief is valued as its letter, as one unit on the menu's session, against none; `hold`
+  and `cash_in` are counted and not scored, until a bridge runs. It is a record: nothing sends from it.
+- **The breaker.** HP drops to record-only, with a human reset (`python -m scripts.hp reset`), on any of: a cumulative
+  realised and marked loss of the buys sent since the start of 6 units; trailing the schedule control by 4 units over any
+  rolling 6 months, a cost stop that will fire on noise as well as on bad timing; or any account breaker, a breaker halt
+  or the slow breaker. The record keeps valuing what Claude names while HP is record-only.
+- **What a year can show.** Cost, the state mix, execution against mid and gross failures, and nothing more: a timing
+  claim needs decades of down stretches (spec §11.6). The review is twelve months after the first buy, or on the breaker
+  for loss or trailing, and rules continue or stop. It is a judgment on cost and behaviour, not a test of skill.
+- Nothing in this record promotes HP to live. Live is refused by the gate (`hedge_claude_live`) whatever this record says.

@@ -238,15 +238,10 @@ def _unit_usd(hcfg: HedgeCfg) -> float:
 
 
 def _breaker_reasons(today: date) -> list[str]:
-    """HP's breaker (``hp_record.breaker_reasons``, Task 24): the reasons it is tripped, none until
-    the record exists."""
-    import importlib
+    """HP's breaker (``hp_record.breaker_reasons``): the reasons it is tripped."""
+    from src.hedge import hp_record
 
-    try:
-        record = importlib.import_module("src.hedge.hp_record")
-    except ImportError:
-        return []
-    return list(record.breaker_reasons(today))
+    return hp_record.breaker_reasons(today)
 
 
 async def _breaker_step(today: date, say: Notify, notes: list[str]) -> None:

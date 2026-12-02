@@ -660,7 +660,8 @@ def test_the_preregistration_has_its_sections_in_order() -> None:
     heads = re.findall(r"^## (\d+)\. ", text, flags=re.M)
     assert heads == [str(n) for n in range(1, 16)]
     assert len(re.findall(r"^## (\d+)\. ", b1, flags=re.M)) == 14
-    assert "b2-v1" in text and "filled by Task 24 before HP's first send" in text
+    assert "b2-v1" in text and "Filled by Mastermind B2 Task 24" in text
+    assert "To be filled" not in text
 
 
 def test_the_preregistrations_numbers_are_the_codes() -> None:
@@ -692,3 +693,32 @@ def test_the_preregistrations_numbers_are_the_codes() -> None:
         "20 clusters",
     ):
         assert phrase in text, phrase
+
+
+def test_the_preregistrations_hp_section_names_the_codes_numbers() -> None:
+    """Section 15 (HP) says what ``src/hedge/hp_record.py`` and the shipped ``hedge.hp`` terms do."""
+    from src.common.config import get_hedge_cfg
+    from src.hedge import hp_record
+
+    text = " ".join(PREREG.read_text(encoding="utf-8").split())
+    section = text[text.index("## 15. HP") :]
+    hp = get_hedge_cfg().hp
+    for phrase in (
+        f"seed {hp_record.SEED}",
+        f"{hp_record.DRAWS:,} draws",
+        f"{hp.unit_pct_nlv0}% of NLV0",
+        f"at most {hp.bank_max} units are banked",
+        f"{hp.open_units_max} open at cost",
+        f"{hp.year_buys_max} in any 365 days",
+        f"every {hp.accrual_days} days",
+        f"at or under {hp.exit_dte} days to expiry",
+        f"since the start of {hp.breaker_loss_units:g} units",
+        f"by {hp.breaker_trail_units:g} units over any rolling {hp.breaker_trail_months} months",
+        f"VIX {hp_record.STATES[2].lstrip('>=')} or more",
+        "0.43 below VIX 15, 0.70 from 15 to 25, 0.20 at 25 or more",
+        "bs_fallback",
+        "Nothing in this record promotes HP to live",
+    ):
+        assert phrase in section, phrase
+    # nothing after the section header leaves the sixteenth heading behind
+    assert section.count("## ") == 1

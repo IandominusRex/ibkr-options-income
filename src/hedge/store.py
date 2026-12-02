@@ -492,6 +492,15 @@ def load_hp_menu_by_id(menu_id: int) -> HpMenuRecord | None:
         return _menu_record(row) if row is not None else None
 
 
+def hp_menus(*, since: date | None = None) -> list[HpMenuRecord]:
+    """Stored HP menus, oldest first: those built for a send day on or after *since*."""
+    stmt = select(HedgeHpMenuRow).order_by(HedgeHpMenuRow.send_day, HedgeHpMenuRow.id)
+    if since is not None:
+        stmt = stmt.where(HedgeHpMenuRow.send_day >= since)
+    with session_scope() as s:
+        return [_menu_record(r) for r in s.execute(stmt).scalars()]
+
+
 def record_hp_decision(
     *,
     session_date: date,

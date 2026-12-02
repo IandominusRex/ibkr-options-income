@@ -62,6 +62,9 @@ def test_the_hedge_package_exists() -> None:
         "context.py",
         "executor.py",
         "manager.py",
+        "hp.py",
+        "hp_menu.py",
+        "hp_record.py",
     } <= names
 
 
