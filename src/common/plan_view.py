@@ -149,6 +149,31 @@ def amended_since(symbol: str, since: datetime) -> bool:
     return False
 
 
+def hp_amended_since(menu_id: int, since: datetime, now: datetime | None = None) -> bool:
+    """True when a CLI amendment for today's ET date that did not fail, written after *since*
+    (aware or naive UTC), carried a letter for paper put budget menu *menu_id* (the hedge side sends
+    within a set time of one, spec §10.7). False when there is none or the file is unreadable."""
+    at = since if since.tzinfo else since.replace(tzinfo=UTC)
+    stamp = at.astimezone(UTC).replace(tzinfo=None).isoformat(sep=" ")
+    day = _today(now).isoformat()
+    try:
+        con = _connect()
+        if con is None:
+            return False
+        with con:
+            row = con.execute(
+                "SELECT 1 FROM mm_hp_letters h JOIN mm_briefs b ON b.id = h.brief_id "
+                "WHERE h.day = ? AND h.menu_id = ? AND b.kind = 'amend' AND b.backend = 'cli' "
+                "AND b.failed = 0 AND b.created_at > ? LIMIT 1",
+                (day, int(menu_id), stamp),
+            ).fetchone()
+        con.close()
+    except Exception:
+        log.warning("plan_view: mastermind.db unreadable: no amendment letter seen", exc_info=True)
+        return False
+    return row is not None
+
+
 def hp_letter(menu_id: int, letters: Collection[str], now: datetime | None = None) -> str:
     """Claude's letter for today's paper put budget menu *menu_id*: one of *letters* (the menu's
     own letters, as the hedge package holds them), else ``"N"`` (no buy, the default). Anything

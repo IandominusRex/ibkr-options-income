@@ -107,6 +107,7 @@ def run_amendment(
                     today=inputs.day,
                 )
                 brief.add_items(s, row, validated, at)
+                brief.add_hedge(s, row, inputs, reply, amendment=True)
         brief.finish(run_id, attempts)
     except Exception:
         governor.close_run(run_id, "missing", "error")

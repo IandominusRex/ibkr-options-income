@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -31,14 +31,17 @@ from src.mastermind.context import BriefInputs
 from src.mastermind.plan import (
     Validated,
     validate_falsifiers,
+    validate_hedge,
     validate_items,
     validate_probabilities,
     validate_views,
 )
 from src.mastermind.store import (
     MmBriefRow,
+    MmHpLetterRow,
     MmPlanItemRow,
     MmProbabilityRow,
+    MmStanceRow,
     MmViewRow,
     mastermind_session,
 )
@@ -214,6 +217,51 @@ def _notes(raw: object, shown: dict[str, Fact]) -> tuple[list[str], int]:
     return kept, dropped
 
 
+def add_hedge(
+    s: Session, row: MmBriefRow, inputs: BriefInputs, reply: dict[str, Any], *, amendment: bool
+) -> None:
+    """The reply's ``hedge`` object, validated against the menu the call was shown (spec §10.6,
+    §10.7): the HP letter under *row* for the menu's send day and, in a brief, the C1 stance. An
+    amendment stores a letter only when it names one with a shown reason (otherwise the brief's
+    letter stands); a brief with no valid answer stores ``N`` and ``none``. Nothing here without a
+    menu."""
+    hp = inputs.hp
+    if hp is None:
+        return
+    raw = reply.get("hedge")
+    if amendment and not (isinstance(raw, Mapping) and "hp_letter" in raw):
+        return
+    answer = validate_hedge(
+        raw, letters={i.letter for i in hp.menu.items}, shown=inputs.facts.facts
+    )
+    row.dropped = {**(row.dropped or {}), **answer.dropped}
+    if amendment and not answer.reasons:
+        return
+    falsifier = asdict(answer.falsifier) if answer.falsifier else None
+    s.add(
+        MmHpLetterRow(
+            brief_id=row.id,
+            day=hp.menu.send_day,
+            menu_id=hp.menu.id,
+            letter=answer.hp_letter,
+            reasons=list(answer.reasons),
+            falsifier=falsifier,
+        )
+    )
+    if not amendment:
+        s.add(
+            MmStanceRow(
+                brief_id=row.id,
+                day=row.day,
+                stance=answer.stance,
+                menu_id=hp.menu.id,
+                letter=answer.stance_letter,
+                reasons=list(answer.reasons),
+                falsifier=falsifier,
+            )
+        )
+
+
 def _add_plan(
     s: Session, row: MmBriefRow, inputs: BriefInputs, reply: dict[str, Any], now: datetime
 ) -> None:
@@ -267,6 +315,7 @@ def _add_plan(
                 reasons=list(reasons),
             )
         )
+    add_hedge(s, row, inputs, reply, amendment=False)
     answers = validate_probabilities(reply.get("probabilities"), inputs.questions)
     for key, question in inputs.questions.items():
         s.add(

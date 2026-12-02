@@ -527,4 +527,4 @@ def test_the_amend_prompt_names_only_the_flagged(db) -> None:
 def test_the_prompt_hash_is_the_modules_bytes() -> None:
     expected = hashlib.sha256(Path(prompts.__file__).read_bytes()).hexdigest()[:12]
     assert prompts.prompt_hash() == expected
-    assert prompts.PROMPT_VERSION == "2026-12-b2.1"
+    assert prompts.PROMPT_VERSION == "2026-12-b2.2"

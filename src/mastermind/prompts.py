@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from src.mastermind.context import BriefInputs
+    from src.common.hedge_view import HpItemView
+    from src.mastermind.context import BriefInputs, HpBlock
 
-PROMPT_VERSION = "2026-12-b2.1"
+PROMPT_VERSION = "2026-12-b2.2"
 
 ROLE = (
     "You plan tomorrow's session for a cash-secured put and covered call book. Python decides "
@@ -44,6 +45,24 @@ BRIEF_SCHEMA = (
     ' "opportunities": ["operator note"], "avoids": ["operator note"]}'
 )
 AMEND_SCHEMA = f'{{"names": [{_ITEM_JSON}]}}'
+# Asked only when a paper put budget menu is stored for the session (Mastermind B2 Task 22).
+_HEDGE_JSON = (
+    '"hedge": {"stance": "none", "stance_letter": "N", "hp_letter": "N", "reasons": ["MK2"], '
+    '"falsifier": {"fact": "MK4", "direction": "below"}}'
+)
+_HEDGE_AMEND_JSON = '"hedge": {"hp_letter": "N", "reasons": ["MK2"]}'
+# Payoff per premium dollar of a long put in the S&P study, by VIX state (spec §11.12).
+_VIX_PRIOR = {"<15": 0.43, "15-25": 0.70, ">=25": 0.20}
+
+
+def brief_schema(hp: bool) -> str:
+    """The brief's reply schema, with the hedge object when HP's menu is shown."""
+    return f"{BRIEF_SCHEMA[:-1]},\n {_HEDGE_JSON}}}" if hp else BRIEF_SCHEMA
+
+
+def amend_schema(hp: bool) -> str:
+    """The amendment's reply schema, with the hedge letter when HP's menu is shown."""
+    return f"{AMEND_SCHEMA[:-1]},\n {_HEDGE_AMEND_JSON}}}" if hp else AMEND_SCHEMA
 
 
 def _section(title: str, lines: Collection[str], empty: str = "(none)") -> str:
@@ -75,6 +94,77 @@ def _item_rules(names: Collection[str]) -> list[str]:
         "that way proves the line wrong. The level facts are the support lines and the SPY gamma "
         "flip, call wall and put wall.",
     ]
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _hp_item_line(item: HpItemView) -> str:
+    legs = f"long {item.long_strike:g}"
+    if item.long_delta is not None:
+        legs += f" (delta {item.long_delta:.2f})"
+    if item.short_strike is not None:
+        legs += f", short {item.short_strike:g}"
+    payoff = ", ".join(
+        f"{label}: {value:.2f}"
+        for label, value in (("-10%", item.payoff_10), ("-20%", item.payoff_20))
+        if value is not None
+    )
+    when = f"{item.expiry} " if item.expiry is not None else ""
+    return (
+        f"{item.letter} {item.kind} {when}({item.dte} DTE): {legs}; "
+        f"{_plural(item.contracts, 'contract')} for ${item.cost:,.0f}; "
+        f"payoff per premium dollar at an index move of {payoff or 'unavailable'}"
+    )
+
+
+def _hp_lines(hp: HpBlock) -> list[str]:
+    """The paper put budget block: Python's state, its prior and its menu. ``N`` is always last."""
+    if not hp.started:
+        state = "HP has not been started: a letter is recorded and valued, and nothing is sent."
+    elif hp.record_only:
+        state = (
+            f"units banked: {hp.units_banked}; open at cost: ${hp.open_at_cost:,.0f}; "
+            "HP is record-only: a letter is recorded and valued, and nothing is sent."
+        )
+    else:
+        state = f"units banked: {hp.units_banked}; open at cost: ${hp.open_at_cost:,.0f}."
+    if hp.vix_close is None or hp.vix_state is None:
+        vix = "VIX close unavailable."
+    else:
+        vix = (
+            f"VIX {hp.vix_close:.1f} (state {hp.vix_state}); payoff per premium dollar of a long "
+            f"put in that state, {_VIX_PRIOR[hp.vix_state]:.2f} [prior, S&P study]."
+        )
+    items = [_hp_item_line(i) for i in hp.menu.items] or ["(no item fits a unit today)"]
+    return [state, vix, *items, "N: no buy (the default)"]
+
+
+_HP_RULES = [
+    "- hedge.hp_letter: one letter above, or N. Python sets every size from one fixed unit, "
+    "may lower or refuse a buy, and you never size, price or pick a strike. A letter that is not "
+    "above reads N.",
+    "- hedge.reasons: shown fact ids, at least one. With none, both letters read N and the "
+    "stance none.",
+]
+_C1_RULES = [
+    "- hedge.stance: hold, add, cash_in or none. add needs stance_letter, a letter above. It is "
+    "recorded and valued, never sent.",
+    "- hedge.falsifier: a shown level id and a direction, as for a name.",
+]
+
+
+def _hedge_sections(inputs: BriefInputs, *, stance: bool) -> list[str]:
+    """The paper put budget (and, in the brief, the stance) sections; none without a menu."""
+    if inputs.hp is None:
+        return []
+    out = [_section("YOUR PAPER PUT BUDGET (HP)", _hp_lines(inputs.hp))]
+    if stance:
+        out.append(_section("HEDGE STANCE (C1)", [*_HP_RULES, *_C1_RULES]))
+    else:
+        out.append(_section("HEDGE LETTER", _HP_RULES))
+    return out
 
 
 _CLOSING_RULES = [
@@ -118,9 +208,10 @@ def build_brief_prompt(inputs: BriefInputs) -> str:
             _section("BLOCKED AND TRIMMED LOTS TODAY", blocked),
             _section("REPAIR PROPOSALS OPEN", repairs),
             _section("QUESTIONS", asked),
+            *_hedge_sections(inputs, stance=True),
             _section("YESTERDAY'S FALSIFIERS", yesterday),
             _section("RULES", rules),
-            _section("REPLY WITH THIS JSON", [BRIEF_SCHEMA]),
+            _section("REPLY WITH THIS JSON", [brief_schema(inputs.hp is not None)]),
         ]
     )
 
@@ -135,8 +226,9 @@ def build_amend_prompt(inputs: BriefInputs, flagged: Mapping[str, str]) -> str:
             _facts(inputs),
             _regime(inputs),
             _section("FLAGGED NAMES", why),
+            *_hedge_sections(inputs, stance=False),
             _section("RULES", [*_item_rules(list(flagged)), *_CLOSING_RULES]),
-            _section("REPLY WITH THIS JSON", [AMEND_SCHEMA]),
+            _section("REPLY WITH THIS JSON", [amend_schema(inputs.hp is not None)]),
         ]
     )
 

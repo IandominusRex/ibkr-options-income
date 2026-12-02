@@ -3,8 +3,10 @@
 The B1 fact layer over the planned names, Python's own numbered menus (today's blocked and
 trimmed lots ``BL#``, the open repair proposals ``RP#``, the guardrail's questions ``PQ#``), the
 stored regime per index, and which of the day's falsifiers its close fired, as booleans only:
-yesterday's prose is never shown. The only module of ``src/mastermind/`` that imports the fact
-layer's renderer. Everything is read; nothing is written.
+yesterday's prose is never shown. With ``hedge.hp.enabled`` and a menu stored for the session, also
+Claude's paper put budget's menu (``HpBlock``: Python's lettered items, the bank, the VIX state;
+Mastermind B2 Task 22). The only module of ``src/mastermind/`` that imports the fact layer's
+renderer. Everything is read; nothing is written.
 """
 
 from __future__ import annotations
@@ -15,16 +17,31 @@ from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
 from src.claude.fact_context import FactContext, brief_context
-from src.common import brief_view
-from src.common.config import get_config
+from src.common import brief_view, hedge_view
+from src.common.config import get_config, get_hedge_cfg
 from src.common.market_hours import next_session
 from src.common.universe import effective_universe
 from src.mastermind import questions, trading_read
 from src.mastermind.plan import falsifier_state, level_symbol
 from src.mastermind.questions import Question
 from src.mastermind.trading_read import BlockedLot, RepairItem
+from src.storage.hp_state import banked_units
 
 _ET = ZoneInfo("America/New_York")
+
+
+@dataclass(frozen=True, slots=True)
+class HpBlock:
+    """What the HP block of the prompt is built from: Python's menu for the send day and the state
+    around it. Every field is Python's; nothing here came from a model."""
+
+    menu: hedge_view.HpMenuView
+    started: bool  # ``python -m scripts.hp start`` was run
+    record_only: bool  # HP's own breaker, or the operator, stopped it
+    units_banked: int  # on the send day
+    open_at_cost: float  # HP's open puts at cost, dollars
+    vix_close: float | None
+    vix_state: str | None  # "<15" | "15-25" | ">=25"
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +55,7 @@ class BriefInputs:
     questions: dict[str, Question]  # PQ#
     regimes: dict[str, str]  # the stored regime per index
     yesterday: list[tuple[str, str]]  # (falsifier fact id, fired | held | unmeasured)
+    hp: HpBlock | None = None  # the paper put budget's menu, when HP is on and one was built
 
 
 def _aware(now: datetime) -> datetime:
@@ -68,6 +86,51 @@ def yesterday_falsifiers(day: date) -> list[tuple[str, str]]:
     return list(dict.fromkeys(out))
 
 
+def vix_state(close: float | None) -> str | None:
+    """The VIX state the HP record splits by (spec §11.12): ``<15``, ``15-25`` or ``>=25``."""
+    if close is None:
+        return None
+    return "<15" if close < 15 else "15-25" if close < 25 else ">=25"
+
+
+def hp_block(send_day: date) -> HpBlock | None:
+    """HP's block for the session *send_day*: None with ``hedge.hp.enabled`` false (shipped), with
+    no menu stored for that session, or when the hedge book cannot be read."""
+    from src.storage.price_history import load_bars
+
+    try:
+        hcfg = get_hedge_cfg().hp
+    except Exception:  # a hedge block that does not load never stops the brief
+        return None
+    if not hcfg.enabled:
+        return None
+    menu = hedge_view.hp_menu(send_day)
+    state = hedge_view.hp_state_view() or {}
+    buys = hedge_view.hp_buys()
+    book = hedge_view.open_hedges(source="hp")
+    if menu is None or buys is None or book is None:
+        return None
+    started = state.get("started_on")
+    banked = (
+        banked_units(
+            started, send_day, buys, accrual_days=hcfg.accrual_days, bank_max=hcfg.bank_max
+        )
+        if started is not None
+        else 0
+    )
+    bars = load_bars("^VIX", limit=1)
+    vix = float(bars[-1].close) if bars and bars[-1].close > 0 else None
+    return HpBlock(
+        menu=menu,
+        started=started is not None,
+        record_only=bool(state.get("record_only", True)) or started is None,
+        units_banked=banked,
+        open_at_cost=sum(h.cost for h in book),
+        vix_close=vix,
+        vix_state=vix_state(vix),
+    )
+
+
 def build_inputs(now: datetime) -> BriefInputs:
     """The post-close brief's inputs at *now*: its plan day is the next trading session."""
     at = _aware(now)
@@ -84,6 +147,7 @@ def build_inputs(now: datetime) -> BriefInputs:
         questions={q.key: q for q in asked},
         regimes=trading_read.regimes(),
         yesterday=yesterday_falsifiers(day),
+        hp=hp_block(next_session(day)),
     )
 
 
@@ -103,4 +167,5 @@ def build_amend_inputs(now: datetime, names: Sequence[str]) -> BriefInputs:
         questions={},
         regimes=trading_read.regimes(),
         yesterday=[],
+        hp=hp_block(day),
     )

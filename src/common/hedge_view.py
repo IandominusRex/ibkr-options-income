@@ -19,6 +19,9 @@ it without importing ``src.hedge``. Only ``src/hedge/`` writes these tables.
 * ``spend()`` -> premium paid less received over every fill (the H3 net premium); ``source``
   as for ``open_hedges``.
 * ``hp_buys()`` -> the ET day of each HP opening order that spent a unit (HP's pace and bank).
+* ``hp_menu(send_day)`` -> Claude's paper put budget's menu for a session as plain data (the
+  brief's prompt block); ``hp_state_view()`` -> HP's stored state (``started_on``, ``record_only``,
+  ``reason``) from its ``system_settings`` row.
 * ``latest_programme()`` -> the bridge programme's latest row as a plain mapping.
 * ``leg_quotes(con_ids)`` -> each contract's newest captured quote (the envelope's net lines).
 """
@@ -289,6 +292,123 @@ def hp_buys() -> list[date] | None:
                 if day is not None:
                     out.append(day)
         return out
+
+    return _read(run)
+
+
+@dataclass(frozen=True, slots=True)
+class HpItemView:
+    """One lettered item of HP's menu as the brief shows it: every number Python's."""
+
+    letter: str
+    kind: str  # outright | vertical
+    expiry: date | None
+    dte: int  # days to expiry on the send day
+    long_strike: float
+    long_delta: float | None  # |delta|
+    short_strike: float | None
+    contracts: int  # the whole contracts one unit buys
+    cost: float  # dollars
+    payoff_10: float | None  # intrinsic payoff per premium dollar if the index falls 10%
+    payoff_20: float | None  # ... 20%
+
+
+@dataclass(frozen=True, slots=True)
+class HpMenuView:
+    id: int
+    session_date: date | None
+    send_day: date
+    instrument: str
+    unit_usd: float
+    items: tuple[HpItemView, ...]  # empty: no item fits a unit that day
+
+
+def _num(raw: Any) -> float | None:
+    try:
+        return None if raw is None else float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _hp_item(raw: Any) -> HpItemView | None:
+    if not isinstance(raw, dict) or not isinstance(raw.get("letter"), str):
+        return None
+    legs = [leg for leg in raw.get("legs") or [] if isinstance(leg, dict)]
+    long = next((leg for leg in legs if str(leg.get("action")).upper() == "BUY"), None)
+    short = next((leg for leg in legs if str(leg.get("action")).upper() == "SELL"), None)
+    strike = _num(long.get("strike")) if long is not None else None
+    if strike is None:
+        return None
+    delta = _num(long.get("delta")) if long is not None else None
+    ppd = raw.get("payoff_per_dollar")
+    ppd = ppd if isinstance(ppd, dict) else {}
+    return HpItemView(
+        letter=raw["letter"],
+        kind=str(raw.get("kind") or ""),
+        expiry=_day(raw.get("expiry")),
+        dte=int(_num(raw.get("dte")) or 0),
+        long_strike=strike,
+        long_delta=None if delta is None else abs(delta),
+        short_strike=_num(short.get("strike")) if short is not None else None,
+        contracts=int(_num(raw.get("contracts")) or 0),
+        cost=_num(raw.get("cost")) or 0.0,
+        payoff_10=_num(ppd.get("S10")),
+        payoff_20=_num(ppd.get("S20")),
+    )
+
+
+def hp_menu(send_day: date) -> HpMenuView | None:
+    """HP's newest menu for the session *send_day* (``hedge_hp_menus``), or None when none was
+    built (HP off, or the capture did not run) or the database cannot be read."""
+
+    def run(con: sqlite3.Connection | None) -> HpMenuView | None:
+        if con is None or "hedge_hp_menus" not in _tables(con):
+            return None
+        row = con.execute(
+            "SELECT id, session_date, send_day, instrument, unit_usd, items FROM hedge_hp_menus "
+            "WHERE send_day = ? ORDER BY id DESC LIMIT 1",
+            (send_day.isoformat(),),
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            raw = json.loads(row[5]) if isinstance(row[5], str) else (row[5] or [])
+        except ValueError:
+            raw = []
+        items = tuple(it for it in (_hp_item(x) for x in raw) if it is not None)
+        return HpMenuView(
+            id=int(row[0]),
+            session_date=_day(row[1]),
+            send_day=_day(row[2]) or send_day,
+            instrument=str(row[3]).upper(),
+            unit_usd=float(row[4] or 0.0),
+            items=items,
+        )
+
+    return _read(run)
+
+
+def hp_state_view() -> dict[str, Any] | None:
+    """HP's stored state as a plain mapping (``started_on`` a date or None, ``record_only``,
+    ``reason``); None when HP has no stored state or it cannot be read."""
+
+    def run(con: sqlite3.Connection | None) -> dict[str, Any] | None:
+        if con is None:
+            return None
+        row = con.execute("SELECT value FROM system_settings WHERE key = 'hp_state'").fetchone()
+        if not row or not row[0]:
+            return None
+        try:
+            data = json.loads(row[0])
+        except ValueError:
+            return None
+        if not isinstance(data, dict):
+            return None
+        return {
+            "started_on": _day(data.get("started_on")),
+            "record_only": bool(data.get("record_only", True)),
+            "reason": str(data.get("reason") or ""),
+        }
 
     return _read(run)
 

@@ -144,10 +144,11 @@ def test_plan_view_returns_only_clamped_ints_enums_and_letters() -> None:
     assert typing.get_type_hints(plan_view.csp_cap)["return"] == plan_view.PlanCap | None
     assert typing.get_type_hints(plan_view.hp_letter)["return"] is str
     assert typing.get_type_hints(plan_view.amended_since)["return"] is bool
+    assert typing.get_type_hints(plan_view.hp_amended_since)["return"] is bool
     public = {n for n in vars(plan_view) if not n.startswith("_") and callable(vars(plan_view)[n])}
     assert {
         n for n in public if getattr(vars(plan_view)[n], "__module__", "") == plan_view.__name__
-    } == {"PlanCap", "csp_caps", "csp_cap", "amended_since", "hp_letter"}
+    } == {"PlanCap", "csp_caps", "csp_cap", "amended_since", "hp_amended_since", "hp_letter"}
 
 
 def test_the_send_time_regate_rereads_plan_view() -> None:

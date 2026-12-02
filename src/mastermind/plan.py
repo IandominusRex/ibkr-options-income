@@ -188,6 +188,57 @@ def validate_letter(raw: object, letters: Collection[str]) -> str:
     return raw if isinstance(raw, str) and raw in set(letters) else "N"
 
 
+C1_STANCES = ("hold", "add", "cash_in", "none")
+
+
+@dataclass(frozen=True, slots=True)
+class HedgeAnswer:
+    """The brief's ``hedge`` object, validated (spec §10.6, §10.7; plan R-G9). Every field is a
+    menu letter Python offered, a stance from its fixed list, shown fact ids or a Python level:
+    nothing Claude typed reaches an order. ``dropped`` counts what was read as no answer."""
+
+    stance: str
+    stance_letter: str  # the HP menu letter an ``add`` names, else ``N``
+    hp_letter: str  # the letter Python may send, else ``N``
+    reasons: tuple[str, ...]
+    falsifier: Falsifier | None
+    dropped: dict[str, int]
+
+
+def validate_hedge(
+    raw: object, *, letters: Collection[str], shown: Mapping[str, Fact]
+) -> HedgeAnswer:
+    """``{"stance", "stance_letter", "hp_letter", "reasons", "falsifier"}``. A missing or
+    non-object answer, or one with no shown reason, reads no buy and no stance (``hedge_missing``,
+    ``hedge_no_reason``); an off-menu letter reads ``N``; an ``add`` that names no letter of the menu
+    reads ``none`` (``hedge_bad_stance``, as does a stance outside the list)."""
+    if not isinstance(raw, Mapping):
+        return HedgeAnswer("none", "N", "N", (), None, {"hedge_missing": 1})
+    reasons, _ = _reasons(raw.get("reasons"), shown)
+    if not reasons:
+        return HedgeAnswer("none", "N", "N", (), None, {"hedge_no_reason": 1})
+    dropped: dict[str, int] = {}
+    hp_letter = validate_letter(raw.get("hp_letter"), letters)
+    stance = raw.get("stance")
+    if stance not in C1_STANCES:
+        dropped["hedge_bad_stance"] = 1
+        stance = "none"
+    stance_letter = "N"
+    if stance == "add":
+        stance_letter = validate_letter(raw.get("stance_letter"), letters)
+        if stance_letter == "N":
+            dropped["hedge_bad_stance"] = 1
+            stance = "none"
+    return HedgeAnswer(
+        str(stance),
+        stance_letter,
+        hp_letter,
+        reasons,
+        parse_falsifier(raw.get("falsifier"), shown),
+        dropped,
+    )
+
+
 def validate_views(
     raw: object, *, menus: Mapping[str, Collection[str]], shown: Mapping[str, Fact]
 ) -> dict[str, tuple[str, tuple[str, ...]]]:
