@@ -227,13 +227,20 @@ gate is open; until then each letter is recorded and valued in shadow, as the sa
 - **What is one observation.** A decision whose status is `sent` (a letter Python sent) or `shadow` (a letter that would
   have been sent but for the shut P7 gate, HP's own record-only state or an account breaker, and for no other reason). A
   letter that also failed a unit, pace, cap or band rule is `refused`, because a real HP would not have bought it, and is
-  not valued. A letter of `N` is a `no_buy` and is counted.
+  not valued. A letter of `N` is a `no_buy` and is counted. While the gate is shut or HP is record-only (and HP was
+  started), each `shadow` decision is a virtual buy: it spends a banked unit, counts toward the session's pace and the
+  365-day cap, and its cost (the stored debit times the multiplier times the contracts) stays open against the open-cost
+  cap until its item is 21 days from expiry, so a second letter on a day a real HP would have had no unit is `refused`
+  and not `shadow`. With the gate open and HP active only real orders count, and virtual units never reduce the real
+  bank. A buy never spends more than one unit: Python's chase stops at the price at which the contracts cost one unit.
 - **Primary: net profit or loss per unit spent.** One unit is the day's `unit_usd`. The position is entered at the
   re-quoted mid plus the measured half-spread of each leg (taken from the menu's capture), and sold under Python's rule at
   the first session at or under 21 days to expiry, at the mid less each leg's half-spread (the longs at the bid, the shorts
   at the ask). The value at expiry (the intrinsic value at the last captured spot) is printed beside it. Every figure is
-  valued on the captured mid of the same contract; a contract not captured on a session reads Black-Scholes at its last
-  captured implied volatility and that session's captured spot, labelled `bs_fallback`. The stored implied-volatility
+  valued on the captured mid of the same contract, a leg of a stored HP menu counting as a capture of that contract on the
+  menu's session (HP's menu quotes are not stored with the bridge's); a contract not captured on a session reads
+  Black-Scholes at its last captured (or menu) implied volatility and that session's captured spot, labelled
+  `bs_fallback`. The stored implied-volatility
   history is never read. A position with no measured exit is open: it is counted and valued nowhere.
 - **Controls, all at equal spend, on the same instrument and menu.**
   1. The schedule: one unit on the first session with a menu on or after each accrual day (the start day and every 30
@@ -256,9 +263,12 @@ gate is open; until then each letter is recorded and valued in shadow, as the sa
 - **C1.** Each `add` stance of the brief is valued as its letter, as one unit on the menu's session, against none; `hold`
   and `cash_in` are counted and not scored, until a bridge runs. It is a record: nothing sends from it.
 - **The breaker.** HP drops to record-only, with a human reset (`python -m scripts.hp reset`), on any of: a cumulative
-  realised and marked loss of the buys sent since the start of 6 units; trailing the schedule control by 4 units over any
-  rolling 6 months, a cost stop that will fire on noise as well as on bad timing; or any account breaker, a breaker halt
-  or the slow breaker. The record keeps valuing what Claude names while HP is record-only.
+  realised and marked loss of the buys sent, counted from the start or the last reset (the window), since the start or
+  the last reset of 6 units; HP's own series (its `sent` and `shadow` decisions, the series the controls compare) trailing
+  the schedule control (counted over the same window) by 4 units over any rolling 6 months, a cost stop that will fire on
+  noise as well as on bad timing; or any account breaker, a breaker halt or the slow breaker. A reset is the operator's
+  ruling to continue: it opens a new window on the reset day, so the loss that tripped the breaker does not trip it again
+  and a fresh loss of 6 units does. The record keeps valuing what Claude names while HP is record-only.
 - **What a year can show.** Cost, the state mix, execution against mid and gross failures, and nothing more: a timing
   claim needs decades of down stretches (spec §11.6). The review is twelve months after the first buy, or on the breaker
   for loss or trailing, and rules continue or stop. It is a judgment on cost and behaviour, not a test of skill.

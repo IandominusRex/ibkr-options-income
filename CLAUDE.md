@@ -200,18 +200,22 @@ Ollama-produced, malformed, stale or missing answer is no buy.
 HP's own context (`hedge_claude_reserved`: the bridge's context can never carry one), **while the P7 gate is shut**
 (`hp_gate_shut`: the decision is then recorded `shadow`, when no other HP term refuses it, and the letter is valued in shadow from captured quotes) and
 while HP is record-only (`hp_record_only`, which an HP never started also reads); its own terms (`hp_no_unit`,
-`hp_spend`, `hp_open_cap`, `hp_pace`, `hp_year_cap`, `hp_dte`, `hp_delta`, `hp_quote_wide`, `hp_vertical_width`,
-`hp_budget_unmeasured`) stand in for the bridge's windows, budget and stress block, and every common check still binds
+`hp_spend`, `hp_open_cap`, `hp_pace`, `hp_year_cap`, `hp_roll`, `hp_instrument`, `hp_dte`, `hp_delta`, `hp_quote_wide`,
+`hp_vertical_width`, `hp_budget_unmeasured`) stand in for the bridge's windows, budget and stress block, and every common check still binds
 (structure, two-sided fresh quotes, max loss, the clash rules, the QQQ route, the delta cap, the halt and the slow
 breaker). **HP is exempt from the VIX / VXN stress block in paper only.** HP's puts earn **no headroom** (S10_gross and
 U_ew leave the whole hedge book out; only the net display counts them). **HP's breaker** (`hp_record.breaker_reasons`,
-checked at HP's first cycle each session) sets it record-only at 6 units lost since the start (realised and marked),
-or 4 units behind the schedule control over any rolling 6 months, or any breaker halt or the slow breaker; it can only
-lower HP, and **only `python -m scripts.hp reset --yes` clears it** (`scripts.hp stop` sets it by hand). The cycle idles
+checked at HP's first cycle each session) sets it record-only at 6 units lost since the start or the last reset
+(realised and marked), or HP's own series (its sent and shadow decisions) 4 units behind the schedule control over any
+rolling 6 months, or any breaker halt or the slow breaker; a `reset` opens a new window on the reset day, so the loss
+that tripped it does not trip it again; it can only lower HP, and **only `python -m scripts.hp reset --yes` clears it** (`scripts.hp stop` sets it by hand). The cycle idles
 in live, and with `hedge.hp.enabled` false (shipped) no menu is built and nothing is sent. Nothing promotes HP to live:
 a live opening buy caused by Claude needs its own later ruling (hard line 11). Enforced by
 `tests/test_validate_hedge_hp.py`, `tests/test_hp_state.py`, `tests/test_hedge_fence.py` and
-`tests/test_mastermind_b2_fence.py`; the record is `python -m scripts.hp_report`.
+`tests/test_mastermind_b2_fence.py`; the record is `python -m scripts.hp_report`. While this decision cannot be real
+(the gate shut or HP record-only) the shadow decisions count as virtual buys for the bank, the pace, the 365-day cap
+and the open cost, so a letter a real HP could not buy is `refused`, not another shadow; and a buy's chase never goes
+past the price at which its contracts cost one unit (`execute_hedge(max_debit=...)`).
 
 **The stock order path (risk envelope Section I, 2026-11-15 — plan Tasks 31, 32, 32a; rulings P10, L5-L7).**
 The wheel sends a share order through exactly one module, `src/execution/stock_orders.py`: a `LimitOrder` at the
@@ -279,7 +283,8 @@ are bounded by them (lines 1, 2, 10 and 11 in particular).
    survivability only (`tests/test_hedge_bridge.py::test_the_hedge_book_creates_no_headroom`).
 10. **Premium is spent only from fixed-terms budgets the operator sets** (the bridge's and HP's unit); Claude never
     sets a budget, a unit, a contract count, a strike, a price, a tenor or an exit for a bought option, only a menu
-    letter or "no buy" (`tests/test_validate_hedge_hp.py::test_one_unit_is_the_most_a_buy_may_spend`).
+    letter or "no buy" (`tests/test_validate_hedge_hp.py::test_one_unit_is_the_most_a_buy_may_spend`,
+    `tests/test_hedge_executor.py::test_an_hp_chase_never_sends_a_limit_above_the_unit`).
 11. **No live opening buy is caused by Claude.** HP is refused by the Rules Engine under `LIVE_TRADING=true`; going
     live needs its own later ruling (`tests/test_validate_hedge_hp.py::test_hp_is_refused_in_live_whatever_its_context`).
 12. **Authority follows compliance (the P7 gate).** While `src/storage/stabilisation.py::gate_open()` reads shut, no

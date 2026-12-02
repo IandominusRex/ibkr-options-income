@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.common import hedge_view
-from src.common.config import get_config
+from src.common.config import get_config, get_hedge_cfg
 from src.common.schemas import HedgeContext, HedgeLeg, Verdict
 from src.hedge import executor, hp, store
 from src.hedge.hp_menu import contracts_for_unit
@@ -88,6 +88,7 @@ class Env:
         self.held: dict[str, float] = {}
         self.p7_open = False
         self.sent: list[Any] = []
+        self.max_debits: list[Any] = []
         self.gate_calls: list[tuple[str, list[str]]] = []
         self.ib = FakeIB()
         self.connects = 0
@@ -156,6 +157,7 @@ def env(hedge_db, mmdb, monkeypatch):  # noqa: F811
         return executor.refreshed(cand, legs)
 
     async def execute(ib: Any, cand: Any, *, gate: Any, **kw: Any) -> Any:
+        e.max_debits.append(kw.get("max_debit", "not passed"))
         verdict = await gate(cand)  # the send-time gate, on the candidate as it would be sent
         e.gate_calls.append(("send", list(verdict.reasons)))
         if verdict.verdict != Verdict.PASS:
@@ -190,13 +192,20 @@ def _menu(items: list | None = None, *, send_day: date = TODAY) -> int:
     )
 
 
-def _letter(menu_id: int, letter: str, *, kind: str = "brief", at: datetime | None = None) -> int:
+def _letter(
+    menu_id: int,
+    letter: str,
+    *,
+    kind: str = "brief",
+    at: datetime | None = None,
+    day: date = TODAY,
+) -> int:
     created = (at or datetime(2026, 12, 1, 22, 30, tzinfo=UTC)).replace(tzinfo=None)
     with mm.mastermind_session() as s:
-        row = mm.MmBriefRow(run_id=1, kind=kind, day=TODAY, backend="cli", created_at=created)
+        row = mm.MmBriefRow(run_id=1, kind=kind, day=day, backend="cli", created_at=created)
         s.add(row)
         s.flush()
-        s.add(mm.MmHpLetterRow(brief_id=row.id, day=TODAY, menu_id=menu_id, letter=letter))
+        s.add(mm.MmHpLetterRow(brief_id=row.id, day=day, menu_id=menu_id, letter=letter))
         return int(row.id)
 
 
@@ -298,6 +307,16 @@ async def test_an_open_gate_sends_one_unit_through_both_gates(env) -> None:
     assert (d.status, d.hedge_id, d.order_id, d.contracts) == ("sent", cand.hedge_id, 7, 1)
 
 
+async def test_the_executor_is_told_the_most_a_share_may_cost_so_a_buy_is_one_unit(env) -> None:
+    """F5: the chase may go up to 1.05 x the approved mid, never past the unit: HP hands the
+    executor unit / (contracts x multiplier)."""
+    env.p7_open = True
+    _letter(_menu(), "B")  # two contracts at 2.50
+    await _cycle(env)
+    (cand,) = env.sent
+    assert env.max_debits == [pytest.approx(UNIT / (cand.contracts * cand.multiplier))]
+
+
 async def test_a_dearer_requote_lowers_the_count_never_raises_it(env) -> None:
     env.p7_open = True
     _letter(_menu(), "B")  # the menu: 2 contracts at 2.50
@@ -349,6 +368,72 @@ async def test_a_unit_gate_reason_is_refused_not_shadow(env, monkeypatch) -> Non
     (d,) = _decisions()
     assert d.status == "refused" and "hp_no_unit" in d.reasons and "hp_gate_shut" in d.reasons
     assert env.sent == []
+
+
+async def test_a_shadow_decision_spends_the_virtual_unit_so_a_second_letter_is_refused(
+    env,
+) -> None:
+    """F2 / pre-registration section 15: with the gate shut and one unit banked, the first letter
+    is shadow and the next day's letter, which a real HP could not have bought, is refused."""
+    _letter(_menu(), "A")
+    await _cycle(env)
+    day2 = TODAY + timedelta(days=1)
+    menu2 = _menu(send_day=day2)
+    _letter(menu2, "A", at=datetime(2026, 12, 2, 22, 30, tzinfo=UTC), day=day2)
+    await _cycle(env, NOW + timedelta(days=1))
+    first, second = _decisions()
+    assert first.status == "shadow"
+    assert second.status == "refused" and "hp_no_unit" in second.reasons
+    assert env.sent == []
+
+
+def _shadow(menu_id: int, day: date, *, status: str = "shadow", letter: str = "A") -> None:
+    store.record_hp_decision(
+        session_date=day,
+        menu_id=menu_id,
+        letter=letter,
+        status=status,
+        contracts=1,
+        debit=4.6,
+        unit_usd=UNIT,
+    )
+
+
+def test_the_context_counts_shadow_decisions_as_virtual_buys_when_hp_cannot_be_real(env) -> None:
+    """F2: units, the session's pace, the 365-day cap and the open cost all see the shadow
+    decisions while the gate is shut; a refused or no-buy row is not a buy."""
+    menu_id = _menu()
+    _shadow(menu_id, TODAY)
+    _shadow(menu_id, TODAY, status="refused")
+    _shadow(menu_id, TODAY, status="no_buy", letter="N")
+    base = HedgeContext(now=datetime.now(UTC), nlv0=0.0)
+    ctx = hp.build_hp_context(base, today=TODAY, cfg=get_hedge_cfg())
+    h = ctx.hp
+    assert h is not None and h.p7_open is False
+    assert (h.units_banked, h.buys_this_session, h.buys_last_365) == (0, 1, 1)
+    assert h.open_at_cost == pytest.approx(4.6 * 100 * 1)  # the shadow position is open at cost
+
+
+def test_a_shadow_position_is_no_longer_open_at_its_exit_day(env) -> None:
+    menu_id = _menu()
+    _shadow(menu_id, TODAY)
+    base = HedgeContext(now=datetime.now(UTC), nlv0=0.0)
+    late = EXPIRY - timedelta(days=get_hedge_cfg().hp.exit_dte)
+    ctx = hp.build_hp_context(base, today=late, cfg=get_hedge_cfg())
+    assert ctx.hp is not None and ctx.hp.open_at_cost == 0.0
+    assert ctx.hp.buys_last_365 == 1  # it still counts toward the year's cap
+
+
+def test_a_live_hp_counts_only_real_orders(env) -> None:
+    """F2: with the gate open and HP active, virtual units never reduce the real bank."""
+    env.p7_open = True
+    menu_id = _menu()
+    _shadow(menu_id, TODAY)
+    base = HedgeContext(now=datetime.now(UTC), nlv0=0.0)
+    ctx = hp.build_hp_context(base, today=TODAY, cfg=get_hedge_cfg())
+    h = ctx.hp
+    assert h is not None and h.p7_open is True and h.record_only is False
+    assert (h.units_banked, h.buys_this_session, h.buys_last_365, h.open_at_cost) == (1, 0, 0, 0.0)
 
 
 def _hp_candidate(hedge_id: str, *, expiry: date | None = None, contracts: int = 1):
@@ -470,6 +555,56 @@ async def test_an_expired_cash_settled_position_is_booked_not_sold(env) -> None:
     await _cycle(env)
     assert env.sent == []
     assert [h for h in hedge_view.open_hedges(source="hp") or [] if h.contracts > 0] == []
+
+
+async def test_a_cash_settled_position_is_not_booked_on_its_expiry_day(env) -> None:
+    """F6: the bridge settles only after expiry (``expiry < today``); on the day itself the
+    position is still tradeable and nothing is booked."""
+    seed_open_hedge(_hp_candidate("hp20261101-a", expiry=TODAY))
+    store.record_capture([_spot_quote()])
+    env.held = {}
+    await _cycle(env)
+    assert [h.hedge_id for h in hedge_view.open_hedges(source="hp") or [] if h.contracts > 0] == [
+        "hp20261101-a"
+    ]
+
+
+async def test_a_physically_settled_position_past_expiry_is_left_to_a_human(env) -> None:
+    """F6: only a cash-settled index is booked at the captured spot; any other instrument past
+    expiry leaves a note and no booking (STATUS: a QQQ HP position past expiry is a human's)."""
+    seed_open_hedge(
+        _hp_candidate("hp20261101-q", expiry=TODAY - timedelta(days=1)).model_copy(
+            update={"instrument": "QQQ"}
+        )
+    )
+    store.record_capture([_spot_quote(instrument="QQQ")])
+    out = await _cycle(env)
+    assert [h.hedge_id for h in hedge_view.open_hedges(source="hp") or [] if h.contracts > 0] == [
+        "hp20261101-q"
+    ]
+    assert any("hp20261101-q" in n and "by hand" in n for n in out.notes)
+
+
+def _spot_quote(instrument: str = "XND") -> store.QuoteRecord:
+    return store.QuoteRecord(
+        captured_at=datetime(2026, 12, 1, 19, 45, tzinfo=UTC),
+        session_date=date(2026, 12, 1),
+        instrument=instrument,
+        item_key="P1@x",
+        leg="long",
+        is_default=False,
+        con_id=1,
+        strike=1.0,
+        right="P",
+        expiry=EXPIRY,
+        spot=200.0,
+        bid=1.0,
+        ask=1.1,
+        bid_size=1,
+        ask_size=1,
+        mid=1.05,
+        delta=-0.2,
+    )
 
 
 # --------------------------------------------------------------------------- #

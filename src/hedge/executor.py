@@ -264,8 +264,15 @@ async def execute_hedge(
     timeout: float | None = None,
     cancel_confirm: float = CANCEL_CONFIRM_SECONDS,
     quote_seconds: float = QUOTE_SECONDS,
+    max_debit: float | None = None,
 ) -> HedgeOrderResult:
     """Qualify, quote fresh, re-gate, write the row, place, chase, record. Never raises.
+
+    *max_debit* (a buy only; HP passes ``unit_usd / (contracts x multiplier)``) is the most a share of
+    the structure may be sent or chased at: the chase ceiling becomes
+    ``min(approved x 1.05, max_debit)`` (never below the approved mid, which already fits), and no
+    limit above it is placed, so one unit is the most a buy can spend (spec §10.7, hard line 10).
+    The bridge passes nothing and chases to approved x 1.05 as before.
 
     *gate* is the send-time Rules Engine check: ``validate_hedge`` on a context read now. It is
     called with the candidate rebuilt on the quotes fetched here, so the re-gate always sees the
@@ -306,6 +313,8 @@ async def execute_hedge(
             if len(contracts) == 1
             else build_hedge_combo(fresh, [int(c.conId) for c in contracts])
         )
+        if max_debit is not None and order.action == "BUY":
+            order.lmtPrice = _under_cap(float(order.lmtPrice or 0.0), max_debit, len(contracts) > 1)
         limit = float(order.lmtPrice or 0.0)
         order_id = await asyncio.to_thread(store.record_order, fresh, limit_price=limit)
         result = HedgeOrderResult("error", fresh, order_id=order_id, limit_price=limit)
@@ -331,6 +340,7 @@ async def execute_hedge(
                 cancel_confirm,
                 reprice_limit,
                 approved=abs(cand.debit),
+                max_debit=max_debit,
             )
             return _record(trade, fresh, order_id, result)
         except Exception:
@@ -345,6 +355,17 @@ async def execute_hedge(
         _cancel_lines(ib, contracts)
 
 
+def _under_cap(limit: float, cap: float, combo: bool) -> float:
+    """*limit* when it is within *cap*, else the highest valid price at or under it (a penny for a
+    combo; the option tick otherwise: $0.01 below $3.00, $0.05 from $3.00)."""
+    if limit <= cap + 1e-9:
+        return limit
+    if combo:
+        return math.floor(cap * 100 + 1e-9) / 100
+    tick = 0.01 if cap < 3.0 else 0.05
+    return round(math.floor(cap / tick + 1e-9) * tick, 2)
+
+
 async def _work(
     ib: Any,
     trade: Any,
@@ -357,6 +378,7 @@ async def _work(
     reprice_limit: Callable[..., float | None],
     *,
     approved: float,
+    max_debit: float | None = None,
 ) -> None:
     """Wait for the fill, chasing within the ceiling (a buy) or the floor (a sale); cancel at the
     timeout and wait *cancel_confirm* for the broker to confirm it."""
@@ -368,6 +390,8 @@ async def _work(
     chases = 0
     action = str(order.action)
     ceiling = approved * CHASE_CEILING if action == "BUY" else None
+    if ceiling is not None and max_debit is not None:
+        ceiling = max(approved, min(ceiling, max_debit))
     floor = approved * SALE_FLOOR if action == "SELL" else None
     while not trade.isDone() and loop.time() < deadline:
         await asyncio.sleep(0.5)
@@ -393,6 +417,13 @@ async def _work(
                 )
             chases += 1
             next_chase = loop.time() + ex.reprice_interval_seconds
+            if (
+                new is not None
+                and max_debit is not None
+                and action == "BUY"
+                and new > max_debit + 1e-9
+            ):
+                new = None  # the tick rounded it above the cap: leave the resting order as it is
             if new is not None:
                 order.lmtPrice = new
                 ib.placeOrder(contract, order)  # modify the working order in place

@@ -38,7 +38,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from src.common import hedge_view, plan_view
-from src.common.config import Config, HedgeCfg, get_config, get_hedge_cfg
+from src.common.config import Config, HedgeCfg, HedgeHpCfg, get_config, get_hedge_cfg
 from src.common.market_hours import is_rth
 from src.common.schemas import (
     HedgeCandidate,
@@ -126,21 +126,60 @@ def build_hp_context(base: HedgeContext, *, today: date, cfg: HedgeCfg) -> Hedge
     buys = hedge_view.hp_buys()
     book = hedge_view.open_hedges(source="hp")
     readable = buys is not None and book is not None
+    p7_open = stabilisation.gate_open(today)
+    record_only = state.record_only or state.started_on is None or not readable
+    open_cost = sum(h.cost for h in book or [])
+    if state.started_on is not None and not (p7_open and not record_only):
+        # this decision cannot be real: the shadow decisions are the virtual buys, so a letter a
+        # real HP could not have bought (no unit, past the pace or the caps) is refused, not
+        # recorded as another shadow (F2; pre-registration section 15). A live HP counts only
+        # real orders, so virtual units never reduce the real bank.
+        virtual, virtual_cost = _virtual_buys(today, hcfg)
+        buys = [*(buys or []), *virtual]
+        open_cost += virtual_cost
     banked = 0
     if state.started_on is not None and buys is not None:
         banked = hp_state.banked_units(
             state.started_on, today, buys, accrual_days=hcfg.accrual_days, bank_max=hcfg.bank_max
         )
     hp = HpContext(
-        p7_open=stabilisation.gate_open(today),
-        record_only=state.record_only or state.started_on is None or not readable,
+        p7_open=p7_open,
+        record_only=record_only,
         unit_usd=unit,
         units_banked=banked,
-        open_at_cost=sum(h.cost for h in book or []),
+        open_at_cost=open_cost,
         buys_this_session=sum(1 for d in buys or [] if d == today),
         buys_last_365=sum(1 for d in buys or [] if today - timedelta(days=365) < d <= today),
     )
     return base.model_copy(update={"hp": hp})
+
+
+def _virtual_buys(today: date, hcfg: HedgeHpCfg) -> tuple[list[date], float]:
+    """The shadow decisions on or before *today* as virtual buys: their ET days, and the open cost
+    of those not yet at their exit (a shadow decision's ``debit`` x multiplier x contracts, open
+    until its item is ``exit_dte`` days from expiry). A decision whose menu cannot be read still
+    counts as a buy (at no cost)."""
+    days: list[date] = []
+    cost = 0.0
+    cfg = get_hedge_cfg()
+    for d in store.hp_decisions():
+        if d.status != "shadow" or d.session_date > today:
+            continue
+        days.append(d.session_date)
+        menu = store.load_hp_menu_by_id(d.menu_id)
+        item = next((i for i in menu.items if i.get("letter") == d.letter), None) if menu else None
+        if menu is None or item is None or d.debit is None:
+            continue
+        try:
+            expiry = date.fromisoformat(str(item["expiry"]))
+        except (KeyError, ValueError):
+            continue
+        if (expiry - today).days <= hcfg.exit_dte:
+            continue
+        icfg = cfg.instruments.get(menu.instrument.upper())
+        multiplier = icfg.multiplier if icfg is not None else 100
+        cost += float(d.debit) * multiplier * int(d.contracts or 0)
+    return days, cost
 
 
 def candidate_for(
@@ -415,7 +454,10 @@ async def _decide(run: _Run, due: _Due, now: datetime, say: Notify) -> bool:
             f"{', '.join(reasons)}."
         )
         return False
-    result = await executor.execute_hedge(run.ib, sized, gate=run.gate)
+    # one unit is the most a buy may spend: the chase (to 1.05 x the approved mid) stops at it
+    result = await executor.execute_hedge(
+        run.ib, sized, gate=run.gate, max_debit=unit / (n * sized.multiplier)
+    )
     filled = result.status in ("filled", "partial", "working") and (
         result.filled > 0 or result.status == "working"
     )
@@ -534,6 +576,24 @@ async def run_hp_cycle(
                 vix_close=_vix_close(hcfg),
             )
             due = None
+        from src.common.config import hedge_index_underlyings
+        from src.hedge import manager
+
+        # past expiry (strictly: the day itself is still tradeable), as the bridge does: a
+        # cash-settled index is booked at the last captured spot, any other instrument is left to a
+        # human with a note and no booking
+        index = set(hedge_index_underlyings(hcfg))
+        for h in [x for x in exits if (x.expiry or today) < today]:
+            try:
+                if h.instrument in index:
+                    if line := _settle(h, today):
+                        await say(line)
+                else:
+                    log.warning("hp: %s is past expiry and not cash-settled: by hand", h.hedge_id)
+                    notes.append(f"{h.hedge_id}: past expiry; check it by hand (not booked)")
+            except Exception:
+                log.exception("hp: the settlement of %s failed", h.hedge_id)
+        exits = [h for h in exits if (h.expiry or today) >= today]
         if not exits and due is None:
             return HpCycle("idle", notes=tuple(notes))
         if "hedge" not in cfg.ibkr.client_ids:
@@ -541,7 +601,6 @@ async def run_hp_cycle(
             return HpCycle("no_client_id", notes=tuple(notes))
         if scan_running:
             return HpCycle("scan", notes=tuple(notes))
-        from src.hedge import manager
 
         out = HpCycle("ran", notes=tuple(notes))
         ib = await (connect or manager._connect)(cfg)
@@ -550,10 +609,7 @@ async def run_hp_cycle(
             await executor.resolve_working(ib, today=today)
             for h in exits:
                 try:
-                    if (h.expiry or today) <= today:
-                        if line := _settle(h, today):
-                            await say(line)
-                    elif await _exit(run, h, say):
+                    if await _exit(run, h, say):
                         out.closed += 1
                 except Exception:
                     log.exception("hp: the exit of %s failed", h.hedge_id)

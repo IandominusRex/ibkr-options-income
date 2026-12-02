@@ -78,6 +78,7 @@ def _down_legs(today: date, since: date | None) -> list[dict[str, Any]]:
             if leg.get("con_id")
         },
         start,
+        menus=list(menus.values()),
     )
     days = sorted({d for leg in legs for d in leg[:3] if d is not None})
     path = hp_record.pnl_by_day(positions, table, days, exit_dte=hcfg.exit_dte)

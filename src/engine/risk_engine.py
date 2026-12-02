@@ -1249,6 +1249,10 @@ def _hp_reasons(cand: HedgeCandidate, ctx: HedgeContext, long_delta: float | Non
             out.append("hp_spend")
         if hp.open_at_cost + cand.cost > hcfg.open_units_max * unit + 1e-6:
             out.append("hp_open_cap")
+    if cand.roll_of is not None:
+        out.append("hp_roll")
+    if cand.instrument.upper() != hcfg.instrument.upper():
+        out.append("hp_instrument")
     if hp.buys_this_session >= hcfg.session_buys_max:
         out.append("hp_pace")
     if hp.buys_last_365 >= hcfg.year_buys_max:
@@ -1281,8 +1285,8 @@ def validate_hedge(cand: HedgeCandidate, ctx: HedgeContext) -> RiskVerdict:
     own context (``ctx.hp``: the bridge's context can never carry one), ``hedge_claude_live`` under
     ``LIVE_TRADING=true``, and HP's own terms (``_hp_reasons``: ``hp_gate_shut`` while the P7 gate
     is shut, ``hp_record_only``, ``hp_no_unit``, ``hp_spend``, ``hp_open_cap``, ``hp_pace``,
-    ``hp_year_cap``, ``hp_dte``, ``hp_delta``, ``hp_quote_wide``, ``hp_vertical_width``,
-    ``hp_budget_unmeasured``) in place of the bridge's windows, budget and stress block (H14: HP is
+    ``hp_year_cap``, ``hp_roll``, ``hp_instrument``, ``hp_dte``, ``hp_delta``, ``hp_quote_wide``,
+    ``hp_vertical_width``, ``hp_budget_unmeasured``) in place of the bridge's windows, budget and stress block (H14: HP is
     exempt from the VIX/VXN block, in paper only); ``hedge_bad_ref`` without a ``hedge:`` ref;
     ``hedge_underlying`` outside ``hedge.underlyings``; ``no_contracts``;
     ``hedge_quote_one_sided`` / ``hedge_quote_stale`` (two-sided and fresh, every leg);
@@ -1402,7 +1406,7 @@ def validate_hedge(cand: HedgeCandidate, ctx: HedgeContext) -> RiskVerdict:
     ):
         reasons.append("hedge_delta_cap")
 
-    if not cand.self_funding_roll:
+    if is_hp or not cand.self_funding_roll:  # an HP buy is never a roll: it meets the halts always
         s = cfg.stress
         if is_hp:
             pass  # H14: HP is exempt from the VIX/VXN block, in paper only (live refuses above)

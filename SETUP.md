@@ -2569,17 +2569,19 @@ one buy a session, 3 units open at cost, 12 buys in any 365 days.
 against the real captures (`python -m scripts.hedge_capture_report --funnel`, `hedge_hp_menus`) once at least 15 of the last 20
 captured sessions carry a priced XND default item, then set `hedge.hp.enabled`.
 
-**Its breaker.** At HP's first cycle each session it checks: 6 units lost since the start (realised and marked), or 4 units behind
-the schedule control over any rolling 6 months, or any circuit-breaker halt or the slow breaker. A trip sets HP record-only
-(a Telegram notice in the account thread) and only you clear it, with `python -m scripts.hp reset --yes`; it trips again at the next
-session's first cycle if the figure still stands.
+**Its breaker.** At HP's first cycle each session it checks: 6 units lost since the start or your last reset (realised and marked), or HP's
+own series (its sent and shadow letters) 4 units behind the schedule control over any rolling 6 months, or any circuit-breaker halt or the
+slow breaker. A trip sets HP record-only (a Telegram notice in the account thread) and only you clear it, with `python -m scripts.hp reset --yes`.
+A reset is your ruling to continue: it opens a new window from the reset day, so the loss that tripped it is not counted again, and a fresh
+loss of 6 units (or 4 behind) trips it again. A trip on an account breaker still stands until that breaker clears. While the gate is shut, a
+shadow letter uses the virtual unit, so a second letter with no unit banked is `refused`, not another shadow.
 
 | Command | What it does |
 |---|---|
 | `python -m scripts.hp show` | HP's state (started, record-only and why), the unit and where NLV0 came from, the bank, buys in 365 days, the open cost and the P7 gate. Writes nothing. |
 | `python -m scripts.hp start --yes` | Fixes the start day once (one unit that day). Without `--yes` it prints what it would do and returns 1. |
 | `python -m scripts.hp stop --yes` | Record-only by hand (`operator`): letters are valued in shadow, nothing is sent. |
-| `python -m scripts.hp reset --yes` | Clears record-only after a breaker and keeps the start. The only way to clear it. |
+| `python -m scripts.hp reset --yes` | Clears record-only after a breaker, keeps the start and opens a new breaker window from today. The only way to clear it. |
 | `python -m scripts.hp_report [--since DATE]` | HP's and C1's record on captured quotes (read-only, no IBKR connection): decisions by status, net per unit under Python's exit with the expiry value beside it, the split by VIX state, the four controls (the schedule, random timing with Claude's percentile, no hedge, the block counterfactual), the stance record and the breaker. |
 
 **The 12-month review.** HP is paper only and nothing in the record promotes it. After a year (`docs/runs/run-2/preregistration-mastermind-b2.md`

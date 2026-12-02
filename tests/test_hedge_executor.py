@@ -403,3 +403,78 @@ def test_the_hedge_has_its_own_client_id_and_ids_stay_unique() -> None:
     assert len(set(ids.values())) == len(ids)
     with pytest.raises(ValidationError, match="share clientId 32"):
         IBKRCfg(client_ids={**ids, "other": 32})
+
+
+# --------------------------------------------------------------------------- #
+# HP's one unit: the chase ceiling (F5)
+# --------------------------------------------------------------------------- #
+
+
+class PricedIB(FakeIB):
+    """Records every limit the order carries when placed or modified; quotes are settable."""
+
+    def __init__(self, bid: float = 5.9, ask: float = 6.1, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.bid, self.ask = bid, ask
+        self.prices: list[float] = []
+
+    def reqMktData(self, contract: Any, *a: Any, **k: Any) -> Any:
+        return SimpleNamespace(bid=self.bid, ask=self.ask, modelGreeks=SimpleNamespace(delta=-0.22))
+
+    def placeOrder(self, contract: Any, order: Any) -> Any:
+        self.prices.append(float(order.lmtPrice))
+        return super().placeOrder(contract, order)
+
+
+def _chasing(monkeypatch) -> None:
+    from src.common.config import get_config
+
+    ex = get_config().execution
+    monkeypatch.setattr(ex, "reprice_enabled", True)
+    monkeypatch.setattr(ex, "reprice_interval_seconds", 0.0)
+    monkeypatch.setattr(ex, "max_reprices", 5)
+    monkeypatch.setattr(ex, "reprice_step_pct", 1.0)
+
+
+async def _execute(ib: FakeIB, c: HedgeCandidate, **kw: Any):
+    from src.hedge.executor import execute_hedge
+
+    return await execute_hedge(ib, c, gate=passing_gate, timeout=1.7, cancel_confirm=0.0, **kw)
+
+
+async def test_the_bridges_chase_still_goes_up_to_the_ceiling(hedge_db, monkeypatch) -> None:
+    _chasing(monkeypatch)
+    ib = PricedIB(fill=0.0)
+    await _execute(ib, cand())
+    assert ib.prices[0] == 6.0 and max(ib.prices) == pytest.approx(6.1)  # up to the ask (< 6.3)
+
+
+async def test_an_hp_chase_never_sends_a_limit_above_the_unit(hedge_db, monkeypatch) -> None:
+    """Unit $650, two contracts: one unit buys up to 3.25 a share; the chase (to 1.05 x the
+    approved mid) must stop there, not at 1.05 x (F5: hard line 10, one unit a buy)."""
+    _chasing(monkeypatch)
+    ib = PricedIB(bid=3.1, ask=3.3, fill=0.0)
+    c = cand(debit=3.2, max_loss=640.0)
+    c = c.model_copy(
+        update={
+            "legs": [leg(bid=3.1, ask=3.3)],
+        }
+    )
+    await _execute(ib, c, max_debit=650.0 / (2 * 100))
+    assert ib.prices[0] == 3.2 and max(ib.prices) <= 3.25 + 1e-9
+    assert max(ib.prices) == pytest.approx(3.25)  # it did chase, up to the cap
+
+
+async def test_a_tick_that_rounds_above_the_cap_is_not_sent(hedge_db, monkeypatch) -> None:
+    _chasing(monkeypatch)
+    ib = PricedIB(bid=3.1, ask=3.3, fill=0.0)
+    c = cand(debit=3.2, max_loss=640.0).model_copy(update={"legs": [leg(bid=3.1, ask=3.3)]})
+    await _execute(ib, c, max_debit=3.23)  # 3.23 rounds to the 3.25 tick: over the cap
+    assert max(ib.prices) <= 3.23 + 1e-9
+
+
+async def test_an_opening_limit_that_rounds_above_the_cap_is_lowered(hedge_db) -> None:
+    ib = PricedIB(bid=3.01, ask=3.05, fill=0.0)  # mid 3.03 rounds up to the 3.05 tick
+    c = cand(debit=3.03, max_loss=606.0).model_copy(update={"legs": [leg(bid=3.01, ask=3.05)]})
+    await _execute(ib, c, max_debit=3.04)
+    assert ib.prices[0] <= 3.04 + 1e-9

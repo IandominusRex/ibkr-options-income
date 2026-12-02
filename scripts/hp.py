@@ -11,8 +11,10 @@ the operator's four decisions:
     python -m scripts.hp reset --yes      # clear record-only after a breaker (a human reset)
 
 Every write prints what it will do and returns 1 unless ``--yes`` is given. ``start`` is fixed once;
-``reset`` keeps the start. HP's own breaker (6 units lost, 4 behind the schedule over 6 months, any
-account breaker) sets record-only and only ``reset`` clears it.
+``reset`` keeps the start and opens a new breaker window from the reset day (the loss and trailing
+measures count from it, so a reset restores HP and only a fresh loss trips it again). HP's own breaker
+(6 units lost, 4 behind the schedule over 6 months, any account breaker) sets record-only and only
+``reset`` clears it.
 """
 
 from __future__ import annotations
@@ -53,7 +55,9 @@ def _show() -> int:
         print("state: never started (record-only)")
     else:
         flag = f"record-only ({state.reason})" if state.record_only else "active"
-        print(f"state: started {state.started_on}, {flag}")
+        print(
+            f"state: started {state.started_on}, {flag}; breaker counts from {state.window_start}"
+        )
     print(f"unit: ${unit:,.2f} ({cfg.unit_pct_nlv0}% of NLV0, from {source})")
     buys = hedge_view.hp_buys()
     if state.started_on is not None and buys is not None:
@@ -121,11 +125,13 @@ def _reset(yes: bool) -> int:
         print("HP was never started: use start")
         return 1
     if not _write(
-        f"clear HP's record-only state ({state.reason or 'none'}); the start is kept", yes
+        f"clear HP's record-only state ({state.reason or 'none'}); the start is kept and the "
+        "breaker's loss and trailing measures count from today",
+        yes,
     ):
         return 1
-    hp_state.reset()
-    print("HP is active again")
+    after = hp_state.reset(today_et())
+    print(f"HP is active again; the breaker counts from {after.window_start}")
     return 0
 
 

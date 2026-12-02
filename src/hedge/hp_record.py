@@ -18,8 +18,9 @@ live.
   the buys made at VIX >= 25 (the block counterfactual).
 * ``c1`` values the brief's ``add`` stances as their letter against none; ``hold`` and ``cash_in``
   are counted, not scored, until a bridge runs.
-* ``breaker_reasons`` are HP's three stops: 6 units lost since the start, 4 units behind the schedule
-  over a rolling window, any account breaker.
+* ``breaker_reasons`` are HP's three stops: 6 units lost since the start or the last reset, 4 units
+  behind the schedule over a rolling window (HP's sent and shadow decisions against it), any account
+  breaker.
 
 Deterministic tier: imports no enrichment.
 """
@@ -71,21 +72,99 @@ def vix_state(close: float | None) -> str | None:
 # --------------------------------------------------------------------------- #
 
 
+def _menu_quotes(menus: Iterable[store.HpMenuRecord], wanted: set[int]) -> list[store.QuoteRecord]:
+    """Each HP-menu leg of a wanted contract as a capture on the menu's session. HP's menu quotes
+    are deliberately not written to ``hedge_quotes``, and the mark capture quotes only held
+    positions and shadow picks, so a contract that appears only on a stored menu (the schedule's
+    default item, a random control's item, a C1 ``add`` letter) has its strike, expiry, IV and
+    first mid here and nowhere else (F1; R-G8)."""
+    out: list[store.QuoteRecord] = []
+    for menu in menus:
+        for item in menu.items:
+            try:
+                expiry = date.fromisoformat(str(item["expiry"]))
+            except (KeyError, ValueError):
+                continue
+            for leg in _legs(item):
+                cid = leg.get("con_id")
+                if not cid or int(cid) not in wanted or leg.get("strike") is None:
+                    continue
+                bid, ask, mid = leg.get("bid"), leg.get("ask"), leg.get("mid")
+                if mid is None and bid is not None and ask is not None:
+                    mid = (float(bid) + float(ask)) / 2.0
+                out.append(
+                    store.QuoteRecord(
+                        captured_at=menu.created_at,
+                        session_date=menu.session_date,
+                        instrument=menu.instrument,
+                        item_key=str(item.get("item_key") or ""),
+                        leg="long" if _sign(leg) > 0 else "short",
+                        is_default=False,
+                        con_id=int(cid),
+                        strike=float(leg["strike"]),
+                        right="P",
+                        expiry=expiry,
+                        spot=float(menu.spot),
+                        bid=None if bid is None else float(bid),
+                        ask=None if ask is None else float(ask),
+                        bid_size=None,
+                        ask_size=None,
+                        mid=None if mid is None else float(mid),
+                        delta=leg.get("delta"),
+                        iv=leg.get("iv"),
+                    )
+                )
+    return out
+
+
 def marks(
     con_ids: Iterable[int],
     since: date | None = None,
     *,
     quotes: Sequence[store.QuoteRecord] | None = None,
+    menus: Sequence[store.HpMenuRecord] | None = None,
 ) -> dict[tuple[int, date], Mark]:
     """``{(conId, session): Mark}`` for every session on or after *since* on which the contract's
     instrument was captured. The captured two-sided mid of that contract that session when there is
     one (the newest capture of the day); else Black-Scholes at the contract's last captured IV
     (``bs_fallback``, no half-spread), on the session's captured spot; a session where neither can
-    be had has no mark."""
+    be had has no mark. *menus* (the stored HP menus; every one from *since* when not given) count as
+    captures of their legs on the menu's session, so a contract only ever seen on a menu is
+    valued; a stored capture of the same day wins over a menu's quote."""
     from src.analytics.black_scholes import bs_price
 
     wanted = {int(c) for c in con_ids if c}
-    rows = list(quotes) if quotes is not None else store.load_quotes()
+    stored = list(quotes) if quotes is not None else store.load_quotes()
+    menu_rows = list(menus) if menus is not None else store.hp_menus(since=since)
+    rows = sorted(
+        [*_menu_quotes(menu_rows, wanted), *stored],
+        key=lambda q: (q.session_date, q.captured_at),
+    )
+    # a menu's own spot is a session's spot too (a stored capture's spot overwrites it below)
+    for m in menu_rows:
+        if m.spot and m.spot > 0:
+            rows.append(
+                store.QuoteRecord(
+                    captured_at=m.created_at,
+                    session_date=m.session_date,
+                    instrument=m.instrument,
+                    item_key="hp-menu-spot",
+                    leg="long",
+                    is_default=False,
+                    con_id=None,
+                    strike=0.0,
+                    right="P",
+                    expiry=m.session_date,
+                    spot=float(m.spot),
+                    bid=None,
+                    ask=None,
+                    bid_size=None,
+                    ask_size=None,
+                    mid=None,
+                    delta=None,
+                )
+            )
+    rows.sort(key=lambda q: (q.session_date, q.captured_at))
     spots: dict[tuple[str, date], float] = {}
     captured: dict[tuple[int, date], store.QuoteRecord] = {}
     info: dict[int, store.QuoteRecord] = {}
@@ -572,10 +651,13 @@ def _account_breaker() -> bool:
 
 def breaker_reasons(today: date) -> list[str]:
     """HP's breaker (spec §10.7; R-G8): ``loss_6_units`` (the cumulative realised and marked loss
-    of the buys sent since the start, in units, at ``breaker_loss_units``), ``trail_4_units`` (those
-    buys' net per unit at least ``breaker_trail_units`` behind the schedule control over the last
+    of the buys sent since the window opened, in units, at ``breaker_loss_units``), ``trail_4_units``
+    (HP's own series, the ``sent`` and ``shadow`` decisions as ``controls`` defines it, net per unit
+    at least ``breaker_trail_units`` behind the schedule control over the last
     ``breaker_trail_months`` months) and ``account_breaker`` (a breaker halt or the slow breaker).
-    Empty while HP was never started, and for any figure that cannot be measured."""
+    The window opens at the start and at each ``reset`` (``HpState.window_start``): decisions and
+    sessions before it count for neither measure, so a reset restores HP and a fresh loss trips it
+    again. Empty while HP was never started, and for any figure that cannot be measured."""
     from src.storage import hp_state
 
     hcfg = get_hedge_cfg().hp
@@ -583,18 +665,25 @@ def breaker_reasons(today: date) -> list[str]:
     reasons: list[str] = []
     if _account_breaker():
         reasons.append("account_breaker")
-    if state.started_on is None:
+    window_from = state.window_start
+    if state.started_on is None or window_from is None:
         return reasons
     try:
-        decisions = [d for d in store.hp_decisions(since=state.started_on) if d.status == "sent"]
-        menu_rows = {m.id: m for m in _menus(state.started_on)}
-        table = marks(_legs_ids(menu_rows.values()) | _held_con_ids(), state.started_on)
-        sent_value = 0.0
-        for d in decisions:
+        all_decisions = [
+            d for d in store.hp_decisions(since=window_from) if d.status in ("sent", "shadow")
+        ]
+        menu_rows = {m.id: m for m in _menus(window_from)}
+        table = marks(
+            _legs_ids(menu_rows.values()) | _held_con_ids(),
+            window_from,
+            menus=list(menu_rows.values()),
+        )
+
+        def net(d: store.HpDecisionRecord) -> float:
             menu = menu_rows.get(d.menu_id)
             item = _item(menu, d.letter) if menu else None
             if not item:
-                continue
+                return 0.0
             v = value_item(
                 item,
                 unit_usd=d.unit_usd or 0.0,
@@ -606,36 +695,20 @@ def breaker_reasons(today: date) -> list[str]:
                 exit_dte=hcfg.exit_dte,
                 as_of=today,
             )
-            best = v.rule if v.rule is not None else v.marked
-            sent_value += best if best is not None else 0.0
+            return (v.rule if v.rule is not None else v.marked) or 0.0
+
+        sent_value = sum(net(d) for d in all_decisions if d.status == "sent")
         if -sent_value >= hcfg.breaker_loss_units - 1e-9:
             reasons.append("loss_6_units")
         window = timedelta(days=int(hcfg.breaker_trail_months * 30.4375))
         buys = hedge_view.hp_buys() or []
         sessions = _sessions(list(menu_rows.values()), buys, state.started_on, hcfg, _vix_closes())
-        recent_sent = [d for d in decisions if today - d.session_date <= window]
-        mine = 0.0
-        for d in recent_sent:
-            menu = menu_rows.get(d.menu_id)
-            item = _item(menu, d.letter) if menu else None
-            if item:
-                v = value_item(
-                    item,
-                    unit_usd=d.unit_usd or 0.0,
-                    marks_table=table,
-                    entry_day=d.session_date,
-                    expiry=date.fromisoformat(str(item["expiry"])),
-                    entry_mid=d.debit,
-                    contracts=d.contracts or None,
-                    exit_dte=hcfg.exit_dte,
-                    as_of=today,
-                )
-                mine += (v.rule if v.rule is not None else v.marked) or 0.0
+        mine = sum(net(d) for d in all_decisions if today - d.session_date <= window)
         ctl = controls(
             [],
             [s for s in sessions if today - s.day <= window],
             table,
-            started_on=state.started_on,
+            started_on=window_from,
             hcfg=hcfg,
             draws=1,
         )
@@ -757,7 +830,7 @@ def build_record(
     decisions = store.hp_decisions(since=start) if start else store.hp_decisions()
     menus = store.hp_menus(since=start)
     by_id = {m.id: m for m in menus}
-    table = marks(_legs_ids(menus) | _held_con_ids(), start)
+    table = marks(_legs_ids(menus) | _held_con_ids(), start, menus=menus)
     vix = _vix_closes()
     buys = hedge_view.hp_buys() or []
     sessions = (

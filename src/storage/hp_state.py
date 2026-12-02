@@ -6,7 +6,9 @@ One ``system_settings`` row (``hp_state``) holds the day the operator started HP
 never started, or whose row cannot be read, is record-only**: the letters are recorded and
 shadow-valued, nothing is sent. HP's own breaker (``src/hedge/hp_record.py``) and
 ``python -m scripts.hp stop`` set it; only ``python -m scripts.hp reset`` clears it (a human reset,
-hard line 4). ``reset`` keeps the start: the units keep accruing from it.
+hard line 4). ``reset`` keeps the start (the units keep accruing from it) and opens a new breaker window: ``window_from``
+is the day the breaker's loss and trailing measures count from (the start, then each reset day), so a
+loss that tripped the breaker does not trip it again on the next session.
 
 ``banked_units`` is the unit arithmetic (R-G4): one unit on the start day and one more every
 ``accrual_days``, never more than ``bank_max`` held, less one per buy. ``unit_usd`` is one unit in
@@ -39,6 +41,15 @@ class HpState:
     record_only: bool = True
     reason: str = NOT_STARTED
     set_at: datetime | None = None  # aware UTC
+    window_from: date | None = (
+        None  # the ET day the breaker's loss and trailing measures count from
+    )
+
+    @property
+    def window_start(self) -> date | None:
+        """The day the breaker's loss and trailing measures count from: the start, or the day of
+        the last ``reset`` (a state stored before the window existed reads the start)."""
+        return self.window_from or self.started_on
 
 
 def _now() -> datetime:
@@ -52,6 +63,7 @@ def _dump(state: HpState) -> str:
             "record_only": state.record_only,
             "reason": state.reason,
             "set_at": state.set_at.isoformat() if state.set_at else None,
+            "window_from": state.window_from.isoformat() if state.window_from else None,
         }
     )
 
@@ -69,6 +81,7 @@ def get() -> HpState:
             at = at.replace(tzinfo=UTC)
         record_only = bool(data.get("record_only", True))
         reason = str(data.get("reason") or "")
+        window = date.fromisoformat(str(data["window_from"])) if data.get("window_from") else None
     except (ValueError, KeyError, TypeError, AttributeError):
         log.warning("hp_state: the stored state is unreadable; HP reads as never started")
         return HpState()
@@ -77,7 +90,7 @@ def get() -> HpState:
         return HpState()
     if started is None:
         return HpState()
-    return HpState(started, record_only, reason, at)
+    return HpState(started, record_only, reason, at, window)
 
 
 def _save(state: HpState) -> HpState:
@@ -91,7 +104,7 @@ def start(today: date) -> HpState:
     current = get()
     if current.started_on is not None:
         return current
-    return _save(HpState(today, False, "", _now()))
+    return _save(HpState(today, False, "", _now(), today))
 
 
 def set_record_only(reason: str) -> HpState:
@@ -99,15 +112,21 @@ def set_record_only(reason: str) -> HpState:
     current = get()
     if current.started_on is None:
         return current
-    return _save(HpState(current.started_on, True, reason or "record_only", _now()))
+    return _save(
+        HpState(current.started_on, True, reason or "record_only", _now(), current.window_from)
+    )
 
 
-def reset() -> HpState:
-    """Clear record-only (a human reset), keeping the start. An unstarted HP stays record-only."""
+def reset(today: date | None = None) -> HpState:
+    """Clear record-only (a human reset), keeping the start and opening a new breaker window on
+    *today* (ET; the operator's reset is their ruling to continue, so the loss and trailing
+    measures count from the reset day). An unstarted HP stays record-only."""
     current = get()
     if current.started_on is None:
         return current
-    return _save(HpState(current.started_on, False, "", _now()))
+    from src.common.market_hours import today_et
+
+    return _save(HpState(current.started_on, False, "", _now(), today or today_et()))
 
 
 def banked_units(

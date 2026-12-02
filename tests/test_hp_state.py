@@ -197,6 +197,9 @@ def test_the_cli_refuses_without_yes(hedge_db, capsys) -> None:
     assert state.record_only is True and state.reason == "operator"
     assert hp.main(["reset"]) == 1 and hp_state.get().record_only is True
     assert hp.main(["reset", "--yes"]) == 0 and hp_state.get().record_only is False
+    from src.common.market_hours import today_et
+
+    assert hp_state.get().window_from == today_et()  # the reset opened a new breaker window
 
 
 def test_the_cli_show_prints_the_state_and_writes_nothing(hedge_db, capsys) -> None:
@@ -252,3 +255,25 @@ def test_a_menu_and_its_decisions_round_trip(hedge_db) -> None:
     assert [d.status for d in decided] == ["shadow"]
     assert decided[0].reasons == ["hp_gate_shut", "hp_record_only"]
     assert [d.letter for d in store.hp_decisions(since=date(2026, 12, 4))] == ["N"]
+
+
+def test_the_window_opens_at_the_start_and_at_each_reset(hedge_db) -> None:
+    """F4: the day the breaker's loss and trailing measures count from."""
+    state = hp_state.start(S)
+    assert state.window_from == S and state.window_start == S
+    hp_state.set_record_only("loss_6_units")
+    assert hp_state.get().window_from == S  # a stop keeps the window
+    again = hp_state.reset(S + timedelta(days=40))
+    assert again.started_on == S and again.window_from == S + timedelta(days=40)
+    assert hp_state.get().window_start == S + timedelta(days=40)
+
+
+def test_an_old_stored_state_without_a_window_reads_the_start(hedge_db) -> None:
+    from src.storage.system_settings import set_setting
+
+    set_setting(
+        hp_state.HP_STATE_KEY,
+        '{"started_on": "2026-12-01", "record_only": false, "reason": "", "set_at": null}',
+    )
+    state = hp_state.get()
+    assert state.window_from is None and state.window_start == S

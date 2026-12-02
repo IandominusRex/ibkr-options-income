@@ -369,9 +369,9 @@ record, **before `hedge.hp.enabled` is set**. HP ships disabled, and sends nothi
      decision and send time and sells it at 21 days to expiry (`src/hedge/hp.py`, run once per intraday cycle after the bridge's, clientId 32). **Paper
      only and behind the P7 gate:** the Rules Engine refuses every `hedge:claude:` order in live, without HP's own context and while the gate is shut (the
      decision is then stored `shadow` and valued from captured quotes). **`hedge.hp.enabled` ships `false`** and HP starts only with `python -m scripts.hp
-     start --yes`. HP's breaker (6 units lost, 4 behind the schedule over 6 months, any account breaker) drops it to record-only until `python -m
+     start --yes`. HP's breaker (6 units lost since the start or the last reset, 4 behind the schedule over 6 months, any account breaker) drops it to record-only until `python -m
      scripts.hp reset --yes`. HP's puts earn no headroom. `src/common/plan_view.py::hp_letter` and `hp_amended_since` are the only way the hedge package reads
-     Claude; the brief and the amendments are shown the menu and store the letter in `mm_hp_letters` (`src/mastermind/`, prompt version `2026-12-b2.2`).
+     Claude; the brief and the amendments are shown the menu and store the letter in `mm_hp_letters` (`src/mastermind/`, prompt version `2026-12-b2.3`).
   2. *C1, the bridge stance (record only).* `hold`, `add`, `cash_in` or `none` in the brief (`mm_stances`); `add` names a letter of the same HP menu and is valued
      against none; nothing sends it, and `hold` and `cash_in` are counted, not scored, until a bridge runs (no bridge menu exists).
   3. *The record.* `src/hedge/hp_record.py` and `python -m scripts.hp_report`: each decision valued per unit on captured mids of the same contract (Black-Scholes at the
@@ -383,16 +383,20 @@ record, **before `hedge.hp.enabled` is set**. HP ships disabled, and sends nothi
   the record (no bridge menu exists: R-G1), raising the unit, and HP in live under `LIVE_TRADING=true`.
 - **Known limitations and open items** (from the Section G verification and the Task 20-24 rows; for the Part 2 review).
   1. **The instrument gate was waived** (the re-review above).
-  2. **HP's open positions are not written to `hedge_marks`** (only the bridge marks), so the daily loss leg sees an HP buy as cash on the buy day and nothing after (the pessimistic
-     side); the envelope's net measures read HP's legs from the `hp-mark` quotes.
+  2. **HP's open positions are not written to `hedge_marks`** (only the bridge marks), so the daily loss leg sees an HP buy as cash on the buy day (minus its cost) and nothing after, then the full proceeds as that day's gain on a sale day: not simply the
+     pessimistic side, it can hide up to about 3 units of other losses on a sale day; the envelope's net measures read HP's legs from the `hp-mark` quotes.
   3. **A QQQ HP position past expiry is left to a human**; only a cash-settled index position (XND) is booked at expiry, at the last captured spot (an estimate).
-  4. **The breaker's trailing-schedule test counts only sent buys** against the schedule control and can fire when HP did nothing in a rally. It trips again at the next session's first
-     cycle after a `reset` if the figure still stands.
+  4. **The breaker's trailing test compares HP's sent and shadow decisions** with the schedule control and can still fire on noise (a cost stop). A `reset` opens a new window
+     (`HpState.window_from`), so a loss that already tripped it does not trip it again; HP can lose another 6 units before it trips, and it is the operator's reset that allows it.
   5. **The amendment window relies on `created_at` ordering** between a decision row and an amendment row, and a decision that raised after the order may have reached the broker
      records `error` (a working order still counts as a spent unit until it settles).
-  6. **The prompt shows an amendment the HP menu when one exists:** check the token cost on the first enabled day. `hp_record.marks()` loads every stored quote each call.
+  6. **The prompt shows an amendment the HP menu when one exists:** check the token cost on the first enabled day. `hp_record.marks()` loads every stored quote (and the HP menus) each call.
   7. **Merging Part 2 changes the brief's `prompt_hash`**: a new b2-v1 measurement window for `plan_cap`; merging early costs the least. A malformed amendment cannot withdraw a buy (the brief's
      letter stands).
+  8a. **A send window missed because a scan or a long loop iteration covered it leaves no decision row** (the `scan` return in `run_hp_cycle` precedes the recorded row; recording
+     one there would block a later retry inside the window).
+  8b. **An amendment is stamped with the instant its run started**, so a letter written after a decision row in the same window can be ignored (it fails safe: no extra buy; the
+     amended letter is lost).
   8. **Nothing in Part 2 ran against a broker or the live database:** every quote and order object in the tests is a fake. The first enabled day should be watched (the menu build, the
      letter, the re-quote and the first shadow row).
 

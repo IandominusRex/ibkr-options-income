@@ -166,6 +166,31 @@ def test_the_block_names_the_vix_state_and_the_prior(hp_world, db, monkeypatch) 
     assert "[prior, S&P study]" in block
 
 
+def _vix_line(close: float | None, state: str | None) -> str:
+    from src.common import hedge_view
+    from src.mastermind.context import HpBlock
+
+    menu = hedge_view.HpMenuView(
+        id=1,
+        session_date=date(2026, 12, 1),
+        send_day=date(2026, 12, 2),
+        instrument="XND",
+        unit_usd=589.0,
+        items=(),
+    )
+    block = HpBlock(menu, True, False, 1, 0.0, close, state)
+    return "\n".join(prompts._hp_lines(block))
+
+
+def test_the_prior_is_shown_only_inside_the_studied_vix_range() -> None:
+    """F10: the spec's 0.20 is for VIX 25 to 35; above 35 there is no prior to show."""
+    assert "0.20 [prior, S&P study]" in _vix_line(30.0, ">=25")
+    assert "0.20 [prior, S&P study]" in _vix_line(35.0, ">=25")
+    above = _vix_line(41.2, ">=25")
+    assert "prior n/a (VIX above 35)" in above and "0.20" not in above
+    assert "0.43 [prior, S&P study]" in _vix_line(12.0, "<15")
+
+
 def test_an_unstarted_hp_says_so_and_shows_no_unit_count(hp_world, monkeypatch) -> None:
     _menu()
     fake = _fake(monkeypatch, ok(_reply(hedge=_hedge())))
@@ -407,7 +432,7 @@ def test_validate_hedge_reads_every_failure_as_no_buy() -> None:
 
 
 def test_the_prompt_version_moved_and_the_hash_follows() -> None:
-    assert prompts.PROMPT_VERSION == "2026-12-b2.2"
+    assert prompts.PROMPT_VERSION == "2026-12-b2.3"
     assert len(prompts.prompt_hash()) == 12
 
 

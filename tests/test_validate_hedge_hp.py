@@ -13,7 +13,13 @@ UNIT = 650.0  # 0.1% of NLV0
 
 
 def hp_cand(**kw):
-    base = {"order_ref": "hedge:claude:hp1", "hedge_id": "hp1", "contracts": 1, "dte": 60}
+    base = {
+        "order_ref": "hedge:claude:hp1",
+        "hedge_id": "hp1",
+        "contracts": 1,
+        "dte": 60,
+        "instrument": "XND",  # hedge.hp.instrument: HP has one
+    }
     base.update(kw)
     return cand(**base)
 
@@ -98,7 +104,7 @@ def test_hp_skips_the_bridges_windows_and_budget() -> None:
 
 def test_the_common_checks_still_bind_hp() -> None:
     assert "hedge_contract_clash" in reasons(hp_cand(), hp_ctx(other_books_con_ids=[9001]))
-    assert "hedge_qqq_route" in reasons(hp_cand(), hp_ctx(wheel_underlyings=["QQQ"]))
+    assert "hedge_qqq_route" in reasons(hp_cand(), hp_ctx(wheel_underlyings=["XND"]))
     assert "hedge_delta_cap" in reasons(hp_cand(contracts=1), hp_ctx(book_beta_delta=10_000.0))
     assert "hedge_quote_stale" in reasons(hp_cand(long=leg(quoted_at=None)), hp_ctx())
 
@@ -107,3 +113,25 @@ def test_an_hp_close_needs_only_what_is_held() -> None:
     close = hp_cand(intent="close", closes="hp1", debit=-5.0)
     assert reasons(close, hp_ctx(held_contracts={"hp1": 1.0})) == []
     assert "hedge_close_exceeds_held" in reasons(close, hp_ctx())
+
+
+def test_an_hp_buy_on_another_instrument_is_refused() -> None:
+    """F11: HP has one instrument (``hedge.hp.instrument``); a candidate on another is not HP's."""
+    assert "hp_instrument" in reasons(hp_cand(instrument="QQQ"), hp_ctx())
+    assert "hp_instrument" not in reasons(hp_cand(), hp_ctx())
+
+
+def test_an_hp_buy_carrying_a_roll_is_refused_and_still_meets_the_halt() -> None:
+    """F11: HP has no rolls. A ``roll_of`` that made the candidate a self-funding roll would skip
+    the halt and slow-breaker checks; the engine refuses it as ``hp_roll`` and runs them anyway."""
+    rolled = hp_cand(roll_of="hp0", roll_proceeds=700.0, roll_contracts=1)
+    assert rolled.self_funding_roll
+    got = reasons(rolled, hp_ctx(halted=True, slow_breaker_tripped=True))
+    assert "hp_roll" in got and "hedge_halted" in got and "hedge_slow_breaker" in got
+
+
+def test_the_new_hp_reasons_are_not_shadow_reasons() -> None:
+    from src.hedge.hp import shadow_or_refused
+
+    assert shadow_or_refused(["hp_gate_shut", "hp_roll"]) == "refused"
+    assert shadow_or_refused(["hp_gate_shut", "hp_instrument"]) == "refused"

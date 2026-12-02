@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from src.common.hedge_view import HpItemView
     from src.mastermind.context import BriefInputs, HpBlock
 
-PROMPT_VERSION = "2026-12-b2.2"
+PROMPT_VERSION = "2026-12-b2.3"
 
 ROLE = (
     "You plan tomorrow's session for a cash-secured put and covered call book. Python decides "
@@ -53,6 +53,7 @@ _HEDGE_JSON = (
 _HEDGE_AMEND_JSON = '"hedge": {"hp_letter": "N", "reasons": ["MK2"]}'
 # Payoff per premium dollar of a long put in the S&P study, by VIX state (spec §11.12).
 _VIX_PRIOR = {"<15": 0.43, "15-25": 0.70, ">=25": 0.20}
+_VIX_PRIOR_MAX = 35.0  # the ">=25" figure is the study's for VIX 25 to 35 only (spec §11.12)
 
 
 def brief_schema(hp: bool) -> str:
@@ -133,9 +134,14 @@ def _hp_lines(hp: HpBlock) -> list[str]:
     if hp.vix_close is None or hp.vix_state is None:
         vix = "VIX close unavailable."
     else:
+        prior = (
+            f"{_VIX_PRIOR[hp.vix_state]:.2f} [prior, S&P study]"
+            if hp.vix_close <= _VIX_PRIOR_MAX
+            else f"prior n/a (VIX above {_VIX_PRIOR_MAX:.0f})"
+        )
         vix = (
             f"VIX {hp.vix_close:.1f} (state {hp.vix_state}); payoff per premium dollar of a long "
-            f"put in that state, {_VIX_PRIOR[hp.vix_state]:.2f} [prior, S&P study]."
+            f"put in that state, {prior}."
         )
     items = [_hp_item_line(i) for i in hp.menu.items] or ["(no item fits a unit today)"]
     return [state, vix, *items, "N: no buy (the default)"]

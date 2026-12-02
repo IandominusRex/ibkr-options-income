@@ -574,3 +574,59 @@ def test_the_report_script_imports_no_writer_and_makes_no_connection() -> None:
         "send_notice",
     ):
         assert needle not in text, needle
+
+
+def test_a_reset_opens_a_new_window_for_the_loss_and_trailing_measures(
+    hedge_db, monkeypatch
+) -> None:
+    """F4: after a loss trip the operator's reset must restore HP, and a second loss trips again."""
+    monkeypatch.setattr(hp_record, "_account_breaker", lambda: False)
+    _sent_loser()
+    assert "loss_6_units" in hp_record.breaker_reasons(EXIT_DAY)
+    hp_state.set_record_only("loss_6_units")
+    hp_state.reset(EXIT_DAY)
+    assert hp_record.breaker_reasons(EXIT_DAY + timedelta(days=1)) == []
+    # a second loser inside the new window trips again
+    menu = menu_row(
+        EXIT_DAY + timedelta(days=1), [item(debit=7.0, half=0.0, contracts=1, con_id=9)], unit=100.0
+    )
+    decision(menu, "A", debit=7.0, day=EXIT_DAY + timedelta(days=1))
+    store.record_capture([cap(9, EXIT_DAY + timedelta(days=2), 0.01, half=0.0)])
+    assert "loss_6_units" in hp_record.breaker_reasons(EXIT_DAY + timedelta(days=2))
+
+
+def test_shadow_decisions_are_mine_for_the_trailing_comparison(hedge_db, monkeypatch) -> None:
+    """F3: with the P7 gate shut every letter is shadow; HP must not trip for the schedule's gain
+    when its own series (sent and shadow) matched it."""
+    monkeypatch.setattr(hp_record, "_account_breaker", lambda: False)
+    hp_state.start(D0)
+    winner = item("A", con_id=1, debit=1.0, half=0.0, ppd=5.0, s10=1.0)
+    m1 = menu_row(D0 + timedelta(days=1), [winner], unit=100.0)
+    decision(m1, "A", debit=1.0, status="shadow")
+    store.record_capture([cap(1, EXIT_DAY, 6.0, half=0.0)])
+    assert "trail_4_units" not in hp_record.breaker_reasons(EXIT_DAY)
+
+
+def test_controls_are_measured_on_a_menu_whose_contracts_were_never_captured(
+    hedge_db, monkeypatch
+) -> None:
+    """F1: HP's menu quotes are not written to hedge_quotes and the mark capture quotes only held
+    positions and shadow picks, so a contract that appears only on a stored HP menu must still be
+    valued, by Black-Scholes at the leg's menu IV and the captured spot ratio (R-G8)."""
+    monkeypatch.setattr(hp_record, "_account_breaker", lambda: False)
+    monkeypatch.setattr(hp_record, "_vix_closes", lambda: {D0 + timedelta(days=1): 18.0})
+    hp_state.start(D0)
+    a = item("A", con_id=1, debit=4.6, half=0.1, ppd=2.0)
+    for leg in a["legs"]:
+        leg["iv"], leg["mid"] = 0.2, 4.6
+    menu = menu_row(D0 + timedelta(days=1), [a])
+    decision(menu, "A", day=D0 + timedelta(days=1), vix=18.0)
+    # the only stored quote is another contract (the bridge's menu): it gives the later session its spot
+    store.record_capture([cap(99, EXIT_DAY, 3.0, spot=235.0)])
+    rec = hp_record.build_record(None, EXIT_DAY)
+    assert rec["primary"]["scored"] == 1 and rec["primary"]["open"] == 0
+    assert rec["controls"]["schedule"]["buys"] == 1
+    ctl = rec["controls"]["random_default"]["15-25"]
+    assert ctl["measured"] == 1 and ctl["median"] is not None
+    table = hp_record.marks({1}, D0, menus=store.hp_menus())
+    assert table[(1, EXIT_DAY)].source == "bs_fallback" and table[(1, EXIT_DAY)].mid > 4.6
