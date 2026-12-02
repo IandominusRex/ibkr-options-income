@@ -345,10 +345,94 @@ MCP so the headless `claude -p` subprocess can do ad-hoc lookups (`ib_portfolio`
 | **Research sessions E10 and H5** | **Not built as scripts, on purpose.** The wheel-faithful index-class replay (switch `index_1x`) and the hedge monetisation replay (switch `hedge_monetisation`) are Claude Code research sessions that write an `EnvelopeReportResult` to `data/envelope_reports/`; until they do those switches stay `off` / `none`. |
 | **Live trading for the bridge hedge** | **Deliberately not built.** `validate_hedge` refuses every `hedge:` order in live and the manager idles; going live needs its own plan and ruling. Claude's hedge roles and the `hedge:claude:` budget are reserved for the Mastermind and refused here. |
 | **Stock orders without a tap** | **Deliberately not built (P10).** Repair proposals, trims and de-levers are tap-only at every autonomy level; the one automatic stock path is the Leveraged Entry Signal's TQQQ/SOXL buys and sells (`src/execution/les.py`), paper only, behind `leveraged_entry`. The operator's own `/buy` and `/sell` (the `manual:` source, Run 2 foundations) are tap-only too, and over the 5-point discretionary budget need a second tap and a typed reason. |
-| **P5 (c), the live escalation; Plan B (the Mastermind knowledge layer)** | **P5 (c) deferred; Plan B split in two (2026-11-25).** The 15% escalation is paper only and reads `off` in live; P5 (c) is a live precondition with its own plan. **B1 is built** (the fact layer in both reviews, the structured roll review and X1, the measurement substrate, rungs and the blinded audit: see the Built entry of 2026-11-25), on `feat/mastermind-b1`, unmerged until the operator rules. **B2 stays deferred** (the post-close brief and 08:45 check, the plan cap, the call governor, the hedge roles, Track D shadow, HP, R1: the list in that entry); it is written against B1's code once B1 has merged, the audit has passed four weeks in a row and the P7 gate reads open. Hard line 12's CLAUDE.md text (D10) waits for B2; its mechanism, the switch refusal and now the rung blockers, is built. |
+| **P5 (c), the live escalation; Plan B (the Mastermind knowledge layer)** | **P5 (c) deferred; Plan B split in two (2026-11-25).** The 15% escalation is paper only and reads `off` in live; P5 (c) is a live precondition with its own plan. **B1 is built** (the fact layer in both reviews, the structured roll review and X1, the measurement substrate, rungs and the blinded audit: see the Built entry of 2026-11-25), on `feat/mastermind-b1`, unmerged until the operator rules. **B2 Part 1 is built** (the brief, the check, amendments, the plan cap at R0, the call governor and the probability guardrail: see the Built entry of 2026-12-02, on `feat/mastermind-b2`, unmerged, shipping off); **Part 2 stays deferred** (the hedge roles, Track D shadow, HP, R1), gated on Part 1 merged and running, the instrument gate and the operator's ruling; B3 (C2-C4, Track D, the L1 promotion) after that. Hard line 12's CLAUDE.md text (D10) waits for B2; its mechanism, the switch refusal and now the rung blockers, is built. |
 | **Trade ledger web dashboard** (`/ledger`, `/ledger/trades`, `/ledger/ticker/[symbol]`, `/ledger/import`) | **Built (Tasks 13-16 of docs/superpowers/plans/2026-10-05-trade-ledger.md, on `feat/trade-ledger`).** Overview (tiles, cumulative-P&L curve, monthly bars, ticker table), the filterable trades table with CSV export and a trade panel that edits annotations (`ledger_annotate`), the per-ticker drill-down (wheel cost-basis walk, lots, dividends, every trade) and the import page (CSV upload via `ledger_import`, feed status, corporate actions with a mark-reviewed button, import history). All reads go through `GET /ledger/*`; all writes through the command queue. See `web/CLAUDE.md`/`ARCHITECTURE.md` `web/`. |
 | **Trade ledger fence test** (`tests/test_web_fence.py::test_the_trading_path_never_imports_the_ledger`, `::test_the_ledger_never_imports_the_enrichment_layer`, `::test_only_the_ledger_package_writes_the_ledger_tables`) | **Built (Task 17 Step 1).** Asserts `engine/`/`execution/`/`strategies/` never import `src.ledger` or `trade_ledger`, `src/ledger/` imports nothing from `src.claude`, and only `src/ledger/` (plus the ORM definitions in `models.py`) constructs the six ledger-table rows. `test_reporting_never_writes_anything` separately covers `trade_ledger.py`'s no-writes rule. |
 Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_note:` blocks and `config/examples/settings.yaml`'s `watchdog.value_grace_hours` into the private copies (the defaults load without them), then `./ibkr restart` (trading service before the API). |
+
+---
+
+## Built (2026-12-02 — Mastermind B2 Part 1: the brief, record-only)
+
+Plan `docs/superpowers/plans/2026-11-28-mastermind-b2-brief-and-authority.md` (Part 1: Tasks 1-19; spec
+`docs/superpowers/specs/2026-11-12-mastermind-design.md` §5, §9-§12) on `feat/mastermind-b2`. **Unmerged:** the daemons run none of it
+until the merge and `./ibkr restart` (trading processes before the API, so `init_db()` adds the new columns first). **It ships off
+(`mastermind.enabled: false`) and grants Claude nothing:** the new `plan_cap` rung is R0, so the plan input is recorded and never
+applied. Part 2 (the hedge roles) is a separate branch, gated.
+
+- **Built.**
+  1. *The process and its database.* `src/mastermind/` (`brief.py`, `check.py`, `amend.py`, `context.py`, `prompts.py`, `plan.py`,
+     `governor.py`, `questions.py`, `store.py`, `trading_read.py`) and `scripts/run_mastermind.py --kind brief|check|amend`: a one-shot
+     process (no IBKR connection, no clientId) that writes only `data/mastermind.db` (eight `mm_*` tables). The post-close brief
+     (~17:30 ET, plan for the next session), the deterministic 08:45 ET check and amendments (pre-open for the flagged names, and up
+     to two intraday on a trigger), under a per-plan-day call governor (a brief with `1 + brief_retries` calls, three amendments).
+     Validation is per item: an item with no shown reason, an ungrounded number, a bad enum or an unasked name is dropped and counted;
+     a falsifier is a Python level Claude chose from the shown facts, never a number it typed. The launcher schedules it
+     (`scripts/start.py`, `--no-mastermind`, `data/mastermind_scheduler_state.json`, `./ibkr logs mastermind`).
+  2. *The plan input.* `claude_cut` takes a second input, `plan_cap` (`min(det, review_cut, plan_cap)`), read through the trading
+     path's only window `src/common/plan_view.py` at queue time (`notify/sender.py`) and again at send time (`execution/approval.py`),
+     applied only while both the `cut` and `plan_cap` rungs read above R0 and under the cut's own settings. **At R0 every auto-opened
+     put records a `plan_cap_records` row (what the plan, the review and both would have cut) and the deterministic size stands.**
+     `TradeCandidate.plan_input` freezes the queue-time reading for the send-time re-read. The `plan_cap` lever is registered in
+     `claude_rungs` (R0 | R1, pre-registration `b2-v1`, `Lever.prereg`).
+  3. *The pause and the triggers.* The trading process records regime changes, breakers, index shocks and held-name moves
+     (`mastermind_triggers`, `MastermindTriggerRow`); where the plan input applies, a lot waits up to `mastermind.pause_minutes` (20)
+     for an amendment. Inert at R0 and while `mastermind.enabled` is false.
+  4. *The reviewer sees the plan.* `src/claude/plan_context.py` renders today's plan as a labelled `=== PLAN ===` block in the
+     candidate review, with a plan-blind holdout (`mastermind.holdout_pct`, 25, by the scan's id); `review_outcomes` gains
+     `plan_shown` and `plan_brief_id`, `claude_reviews` gains `plan_key` (a reused review never read another plan). The local
+     Ollama reviewer and `/scan TICKER` are shown none.
+  5. *Records and reports.* New `plan`, and richer `blocked` and `repair`, episodes; `python -m scripts.episode_report --lever
+     plan_cap|ease|repair` (`ease` and `repair` have no bar and can never promote); the EOD demotes `plan_cap` under the b1-v1 rules.
+     The `plan_cap` bars (pre-registration `docs/runs/run-2/preregistration-mastermind-b2.md`): at least 60 sessions counted from the
+     first brief; the plan's cap below what the review alone allowed on at least 10 puts over at least 5 days where the review was
+     absent or kept the full size; 4 consecutive passing claim-audit weeks, the newest ended no more than 21 days before the report
+     is built. **The holdout is figures only: no bar reads it** (operator rulings, 2026-12-02).
+  6. *The probability guardrail.* Python's exogenous questions with the market's N(d2) beside Claude's probability, settled from
+     the date's settled close; `python -m scripts.probability_report`. Calibration record only.
+  7. *The views and the surfaces.* `src/common/brief_view.py` (everyone else's read-only window), `GET /claude/plan` and the
+     "Today's plan" card on `/more/claude` (record-only; the `RungsCard` and `EpisodesCard` words for the new levers).
+  8. *Housekeeping.* The hedge capture funnel (`src/hedge/capture.py`'s `Funnel`, the `hedge_capture_funnel` setting,
+     `python -m scripts.hedge_capture_report --funnel`: where an instrument's menu emptied). `tests/test_mastermind_b2_fence.py`
+     and a new test in `tests/test_mastermind_b1_fence.py` (the scan, monitor and notifier only write the review records).
+- **Fixed in B1's record.** The end-of-day run used to record episodes before its repair step built that day's proposals (the only
+  writer), so B1 recorded **no `repair` episode** in its daily flow. `_record_repairs` now takes every unrecorded proposal of a day up
+  to the run's under its own day; the **first run after the merge backfills** from Run 2's boundary.
+- **Deferred on purpose.** Part 2 (the hedge roles: C1 and HP, gated on the instrument gate and the operator's ruling) and B3 (C2-C4,
+  Track D, the L1 promotion). `mm_hp_letters` and `mm_stances` exist in `data/mastermind.db` but nothing writes them yet (Part 2), and
+  `plan_view.hp_letter` is called by nothing. Hard lines 1-12 into CLAUDE.md wait for Part 2.
+- **Known limitations and open items.**
+  1. **The brief's cost and latency at its context are unmeasured until it runs** (Operator to-do 8): the prompt can hold 16,000
+     tokens of facts and a larger prompt than `prompt_max_tokens` is not sent.
+  2. **The pre-market price comes from yfinance** (the 08:45 check's falsifiers and gap flags); a falsifier
+     falls back to the previous close and with neither is `unmeasured`; the gap check has no fallback and never flags without it.
+  3. **The probability guardrail is cut at the Phase 4 ruling if no lever reads it.**
+  4. **The pause lifts after 20 minutes, but an unamended plan cap then still applies** (the lot is judged as before); whether the
+     deterministic answer should drop the cap then is to be decided before `plan_cap` is promoted. Inert at R0.
+  5. **Trigger detection is awaited in the intraday cycle** and, once `mastermind.enabled` is true, makes price calls (SPY, QQQ and
+     each held name): a slow price provider delays the rest of that cycle.
+  6. **A run the launcher kills stays `running`** (read as a missing day, cause `no_plan`) and its in-flight call is not counted
+     against the budget; a killed amendment's triggers are polled again.
+  7. **A cap that binds only at send time is in no episode**, so the tail and posterior rules cannot see its loss. **Demotion reads
+     all windows since Run 2**, does not demote on a window change in paper, and a demoted rung can be promoted again on its old
+     signed report while its window holds (the pre-registrations say a fresh record; no code enforces it).
+  8. **Before `plan_cap` is promoted:** the `=== PLAN ===` header's "Python applies none of it today" must change; numbers in the
+     plan's prose become grounding references for the reviewer's own sentences; the `cut` record counts a plan-set size as the
+     review's applied cut; the blocked menu includes record-only rows (`envelope_record`, `tech_cap_record`, `stacking_record`) and a
+     floor lot's stored "deterministic" value is the let-through lot's.
+  9. **Review reuse costs more calls on plan days:** the plan arm is part of the reuse rule, so about 5 in 8 of otherwise reusable
+     intraday cycles reuse a stored review.
+  10. **The claim audit samples the candidate and roll reviews, never a brief**; the brief's own claims are checked only by the
+      validator's grounding.
+  11. **The route reads `mastermind.db` up to about 40 times a request** (`day_states`), and its `brief`, `check` and `availability`
+      sections come from two stores that can disagree briefly after an amendment; a falsifier state's key is joined by the brief's
+      positional fact id and can be another falsifier's after an amendment whose own snapshot reuses an id.
+  12. **Not yet verified live or in a browser.** No brief, check or amendment has run on a real day; the "Today's plan" card was
+      tested with vitest, tsc and eslint only (no theme or 390 px review, no da-vinci finish review).
+- **Operator to-dos** are the plan's list (also SETUP §23): restart after the merge (trading before the API), copy the `mastermind:`
+  block into the private `settings.yaml` (it ships off), read the pre-registration before turning the brief on, pin
+  `mastermind.model` to a full id if a model update should start a new window, and turn it on only when `python -m
+  scripts.claim_audit report` reads 4 of 4.
 
 ---
 

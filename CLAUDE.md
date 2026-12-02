@@ -28,6 +28,7 @@ read both before making structural changes.
 | **`CLAUDE.md`** | Claude Code | Invariants, conventions, safety rules, change workflow — read before any structural change |
 | **`ib_async_documentation.md`** | Claude and developers | Authoritative IBKR API reference — consult before guessing any ib_async signature |
 | **`docs/runs/run-2/preregistration-mastermind-b1.md`** | Claude and developers | The pre-registration (`b1-v1`) of the B1 records: the lever metric, the valuation rule, the controls, clustering and inference, the bars by class, promotion and demotion (0.95 over at least 20 clusters, the tail rule, breakers), the windows and the blinded claim audit. Fixed once the B1 restart opens the record window: a change is a new version file |
+| **`docs/runs/run-2/preregistration-mastermind-b2.md`** | Claude and developers | The pre-registration (`b2-v1`) of the B2 records (the Mastermind's brief, record-only): the `plan_cap` lever's bars (at least 60 sessions from the first brief; the plan's cap below what the review alone allowed on at least 10 puts over at least 5 days, with no review or a review that kept the full size; four consecutive passing claim-audit weeks, the newest ended no more than 21 days before the report is built; the holdout is figures only), the `ease` and `repair` records (no bar, never promotable), promotion and demotion, the windows. Fixed once the brief is turned on: a change is a new version file |
 | **`docs/runs/`** | Claude and developers | One record per account run (a period of the paper or live account under one rule set, between run-boundary dates): a machine-readable summary, the account curve, attribution, lessons with their status, incidents and what the next run changes. Each run is a folder, `docs/runs/run-N/`: `README.md` is the record, `evidence/logs/` and `evidence/data/` are the committed, scrubbed log excerpts and CSV extracts it cites, and the raw logs and full database copies stay local and git-ignored in `data/runs/run-N/` (two tiers; `MANIFEST.md` there lists them). `docs/runs/README.md` indexes the runs and holds the template. Updated at each run boundary. A record is evidence for a human or the plan, never an input to a gate, weight or size |
 
 ### Mandatory doc-update rule
@@ -59,6 +60,7 @@ row that matches:
 | **New module under `src/value/` or `src/value_ai/`** or a new key in `config/examples/value.yaml` | `ARCHITECTURE.md` `src/value/` section · `SETUP.md` §19 if operator-facing · root `CLAUDE.md` value-fence section if it changes what the package may import · a `rules:` key also bumps `ruleset_version` once v1 is frozen |
 | **New module under `src/hedge/`**, a new envelope module (`shock*`, `engine/envelope.py`, `engine/repair.py`, `execution/stock_orders.py`, `les.py`), or a new `envelope:` / `hedge:` key in `config/examples/risk_limits.yaml` | `ARCHITECTURE.md` folder guide · `SETUP.md` §20 if operator-facing · the deterministic list in `tests/test_regime_fence.py` · root `CLAUDE.md` regime-family or hedge-fence section if it changes what the package may import · a new switch also goes in `src/storage/envelope_switches.py` and `SETUP.md` §20's switch table |
 | **New fact block** (`src/reporting/*_facts.py`, `src/reporting/track_record.py`, `src/analytics/market_state.py`), a change to `src/claude/fact_context.py`, or a new `claude.facts` / `claude.rungs` / `claude.x1_max_per_day` key | `ARCHITECTURE.md` folder guide and data-flow · `SETUP.md` §22 · the fact-layer paragraph in this file's analytics-tiers section · `CONTEXT_MODULES` in `fact_context.py` if it is a context module · `tests/test_regime_fence.py`'s list if it is deterministic tier |
+| **New module under `src/mastermind/`** or a new key under `mastermind:` in `config/examples/settings.yaml` | `ARCHITECTURE.md` Mastermind section and `src/mastermind/` folder guide · `SETUP.md` §23 · the Mastermind paragraph in this file's analytics-tiers section · `tests/test_mastermind_b2_fence.py` (and `tests/test_regime_fence.py`'s list if it is a deterministic-tier module on the trading side) |
 
 The goal: a user reading `README.md` or `ARCHITECTURE.md` should always get an accurate picture
 of the current codebase, not a stale one.
@@ -121,7 +123,16 @@ deterministic size stands. Demotion to R0 is automatic and free (the live startu
 evidence report or `apply_live`, a breaker for any risk-changing lever, the pre-registered posterior and tail
 rules at EOD); promotion needs the P7 gate open, a signed report that meets the pre-registered bars
 (`docs/runs/run-2/preregistration-mastermind-b1.md`) and, in live, `apply_live`. The engine never imports the
-rung store: the sender reads `applies("cut")` and passes a plain bool. Claude still never places, prices,
+rung store: the sender reads `applies("cut")` and passes a plain bool.
+**The cut's second input (Mastermind B2, 2026-12-02): the Mastermind plan's cap.** `claude_cut` now returns
+`min(det, review_cut, plan_cap)`. The cap comes from the Claude-CLI-written plan only (an Ollama, failed or missing plan
+is no plan), read through `src/common/plan_view.py` at queue time and again at send time (`src/execution/approval.py`),
+and is charged against what the name already opened today. It applies only while **both** the `cut` and the `plan_cap`
+rungs read above R0, only to an opening CSP the system auto-opens, only downward, and under the cut's own settings
+(`apply_in_paper`, `apply_live`, the daily breaker); a lot may also wait up to `mastermind.pause_minutes` for an
+amendment, only where the input applies. **`plan_cap` ships at R0, so today the plan input is recorded
+(`plan_cap_records`), never applied.** Its promotion bars are `docs/runs/run-2/preregistration-mastermind-b2.md`'s;
+no other plan field (a stance on a covered call or a roll, the hedge stance, the put-budget letter, Claude's views) reaches an order. Claude still never places, prices,
 gates any other field, or touches a close, a roll or a covered call: its structured roll review can only
 **propose** a close or a let-it-assign to a human (X1, a tap-only button on the roll decision card, sent through
 the existing close path). Every override is recorded in `sizing_actions` (`scripts/sizing_report.py`) and
@@ -273,6 +284,26 @@ is a substring check, so no file under `src/reporting/` may contain the dotted n
 package, not even in a docstring (write "the reasoning layer"). Enforced by
 `tests/test_mastermind_b1_fence.py`, `tests/test_web_fence.py` and `tests/test_regime_fence.py`; a change to any
 module in `fact_context.CONTEXT_MODULES` is a new measurement window.
+
+**The Mastermind (B2, 2026-12) is enrichment with its own database.** `src/mastermind/` (the post-close brief, the 08:45 check,
+amendments) is on `tests/test_eval_skills.py`'s enrichment list and writes only `data/mastermind.db` (its own `MastermindBase`;
+only `src/mastermind/` constructs its rows). It imports nothing from the trading path, the other books, the hedge package, the
+notifier, the ledger, the API or the broker (`ib_async`), and from the reasoning layer only `src.claude.cli` and
+`src.claude.fact_context`; the trading database it reads through one module, `src/mastermind/trading_read.py` (`mode=ro`, plain
+SQL). Nothing outside it imports it, and it never calls Ollama (`scripts/run_mastermind.py` is a one-shot process, no IBKR
+connection, no clientId). **The trading path reads the plan through exactly one window, `src/common/plan_view.py`** (`mode=ro`,
+plain SQL, imports only `src.common.config`; deterministic tier, on `tests/test_regime_fence.py`'s list; it returns only
+clamped integers, enums and letters, for today's ET date, from CLI-written rows that did not fail), as the sender and the
+send-time pass of `approval.py` do. **Everyone else reads `src/common/brief_view.py`** (the same pattern, enrichment-side:
+the episode recorder, the API, the reports, `src/claude/plan_context.py`), which `engine/`, `execution/`, `strategies/` and the
+hedge package never name. `src/claude/plan_context.py` (the reviewer's `=== PLAN ===` block and the plan-blind holdout) is
+enrichment tier: prompt text only, labelled as a language model's prose. The two trading-side stores, `src/storage/plan_caps.py`
+(the availability log, `plan_cap_records`) and `src/storage/mastermind_triggers.py` (the intraday triggers), are deterministic
+tier and may not import the Mastermind. Nothing on the trading path reads a plan item, a brief or a view to decide anything
+but the cap above, and the scan, the monitor and the notifier only **write** the review records
+(`review_outcomes.record`). Enforced by `tests/test_mastermind_b2_fence.py`, `tests/test_mastermind_b1_fence.py`,
+`tests/test_regime_fence.py` and `tests/test_eval_skills.py`. A change to the brief's prompt file, the configured model or effort, or the fact blocks is a new
+measurement window for `plan_cap` (pre-registration section 12).
 
 The trap: `analytics/fair_value.py` produces the ideal-price zone, and its output reaches the
 deterministic layer through **two different fields of the same `IdealZone`, doing two different

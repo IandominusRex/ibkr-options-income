@@ -670,12 +670,13 @@ python -m scripts.start
 ```
 
 Logs are written to `logs/approval.log`, `logs/monitor.log`, `logs/api.log`,
-`logs/research.log`, `logs/spreads.log`, `logs/news.log` and `logs/value.log`. Stop with Ctrl-C (only when run in a
+`logs/research.log`, `logs/spreads.log`, `logs/news.log`, `logs/value.log` and (once the Mastermind is on, §23) `logs/mastermind.log`. Stop with Ctrl-C (only when run in a
 terminal; under `./ibkr`, use `./ibkr stop`). Flags: `--no-monitor`, `--no-approval`, `--no-api`,
 `--no-research`, `--no-spreads`, `--no-news`, `--no-value`, each skipping one service (`--no-eod` skips the
 built-in EOD scheduler — see §7). The news service (§17) holds no IBKR connection and starts by
 default; set `enabled: false` in `config/news.yaml` (it then idles) or pass `--no-news`. The value
 service (§19) holds no IBKR connection either and scores once a night; `--no-value` skips it.
+The Mastermind (§23) is not a daemon: while `mastermind.enabled` is true the launcher spawns its one-shot runs on a schedule; `--no-mastermind` skips them.
 
 > The web API and research worker need the `web` extra (`pip install -e ".[web,dev]"`, §6a)
 > and `WEB_API_TOKEN`/`SEC_CONTACT_EMAIL` in `.env`. If you haven't set those up yet, pass
@@ -2748,7 +2749,7 @@ answer and is recorded too. With roll execution disabled the card says the butto
 
 A lever's rung is Claude's authority over one decision, stored in the database. `python -m scripts.claude_rungs show` prints
 them: `cut` ships at R1 (the existing reduce-only cut; paper applies it, live records it), `select`, `exits` and `repair`
-at R0 (record only). **No rung moves up without the P7 gate open and a signed report.** Promotion needs (1) the P7 stabilisation
+at R0 (record only); the Mastermind's `plan_cap` (§23) also ships at R0. **No rung moves up without the P7 gate open and a signed report.** Promotion needs (1) the P7 stabilisation
 gate open, (2) an episode report that meets the pre-registered bars and that you have signed with `sign-off`, matching the
 current prompt window, and (3) in live, the lever's `apply_live`. `promote` prints whatever blocks it and writes nothing while
 anything does, even with `--yes`. **Demotion is free and automatic**: at a live restart without evidence, while a breaker
@@ -2787,7 +2788,7 @@ record for a human: it never feeds a gate.
 
 | Command | What it does |
 |---|---|
-| `python -m scripts.episode_report --lever cut\|exits [--since D] [--until D] [--out-dir DIR]` | The decision-episode report above. Reads the trading DB; writes only its two files; promotes nothing. |
+| `python -m scripts.episode_report --lever cut\|exits [--since D] [--until D] [--out-dir DIR]` | The decision-episode report above (`plan_cap`, `ease` and `repair` are §23's). Reads the trading DB; writes only its two files; promotes nothing. |
 | `python -m scripts.claude_rungs show\|promote\|demote\|sign-off` | Show, promote, demote and sign off Claude's rungs (`--lever`, `--to`, `--reason`, `--report`, `--by`; every write needs `--yes`). Promotion is refused while anything blocks it. |
 | `python -m scripts.claim_audit sample\|record\|report` | The weekly blinded claim audit above. |
 | `python -m scripts.run_boundary mark --run 1 ...` | Now accepts Run 1 after Run 2 (see §21). |
@@ -2801,6 +2802,131 @@ record for a human: it never feeds a gate.
 5. Spot-check the retail-sales dates in `config/macro_calendar.yaml` against census.gov (and the BLS dates its header already owes).
 6. One week later, `python -m scripts.claude_usage --since <restart date>`: expect a candidate review at 10.5K tokens of context or less and a roll review at 4.7K or less.
 7. Weekly, the claim audit above. Whenever you are curious, never as a gate, the episode report.
+
+## 23. The Mastermind (B2): the brief, record-only
+
+The Mastermind is a second Claude call that runs outside the trading path. **After the close** it reads the same fact layer
+as the reviews (§22) over the names you hold or may trade, plus Python's own lists of the day's blocked and trimmed lots and
+open repair proposals, and writes **a plan for the next session**: one stance per name (`add`, `hold` with a number of new
+lots, `no_adds` or `reduce`), the reasons, falsifiers (a Python level that would break the thesis), a few probability
+questions (below) and notes to you. At **08:45 ET** a deterministic check (no model) asks whether anything overnight broke
+the plan: a falsifier's level, a High-impact release that missed its consensus, an earnings date today, a gap of
+`mastermind.gap_atr` ATR. If it flags a name, one **amendment** call rewrites that name's item. Between 09:30 and 15:00 ET a
+regime change, a circuit breaker, an SPY or QQQ drop of `mastermind.index_shock_pct` percent or a held name's move of
+`mastermind.name_move_atr` ATR can cause up to two more amendments. A plan never carries over: each is for one session.
+Nothing the Mastermind writes is a number Claude typed into a gate: a falsifier is a level Python showed, a menu answer is a
+letter Python offered, and a sentence with a number no shown fact carries is dropped. **It ships off** (`mastermind.enabled:
+false`): with it off the launcher schedules nothing, the process exits at once and the trading process records no triggers.
+
+### What it changes: nothing, until you promote it
+
+The plan reaches the trading path through one read-only window and one rung. **The `plan_cap` rung ships at R0**, so a plan's
+cap on new cash-secured puts is only **recorded**: every auto-opened put gets a `plan_cap_records` row (what the plan allowed,
+what the review allowed, what each would have cut), at queue time and again at send time, and **the deterministic size
+stands.** At R0 nothing a brief writes changes a size, a price, a gate or an order. What the plan *is* used for today: the candidate reviewer is shown the plan as labelled prose (a
+`=== PLAN ===` block) in three scans out of four (`mastermind.holdout_pct` of scans, 25, are held out, so the record can say
+whether the reviewer anchors on it; the local Ollama reviewer is shown none, and neither is `/scan TICKER`), and the EOD
+records what each plan, blocked-lot and repair view would have done (the `plan`, `blocked` and `repair` episodes of §22).
+
+**What promotion would take.** `plan_cap` is promoted only by your commands, under pre-registration `b2-v1`
+(`docs/runs/run-2/preregistration-mastermind-b2.md`), and the plan then becomes a second input to the existing cut
+(`min(Python's size, the review's cut, the plan's cap)`):
+
+1. the P7 stabilisation gate open (§21);
+2. `python -m scripts.episode_report --lever plan_cap` says `bars_met: true`: at least 100 scored plan episodes with a
+   lower bound above 0 against every control (the §22 bars), **at least 60 sessions counted from the first brief**, the plan's
+   cap below what the review alone allowed on **at least 10 puts over at least 5 days** where the review was absent or kept
+   the full size, and **4 consecutive passing claim-audit weeks, the newest ended no more than 21 days before the report is
+   built** (build it when you are about to sign). The holdout's two groups are printed as figures only; no bar reads them;
+3. `python -m scripts.claude_rungs sign-off --lever plan_cap --report PATH --by NAME --yes`, then `promote --lever plan_cap --to R1 --reason TEXT --yes` (§22);
+4. in live, `claude_cut.apply_live: true` (the one flag covers both inputs). The cut's other settings still apply
+   (`apply_in_paper`, the daily breaker), and the `cut` rung must also read above R0.
+
+Demotion is free and automatic, as for `cut`: the EOD applies the posterior and tail rules to the `plan` episodes. The
+reports `--lever ease` (Claude's view on lots the system blocked or trimmed) and `--lever repair` (Claude's endorsement
+of a repair proposal; a proposal stays tap-only at every level) are **records with no bar and can never promote**.
+
+**The pause (only once promoted).** When the plan input applies to a lot, an intraday trigger on its name holds the lot back
+for up to `mastermind.pause_minutes` (20) while an amendment is awaited; an amendment ends it at once. At R0 nothing pauses.
+After the 20 minutes the lot is judged as before, the unamended cap included (inert at R0).
+
+### Turning it on
+
+1. **Only when `python -m scripts.claim_audit report` reads `consecutive passing weeks: 4 of 4`** (§22). The record that says
+   whether to trust a Claude-written plan has to start from a reviewer whose claims have been checked.
+2. Copy the `mastermind:` block from `config/examples/settings.yaml` into your private `config/settings.yaml` and set
+   `enabled: true`. Every key has a code default equal to the shipped value.
+3. **The model.** `mastermind.model` ships as the alias `opus`: when the alias moves to a newer model your record carries on
+   in the same measurement window. **Set it to a full model id if you want a model update to start a new window.** The
+   window is the model as configured, the effort, the prompt file and the fact blocks (so a change to any starts a new one;
+   leave `holdout_pct`, `max_new_lots` and the cut's settings alone while the record runs).
+4. `./ibkr restart` (trading service first). The launcher then logs `Mastermind on trading days (ET): brief 17:30, check
+   08:45, ...`.
+
+| Key (`mastermind:`) | Ships | Meaning |
+|---|---|---|
+| `enabled` | `false` | Off: nothing is scheduled and the process exits at once |
+| `db_url` | `sqlite:///data/mastermind.db` | Its own SQLite file (never the trading database) |
+| `brief_time` / `check_time` / `amend_deadline` | `17:30` / `08:45` / `09:20` | ET, on trading days: the post-close brief, the pre-open check, and the time after which a pre-open amendment is recorded `late` and not made |
+| `intraday_from` / `intraday_until` / `trigger_poll_minutes` | `09:30` / `15:00` / `5` | The window in which the launcher polls for an intraday trigger, and how often |
+| `model` / `effort` / `degrade_model` | `opus` / `high` / `""` | The model and effort of every call. `degrade_model` is one retry on a usage limit only (its answers are a window of their own); empty means none |
+| `timeout_seconds` / `run_timeout_minutes` | `420` / `20` | One call's timeout; the launcher kills a run past the second |
+| `brief_retries` / `amendments_per_day` / `intraday_amendments_per_day` | `1` / `3` / `2` | The call budget per plan day. A retry spends the budget; past it a run records `missing` (`budget`) and calls nothing |
+| `pause_minutes` | `20` | The pause above (0 to 20) |
+| `holdout_pct` | `25` | The share of scans whose reviewer is shown no plan |
+| `max_new_lots` | `20` | The clamp on a `hold` item's number of new lots |
+| `facts_max_tokens` / `prompt_max_tokens` | `16000` / `40000` | The fact blocks in the brief (0 shows none); a larger prompt is not sent |
+| `gap_atr` / `name_move_atr` / `index_shock_pct` | `1.5` / `2.0` / `2.0` | The 08:45 gap and the intraday triggers |
+| `probability_questions` | `5` | The guardrail's count per brief (0 to 10) |
+| `workdir` | `~/.cache/ibkr-mastermind` | Where the headless calls run: it must be outside the repo (config load refuses a path inside it) |
+
+### The schedule and the log
+
+On a trading day the launcher spawns `python -m scripts.run_mastermind --kind brief` at or after 17:30 ET (the plan is for the
+**next** session), `--kind check` at or after 08:45, and `--kind amend` every `trigger_poll_minutes` between 09:30 and 15:00
+(an idle poll calls nothing and writes no row). At most one run is alive at a time. Each of the brief and the check is
+spawned once a day (`data/mastermind_scheduler_state.json`, git-ignored): a restart does not fire it twice, and one missed
+while the launcher was down runs when it starts (a check caught up after 09:20 records `late` and calls nothing). Tail the
+runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scripts.run_mastermind` by hand against the live
+`data/mastermind.db`: the launcher owns its schedule.
+
+### Reading it
+
+* **The "Today's plan" card** on **More > What Claude knows** (`/more/claude`): the day's plan state and cause, each name's
+  stance in words (`No new puts`, `Hold: up to 2 new lots`, `Add: recorded, no effect`), the 08:45 check's flags, the plan's
+  availability counts, a 20-day strip of which sessions had a plan, and the header "record-only". It reads `GET /claude/plan`.
+  With the Mastermind off it says so and not "no plan".
+* **The reports.** `python -m scripts.episode_report --lever plan_cap|ease|repair` (§22; the file names the window and each
+  bar). The pre-registration is fixed once the brief is turned on: a change is a new version file.
+* **The probability guardrail.** `python -m scripts.probability_report [--since D]`: each brief asks a few exogenous questions
+  ("does the name close at or above this level in five sessions"), stores Claude's probability beside the market's N(d2),
+  Python settles each at its date's settled close, and the report prints Claude's Brier score against the market's, the
+  skill, the resolution and a reliability table. **Claude is never shown the market's number, and the report feeds nothing**:
+  it is cut at the Phase 4 ruling if no lever reads it.
+* **The hedge capture funnel** (a diagnostic for the hedge's instrument gate). `python -m scripts.hedge_capture_report --funnel`
+  prints, per hedge instrument, the stage the last quote capture reached and every count behind it (stored in
+  `system_settings` as `hedge_capture_funnel`), so an empty menu names where it emptied.
+
+### Scripts
+
+| Command | What it does |
+|---|---|
+| `python -m scripts.run_mastermind --kind brief\|check\|amend` | The Mastermind's one-shot run. **Spawned by the launcher; never by hand on the live database.** No IBKR connection, no clientId; writes only `data/mastermind.db`; exits 0 at once when disabled. |
+| `python -m scripts.probability_report [--since D]` | The guardrail's calibration report above. Reads `data/mastermind.db` read-only. |
+| `python -m scripts.episode_report --lever plan_cap\|ease\|repair` | The b2-v1 reports (see §22 for `cut` and `exits`). |
+| `python -m scripts.hedge_capture_report --funnel` | The capture funnel per instrument; writes nothing. |
+| `python -m scripts.start --no-mastermind` | The launcher without the Mastermind's scheduled runs. |
+
+### After the merge: your checklist (B2 Part 1)
+
+1. `./ibkr restart`, **trading processes first** so `init_db()` adds the new columns (`review_outcomes.plan_shown` and `plan_brief_id`,
+   `claude_reviews.plan_key`) and tables (`plan_cap_records`, `mastermind_triggers`) before the API reads them. The reviewer's
+   prompt and the fact context changed, so a new `cut` measurement window opens at this restart.
+2. Copy the `mastermind:` block into your private `config/settings.yaml`; leave
+   `enabled: false` until the audit reads 4 of 4.
+3. Read `docs/runs/run-2/preregistration-mastermind-b2.md` before turning the brief on: after that it is fixed.
+4. When you turn it on, pin `mastermind.model` to a full id if you want an update to start a new window, and watch
+   `./ibkr logs mastermind` for the first brief's cost and latency (`python -m scripts.claude_usage`).
 
 ## Troubleshooting
 
@@ -2828,6 +2954,11 @@ record for a human: it never feeds a gate.
 | Telegram says *"New cash-secured puts and covered calls are on hold. The market-regime settings in config/risk_limits.yaml are invalid (…)"* (at start-up, or once a day from the order poll) | A typed block (`regime:`, `leveraged_sizing:`, `cc_timing:` or `claude_cut:`) has a mistyped key or a bad value, or a strategy's `delta_min` was raised to the cap of a guard (`regime.bottoming.signal_delta_max` or `cc_timing.breakout.delta_max`), so no put or call can be sent without its limits | Fix the key or value (the alert names the block), compare with `config/examples/risk_limits.yaml`, and restart the trading service. Meanwhile queued rolls still go, and profit-takes and loss exits are not affected; queued puts and calls wait and expire at their TTL |
 | The What Claude knows page shows "no news service" or empty sections | The news service has not run since the restart, `data/news.db` has no picture or dossier tables yet, or the API started before them | Restart in the §18 order and wait one refresh; the regime and the limits show either way |
 | A review card lost a sentence, or a roll review's evidence list is shorter than the model wrote | Grounding removed a number the prompt did not show (or a fact id the call never showed): Claude's training-time figures never reach a card (Mastermind B1, §22) | Working as designed. The count is on the call's `review_outcomes` row (`ungrounded`, `invalid_ids`) and the web page `/more/claude`; a call whose context was stale shows `STALE since ...; not shown` for that block and cites nothing from it |
+| No plan on the "Today's plan" card for a session (the card says why, or "no plan, no brief was run") | The Mastermind is off (`mastermind.enabled: false`; the card says "The Mastermind is off"), the launcher was started with `--no-mastermind` or was down at 17:30 and has not caught up, or the brief produced nothing: a timeout, a CLI error, an unreadable reply, an over-long prompt, a spent call budget or a usage limit | `./ibkr logs mastermind` for the run. Every run is a row in `data/mastermind.db` (`mm_runs`: its status and `cause`; read it with `sqlite3 -readonly data/mastermind.db "select kind, day, status, cause, detail from mm_runs order by id desc limit 10"`). The trading system ran as it would without a plan; nothing to fix unless a cause repeats. A `timeout` or `oversize` repeating means `mastermind.timeout_seconds` or `prompt_max_tokens` (and the facts' size) needs a look |
+| `mm_runs` shows a run stuck at `running`, or the launcher logged `mastermind exceeded 20 min - killed` | The run was killed (by the launcher's `run_timeout_minutes`, a restart or a crash) before it recorded its end. It reads as a missing day (cause `no_plan`) and its in-flight call is not counted against the budget | Nothing to repair. The launcher marked the brief's or check's slot used when it spawned it, so it does not fire again that day; the next scheduled run is independent |
+| `claim_audit report` says fewer than 4 weeks and the `plan_cap` report shows `claim_audit_4_recent_weeks: false` although you passed 4 weeks | The 4 passing weeks must be in a row, ending at the newest answered week, and the newest must have ended no more than 21 days before the report is built | Sample and answer the latest week (§22), then build the report again |
+| `scripts.claude_rungs promote --lever plan_cap` is refused | The P7 gate reads shut (it always does in a live process), the report is not the `plan_cap` report under `b2-v1`, its window is not the current one (a prompt, model, effort or fact-block change since), it says `bars_met: false`, or in live `claude_cut.apply_live` is false | The refusal prints each blocker and writes nothing. Promotion is never forced |
+| `hedge_capture_report --funnel` shows `no funnel stored yet` for an instrument | No capture has run since this build, or the instrument's last capture raised before it had counted anything (no expiry in the window, nothing wanted): then the older funnel stays and the capture's own error line is the cause | Wait for the next capture session; `./ibkr logs approval` has the error |
 | No posts in the News topic | The news service is not running, `TELEGRAM_THREAD_NEWS` is wrong, or every source is failing | `./ibkr logs news`; `GET /news/status` (heartbeat age, last successful poll per source); `python -m scripts.news_probe`. With `TELEGRAM_BOT_TOKEN`/`CHAT_ID` unset the service still stores posts (the web `/news` page shows them) but sends nothing |
 | News cards end with *"🧠 off (daily cap)"* | `news.llm.max_calls_per_day` (40) is used up for the ET day | Raise it in `config/news.yaml`, or accept deterministic cards until midnight ET. *"🧠 unavailable"* instead means both LLM backends failed or returned invalid JSON twice |
 | A macro card keeps *"📈 reaction pending (data delayed)"* | yfinance futures/intraday bars lag ~10 minutes; after `reaction.max_wait_min` (35) the card is finished with whatever bars exist | Raise `reaction.max_wait_min` if it happens on most releases |
