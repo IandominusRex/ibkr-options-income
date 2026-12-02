@@ -1257,6 +1257,28 @@ then the names), so da-vinci's structure workshop was skipped: pinned beats roll
   to the next rung as a list); Claim audit (weeks newest first with counts and a Passed / Failed word, a week with
   an unanswered sample is a hatched Pending, and "n of 4 consecutive passing weeks"). Every figure is Python's and
   an absent figure is a hatched n/a, never a zero. No lime, no control, no new token.
+- **TODAY'S PLAN (2026-12-02, plan 2026-11-28-mastermind-b2 Task 18):** a fifth Mastermind card appended after Claim
+  audit, reading its own route (`/claude/plan`), so it failing is a sentence in its own card. The header is "Today's
+  plan" with the plan day ("Wed, Dec 2") and a neutral word "Record only" at the right, and the sentence under it says
+  the plan changes no size, no gate and no order. When the Mastermind is off (`mastermind.enabled` false, the shipped
+  state) a flag word "The Mastermind is off" says so, and no "No plan for this day" appears: every day would read so
+  for the wrong reason. A day with a plan says "Plan in place", Claude's thesis (labelled as Claude's), the regime
+  it reads, and figure lines for the brief (model and effort, when it was written, how long it took, what it cost; a
+  figure not measured is a hatched n/a, never zero or $0.00). Each item is a row: the ticker, its stance in words ("No
+  new puts", "Hold: up to 2 new lots", "Add: recorded, no effect", "No new puts, and a wish to hold less"), "Until Dec
+  4" / "Until a scheduled event" / "Until the day ends", and "Wrong if gex.SPY.put_wall is below 590.00" (a hatched
+  n/a when the item named none). A day with none says "No plan for this day" and why in words (the day's call budget
+  was spent, no brief was run, an amendment came too late), then that the deterministic system runs the day alone.
+  Below it the 08:45 check (its time, each flag as "NVDA: gap" with its detail, "No flag was raised", each falsifier
+  with a word Held, Fired in flag amber, or Not measured on the hatch, and "Could not read: news"; no check is a
+  hatched n/a and "No check has run for this day"), the availability counts as figure lines ("Where the plan would bind":
+  sessions, puts considered, puts the plan would have cut below the review, and of them where the review had not cut;
+  all four a hatched n/a before the first session) and the strip of the last 20 plan days: 20 small cells, solid ink for a
+  plan and hatched for none, each named for assistive technology ("Nov 14: no plan, the day's call budget was spent"),
+  with the first and last date under it, a legend and "A plan on 18 of the last 20 days." State is texture and words,
+  never colour alone. Nothing here carries a brief's own ids. The record card and the rungs card also gained the plan's
+  cap, the blocked-lot view and repair proposals in words, and a record that no bar can grant (the blocked-lot view,
+  repair) reads "Record only" with why, not "Bars not met". No lime, no control, no new token.
 
 ## Agent Prompt Guide
 
@@ -1297,6 +1319,13 @@ sibling keys; re-run the check after edits.
   legacy pages that Parts 2-4 have yet to restyle.
 
 ## Decision Log
+
+- 2026-12-02: **Today's plan on What Claude knows** (plan 2026-11-28-mastermind-b2 Task 18). Added `PlanCard` (Surfaces,
+  What Claude knows) after Claim audit, with `plan.ts` (the words: stances, causes, units) and a `usePlan` hook. Extends an
+  existing surface, so no structure workshop and no new route. The 20-day strip is solid against hatched, so state never
+  rests on colour; an unmeasured figure is a hatched n/a. The episodes and rungs cards name the three new levers (the
+  plan's cap, blocked lots, repair proposals) and say "Record only" for a record no bar can grant. No new token, colour,
+  font, radius or elevation.
 
 - 2026-11-25: **Four Mastermind B1 sections on What Claude knows** (plan 2026-11-20-mastermind-b1 Task 28). Added
   `KnowledgeCard`, `EpisodesCard`, `RungsCard` and `AuditCard` (Surfaces, What Claude knows) after Names. Extends an

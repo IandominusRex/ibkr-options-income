@@ -12,6 +12,7 @@ import { EpisodesCard } from "./EpisodesCard";
 import { KnowledgeCard } from "./KnowledgeCard";
 import { NamesCard } from "./NamesCard";
 import { PictureCard } from "./PictureCard";
+import { PlanCard } from "./PlanCard";
 import { RegimeCard } from "./RegimeCard";
 import { RungsCard } from "./RungsCard";
 import { useClaudeContext } from "./useClaudeContext";
@@ -80,6 +81,7 @@ export function ClaudeContextPage() {
           <EpisodesCard />
           <RungsCard />
           <AuditCard />
+          <PlanCard />
         </>
       ) : (
         <Loading />

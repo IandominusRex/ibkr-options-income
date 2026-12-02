@@ -69,6 +69,10 @@ const BAR_LABEL: Record<string, string> = {
   down_leg_ge_10: "At least 10 sessions in a down leg",
   up_or_calm_leg_ge_10: "At least 10 sessions in an up or calm leg",
   one_window: "One measurement window",
+  // The plan's cap (pre-registration b2-v1, section 9).
+  sessions_ge_60: "At least 60 sessions of record",
+  binds_where_review_did_not: "The plan bound on at least 10 puts over at least 5 days where the review did not",
+  claim_audit_4_recent_weeks: "Four passing weeks of the claim audit in a row, the newest ending within 21 days",
 };
 
 /** A bar's name in words ("lower_gt_0_vs_placebo" reads "Lower bound above 0 against placebo"). */

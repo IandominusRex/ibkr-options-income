@@ -6,11 +6,23 @@ import { shortDay, signedNumber } from "./format";
 import { useEpisodes } from "./useClaudeContext";
 import type { EpisodeCounts } from "./types";
 
-const LEVER_LABEL: Record<string, string> = { cut: "Size cut on new puts", exits: "Roll and close decisions" };
+const LEVER_LABEL: Record<string, string> = {
+  cut: "Size cut on new puts",
+  exits: "Roll and close decisions",
+  plan_cap: "The plan's cap on new puts",
+  ease: "Blocked lots Claude would let through",
+  repair: "Repair proposals",
+};
+// A lever whose record no bar can grant (pre-registration b2-v1, section 2): said in words, with no bar list.
+const NO_BAR: Record<string, string> = {
+  ease: "No bar can grant this: Claude never gains the power to let a blocked lot through.",
+  repair: "No bar can grant this: every repair is a tap, at every level of autonomy.",
+};
 const KIND_LABEL: Record<string, string> = {
   entry: "Entries",
   roll: "Rolls",
-  blocked: "Blocked",
+  plan: "Plan caps",
+  blocked: "Blocked lots",
   repair: "Repairs",
 };
 const POLICY_LABEL: Record<string, string> = {
@@ -39,7 +51,7 @@ function windowLine(w: EpisodeReport["window"]): string {
     .join(", ")}.`;
 }
 
-function Report({ r }: { r: EpisodeReport }) {
+function Report({ r, lever }: { r: EpisodeReport; lever: string }) {
   const when = r.since && r.until ? `${shortDay(r.since)} to ${shortDay(r.until)}` : null;
   return (
     <div>
@@ -85,22 +97,31 @@ function Report({ r }: { r: EpisodeReport }) {
           { label: "Longest up or calm leg", value: count(r.legs.upOrCalm), unknown: r.legs.upOrCalm === null },
         ]}
       />
-      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-        {r.barsMet === null ? (
-          <span className="hatch px-1.5 text-unknown">n/a</span>
-        ) : (
-          <StatusWord tone={r.barsMet ? "neutral" : "flag"}>{r.barsMet ? "Bars met" : "Bars not met"}</StatusWord>
-        )}
-        <span className="text-muted">The pre-registered bars, all of which must hold.</span>
-      </div>
-      <ul aria-label="Bars" className="mt-2">
-        {r.bars.map((b) => (
-          <li key={b.name} className="flex items-baseline gap-2 border-t border-border py-1.5 text-sm first:border-t-0">
-            <span className="w-14 flex-none text-[0.8125rem] font-semibold text-muted">{b.met ? "Met" : "Not met"}</span>
-            <span className="min-w-0 break-words">{barLabel(b.name)}</span>
-          </li>
-        ))}
-      </ul>
+      {r.bars.length === 0 ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          <StatusWord>Record only</StatusWord>
+          <span className="text-muted">{NO_BAR[lever] ?? "No bar applies to this record."}</span>
+        </div>
+      ) : (
+        <>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            {r.barsMet === null ? (
+              <span className="hatch px-1.5 text-unknown">n/a</span>
+            ) : (
+              <StatusWord tone={r.barsMet ? "neutral" : "flag"}>{r.barsMet ? "Bars met" : "Bars not met"}</StatusWord>
+            )}
+            <span className="text-muted">The pre-registered bars, all of which must hold.</span>
+          </div>
+          <ul aria-label="Bars" className="mt-2">
+            {r.bars.map((b) => (
+              <li key={b.name} className="flex items-baseline gap-2 border-t border-border py-1.5 text-sm first:border-t-0">
+                <span className="w-14 flex-none text-[0.8125rem] font-semibold text-muted">{b.met ? "Met" : "Not met"}</span>
+                <span className="min-w-0 break-words">{barLabel(b.name)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }
@@ -152,7 +173,7 @@ export function EpisodesCard() {
               return (
                 <li key={l.lever} className="border-t border-border py-3 first:border-t-0">
                   <h3 className="text-sm font-bold">{LEVER_LABEL[l.lever] ?? cap(l.lever)}</h3>
-                  {report ? <Report r={report} /> : <p className="mt-1 text-sm">No report yet.</p>}
+                  {report ? <Report r={report} lever={l.lever} /> : <p className="mt-1 text-sm">No report yet.</p>}
                 </li>
               );
             })}

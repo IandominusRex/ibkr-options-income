@@ -9,6 +9,7 @@ const LEVER_LABEL: Record<string, string> = {
   select: "Pick from the menu",
   exits: "Roll and close exits",
   repair: "Repair proposals",
+  plan_cap: "The plan's cap on new puts",
 };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 

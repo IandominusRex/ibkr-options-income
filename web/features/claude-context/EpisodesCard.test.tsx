@@ -145,6 +145,72 @@ describe("Episodes card", () => {
   });
 });
 
+describe("the Mastermind B2 levers", () => {
+  const plain = (over: Record<string, unknown>) => report({ bars: {}, bars_met: false, ...over });
+
+  it("names the three new levers in words", async () => {
+    serve(
+      base({
+        levers: [
+          { lever: "plan_cap", report: null },
+          { lever: "ease", report: null },
+          { lever: "repair", report: null },
+        ],
+      }),
+    );
+    await screen.findByRole("heading", { name: "The plan's cap on new puts" });
+    expect(screen.getByRole("heading", { name: "Blocked lots Claude would let through" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Repair proposals" })).toBeInTheDocument();
+  });
+
+  it("says a record with no bar is record only, instead of bars not met", async () => {
+    serve(
+      base({
+        levers: [
+          { lever: "ease", report: plain({ lever: "ease", grant: "never (D9)" }) },
+          { lever: "repair", report: plain({ lever: "repair", grant: "tap-only (P10)" }) },
+        ],
+      }),
+    );
+    await screen.findByRole("heading", { name: "Blocked lots Claude would let through" });
+    const ease = lever("Blocked lots Claude would let through");
+    expect(ease.getByText("Record only")).toBeInTheDocument();
+    expect(ease.getByText("No bar can grant this: Claude never gains the power to let a blocked lot through.")).toBeInTheDocument();
+    expect(ease.queryByText("Bars not met")).toBeNull();
+    expect(ease.queryByRole("list", { name: "Bars" })).toBeNull();
+    const repair = lever("Repair proposals");
+    expect(repair.getByText("No bar can grant this: every repair is a tap, at every level of autonomy.")).toBeInTheDocument();
+  });
+
+  it("still lists the bars of the plan's cap", async () => {
+    serve(
+      base({
+        levers: [
+          {
+            lever: "plan_cap",
+            report: report({ lever: "plan_cap", bars: { sessions_ge_60: false, binds_where_review_did_not: true } }),
+          },
+        ],
+      }),
+    );
+    await screen.findByRole("heading", { name: "The plan's cap on new puts" });
+    const rows = within(lever("The plan's cap on new puts").getByRole("list", { name: "Bars" }))
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(rows).toEqual([
+      "Not metAt least 60 sessions of record",
+      "MetThe plan bound on at least 10 puts over at least 5 days where the review did not",
+    ]);
+  });
+
+  it("counts the plan and blocked episodes in words", async () => {
+    serve(base({ counts: { plan: { recorded: 3, resolved: 2, missing_by_cause: {} }, blocked: { recorded: 1, resolved: 0, missing_by_cause: {} } } }));
+    const counts = within(await screen.findByRole("group", { name: "Episodes recorded" }));
+    expect(counts.getByText("Plan caps").nextSibling?.textContent).toBe("3 recorded, 2 resolved");
+    expect(counts.getByText("Blocked lots").nextSibling?.textContent).toBe("1 recorded, 0 resolved");
+  });
+});
+
 describe("readReport", () => {
   it("reads anything that is not an object as no report", () => {
     expect(readReport(null)).toBeNull();
@@ -169,6 +235,10 @@ describe("barLabel", () => {
   it("names the pre-registered bars in words and leaves an unknown one as it is", () => {
     expect(barLabel("lower_gt_0_vs_dumb")).toBe("Lower bound above 0 against dumb");
     expect(barLabel("one_window")).toBe("One measurement window");
+    expect(barLabel("sessions_ge_60")).toBe("At least 60 sessions of record");
+    expect(barLabel("claim_audit_4_recent_weeks")).toBe(
+      "Four passing weeks of the claim audit in a row, the newest ending within 21 days",
+    );
     expect(barLabel("something_new")).toBe("something_new");
   });
 });

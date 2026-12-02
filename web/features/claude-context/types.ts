@@ -32,3 +32,10 @@ export type EpisodeCounts = S["EpisodeCountsOut"];
 export type Rung = S["RungOut"];
 export type Audits = S["AuditsResponse"];
 export type WeekVerdict = S["WeekVerdictOut"];
+
+// Mastermind B2 (plan Task 17/18): today's plan, record-only.
+export type Plan = S["PlanResponse"];
+export type PlanItem = S["PlanItemOut"];
+export type PlanCheck = S["PlanCheckOut"];
+export type PlanDay = S["PlanDayOut"];
+export type PlanAvailability = S["PlanAvailabilityOut"];

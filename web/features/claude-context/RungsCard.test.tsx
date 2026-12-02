@@ -25,6 +25,7 @@ const data: Rung[] = [
   }),
   rung("exits", { granted_rung: "X2", source: "breaker", set_at: "2026-11-24T21:00:00Z" }),
   rung("repair", { granted_rung: "R5-R", blockers: ["repair has no apply_live flag"] }),
+  rung("plan_cap", { granted_rung: "R1", blockers: ["no signed evidence report"] }),
 ];
 
 const serve = (d: Rung[]) => renderWithQuery(<RungsCard />, { "/claude/rungs": d });
@@ -46,6 +47,12 @@ describe("Rungs card", () => {
     serve(data);
     await screen.findByRole("heading", { name: "Roll and close exits" });
     expect(row("Roll and close exits").getByText("Set by breaker, Nov 24, 4:00 PM ET.")).toBeInTheDocument();
+  });
+
+  it("names the plan's cap lever in words", async () => {
+    serve(data);
+    await screen.findByRole("heading", { name: "The plan's cap on new puts" });
+    expect(row("The plan's cap on new puts").getByText("Rung R0")).toBeInTheDocument();
   });
 
   it("lists the blockers to the next rung", async () => {

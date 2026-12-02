@@ -905,6 +905,12 @@ features/claude-context/  What Claude knows (read-only): ClaudeContextPage (reac
                     RungsCard (`GET /claude/rungs`: rung as a word, top rung, source and time, the
                     blockers as a list) and AuditCard (`GET /claude/audits`: weeks newest first with
                     counts and Passed / Failed / hatched Pending, and "n of 4 consecutive passing weeks").
+                    Mastermind B2 (2026-12-02) appended PlanCard (`GET /claude/plan` through `usePlan`: the
+                    plan day and a "Record only" word, "The Mastermind is off" when it is, the day's thesis
+                    and brief figures, each item's stance in words, the 08:45 check's flags and falsifier
+                    states, the availability counts, and the strip of the last 20 plan days; `plan.ts`
+                    holds the words) and gave EpisodesCard and RungsCard the plan's cap, blocked lots and
+                    repair proposals in words, with "Record only" for a record no bar can grant.
 features/market/    The market picture where the work happens (2026-10-23), read-only. MarketCard (the SPY and
                     QQQ regimes as words with what each does to new puts, the flag words, and the picture's
                     stories: three on Home, six with Claude's description and the 7-day triage line on News,

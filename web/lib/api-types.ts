@@ -1210,6 +1210,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/claude/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Plan
+         * @description The Mastermind's plan for one session, record-only today: the day's state and cause, the
+         *     newest brief's stamp, thesis and items, the 08:45 check, the last 20 days' state and the
+         *     plan input's availability counts.
+         */
+        get: operations["plan_claude_plan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spreads/positions": {
         parameters: {
             query?: never;
@@ -4838,6 +4860,173 @@ export interface components {
             description: string;
             /** Evidence */
             evidence?: string[];
+        };
+        /**
+         * PlanAvailabilityOut
+         * @description The plan input's availability log over its last 20 sessions with a queue row: where the
+         *     plan's cap would have taken contracts the review kept (the report's own definition).
+         */
+        PlanAvailabilityOut: {
+            /** Sessions */
+            sessions: number;
+            /** Rows */
+            rows: number;
+            /** Would Bind */
+            would_bind: number;
+            /** Would Bind Without Review */
+            would_bind_without_review: number;
+        };
+        /**
+         * PlanBriefOut
+         * @description The call that wrote the day's thesis: its stamp and what it cost (None: not measured).
+         */
+        PlanBriefOut: {
+            /** Model */
+            model: string;
+            /** Effort */
+            effort: string;
+            /** Prompt Version */
+            prompt_version: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+        };
+        /** PlanCheckFalsifierOut */
+        PlanCheckFalsifierOut: {
+            /** Key */
+            key: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "above" | "below";
+            /** Level */
+            level: number;
+            /** Symbol */
+            symbol?: string | null;
+            /** State */
+            state: string;
+        };
+        /**
+         * PlanCheckOut
+         * @description The 08:45 pre-open check: its flags, every falsifier's state and what it could not read.
+         */
+        PlanCheckOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Flags */
+            flags?: components["schemas"]["PlanFlagOut"][];
+            /** Falsifiers */
+            falsifiers?: components["schemas"]["PlanCheckFalsifierOut"][];
+            /** Unmeasured */
+            unmeasured?: string[];
+        };
+        /** PlanDayOut */
+        PlanDayOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "plan" | "missing";
+            /** Cause */
+            cause?: string | null;
+        };
+        /**
+         * PlanFalsifierOut
+         * @description What would show the plan wrong: the level fact's key, the side and the level.
+         */
+        PlanFalsifierOut: {
+            /** Key */
+            key: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "above" | "below";
+            /** Level */
+            level: number;
+        };
+        /** PlanFlagOut */
+        PlanFlagOut: {
+            /** Symbol */
+            symbol?: string | null;
+            /** Cause */
+            cause: string;
+            /** Detail */
+            detail: string;
+        };
+        /** PlanItemOut */
+        PlanItemOut: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Stance
+             * @enum {string}
+             */
+            stance: "add" | "hold" | "no_adds" | "reduce";
+            /** Max New Lots */
+            max_new_lots: number;
+            /** Until */
+            until?: string | null;
+            /**
+             * Until Event
+             * @default false
+             */
+            until_event: boolean;
+            falsifier?: components["schemas"]["PlanFalsifierOut"] | null;
+        };
+        /** PlanResponse */
+        PlanResponse: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "plan" | "missing";
+            /** Cause */
+            cause?: string | null;
+            brief?: components["schemas"]["PlanBriefOut"] | null;
+            /** Thesis */
+            thesis?: string | null;
+            /** Regime Read */
+            regime_read?: string | null;
+            /** Would Ease */
+            would_ease?: boolean | null;
+            /** Items */
+            items?: components["schemas"]["PlanItemOut"][];
+            check?: components["schemas"]["PlanCheckOut"] | null;
+            /** Days */
+            days?: components["schemas"]["PlanDayOut"][];
+            availability: components["schemas"]["PlanAvailabilityOut"];
+            /** Hp */
+            hp?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * PnlBucket
@@ -8655,6 +8844,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditsResponse"];
+                };
+            };
+        };
+    };
+    plan_claude_plan_get: {
+        parameters: {
+            query?: {
+                day?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

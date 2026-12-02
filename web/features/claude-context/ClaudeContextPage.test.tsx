@@ -653,19 +653,49 @@ describe("What Claude knows: the Mastermind sections", () => {
     "/claude/episodes": { as_of: AT, levers: [{ lever: "cut", report: null }], counts: {} },
     "/claude/rungs": [],
     "/claude/audits": { as_of: AT, weeks: [], consecutive_passes: 0, needed: 4 },
+    "/claude/plan": {
+      as_of: AT,
+      day: "2026-12-02",
+      enabled: false,
+      state: "missing",
+      cause: "no_plan",
+      brief: null,
+      thesis: null,
+      regime_read: null,
+      would_ease: null,
+      items: [],
+      check: null,
+      days: [],
+      availability: { sessions: 0, rows: 0, would_bind: 0, would_bind_without_review: 0 },
+      hp: null,
+    },
   };
 
-  it("appends the four sections after the names, in order, on the same page", async () => {
+  it("appends the sections after the names, in order, on the same page", async () => {
     renderWithQuery(<ClaudeContextPage />, answers);
     await screen.findByRole("region", { name: "What the prompts showed" });
     const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(titles.slice(-5)).toEqual([
+    expect(titles.slice(-6)).toEqual([
       "Names",
       "What the prompts showed",
       "Claude's record",
       "Claude's rungs",
       "Claim audit",
+      "Today's plan",
     ]);
+  });
+
+  it("says the Mastermind is off on the plan card, from its own request", async () => {
+    renderWithQuery(<ClaudeContextPage />, answers);
+    expect(await screen.findByText("The Mastermind is off")).toBeInTheDocument();
+  });
+
+  it("keeps the page when the plan request fails", async () => {
+    const { "/claude/plan": _omitted, ...rest } = answers;
+    void _omitted;
+    renderWithQuery(<ClaudeContextPage />, rest);
+    expect(await screen.findByText(/Could not load today's plan/)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Claim audit" })).toBeInTheDocument();
   });
 
   it("keeps the sections above when one of the four requests fails", async () => {
