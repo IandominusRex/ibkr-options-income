@@ -352,12 +352,21 @@ Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_
 
 ---
 
+## Mastermind B2 Part 2 (2026-12-02, in progress): the hedge roles HP and C1, built with the instrument gate waived. **A re-review is owed.**
+
+Plan `docs/superpowers/plans/2026-11-28-mastermind-b2-brief-and-authority.md` (Part 2: Tasks 20-25) on `feat/mastermind-b2-hedge`. The plan's entry gate (R-G3) was
+**not met** and the operator waived it (paper account): HP's instrument, XND, had a priced default item in 5 of the 7 sessions with a capture on 2026-12-02 (the gate
+needs 15 of the last 20), and the capture funnel did not exist until the merged code runs. **Re-review owed:** once at least 15 of the last 20 captured sessions carry a
+priced XND default item, check HP's menu against the real captures (`hedge_hp_menus`, `python -m scripts.hedge_capture_report --funnel`): that a unit of 0.1% of NLV0 buys a
+whole contract on each tenor and delta band, that quotes sit within 10% of mid, and that C1's valuation reads real marks; then re-run an Opus review of Part 2 against that
+record, **before `hedge.hp.enabled` is set**. HP ships disabled, and sends nothing in any case while the P7 gate is shut (4 of 10 canary sessions on 2026-12-02).
+
 ## Built (2026-12-02 — Mastermind B2 Part 1: the brief, record-only)
 
 Plan `docs/superpowers/plans/2026-11-28-mastermind-b2-brief-and-authority.md` (Part 1: Tasks 1-19; spec
-`docs/superpowers/specs/2026-11-12-mastermind-design.md` §5, §9-§12) on `feat/mastermind-b2`. **Unmerged:** the daemons run none of it
-until the merge and `./ibkr restart` (trading processes before the API, so `init_db()` adds the new columns first). **It ships off
-(`mastermind.enabled: false`) and grants Claude nothing:** the new `plan_cap` rung is R0, so the plan input is recorded and never
+`docs/superpowers/specs/2026-11-12-mastermind-design.md` §5, §9-§12) on `feat/mastermind-b2`, **merged to `main` and pushed 2026-12-02 (`ee953d9`)**. The daemons run none of it
+until `./ibkr restart` (trading processes before the API, so `init_db()` adds the new columns first). **It ships off
+(`mastermind.enabled: false`; the operator turned it on in their private config on 2026-12-02, a paper account, waiving the claim-audit condition) and grants Claude nothing:** the new `plan_cap` rung is R0, so the plan input is recorded and never
 applied. Part 2 (the hedge roles) is a separate branch, gated.
 
 - **Built.**
