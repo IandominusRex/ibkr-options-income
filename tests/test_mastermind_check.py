@@ -555,6 +555,19 @@ def test_a_consumed_trigger_is_not_amended_again(plan, monkeypatch) -> None:
     assert [(a.names, a.trigger_ids) for a in _amendments()] == [(["NVDA"], [4]), (["AMD"], [9])]
 
 
+def test_an_amendment_is_stamped_after_the_trigger_it_answers(plan, monkeypatch) -> None:
+    """Review fix F4: a trigger recorded after the poll started but read by the same run must not
+    get an amendment stamped before it, or ``plan_view.amended_since`` (needs created_at > the
+    trigger's) never lifts the pause."""
+    _fake(monkeypatch, ok(_amend_reply("NVDA")))
+    late = datetime(2026, 12, 2, 17, 0, 30, tzinfo=UTC)  # 30 s after the poll's start, MIDDAY
+    _triggers(monkeypatch, [TriggerView(5, late, DAY, "name_move", ("NVDA",), "x")])
+    amend.run_intraday(MIDDAY)
+    (row,) = _amendments()
+    assert row.created_at.replace(tzinfo=UTC) > late
+    assert plan_view.amended_since("NVDA", late) is True
+
+
 def test_a_failed_amendment_consumes_its_triggers(plan, monkeypatch) -> None:
     fake = _fake(monkeypatch, ok(text="no"))
     _triggers(monkeypatch, [_trigger(4)])

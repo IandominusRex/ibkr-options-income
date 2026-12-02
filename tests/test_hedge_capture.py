@@ -228,6 +228,19 @@ async def test_one_instruments_failure_does_not_stop_the_next(ib, db, monkeypatc
     assert store.load_quotes(instrument="XND") == [] and store.load_quotes(instrument="QQQ")
 
 
+async def test_a_failed_funnel_write_is_not_a_capture_error(ib, db, monkeypatch) -> None:
+    """Review fix F8: the funnel is a diagnostic; if its write raises after the capture was stored,
+    the instrument is still reported with its rows and no error."""
+
+    def boom(name, funnel, now):
+        raise RuntimeError("settings write failed")
+
+    monkeypatch.setattr(capture, "_store_funnel", boom)
+    out = await capture.capture_once(ib, NOW, cfg=CFG)
+    assert out.errors == {} and set(out.rows) == {"XND", "QQQ"} and all(out.rows.values())
+    assert store.load_quotes(instrument="XND") and set(out.funnels) == {"XND", "QQQ"}
+
+
 def test_the_capture_module_has_no_order_path() -> None:
     text = Path(capture.__file__).read_text()
     assert ".reqMktData(" not in text and "req_fresh_mkt_data(" in text

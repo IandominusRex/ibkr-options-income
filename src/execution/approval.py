@@ -770,7 +770,9 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
                 notify_msgs.append(
                     f"Order {candidate.underlying} {candidate.strike:g}P {plan_text}."
                 )
-            if candidate.contracts > 0:
+            if order_row.state != OrderState.CANCELLED:
+                # Only an order the plan's cap cancelled leaves here; any other order, a zero
+                # included, reaches the gate, which refuses it with its own reason.
                 planned.append((order_row, candidate))
         pending = planned
 

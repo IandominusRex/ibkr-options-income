@@ -11,7 +11,7 @@ something to do.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -55,14 +55,22 @@ def run_amendment(
     *,
     intraday: bool,
     trigger_ids: Sequence[int] = (),
+    answers_after: datetime | None = None,
 ) -> int:
     """One amendment of today's plan for *names*: its valid items are stored under an ``amend``
-    row naming them and the triggers it took up. Returns the run's id."""
+    row naming them and the triggers it took up. Returns the run's id.
+
+    The ET day comes from *now*; the rows are stamped ``max(now, answers_after + 1 s)``, so an
+    amendment is never dated before the newest trigger it answers (``plan_view.amended_since``
+    needs ``created_at`` after the trigger's)."""
     from src.mastermind import brief, context, prompts
     from src.mastermind.plan import validate_items
 
     at = now if now.tzinfo else now.replace(tzinfo=UTC)
     day = at.astimezone(_ET).date()
+    if answers_after is not None:
+        after = answers_after if answers_after.tzinfo else answers_after.replace(tzinfo=UTC)
+        at = max(at, after + timedelta(seconds=1))
     run_id = governor.open_run("amend", day, at)
     try:
         with mastermind_session() as s:
@@ -119,5 +127,10 @@ def run_intraday(now: datetime) -> int:
     if not names:
         return 0
     return run_amendment(
-        at, names, causes, intraday=True, trigger_ids=[t.trigger_id for t in triggers]
+        at,
+        names,
+        causes,
+        intraday=True,
+        trigger_ids=[t.trigger_id for t in triggers],
+        answers_after=max(t.created_at for t in triggers),
     )

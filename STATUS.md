@@ -363,7 +363,7 @@ applied. Part 2 (the hedge roles) is a separate branch, gated.
 - **Built.**
   1. *The process and its database.* `src/mastermind/` (`brief.py`, `check.py`, `amend.py`, `context.py`, `prompts.py`, `plan.py`,
      `governor.py`, `questions.py`, `store.py`, `trading_read.py`) and `scripts/run_mastermind.py --kind brief|check|amend`: a one-shot
-     process (no IBKR connection, no clientId) that writes only `data/mastermind.db` (eight `mm_*` tables). The post-close brief
+     process (no IBKR connection, no clientId) that keeps its state only in `data/mastermind.db` (eight `mm_*` tables); its own trading-DB reads go through `trading_read.py` (`mode=ro`), the B1 fact builders it calls read through the storage session and write nothing, and the one write outside `mastermind.db` is the fundamentals-cache refresh (`get_fundamental_stats` upserts a stale `FundamentalCacheRow`, as the reviews' context builders do). The post-close brief
      (~17:30 ET, plan for the next session), the deterministic 08:45 ET check and amendments (pre-open for the flagged names, and up
      to two intraday on a trigger), under a per-plan-day call governor (a brief with `1 + brief_retries` calls, three amendments).
      Validation is per item: an item with no shown reason, an ungrounded number, a bad enum or an unasked name is dropped and counted;
@@ -407,8 +407,8 @@ applied. Part 2 (the hedge roles) is a separate branch, gated.
   2. **The pre-market price comes from yfinance** (the 08:45 check's falsifiers and gap flags); a falsifier
      falls back to the previous close and with neither is `unmeasured`; the gap check has no fallback and never flags without it.
   3. **The probability guardrail is cut at the Phase 4 ruling if no lever reads it.**
-  4. **The pause lifts after 20 minutes, but an unamended plan cap then still applies** (the lot is judged as before); whether the
-     deterministic answer should drop the cap then is to be decided before `plan_cap` is promoted. Inert at R0.
+  4. **The pause lifts after 20 minutes, but an unamended plan cap then still applies** (the lot is judged as before), while spec
+     §9.1 says the deterministic answer; to be decided before `plan_cap` is promoted. Inert at R0.
   5. **Trigger detection is awaited in the intraday cycle** and, once `mastermind.enabled` is true, makes price calls (SPY, QQQ and
      each held name): a slow price provider delays the rest of that cycle.
   6. **A run the launcher kills stays `running`** (read as a missing day, cause `no_plan`) and its in-flight call is not counted
@@ -427,7 +427,11 @@ applied. Part 2 (the hedge roles) is a separate branch, gated.
   11. **The route reads `mastermind.db` up to about 40 times a request** (`day_states`), and its `brief`, `check` and `availability`
       sections come from two stores that can disagree briefly after an amendment; a falsifier state's key is joined by the brief's
       positional fact id and can be another falsifier's after an amendment whose own snapshot reuses an id.
-  12. **Not yet verified live or in a browser.** No brief, check or amendment has run on a real day; the "Today's plan" card was
+  12. **The pause (`mastermind_triggers.recent`) holds on any trigger younger than `pause_minutes`, even when the amendment budget is
+      spent and no amendment can come**, so a lot can wait the full 20 minutes for nothing. Inert at R0.
+  13. **`_trim_to_plan` labels every record-only send `rung_r0`**, including a send where the `cut` rung or a switch, not the
+      `plan_cap` rung, is what kept the plan from applying.
+  14. **Not yet verified live or in a browser.** No brief, check or amendment has run on a real day; the "Today's plan" card was
       tested with vitest, tsc and eslint only (no theme or 390 px review, no da-vinci finish review).
 - **Operator to-dos** are the plan's list (also SETUP §23): restart after the merge (trading before the API), copy the `mastermind:`
   block into the private `settings.yaml` (it ships off), read the pre-registration before turning the brief on, pin

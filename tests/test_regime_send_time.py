@@ -299,6 +299,43 @@ async def test_escalation_to_a_zero_limit_rejects_with_the_regime_reason(monkeyp
     assert actions(kind="escalation_trim") == []  # nothing was trimmed: it was refused
 
 
+async def test_a_zero_contract_order_still_reaches_the_gate_and_is_refused(monkeypatch):
+    """Only an order the plan's send-time cap cancelled leaves the pass before the gate (review
+    fix F2): any other zero-contract order is left for the gate to refuse with its own reason,
+    as on main, and is not left QUEUED until its TTL."""
+    seed_regime(N, N)
+    _, order_id = queue("c-0", "NVDA", 0, sizing=note(pre=10))
+
+    executed, _ = await run_poll(monkeypatch)
+
+    assert executed == []
+    row = order_row(order_id)
+    assert row.state == OrderState.CANCELLED
+    assert row.detail  # the gate's own reason, not the plan's
+
+
+async def test_an_order_the_plan_cancelled_at_send_time_is_not_sent(monkeypatch):
+    from src.common.plan_view import PlanCap
+
+    seed_regime(N, N)
+    monkeypatch.setattr(
+        "src.execution.approval.plan_view.csp_cap", lambda s, now=None: PlanCap("no_adds", 0, 7)
+    )
+    cand, order_id = queue("c-p", "NVDA", 5, sizing=note(pre=5))
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        row = s.get(OrderRow, order_id)
+        row.snapshot = {**row.snapshot, "plan_input": "apply"}
+
+    executed, _ = await run_poll(monkeypatch)
+
+    assert executed == []
+    row = order_row(order_id)
+    assert row.state == OrderState.CANCELLED
+    assert "plan's cap" in (row.detail or "")
+
+
 def test_trim_never_raises_a_size():
     cand = _make_candidate(contracts=2, dte=21)
     ctx = SizingContext(regimes={"SPY": S, "QQQ": S}, tech_linked=[])

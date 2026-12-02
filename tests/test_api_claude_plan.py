@@ -277,3 +277,11 @@ def test_the_route_writes_nothing() -> None:
     src = inspect.getsource(cc.plan)
     for token in ("session.add", ".add(", "commit", "command_session", "set_setting"):
         assert token not in src
+
+
+def test_the_thesis_carries_no_positional_id(plan_client, mmdb) -> None:
+    """Review fix F6 (ruling E4): ``NM4`` and ``EV2`` mean nothing outside the call that wrote
+    them, so the thesis is returned with each one replaced by ``[ref]``."""
+    _brief(thesis="NM4 fell below EV2's level")
+    body = plan_client.get("/claude/plan", headers=OWNER).json()
+    assert body["thesis"] == "[ref] fell below [ref]'s level"

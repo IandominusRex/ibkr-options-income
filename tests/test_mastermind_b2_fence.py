@@ -42,28 +42,11 @@ FORBIDDEN_FOR_MASTERMIND = (
 CLAUDE_ALLOWED = ("src.claude.cli", "src.claude.fact_context")
 # Everything that runs in or beside the trading process, and the other books: none of it may
 # import the Mastermind (it reads the plan only through src/common/plan_view.py).
-NOT_MASTERMIND = (
-    "engine",
-    "execution",
-    "strategies",
-    "orchestrator",
-    "monitor",
-    "notify",
-    "regime",
-    "storage",
-    "ibkr",
-    "hedge",
-    "spreads",
-    "spreads_ai",
-    "value",
-    "value_ai",
-    "ledger",
-    "reporting",
-    "common",
-    "analytics",
-    "research",
-    "news",
-    "claude",
+# Discovered, not listed: a package added under src/ later is covered the day it appears.
+NOT_MASTERMIND = tuple(
+    sorted(
+        p.name for p in SRC.iterdir() if p.is_dir() and p.name not in ("mastermind", "__pycache__")
+    )
 )
 # Loaded transitively by the fact layer the brief reads (book_facts -> storage.stabilisation ->
 # the P7 gate's pure rule): no order path, no gate on an order, no broker. Nothing else of the
@@ -107,8 +90,10 @@ def test_mastermind_never_calls_ollama() -> None:
 def test_nothing_outside_the_mastermind_imports_it() -> None:
     offenders = [
         f"{p.relative_to(ROOT)}"
-        for pkg in NOT_MASTERMIND
-        for p in sorted((SRC / pkg).rglob("*.py"))
+        for p in [
+            *sorted(SRC.glob("*.py")),
+            *(q for pkg in NOT_MASTERMIND for q in sorted((SRC / pkg).rglob("*.py"))),
+        ]
         if _reaches(imported_modules(p), "src.mastermind")
     ]
     assert offenders == []

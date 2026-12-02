@@ -2911,7 +2911,7 @@ runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scrip
 
 | Command | What it does |
 |---|---|
-| `python -m scripts.run_mastermind --kind brief\|check\|amend` | The Mastermind's one-shot run. **Spawned by the launcher; never by hand on the live database.** No IBKR connection, no clientId; writes only `data/mastermind.db`; exits 0 at once when disabled. |
+| `python -m scripts.run_mastermind --kind brief\|check\|amend` | The Mastermind's one-shot run. **Spawned by the launcher; never by hand on the live database.** No IBKR connection, no clientId; keeps its state in `data/mastermind.db` (its own trading-DB reads are `mode=ro`; the one write outside that file is the fundamentals-cache refresh); exits 0 at once when disabled. |
 | `python -m scripts.probability_report [--since D]` | The guardrail's calibration report above. Reads `data/mastermind.db` read-only. |
 | `python -m scripts.episode_report --lever plan_cap\|ease\|repair` | The b2-v1 reports (see §22 for `cut` and `exits`). |
 | `python -m scripts.hedge_capture_report --funnel` | The capture funnel per instrument; writes nothing. |

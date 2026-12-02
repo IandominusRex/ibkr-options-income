@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -138,6 +139,15 @@ class RunView:
     day: date
     status: str  # ok | missing | running
     cause: str | None
+
+
+# The brief's positional fact ids and menu refs, which mean nothing outside the call that wrote them.
+_BRIEF_IDS = re.compile(r"\b(?:BK|MK|EV|NM|TR|BL|RP|PQ)\d+\b")
+
+
+def strip_brief_ids(text: str) -> str:
+    """*text* with each positional id of a brief (``NM4``, ``EV2``) replaced by ``[ref]``."""
+    return _BRIEF_IDS.sub("[ref]", text)
 
 
 def _path() -> Path:

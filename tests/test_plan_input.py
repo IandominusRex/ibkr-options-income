@@ -413,3 +413,24 @@ async def test_a_call_or_a_roll_is_not_charged_against_the_names_cap(h, monkeypa
     assert sorted(o.snapshot["contracts"] for o in h.orders()) == [4, 4, 5]
     (rec,) = _records(h)
     assert (rec.candidate_id, rec.plan_room, rec.with_plan) == ("c1", 5, 5)
+
+
+@pytest.mark.parametrize(
+    ("with_review", "words"),
+    [
+        (False, "a later cycle had no review and kept the deterministic size"),
+        (True, "a later review kept the deterministic size"),
+    ],
+    ids=["no_review", "review"],
+)
+def test_a_later_cycle_that_keeps_the_size_says_why(with_review, words) -> None:
+    """Review fix F3: with an earlier applied cut row today, the reason must not claim a review
+    when there was none."""
+    from src.common.config import ClaudeCutCfg
+
+    cand = _csp("c-keep", contracts=10)
+    day = sender._CutDay(day=today_et().isoformat(), cut_rows={"c-keep"})
+    review = _review("c-keep", 10) if with_review else None
+    plan = sender._plan_claude_cut(cand, review, ClaudeCutCfg(), day, is_live=False)
+    assert plan is not None and plan.kind == "claude_cut"
+    assert plan.reason == words

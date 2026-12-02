@@ -395,7 +395,10 @@ async def capture_once(ib: IB, now: datetime, *, cfg: HedgeCfg | None = None) ->
             records, funnel = await capture_instrument(ib, name, icfg, cfg, now)
             out.rows[name] = store.record_capture(records)
             out.funnels[name] = funnel
-            _store_funnel(name, funnel, now)
+            try:
+                _store_funnel(name, funnel, now)
+            except Exception:  # the funnel is a diagnostic: a failed write loses only it
+                log.warning("hedge capture: %s funnel not stored", name, exc_info=True)
             log.info(
                 "hedge capture: %s funnel %s",
                 name,

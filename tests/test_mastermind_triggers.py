@@ -8,13 +8,13 @@ import inspect
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
 
 from src.common import brief_view, plan_view
 from src.common.config import get_config
-from src.common.market_hours import today_et
 from src.common.plan_view import PlanCap
 from src.common.schemas import (
     AccountSnapshot,
@@ -354,14 +354,15 @@ def _trigger(minutes_ago: float, *names: str, kind: str = "name_move") -> None:
     assert mastermind_triggers.record(kind, list(names), "x", now=at) is not None
 
 
-def _amendment(*names: str, ago_minutes: float = 0) -> None:
-    at = datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=ago_minutes)
+def _amendment(*names: str, ago_minutes: float = 0, trigger_ago: float = 5) -> None:
+    """An amendment row for the trigger recorded *trigger_ago* minutes ago: its ``day`` is that
+    trigger's ET day (what ``plan_view.amended_since`` matches), not the wall clock's, so the
+    tests do not depend on the time of day they run at."""
+    now = datetime.now(UTC)
+    at = now.replace(tzinfo=None) - timedelta(minutes=ago_minutes)
+    day = (now - timedelta(minutes=trigger_ago)).astimezone(ZoneInfo("America/New_York")).date()
     with store.mastermind_session() as s:
-        s.add(
-            store.MmBriefRow(
-                run_id=1, kind="amend", day=today_et(), created_at=at, names=list(names)
-            )
-        )
+        s.add(store.MmBriefRow(run_id=1, kind="amend", day=day, created_at=at, names=list(names)))
 
 
 def _sent(h: _Harness) -> list[str]:
@@ -374,6 +375,26 @@ def _paused(h: _Harness) -> list[str]:
 
 def _planned(monkeypatch, *names: str, stance: str = "hold", cap: int | None = 20) -> None:
     _plan(monkeypatch, {n: PlanCap(stance, cap, 12) for n in (names or ("TQQQ",))})
+
+
+def test_amended_since_matches_the_amendment_to_the_triggers_own_et_day(mm) -> None:
+    """Review fix F5, deterministic: a trigger at 23:58 ET on D-1 and an amendment at 00:03 ET.
+    The amendment answers it only when it is dated with the trigger's day; dated with the day the
+    wall clock reads at 00:03 (what the old helper wrote) it is not seen, which is the failure the
+    old test had between 00:00 and 00:05 ET."""
+    et = ZoneInfo("America/New_York")
+    trigger_at = datetime(2026, 12, 1, 23, 58, tzinfo=et)
+    written = datetime(2026, 12, 2, 0, 3, tzinfo=et).astimezone(UTC).replace(tzinfo=None)
+    for day, seen in ((PRIOR, True), (DAY, False)):
+        with store.mastermind_session() as s:
+            s.add(
+                store.MmBriefRow(
+                    run_id=1, kind="amend", day=day, created_at=written, names=["TQQQ"]
+                )
+            )
+        assert plan_view.amended_since("TQQQ", trigger_at) is seen
+        with store.mastermind_session() as s:
+            s.query(store.MmBriefRow).delete()
 
 
 async def test_the_pause_exists_only_while_the_plan_input_applies(h, mm, monkeypatch) -> None:

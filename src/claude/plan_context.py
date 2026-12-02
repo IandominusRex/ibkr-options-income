@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -35,8 +34,6 @@ from src.common.config import get_config
 log = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
-# The brief's fact ids and menu refs, wherever its prose cites them.
-_BRIEF_IDS = re.compile(r"\b(?:BK|MK|EV|NM|TR|BL|RP|PQ)\d+\b")
 _ZERO_CAP = ("no_adds", "reduce")
 
 
@@ -90,7 +87,7 @@ def _render(day: date, written: datetime, items: Sequence[PlanItemView]) -> str:
     thesis = brief_view.thesis(day)
     prose = " ".join(thesis[0].split()) if thesis else ""
     if prose:
-        lines.append(_BRIEF_IDS.sub("[ref]", prose))
+        lines.append(brief_view.strip_brief_ids(prose))
     lines += [_line(i, falsifiers.get(i.symbol), limit) for i in items]
     return "\n".join(lines)
 

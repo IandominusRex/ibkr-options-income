@@ -578,7 +578,9 @@ def _plan_claude_cut(
                 "claude_cut",
                 c.contracts,
                 c.contracts,
-                "a later review kept the deterministic size",
+                "a later review kept the deterministic size"
+                if review is not None
+                else "a later cycle had no review and kept the deterministic size",
                 plan_record=_record(False, rung_why),
                 plan_input=send_input,
             )

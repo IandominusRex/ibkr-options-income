@@ -677,7 +677,7 @@ def plan(_: OwnerUser, db: TradingDb, day: date | None = None) -> PlanResponse:
             if stamp is not None
             else None
         ),
-        thesis=thesis[0] if thesis else None,
+        thesis=brief_view.strip_brief_ids(thesis[0]) if thesis else None,
         regime_read=thesis[1] if thesis else None,
         would_ease=thesis[2] if thesis else None,
         items=items,
