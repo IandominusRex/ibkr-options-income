@@ -383,6 +383,11 @@ The daemons run none of it until the merge and one `./ibkr restart`.
   day with no brief, and the day then read as planned. The intraday poll now asks `brief_view.has_brief` first and, with no
   CLI brief for the day, returns without calling a model or consuming a trigger. HP's amendment letter therefore needs a
   brief too.
+- **The open's regime reclassification used up each index's trigger for the day (R-5).** The approval loop reads the regime
+  before the cycle's scan, so the day's baseline is yesterday's record and the scan's daily reclassification is recorded as an
+  intraday move (on purpose: the brief did not see it). The dedup then dropped every later move of that index (reproduced: both
+  to CRISIS recorded nothing). Each move is now compared with the labels last seen, and one to a label not yet recorded for the
+  index that day is a trigger. The two intraday amendment calls a day still bound the cost.
 
 ## Built (2026-12-02 — Mastermind B2 Part 2: HP, Claude's paper put budget, and C1; built with the instrument gate waived). **A re-review is owed.**
 

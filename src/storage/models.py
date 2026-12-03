@@ -1392,8 +1392,8 @@ class MastermindTriggerRow(Base):
     """One intraday trigger for the Mastermind (Mastermind B2 Task 11; spec §9.1, §12; plan R-C6),
     recorded by the approval service's intraday loop: a regime change, a breaker, an index shock or
     a held name's large move. ``names`` is the trigger's subject (the index, the held name,
-    nothing for a breaker) and ``key`` those names sorted and joined by commas: one row per (kind,
-    key, ET day). Written only by ``src/storage/mastermind_triggers.py``; read by the amendment
+    nothing for a breaker) and ``key`` those names sorted and joined by commas, followed for a
+    regime move by ``:`` and the label moved to: one row per (kind, key, ET day). Written only by ``src/storage/mastermind_triggers.py``; read by the amendment
     poll and, while the plan input applies, by the sender's pause. Nothing sizes, prices or places
     an order from it."""
 

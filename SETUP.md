@@ -2872,7 +2872,8 @@ questions (below) and notes to you. At **08:45 ET** a deterministic check (no mo
 the plan: a falsifier's level, a High-impact release that missed its consensus, an earnings date today, a gap of
 `mastermind.gap_atr` ATR. If it flags a name, one **amendment** call rewrites that name's item. Between 09:30 and 15:00 ET a
 regime change, a circuit breaker, an SPY or QQQ drop of `mastermind.index_shock_pct` percent or a held name's move of
-`mastermind.name_move_atr` ATR can cause up to two more amendments, on a day that has a brief (without one there is nothing
+`mastermind.name_move_atr` ATR can cause up to two more amendments (every move of an index's regime to a label not yet seen
+as a move that day counts, the open's daily reclassification included), on a day that has a brief (without one there is nothing
 to amend and no call is made). A plan never carries over: each is for one session.
 Nothing the Mastermind writes is a number Claude typed into a gate: a falsifier is a level Python showed, a menu answer is a
 letter Python offered, and a sentence with a number no shown fact carries is dropped. **It ships off** (`mastermind.enabled:

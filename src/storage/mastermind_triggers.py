@@ -2,17 +2,20 @@
 
 The trading process records them, in its own database, from the approval service's intraday loop:
 
-* ``regime``: an index's stored regime differs from the label this module kept at its first call
-  of the ET day (``system_settings`` ``mastermind_trigger_regimes``);
+* ``regime``: an index's stored regime differs from the label last seen this ET day
+  (``system_settings`` ``mastermind_trigger_regimes``; the day's first call only keeps the
+  labels, so the scan's daily reclassification after it is a move the brief did not see);
 * ``breaker``: a circuit-breaker halt, or the slow breaker;
 * ``index_shock``: SPY or QQQ at least ``index_shock_pct`` below the previous close;
 * ``name_move``: a held name at least ``name_move_atr`` ATR14 from its previous close.
 
 A row names only its subject (the index; the held name; nothing for a breaker) and is written once
-per (kind, names, ET day). The market-wide kinds affect every name: the amendment poll expands
-them to the day's planned names, and ``recent`` matches them for any symbol. Nothing on the order
-path waits for or calls the Mastermind, and nothing here sizes or places an order. Deterministic
-tier: it imports no enrichment and never the Mastermind itself.
+per (kind, names, ET day), a regime move once per (index, new label, ET day): a later move to a
+label not yet recorded for that index that day is a trigger too. The market-wide kinds affect
+every name: the amendment poll expands them to the day's planned names, and ``recent`` matches
+them for any symbol. Nothing on the order path waits for or calls the Mastermind, and nothing
+here sizes or places an order. Deterministic tier: it imports no enrichment and never the
+Mastermind itself.
 """
 
 from __future__ import annotations
@@ -56,13 +59,21 @@ def _naive_utc(at: datetime) -> datetime:
 
 
 def record(
-    kind: str, names: Sequence[str], detail: str, *, now: datetime | None = None
+    kind: str,
+    names: Sequence[str],
+    detail: str,
+    *,
+    now: datetime | None = None,
+    label: str | None = None,
 ) -> int | None:
-    """Write a trigger once per (kind, names, ET day); its id, or None for a duplicate."""
+    """Write a trigger once per (kind, names, ET day), or with *label* (a regime moved to) once
+    per (kind, names, label, ET day); its id, or None for a duplicate."""
     at = now or datetime.now(UTC)
     day = (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(_ET).date()
     subject = sorted({n.upper() for n in names if n})
     key = ",".join(subject)
+    if label:
+        key = f"{key}:{label}"
     try:
         with session_scope() as s:
             seen = s.scalar(
@@ -129,17 +140,21 @@ def _regime_changes(at: datetime, day: date, cfg: MastermindCfg) -> list[int]:
         kept = json.loads(get_setting(REGIMES_KEY) or "{}")
     except ValueError:
         kept = {}
+    seen = json.dumps({"day": day.isoformat(), "labels": labels})
     if not isinstance(kept, dict) or kept.get("day") != day.isoformat():
-        set_setting(REGIMES_KEY, json.dumps({"day": day.isoformat(), "labels": labels}))
+        set_setting(REGIMES_KEY, seen)
         return []
     before = kept.get("labels") or {}
     out: list[int] = []
     for index, label in labels.items():
         was = before.get(index)
         if was and was != label:
-            new = record("regime", [index], f"{index} regime {was} to {label}", now=at)
+            detail = f"{index} regime {was} to {label}"
+            new = record("regime", [index], detail, now=at, label=label)
             if new is not None:
                 out.append(new)
+    if before != labels:  # after the rows: a failed write is compared, and tried, again
+        set_setting(REGIMES_KEY, seen)
     return out
 
 

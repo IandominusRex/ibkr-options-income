@@ -223,11 +223,12 @@ def test_detect_reads_regime_changes_against_the_mornings_labels(world) -> None:
     _regime(n, s_)
     assert len(mastermind_triggers.detect(NOW + timedelta(minutes=15))) == 1
     assert mastermind_triggers.detect(NOW + timedelta(minutes=30)) == []
-    _regime(c, MarketRegime.CRISIS)  # QQQ moved again today: recorded once
-    assert len(mastermind_triggers.detect(NOW + timedelta(minutes=45))) == 1
+    _regime(c, MarketRegime.CRISIS)  # SPY moved, and QQQ again: each to a label new today
+    assert len(mastermind_triggers.detect(NOW + timedelta(minutes=45))) == 2
     assert [(k, names) for k, names, _ in _rows(world)] == [
         ("regime", ["QQQ"]),
         ("regime", ["SPY"]),
+        ("regime", ["QQQ"]),
     ]
     with world() as s:
         detail = s.query(MastermindTriggerRow).first().detail
@@ -237,6 +238,39 @@ def test_detect_reads_regime_changes_against_the_mornings_labels(world) -> None:
     assert mastermind_triggers.detect(tomorrow) == []  # a new day's own labels
     _regime(c, n)
     assert len(mastermind_triggers.detect(tomorrow + timedelta(minutes=15))) == 1
+
+
+def test_a_later_regime_move_the_same_day_is_still_a_trigger(world) -> None:
+    """Pre-open review R-5: the open's reclassification (the scan's daily one) used up each
+    index's trigger, so a move of both to CRISIS later that day recorded nothing. Each move is
+    compared with the labels last seen, and one to a label not yet recorded for the index today
+    is a trigger."""
+    s_, c, crisis = MarketRegime.STRESSED, MarketRegime.CAUTIOUS, MarketRegime.CRISIS
+    at = [NOW + timedelta(minutes=15 * i) for i in range(8)]
+    _regime(s_, s_)  # yesterday's record, the day's first call
+    assert mastermind_triggers.detect(at[0]) == []
+    _regime(c, c)  # the open's reclassification: still a trigger (the brief did not see it)
+    opened = mastermind_triggers.detect(at[1])
+    assert len(opened) == 2
+    _regime(crisis, crisis)
+    later = mastermind_triggers.detect(at[2])
+    assert len(later) == 2
+    assert mastermind_triggers.detect(at[3]) == []  # no change since the last call
+    _regime(c, c)  # back to a label already recorded as a move today
+    assert mastermind_triggers.detect(at[4]) == []
+    _regime(s_, c)  # SPY to the morning's label: no move to it was recorded yet
+    assert len(mastermind_triggers.detect(at[5])) == 1
+
+    # the readers see the new rows: the amendment takes up those after the ones it consumed, a
+    # market-wide move reaches every planned name, and the pause reads the newest one
+    taken = max(opened)
+    fresh = trading_read.triggers_after(taken)
+    assert [t.names for t in fresh] == [("SPY",), ("QQQ",), ("SPY",)]
+    names, causes = amend.affected(fresh, ["AMD"])
+    assert names == ["AMD"]
+    assert "regime: SPY regime cautious to crisis" in causes["AMD"]
+    assert "regime: SPY regime cautious to stressed" in causes["AMD"]
+    assert mastermind_triggers.recent("AMD", at[2]) == at[5]
 
 
 def test_no_stored_regime_records_nothing_and_keeps_no_labels(world) -> None:
