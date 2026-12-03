@@ -864,6 +864,11 @@ orchestrator → market data (ibkr/) → analytics → strategies → decision e
   data, not private).
   Never `git add` a private config file or anything holding an account number; tests read the
   examples (`IBKR_CONFIG_USE_EXAMPLES=1` in `tests/conftest.py`).
+- **Tests never read or write the checkout's live `data/`.** The autouse
+  `tests/conftest.py::_isolate_checkout_data` gives each test its own folder: a fresh copy of the
+  trading database with the schema, and every other default store and data file pointed into it.
+  A new store, a new `data/` setting or a new module that names `data/` needs a redirect there and
+  an entry in `tests/test_store_isolation.py`, which fails until it has both.
 - All tunables (deltas, DTE, IV thresholds, weights, concentration limits) live in
   `config/risk_limits.yaml` and `config/scoring_weights.yaml`. Change behavior there, not in code.
 - One **clientId per process** (`config/settings.yaml → ibkr.client_ids`): the spreads service 30, the value

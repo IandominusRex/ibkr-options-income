@@ -2215,6 +2215,20 @@ plus `logs`/`watchdog`/`autonomy`); see the `launchd.py` row below and `SETUP.md
 ### `tests/` — The test suite
 
 Unit tests for every module. IBKR is mocked, so tests run without a live IB Gateway connection.
+
+**Isolation from the checkout's data (2026-12-03).** `tests/conftest.py` makes the tests read the example
+configs and keeps them out of the live `data/`. The redirect of every default resolver is installed once
+for the session (`_store_template`) and names the running test's folder; the autouse
+`_isolate_checkout_data` makes that folder, copies into it a fresh trading database with the schema (built
+once a session), opens the test's trading engine on it, and points the data files and report folders there.
+The research, spreads, value, news, mastermind and contract databases, their read-only views and API
+readers, the spreads halt file, the news chart folder, the sentiment history, the watchdog state and the
+report folders are all covered. Nothing goes through the `monkeypatch` fixture, so a test's own
+`monkeypatch.undo()` cannot reach live files, and it is set up before the daily-cache clearing fixture,
+which deletes two persisted cache tables. A test's own fixtures override it.
+`tests/test_store_isolation.py` is the guard: it fails when a default path resolves inside `data/`, or
+when a new `data/` setting or a new module naming `data/` appears without being listed there.
+
 Mastermind B2 added `tests/test_mastermind_b2_fence.py` (what `src/mastermind/` may import and who may import it, the one-writer rule for its rows, the two read-only views importing only config, `plan_view` returning only clamped integers, enums and letters, the send-time re-read, a non-CLI plan yielding no cap, the trading path never naming `brief_view`, and a `sys.modules` probe) and a test in `tests/test_mastermind_b1_fence.py` (the scan, monitor and notifier only write the review records). Mastermind B1 added `tests/test_mastermind_b1_fence.py` (what the fact layer may import and who may import it, the one-writer rules for its tables, `episode_stats` staying pure, the rung keys written only by `claude_rungs.py`). The market-picture build added `tests/test_regime_fence.py` (the regime family stays deterministic; the one clamped cut is the only LLM value that reaches a size; no covered-call hold exists), `tests/test_week_replay.py` (the hard gate: the four lots of the week of 2026-10-13 that lost money must be blocked, on real bars committed under `tests/fixtures/week_2026_10_13/`) and `tests/test_claude_calls_render.py` (every block the What Claude knows page lists is in a really rendered prompt). Everything is offline: nothing has run against a real provider, model, broker or the operator's database.
 
 Run with: `python -m pytest`

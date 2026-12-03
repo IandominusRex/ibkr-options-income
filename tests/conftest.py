@@ -1,4 +1,9 @@
-"""Shared pytest fixtures."""
+"""Shared pytest fixtures.
+
+Two rules hold for every test: it reads the committed ``config/examples/*.yaml`` (never the
+operator's private config), and it never reads or writes the checkout's live ``data/``
+(:func:`_isolate_checkout_data`; ``tests/test_store_isolation.py`` guards it).
+"""
 
 from __future__ import annotations
 
@@ -8,8 +13,12 @@ import os
 # (set before anything imports src.common.config and caches a Config).
 os.environ["IBKR_CONFIG_USE_EXAMPLES"] = "1"
 
+import importlib
+import itertools
+import shutil
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -19,6 +28,8 @@ from src.common import cache
 from src.common.universe import invalidate_universe_cache
 
 WEEK_FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "week_2026_10_13"
+CHECKOUT_DATA = Path(__file__).resolve().parents[1] / "data"
+_TEST_NUMBERS = itertools.count()
 
 
 def week_bars(symbol: str) -> Any:
@@ -46,13 +57,197 @@ def _no_usd_basis_cutoff(monkeypatch):
     monkeypatch.setattr("src.reporting.pnl.NET_LIQ_USD_FROM_DAY", _date.min)
 
 
+class _Stores:
+    """The folder the running test's default stores live in. The redirects that read it are
+    installed once for the session, so a test's own ``monkeypatch.undo()`` falls back to this
+    folder, never to the checkout's ``data/``."""
+
+    folder: Path
+
+
+_STORES = _Stores()
+
+# Every default resolver, with the file it must name in the test's folder: a sqlite URL, ...
+_URL_RESOLVERS = {
+    "src.mastermind.store._resolve_url": "mastermind.db",
+    "src.news.store.session._resolve_url": "news.db",
+    "src.research.store.session._resolve_url": "research.db",
+    "src.spreads.store._resolve_url": "spreads.db",
+    "src.value.store._resolve_url": "value.db",
+}
+# ... a path string, ...
+_STR_RESOLVERS = {
+    "src.api.news_db._resolve_path": "news.db",
+    "src.api.spreads_db._resolve_path": "spreads.db",
+    "src.api.value_db._resolve_path": "value.db",
+    "src.common.value_inputs._resolve_path": "research.db",
+    "src.news.store.readonly._resolve_path": "news.db",
+}
+# ... or a Path
+_PATH_RESOLVERS = {
+    "src.common.benchmark_view._path": "research.db",
+    "src.common.brief_view._path": "mastermind.db",
+    "src.common.hedge_view._path": "income_system.db",
+    "src.common.plan_view._path": "mastermind.db",
+    "src.common.spreads_view._path": "spreads.db",
+    "src.common.value_view._path": "value.db",
+}
+# files and report folders held in a module attribute
+_FILE_ATTRIBUTES = {
+    "src.analytics.sentiment._HISTORY_FILE": "sentiment_history.json",
+    "src.api.routers.claude_context._EPISODE_REPORT_DIR": "episode_reports",
+    # the news chart folder is a relative setting resolved under each module's ROOT
+    "src.api.routers.news.ROOT": "",
+    "src.news.posting.ROOT": "",
+    "src.common.value_keep_fresh.FILING_READS_FILE": "value_filing_reads.json",
+    "src.common.value_keep_fresh.KEEP_FRESH_FILE": "value_keep_fresh.json",
+    "src.ops.watchdog.STATE_PATH": "watchdog_state.json",
+    "src.reporting.replay.REPORTS_DIR": "envelope_reports",
+    "src.storage.envelope_switches.REPORTS_DIR": "envelope_reports",
+}
+# modules that keep a process-wide engine in ``_engine`` / ``_SessionLocal``
+_ENGINE_MODULES = (
+    "src.api.news_db",
+    "src.api.spreads_db",
+    "src.api.trading_db",
+    "src.api.value_db",
+    "src.mastermind.store",
+    "src.news.store.readonly",
+    "src.news.store.session",
+    "src.research.store.session",
+    "src.spreads.store",
+    "src.storage.db",
+    "src.value.store",
+)
+
+
+def _in_checkout_data(url_or_path: object) -> bool:
+    path = Path(str(url_or_path).removeprefix("sqlite:///"))
+    return CHECKOUT_DATA == path or CHECKOUT_DATA in path.parents
+
+
+def _drop_engines() -> None:
+    """Close and forget every process-wide engine: the next use opens the current folder's file,
+    and a run of thousands of tests does not hold their handles."""
+    for name in _ENGINE_MODULES:
+        module = importlib.import_module(name)
+        if module._engine is not None:
+            module._engine.dispose()
+        module._engine = module._SessionLocal = None
+    api = importlib.import_module("src.api.trading_db")
+    if api._cmd_engine is not None:
+        api._cmd_engine.dispose()
+    api._cmd_engine = api._cmd_session_factory = None
+
+
+def _open_trading_engine(path: Path) -> None:
+    """The test's trading engine, made by ``_init`` as the code makes it but handed the path:
+    ``_init`` would load the whole config to learn it, another fixture clears the config cache
+    every test, and a reload per test added minutes to a run."""
+    import src.storage.db as dbmod
+
+    real = dbmod.get_config
+    dbmod.get_config = lambda: SimpleNamespace(db_url_abs=lambda: f"sqlite:///{path}")
+    try:
+        dbmod._init()
+    finally:
+        dbmod.get_config = real
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _store_template(tmp_path_factory):
+    """Once a session: the folder the per-test stores go in, one fresh trading database with the
+    schema in place for each test to copy (``init_db`` once, not once a test), and the redirect
+    of every default resolver to the running test's folder."""
+    import src.storage.db as dbmod
+    from src.common.config import Config
+
+    base = tmp_path_factory.mktemp("stores")
+    template = base / "template.db"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Config, "db_url_abs", lambda self: f"sqlite:///{template}")
+        mp.setattr(dbmod, "_engine", None)
+        mp.setattr(dbmod, "_SessionLocal", None)
+        dbmod.init_db()
+        assert dbmod._engine is not None
+        with dbmod._engine.connect() as conn:  # everything into the one file, no -wal to copy
+            conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+        dbmod._engine.dispose()
+
+    _STORES.folder = base / "outside_a_test"
+    _STORES.folder.mkdir()
+    real_db_url, real_halt_path = Config.db_url_abs, Config.spreads_halt_path
+    real_cache_url = Config.contract_cache_url_abs
+
+    def database(url: str, name: str) -> str:
+        return f"sqlite:///{_STORES.folder / name}" if _in_checkout_data(url) else url
+
+    def spreads_halt_path(self: Config) -> Path:
+        path = real_halt_path(self)
+        return _STORES.folder / path.name if _in_checkout_data(path) else path
+
+    with pytest.MonkeyPatch.context() as mp:
+        # only a path inside data/ moves: a URL a test set elsewhere is left alone
+        mp.setattr(
+            Config, "db_url_abs", lambda self: database(real_db_url(self), "income_system.db")
+        )
+        mp.setattr(
+            Config,
+            "contract_cache_url_abs",
+            lambda self: database(real_cache_url(self), "contracts.db"),
+        )
+        mp.setattr(Config, "spreads_halt_path", spreads_halt_path)
+        for target, name in _URL_RESOLVERS.items():
+            mp.setattr(target, lambda name=name: f"sqlite:///{_STORES.folder / name}")
+        for target, name in _STR_RESOLVERS.items():
+            mp.setattr(target, lambda name=name: str(_STORES.folder / name))
+        for target, name in _PATH_RESOLVERS.items():
+            mp.setattr(target, lambda name=name: _STORES.folder / name)
+        yield base, template
+
+
 @pytest.fixture(autouse=True)
-def _clear_daily_caches():
+def _isolate_checkout_data(_store_template):
+    """No test reads or writes the checkout's live ``data/`` (review R-1: on 2026-12-03 a test
+    run from the main checkout emptied the live fundamentals and sentiment caches).
+
+    Every default store and data file points into a folder of this test's own. The trading
+    database there is a copy of a fresh one with the schema; the other databases do not exist
+    until a test makes them (``news``, ``value``, ``spreads`` and the views read that as
+    "nothing yet"). A test's own fixture, or its own ``monkeypatch``, overrides any of these.
+    ``tests/test_store_isolation.py`` fails when a default path resolves inside ``data/``.
+
+    Nothing here goes through the ``monkeypatch`` fixture: some tests call
+    ``monkeypatch.undo()`` half way, which must not hand the rest of the test the live files.
+    """
+    from src.claude.eval import episode_report
+    from src.storage import claim_audits
+
+    base, template = _store_template
+    folder = base / f"t{next(_TEST_NUMBERS)}"  # a counter: tmp_path_factory.mktemp rescans
+    folder.mkdir()
+    shutil.copyfile(template, folder / "income_system.db")
+    _drop_engines()
+    _STORES.folder = folder
+    _open_trading_engine(folder / "income_system.db")
+    for target, name in _FILE_ATTRIBUTES.items():
+        module, attribute = target.rsplit(".", 1)
+        setattr(importlib.import_module(module), attribute, folder / name)
+    # two writers bind their folder as a parameter default, which no module attribute reaches
+    episode_report.write_report.__defaults__ = (folder / "episode_reports",)
+    claim_audits.sample_week.__kwdefaults__["out_dir"] = folder / "claim_audits"
+    yield folder
+    _drop_engines()
+
+
+@pytest.fixture(autouse=True)
+def _clear_daily_caches(_isolate_checkout_data):
     """Reset the process-local daily caches around every test.
 
     Analytics helpers (get_fundamental_stats, _compute_hv30) are @daily_cached, and tests
     reuse the same symbol with different yfinance mocks. Without this, a cached result from
-    one test would leak into the next and mask the mock.
+    one test would leak into the next and mask the mock. ``clear_all`` also empties the two
+    persisted cache tables, so it runs only once the trading database is the test's own.
     """
     cache.clear_all()
     yield

@@ -1258,6 +1258,12 @@ All tests can run without a live TWS connection (IBKR is mocked):
 python -m pytest
 ```
 
+The tests read the committed example configs and never read or write your live `data/` folder: each
+test gets its own temporary databases (`tests/conftest.py::_isolate_checkout_data`, guarded by
+`tests/test_store_isolation.py`). Before this (up to 2026-12-03) a test run from the main checkout
+emptied the live fundamentals and sentiment caches. A test run still loads your `.env` and writes
+`logs/test.log`.
+
 Also run the quality checks before any code changes:
 
 ```bash

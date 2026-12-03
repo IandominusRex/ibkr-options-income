@@ -352,6 +352,21 @@ Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_
 
 ---
 
+## Bugs fixed (2026-12-03 — pre-open touch-ups)
+
+Plan `docs/superpowers/plans/2026-12-02-pre-open-touchups.md` (its "Amendments (2026-12-03)" section), on `fix/preopen-touchups`.
+The daemons run none of it until the merge and one `./ibkr restart`.
+
+- **Tests read and wrote the checkout's live data (review R-1).** An autouse fixture cleared the daily caches in whatever trading
+  database the config named, so a targeted test run from the main checkout emptied the live `fundamentals_cache` (38 rows) and
+  `sentiment_cache` (30) on 2026-12-03 (restored from the post-EOD backup). `tests/conftest.py` now gives every test its own
+  trading database (a copy of a fresh one with the schema) and points every other default store and data file into the same
+  per-test folder; `tests/test_store_isolation.py` fails when one resolves inside `data/` or a new one appears. A run of the
+  unfixed suite in a scratch copy opened `income_system.db`, `research.db` and `news.db` and read and wrote
+  `sentiment_history.json`; the same audit of the fixed suite opens nothing under `data/`.
+  Not covered: a test run still loads `.env` (`get_config` calls `load_dotenv`) and a subprocess a test starts gets none of the
+  fixture's redirects (today the subprocess tests only import modules).
+
 ## Built (2026-12-02 — Mastermind B2 Part 2: HP, Claude's paper put budget, and C1; built with the instrument gate waived). **A re-review is owed.**
 
 Plan `docs/superpowers/plans/2026-11-28-mastermind-b2-brief-and-authority.md` (Part 2: Tasks 20-25) on `feat/mastermind-b2-hedge`, unmerged until the operator rules. The plan's entry gate (R-G3)
