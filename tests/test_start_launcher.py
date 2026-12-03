@@ -8,7 +8,61 @@ subprocess pool — see CLAUDE.md's one-clientId-per-process invariant).
 
 from __future__ import annotations
 
+import ast
+import time
+from pathlib import Path
+
 import scripts.start as start
+from tests.test_start_scheduler import _FakePopen
+
+
+def test_an_eod_past_its_timeout_in_wall_clock_is_killed(monkeypatch):
+    """Pre-open ruling R-T4: ``time.monotonic()`` stops while the Mac sleeps, so a run that
+    straddled a sleep was never killed on time. The launcher hands the supervisor ``time.time()``."""
+    monkeypatch.setattr(start, "STOP_GRACE_SECONDS", 0.01)
+    hung = _FakePopen(alive_after_sigterm=True)
+    started = time.time()
+    result = start._supervise_eod(
+        hung, eod_start_time=started, eod_timeout_minutes=60, now=started + 16 * 3600
+    )
+    assert result == (None, None)
+    assert hung.terminated and hung.killed
+
+
+def _enclosing_functions(tree: ast.AST, wanted: str) -> list[str]:
+    """The innermost function of every call whose function reads as *wanted*."""
+    found: list[str] = []
+
+    def visit(node: ast.AST, inside: str) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            inside = node.name
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == wanted:
+            found.append(inside)
+        for child in ast.iter_child_nodes(node):
+            visit(child, inside)
+
+    visit(tree, "<module>")
+    return found
+
+
+def test_the_run_loop_clocks_the_child_deadlines_by_the_wall_clock():
+    """Only the two seconds-long grace loops stay on the monotonic clock; the run loop passes
+    ``time.time()`` to both ticks, which hold and compare nothing else."""
+    source = Path(start.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    monotonic = _enclosing_functions(tree, "time.monotonic")
+    assert sorted(set(monotonic)) == ["_kill_stale_processes", "_stop_all"]
+    assert "now_monotonic" not in source
+    ticks = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) in ("_eod_tick", "_mastermind_tick")
+    ]
+    assert len(ticks) == 2
+    for call in ticks:
+        passed = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+        assert passed["now"] == "time.time()", ast.unparse(call.func)
 
 
 def test_api_service_registered():

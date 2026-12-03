@@ -5,6 +5,7 @@ and no process is spawned."""
 from __future__ import annotations
 
 import json
+import time
 from datetime import date, datetime
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -81,14 +82,26 @@ def state_file(tmp_path, monkeypatch):
     return path
 
 
-def _due(now: datetime, state: dict | None = None, *, poll=None, mono=10_000.0, cfg=ON):
-    return start._mastermind_due(now, state or {}, poll, mono, cfg)
+def _due(now: datetime, state: dict | None = None, *, poll=None, clock=10_000.0, cfg=ON):
+    return start._mastermind_due(now, state or {}, poll, clock, cfg)
 
 
-def _tick(proc, started, state, poll, now: datetime, mono: float, spawn, cfg=ON):
+def _tick(proc, started, state, poll, now: datetime, clock: float, spawn, cfg=ON):
     return start._mastermind_tick(
-        proc, started, state, poll, now_et=now, now_monotonic=mono, mcfg=cfg, start_fn=spawn
+        proc, started, state, poll, now_et=now, now=clock, mcfg=cfg, start_fn=spawn
     )
+
+
+def test_a_mastermind_run_past_its_timeout_in_wall_clock_is_killed() -> None:
+    """R-T4: a run that straddled a sleep is as old as the wall clock says, not the monotonic
+    clock, which stops while the Mac sleeps."""
+    hung = _Proc(ignores_sigterm=True)
+    started = time.time()
+    result = start._supervise_mastermind(
+        hung, started, ON.run_timeout_minutes, now=started + 16 * 3600
+    )
+    assert result == (None, None)
+    assert hung.terminated and hung.killed
 
 
 def test_nothing_is_due_while_disabled() -> None:
@@ -125,8 +138,8 @@ def test_amend_polls_every_five_minutes_inside_the_window_only() -> None:
     fired = {"check": MON, "brief": MON}
     assert _due(_at(MON, 9, 29), fired) is None
     assert _due(_at(MON, 9, 30), fired) == "amend"
-    assert _due(_at(MON, 9, 34), fired, poll=1000.0, mono=1299.0) is None
-    assert _due(_at(MON, 9, 35), fired, poll=1000.0, mono=1300.0) == "amend"
+    assert _due(_at(MON, 9, 34), fired, poll=1000.0, clock=1299.0) is None
+    assert _due(_at(MON, 9, 35), fired, poll=1000.0, clock=1300.0) == "amend"
     assert _due(_at(MON, 14, 59), fired) == "amend"
     assert _due(_at(MON, 15, 0), fired) is None
     # an unfired check comes first, even inside the window

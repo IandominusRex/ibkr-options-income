@@ -388,6 +388,10 @@ The daemons run none of it until the merge and one `./ibkr restart`.
   intraday move (on purpose: the brief did not see it). The dedup then dropped every later move of that index (reproduced: both
   to CRISIS recorded nothing). Each move is now compared with the labels last seen, and one to a label not yet recorded for the
   index that day is a trigger. The two intraday amendment calls a day still bound the cost.
+- **The launcher's kill deadlines stopped while the Mac slept (R-T4).** The EOD and Mastermind child timers used
+  `time.monotonic()`, so a run that straddled a sleep was never killed on time. They, and the amendment-poll spacing, use the
+  wall clock now; the stored scheduler state holds only dates, as before. A run that slept through its window is killed on
+  wake, and the EOD is still not re-run the same day after a kill.
 
 ## Built (2026-12-02 — Mastermind B2 Part 2: HP, Claude's paper put budget, and C1; built with the instrument gate waived). **A re-review is owed.**
 
@@ -2746,7 +2750,7 @@ Found by reading the first RTH session after the news merge; each fix has a regr
   earlier rows are S$ and were not rewritten.
 - The Mac clamshell-slept on battery 03:09–13:10 SGT on 2026-10-09 (`caffeinate -s` holds only
   on AC), so the 2026-10-08 EOD never completed and wrote no journal row. `_supervise_eod`'s
-  60-minute guard uses `time.monotonic()`, which pauses while the machine sleeps.
+  60-minute guard used `time.monotonic()`, which pauses while the machine sleeps (**fixed 2026-12-03**: wall clock).
 - ~~Gateway auto-restarts mid-session~~ **Fixed 2026-10-10:** IBC's `AutoRestartTime` was blank, so Gateway
   kept its default 11:45 PM *machine-local* — 11:45 ET on this Singapore machine, killing the 23:45
   scan every trading day. Now `AutoRestartTime=10:00 AM` (22:00 ET) in `~/Applications/ibc/config.ini`.

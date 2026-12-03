@@ -361,7 +361,7 @@ def _supervise_eod(
     eod_proc: subprocess.Popen | None,
     eod_start_time: float | None,
     eod_timeout_minutes: float,
-    now_monotonic: float,
+    now: float,
 ) -> tuple[subprocess.Popen | None, float | None]:
     """One scheduler-loop tick's worth of EOD-subprocess supervision.
 
@@ -371,6 +371,10 @@ def _supervise_eod(
     spawned a new one once ``eod_proc.poll()`` was not None (2026-09-29: one run was still
     alive >11h after it started). Otherwise returns the pair unchanged so the caller keeps
     waiting.
+
+    *now* and *eod_start_time* are wall-clock readings (``time.time()``): the monotonic clock
+    stops while the Mac sleeps, so a run that straddled a sleep was never killed on time. The
+    deadline means "do not let this child outlive its window", which is real time.
     """
     if eod_proc is None:
         return None, None
@@ -378,8 +382,8 @@ def _supervise_eod(
     if rc is not None:
         log.info("%s finished (rc=%d)", EOD_LABEL, rc)
         return None, None
-    started_at = eod_start_time if eod_start_time is not None else now_monotonic
-    elapsed_min = (now_monotonic - started_at) / 60.0
+    started_at = eod_start_time if eod_start_time is not None else now
+    elapsed_min = (now - started_at) / 60.0
     if elapsed_min > eod_timeout_minutes:
         log.error("EOD exceeded %d min — killed", eod_timeout_minutes)
         _kill_hung_eod(eod_proc, STOP_GRACE_SECONDS)
@@ -393,7 +397,7 @@ def _eod_tick(
     eod_last_run: date | None,
     *,
     now_et: datetime,
-    now_monotonic: float,
+    now: float,
     eod_hh: int,
     eod_mm: int,
     eod_timeout_minutes: float,
@@ -411,12 +415,10 @@ def _eod_tick(
     """
     if start_fn is None:
         start_fn = _start_eod
-    eod_proc, eod_start_time = _supervise_eod(
-        eod_proc, eod_start_time, eod_timeout_minutes, now_monotonic
-    )
+    eod_proc, eod_start_time = _supervise_eod(eod_proc, eod_start_time, eod_timeout_minutes, now)
     if eod_proc is None and _eod_should_fire(now_et, eod_last_run, eod_hh, eod_mm):
         eod_proc = start_fn()
-        eod_start_time = now_monotonic
+        eod_start_time = now
         eod_last_run = now_et.date()
         _write_eod_last_run(eod_last_run)
     return eod_proc, eod_start_time, eod_last_run
@@ -462,7 +464,7 @@ def _mastermind_due(
     now_et: datetime,
     state: dict[str, date],
     last_amend_poll: float | None,
-    now_monotonic: float,
+    now: float,
     mcfg,
 ) -> str | None:
     """Pure decision: the Mastermind run due at *now_et* (aware, ET). The brief, then the check,
@@ -480,7 +482,7 @@ def _mastermind_due(
     if not mcfg.intraday_from <= clock < mcfg.intraday_until:
         return None
     wait = mcfg.trigger_poll_minutes * 60
-    if last_amend_poll is not None and now_monotonic - last_amend_poll < wait:
+    if last_amend_poll is not None and now - last_amend_poll < wait:
         return None
     return "amend"
 
@@ -504,7 +506,7 @@ def _supervise_mastermind(
     proc: subprocess.Popen | None,
     start_time: float | None,
     timeout_minutes: float,
-    now_monotonic: float,
+    now: float,
 ) -> tuple[subprocess.Popen | None, float | None]:
     """``_supervise_eod``'s logic for a Mastermind run: free the slot once it has exited, or once
     it is killed for running past *timeout_minutes*."""
@@ -515,8 +517,8 @@ def _supervise_mastermind(
         level = logging.DEBUG if rc == 0 else logging.WARNING
         log.log(level, "%s finished (rc=%d)", MASTERMIND_LABEL, rc)
         return None, None
-    started_at = start_time if start_time is not None else now_monotonic
-    if (now_monotonic - started_at) / 60.0 > timeout_minutes:
+    started_at = start_time if start_time is not None else now
+    if (now - started_at) / 60.0 > timeout_minutes:
         log.error("%s exceeded %d min — killed", MASTERMIND_LABEL, timeout_minutes)
         _kill_hung_eod(proc, STOP_GRACE_SECONDS, MASTERMIND_LABEL)
         return None, None
@@ -530,7 +532,7 @@ def _mastermind_tick(
     last_poll: float | None,
     *,
     now_et: datetime,
-    now_monotonic: float,
+    now: float,
     mcfg,
     start_fn=None,
 ) -> tuple[subprocess.Popen | None, float | None, dict[str, date], float | None]:
@@ -539,24 +541,22 @@ def _mastermind_tick(
     nor a restart fires it twice that day."""
     if start_fn is None:
         start_fn = _start_mastermind
-    proc, start_time = _supervise_mastermind(
-        proc, start_time, mcfg.run_timeout_minutes, now_monotonic
-    )
+    proc, start_time = _supervise_mastermind(proc, start_time, mcfg.run_timeout_minutes, now)
     if proc is not None:
         return proc, start_time, state, last_poll
-    kind = _mastermind_due(now_et, state, last_poll, now_monotonic, mcfg)
+    kind = _mastermind_due(now_et, state, last_poll, now, mcfg)
     if kind is None:
         return None, None, state, last_poll
     proc = start_fn(kind)
     if kind == "amend":
-        last_poll = now_monotonic
+        last_poll = now
     else:
         state = {**state, kind: now_et.date()}
         try:
             _write_mastermind_state(state)
         except OSError:
             log.warning("%s: could not save the scheduler state", MASTERMIND_LABEL, exc_info=True)
-    return proc, now_monotonic, state, last_poll
+    return proc, now, state, last_poll
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -720,7 +720,7 @@ def main() -> None:
                 eod_start_time,
                 eod_last_run,
                 now_et=datetime.now(eod_tz),
-                now_monotonic=time.monotonic(),
+                now=time.time(),
                 eod_hh=eod_hh,
                 eod_mm=eod_mm,
                 eod_timeout_minutes=eod_timeout_minutes,
@@ -734,7 +734,7 @@ def main() -> None:
                     mm_state,
                     mm_poll,
                     now_et=datetime.now(_ET),
-                    now_monotonic=time.monotonic(),
+                    now=time.time(),
                     mcfg=mcfg,
                 )
             except Exception:

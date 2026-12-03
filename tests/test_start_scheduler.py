@@ -283,7 +283,7 @@ def test_kill_hung_eod_sigkills_after_the_grace_window():
 def test_supervise_eod_leaves_a_healthy_run_alone():
     proc = _FakePopen()  # still running, well within the timeout
     result_proc, result_start = start._supervise_eod(
-        proc, eod_start_time=0.0, eod_timeout_minutes=60, now_monotonic=30 * 60
+        proc, eod_start_time=0.0, eod_timeout_minutes=60, now=30 * 60
     )
     assert result_proc is proc
     assert result_start == 0.0
@@ -294,7 +294,7 @@ def test_supervise_eod_clears_state_once_the_process_exits_on_its_own():
     proc = _FakePopen()
     proc._running = False  # already finished
     result_proc, result_start = start._supervise_eod(
-        proc, eod_start_time=0.0, eod_timeout_minutes=60, now_monotonic=100.0
+        proc, eod_start_time=0.0, eod_timeout_minutes=60, now=100.0
     )
     assert result_proc is None
     assert result_start is None
@@ -306,7 +306,7 @@ def test_supervise_eod_kills_a_run_past_the_timeout(monkeypatch, caplog):
 
     with caplog.at_level("ERROR", logger="launcher"):
         result_proc, result_start = start._supervise_eod(
-            proc, eod_start_time=0.0, eod_timeout_minutes=60, now_monotonic=61 * 60
+            proc, eod_start_time=0.0, eod_timeout_minutes=60, now=61 * 60
         )
 
     assert result_proc is None
@@ -342,7 +342,7 @@ def test_eod_tick_kills_a_hung_run_but_does_not_respawn_same_day(monkeypatch, tm
         eod_start_time=0.0,
         eod_last_run=_MON,  # realistic: today's fire was already recorded before it hung
         now_et=_at(_MON, 17, 30),  # still today, well past the 16:15 fire time
-        now_monotonic=61 * 60,  # 61 min after the hung run started — past the 60-min timeout
+        now=61 * 60,  # 61 min after the hung run started — past the 60-min timeout
         eod_hh=16,
         eod_mm=15,
         eod_timeout_minutes=60,
@@ -363,7 +363,7 @@ def test_eod_tick_kills_a_hung_run_but_does_not_respawn_same_day(monkeypatch, tm
         eod_start_time=result_start,
         eod_last_run=result_last_run,
         now_et=_at(_TUE, 16, 15),
-        now_monotonic=(61 * 60) + 24 * 3600,
+        now=(61 * 60) + 24 * 3600,
         eod_hh=16,
         eod_mm=15,
         eod_timeout_minutes=60,
@@ -389,7 +389,7 @@ def test_eod_tick_does_nothing_when_run_is_healthy_and_not_yet_due(tmp_path, mon
         eod_start_time=0.0,
         eod_last_run=None,
         now_et=_at(_MON, 10, 0),  # before the fire time
-        now_monotonic=5 * 60,
+        now=5 * 60,
         eod_hh=16,
         eod_mm=15,
         eod_timeout_minutes=60,
