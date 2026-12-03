@@ -211,11 +211,11 @@ def _isolate_checkout_data(_store_template):
     """No test reads or writes the checkout's live ``data/`` (review R-1: on 2026-12-03 a test
     run from the main checkout emptied the live fundamentals and sentiment caches).
 
-    Every default store and data file points into a folder of this test's own. The trading
-    database there is a copy of a fresh one with the schema; the other databases do not exist
-    until a test makes them (``news``, ``value``, ``spreads`` and the views read that as
-    "nothing yet"). A test's own fixture, or its own ``monkeypatch``, overrides any of these.
-    ``tests/test_store_isolation.py`` fails when a default path resolves inside ``data/``.
+    Every default store and data file points into a folder of this test's own, deleted when the
+    test ends. The trading database there is a copy of a fresh one with the schema; the other
+    databases do not exist until a test makes them (``news``, ``value``, ``spreads`` and the views
+    read that as "nothing yet"). A test's own fixture, or its own ``monkeypatch``, overrides any of
+    these. ``tests/test_store_isolation.py`` fails when a default path resolves inside ``data/``.
 
     Nothing here goes through the ``monkeypatch`` fixture: some tests call
     ``monkeypatch.undo()`` half way, which must not hand the rest of the test the live files.
@@ -238,6 +238,10 @@ def _isolate_checkout_data(_store_template):
     claim_audits.sample_week.__kwdefaults__["out_dir"] = folder / "claim_audits"
     yield folder
     _drop_engines()
+    _STORES.folder = base / "outside_a_test"
+    # keep nothing of a finished test: a copy of the database per test is some 8 GB a run, and
+    # pytest keeps three runs' temporary folders (it filled the disk on 2026-12-03)
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

@@ -131,6 +131,24 @@ def test_the_contract_cache_is_off() -> None:
     assert get_contract_cache() is None
 
 
+@pytest.fixture(scope="module")
+def _folders_of_finished_tests():
+    """Checked when the module ends, after every test's own fixtures have been torn down."""
+    seen: list[Path] = []
+    yield seen
+    assert seen and not [f for f in seen if f.exists()], "a finished test's folder was kept"
+
+
+def test_a_tests_folder_is_removed_when_it_ends(
+    _folders_of_finished_tests, _isolate_checkout_data
+) -> None:
+    """Each folder holds a copy of the trading database (about 0.8 MB). Kept, a run of the suite
+    left some 8 GB in pytest's temporary directory, which keeps three runs: on 2026-12-03 that
+    filled the disk under the running daemons."""
+    assert (_isolate_checkout_data / "income_system.db").exists()
+    _folders_of_finished_tests.append(_isolate_checkout_data)
+
+
 def test_a_tests_own_undo_never_hands_it_the_live_files(monkeypatch) -> None:
     """Some tests call ``monkeypatch.undo()`` half way, which undoes every patch made through the
     shared ``monkeypatch`` fixture; the redirects must survive it. (The first version of the
