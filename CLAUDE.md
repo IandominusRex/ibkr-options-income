@@ -376,7 +376,7 @@ package, not even in a docstring (write "the reasoning layer"). Enforced by
 module in `fact_context.CONTEXT_MODULES` is a new measurement window.
 
 **The Mastermind (B2, 2026-12) is enrichment with its own database.** `src/mastermind/` (the post-close brief, the 08:45 check,
-amendments) is on `tests/test_eval_skills.py`'s enrichment list and keeps its own state only in `data/mastermind.db` (its own `MastermindBase`;
+amendments; an intraday amendment only on a day with a brief) is on `tests/test_eval_skills.py`'s enrichment list and keeps its own state only in `data/mastermind.db` (its own `MastermindBase`;
 only `src/mastermind/` constructs its rows). **The one write outside that file** is the fundamentals-cache refresh: `src.analytics.fundamentals.get_fundamental_stats`, which B1's event facts and `check.py::next_earnings` call, upserts a stale `FundamentalCacheRow` in the trading database, the same cache write the reviews' own context builders make. It imports nothing from the trading path, the other books, the hedge package, the
 notifier, the ledger, the API or the broker (`ib_async`), and from the reasoning layer only `src.claude.cli` and
 `src.claude.fact_context`; its own trading-database reads go through one module, `src/mastermind/trading_read.py` (`mode=ro`, plain

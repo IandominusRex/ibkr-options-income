@@ -605,6 +605,50 @@ def test_a_market_wide_trigger_with_no_plan_calls_nothing(prices, mm, monkeypatc
     assert fake.calls == [] and _runs() == []
 
 
+def test_no_brief_no_intraday_amendment(prices, mm, monkeypatch) -> None:
+    """Pre-open ruling R-T3: an amendment amends a brief (spec §9.1, §9.3). A held name's move on a
+    day with none calls no model, writes nothing and leaves its trigger unconsumed."""
+    fake = _fake(monkeypatch, ok(_amend_reply("NVDA")))
+    _triggers(monkeypatch, [_trigger(1)])
+    before = amend.consumed_trigger_id(DAY)
+    assert amend.run_intraday(MIDDAY) == 0
+    assert fake.calls == [] and _runs() == [] and _amendments() == []
+    assert amend.consumed_trigger_id(DAY) == before == 0
+    assert brief_view.day_state(DAY) == ("missing", "no_plan")
+
+
+def test_with_a_brief_the_intraday_amendment_still_runs(plan, monkeypatch) -> None:
+    fake = _fake(monkeypatch, ok(_amend_reply("NVDA")))
+    _triggers(monkeypatch, [_trigger(1)])
+    assert amend.run_intraday(MIDDAY) > 0
+    (amended,) = _amendments()
+    assert (amended.names, amended.trigger_ids, amended.n_items) == (["NVDA"], [1], 1)
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [{"failed": True}, {"backend": "ollama"}, {"kind": "amend"}],
+    ids=["failed", "ollama", "an_amendment_only"],
+)
+def test_a_failed_brief_is_no_brief(prices, mm, monkeypatch, kw: dict) -> None:
+    row = {"run_id": 1, "kind": "brief", "day": DAY, "created_at": EVENING, **kw}
+    _item(_add(store.MmBriefRow(**row)), "NVDA", 2)
+    fake = _fake(monkeypatch, ok(_amend_reply("NVDA")))
+    _triggers(monkeypatch, [_trigger(1)])
+    assert amend.run_intraday(MIDDAY) == 0
+    assert fake.calls == [] and _runs() == []
+
+
+def test_has_brief_reads_unreadable_store_as_false(plan, tmp_path, monkeypatch) -> None:
+    assert brief_view.has_brief(DAY) is True
+    assert brief_view.has_brief(PRIOR) is False
+    broken = tmp_path / "broken.db"
+    broken.write_bytes(b"not a database, whatever its name says " * 40)
+    monkeypatch.setattr(brief_view, "_path", lambda: broken)
+    assert brief_view.has_brief(DAY) is False
+
+
 def test_an_idle_poll_loads_no_prompt_stack() -> None:
     """R-C7: the poll reads the trigger table before it imports the prompt stack."""
     code = "import json, sys\nimport src.mastermind.amend\nprint(json.dumps(sorted(sys.modules)))\n"

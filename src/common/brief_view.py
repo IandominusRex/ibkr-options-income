@@ -32,6 +32,8 @@ log = logging.getLogger(__name__)
 _ET = ZoneInfo("America/New_York")
 _STANCES = ("add", "hold", "no_adds", "reduce")
 _UNREADABLE = "brief_view: mastermind.db unreadable"
+# plan day ?'s CLI briefs that did not fail (an amendment is not a brief)
+_PLAN_BRIEFS = "FROM mm_briefs WHERE kind = 'brief' AND day = ? AND backend = 'cli' AND failed = 0"
 _STAMP_COLUMNS = (  # the order ``_to_stamp`` reads
     "id, kind, day, created_at, model, effort, prompt_version, prompt_hash, context_version, "
     "backend, failed, error"
@@ -463,13 +465,22 @@ def day_states(days: Iterable[date]) -> list[tuple[date, str, str | None]]:
     return [(d, *day_state(d)) for d in days]
 
 
+def has_brief(day: date) -> bool:
+    """True when plan day *day* has a CLI brief that did not fail: what an intraday amendment
+    amends. False, never raising, when the store cannot be read."""
+    try:
+        return bool(_rows(f"SELECT 1 {_PLAN_BRIEFS} LIMIT 1", (day.isoformat(),)))
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return False
+
+
 def thesis(day: date) -> tuple[str, str | None, bool | None] | None:
     """``(thesis, regime read, would ease)`` of the newest CLI brief for plan day *day* that did
     not fail, or None."""
     try:
         rows = _rows(
-            "SELECT thesis, regime_read, would_ease FROM mm_briefs "
-            "WHERE kind = 'brief' AND day = ? AND backend = 'cli' AND failed = 0 "
+            f"SELECT thesis, regime_read, would_ease {_PLAN_BRIEFS} "
             "ORDER BY created_at DESC, id DESC LIMIT 1",
             (day.isoformat(),),
         )

@@ -379,6 +379,10 @@ The daemons run none of it until the merge and one `./ibkr restart`.
   day's. The EVENTS line now reads `Nov 25 08:30 ET: Core PCE Price Index m/m, no actual yet`. The date is not a grounding
   value of the fact, as for the block's other dated lines: a candidate or roll review may quote it (its references are every
   number the prompt shows); a brief item note that quotes it is dropped, as one quoting a macro release's day already is.
+- **An intraday amendment needed no brief (R-T3).** A held name's 2-ATR move could cause up to two Opus amendment calls on a
+  day with no brief, and the day then read as planned. The intraday poll now asks `brief_view.has_brief` first and, with no
+  CLI brief for the day, returns without calling a model or consuming a trigger. HP's amendment letter therefore needs a
+  brief too.
 
 ## Built (2026-12-02 — Mastermind B2 Part 2: HP, Claude's paper put budget, and C1; built with the instrument gate waived). **A re-review is owed.**
 
