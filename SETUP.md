@@ -914,7 +914,9 @@ connection, the command-drain and (during market hours) intraday-monitor heartbe
 the intraday scan loop has completed recently during RTH, execution is not held halted by a circuit-breaker trip during RTH (an operator `/halt` is not alerted), the EOD report finished today after its
 scheduled time, no universe/held symbol's IV history has gone stale, and (while `news.enabled`)
 the news service's heartbeat in `data/news.db` is younger than `watchdog.news_max_age_minutes`
-(default 30; a missing `news.db` fails the check), and (while `config/value.yaml` exists) the value process's
+(default 30; a missing `news.db` fails the check), that (while `news.enabled`) no High-impact macro release is
+`watchdog.econ_actuals_overdue_hours` (default 3) past its time with no actual while the actuals source has been silent as long
+(alerted once a day), and (while `config/value.yaml` exists) the value process's
 last finished nightly run is not older than the last session's close plus `watchdog.value_grace_hours`
 (default 26; a missing `data/value.db` fails the check). A failing check sends a
 plain-text Telegram alert (re-sent every `watchdog.realert_minutes` while it stays failing, with a
@@ -1926,7 +1928,7 @@ as its own process (`scripts/run_news.py`) with its own database (`data/news.db`
 
 Nothing by default. Every source is free: RSS feeds, Google News search, yfinance headlines and
 quotes, the ForexFactory weekly calendar (schedule), and Nasdaq's calendar (economic actuals and
-earnings timing). [Finnhub](https://finnhub.io/register)'s free key is optional and adds company
+earnings timing, asked with the system `curl`). [Finnhub](https://finnhub.io/register)'s free key is optional and adds company
 news with images, general market news and earnings actuals (personal use, 60 calls/min; the
 client stays under 50). **Earnings-release alerts need the Finnhub key**: it is the only source
 that reports EPS actuals. The 🧠 read uses the same LLM chain as the trade review (`claude -p`,
@@ -3041,7 +3043,8 @@ runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scrip
 | No posts in the News topic | The news service is not running, `TELEGRAM_THREAD_NEWS` is wrong, or every source is failing | `./ibkr logs news`; `GET /news/status` (heartbeat age, last successful poll per source); `python -m scripts.news_probe`. With `TELEGRAM_BOT_TOKEN`/`CHAT_ID` unset the service still stores posts (the web `/news` page shows them) but sends nothing |
 | News cards end with *"🧠 off (daily cap)"* | `news.llm.max_calls_per_day` (40) is used up for the ET day | Raise it in `config/news.yaml`, or accept deterministic cards until midnight ET. *"🧠 unavailable"* instead means both LLM backends failed or returned invalid JSON twice |
 | A macro card keeps *"📈 reaction pending (data delayed)"* | yfinance futures/intraday bars lag ~10 minutes; after `reaction.max_wait_min` (35) the card is finished with whatever bars exist | Raise `reaction.max_wait_min` if it happens on most releases |
-| Macro prints never arrive although the calendar shows the release | Nasdaq's date key moved (actuals found under the wrong day) | `python -m scripts.news_probe` and set `sources.nasdaq_econ_date_offset_days` to the inferred value |
+| Macro prints never arrive although the calendar shows the release | The Nasdaq calendar refuses the request (`./ibkr logs news` shows `nasdaq: no data from the economicevents calendar ... HTTP 403`, at most once an hour), or its date key moved (actuals found under the wrong day). From 2026-11-10 to 2026-12-03 it answered 403 to Python's HTTP clients; it is asked with `curl` since | `python -m scripts.news_probe`; for a moved date key set `sources.nasdaq_econ_date_offset_days` to the inferred value. Check `curl` is on the PATH. Releases older than `actuals_lookback_days` (14) are not asked for again |
+| The watchdog alerts `econ_actuals: N High-impact release(s) over 3h old with no actual ... the actuals source last answered ...` | The news service has had no data from the actuals calendar since before the release (a refusal, a changed endpoint, or the service not running) | `./ibkr logs news` for the `nasdaq:` warning, then `python -m scripts.news_probe`. It repeats at most once a day until an answer arrives or the release leaves the 14-day look-back |
 | `/news NVDA` replies "Building…" but no brief ever lands | The news service is off or `enabled: false` (the request waits in `news_requests` until it starts) | Start it (`./ibkr restart`, check `./ibkr logs news`); the queued request runs on start |
 | Day card's GEX map line says *"⚠️ failing since HH:MM ET · no chain or index price"* (until 2026-11-05 this was a separate post) | Usually transient. Until 2026-10-21 the map gave up on a fresh SPX subscription's first answer (the prior close, before the last print) and on a dormant Gateway data farm (`usfarm.nj` sleeps ~2 min after its last use; the wake takes ~3 s), so the ~10:31 ET refresh failed on most days. The chain build now waits for the last print and subscribes a second time. If it still recurs: no Cboe index-data subscription for SPX, or the Gateway lost its data farm | `grep "no SPX index price" logs/spreads.log`; a map built within ~5 minutes means transient. Otherwise check Client Portal → Settings → Market Data Subscriptions, then run `python -m scripts.healthcheck` |
 | Shadow mode records no spreads for days | Expected on quiet days: the move trigger sells only after a move of at least half the day's expected move has stalled | Check that the SPY session stats arrive (`python -m scripts.healthcheck`), and run `python -m scripts.spreads_backtest ... --trigger always` to see what the original every-check rule would have done |

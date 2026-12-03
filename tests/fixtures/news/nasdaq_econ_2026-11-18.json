@@ -1,0 +1,85 @@
+{
+ "data": {
+  "asOf": "Thu, Dec 3, 2026",
+  "headers": {
+   "gmt": "Time",
+   "country": "Country",
+   "eventName": "Event",
+   "actual": "Actual",
+   "consensus": "Consensus",
+   "previous": "Previous",
+   "description": "Description"
+  },
+  "rows": [
+   {
+    "gmt": "02:00",
+    "country": "United Kingdom",
+    "eventName": "Average Earnings ex Bonus",
+    "actual": "3.5%",
+    "consensus": "3.5%",
+    "previous": "3.7%",
+    "description": "trimmed"
+   },
+   {
+    "gmt": "08:30",
+    "country": "United States",
+    "eventName": "Core Retail Sales",
+    "actual": "0.6%",
+    "consensus": "0.4%",
+    "previous": "1.1%",
+    "description": "trimmed"
+   },
+   {
+    "gmt": "08:30",
+    "country": "United States",
+    "eventName": "Retail Control",
+    "actual": "0.6%",
+    "consensus": "0.4%",
+    "previous": "0.5%",
+    "description": ""
+   },
+   {
+    "gmt": "08:30",
+    "country": "United States",
+    "eventName": "Retail Sales",
+    "actual": "6.82%",
+    "consensus": " ",
+    "previous": "6.57%",
+    "description": "trimmed"
+   },
+   {
+    "gmt": "08:30",
+    "country": "United States",
+    "eventName": "Retail Sales",
+    "actual": "0.2%",
+    "consensus": "0.1%",
+    "previous": "0.8%",
+    "description": "trimmed"
+   },
+   {
+    "gmt": "08:30",
+    "country": "United States",
+    "eventName": "Retail Sales Ex Gas/Autos",
+    "actual": "0.5%",
+    "consensus": " ",
+    "previous": "0.5%",
+    "description": "trimmed"
+   },
+   {
+    "gmt": "10:00",
+    "country": "United States",
+    "eventName": "Business Inventories",
+    "actual": "0.5%",
+    "consensus": "0.5%",
+    "previous": "0.4%",
+    "description": "trimmed"
+   }
+  ]
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

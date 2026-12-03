@@ -12,6 +12,8 @@ import json
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from src.ops.watchdog import (
     Check,
     decide_alerts,
@@ -231,7 +233,7 @@ def test_iv_history_check_ok_when_fresh(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_run_checks_composes_all_nine_checks_and_gates_monitor_outside_rth(monkeypatch):
+def test_run_checks_composes_every_check_and_gates_monitor_outside_rth(monkeypatch):
     from src.common.config import get_config
     from src.ops import watchdog
 
@@ -242,16 +244,24 @@ def test_run_checks_composes_all_nine_checks_and_gates_monitor_outside_rth(monke
     monkeypatch.setattr(watchdog, "iv_history_check", lambda now, n: Check("iv_history", True, ""))
     monkeypatch.setattr(watchdog, "eod_check", lambda *a, **k: Check("eod", True, ""))
     monkeypatch.setattr(watchdog, "news_check", lambda now, max_age_min: Check("news", True, ""))
+    asked: list[dict] = []
+    monkeypatch.setattr(
+        watchdog,
+        "econ_actuals_check",
+        lambda now, **kw: asked.append(kw) or Check("econ_actuals", True, ""),
+    )
 
     cfg = get_config().watchdog
     checks = watchdog.run_checks(NOW, cfg)
 
+    assert asked == [{"overdue_hours": 3, "lookback_days": 14}]
     names = [c.name for c in checks]
     assert names == [
         "supervisor",
         "gateway_port",
         "command_drain",
         "news",
+        "econ_actuals",
         "monitor",
         "halt",
         "scan_loop",
@@ -466,3 +476,112 @@ def test_halt_check_alerts_on_a_halt_with_no_recorded_source():
     """A halt persisted before the source was recorded: better a spurious alert than silence."""
     c = halt_check(halted=True, source="", reason="Drawdown $1 from high-water mark", in_rth=True)
     assert c.ok is False and "unknown source" in c.detail
+
+
+# --- 2026-12-03 (review R-2): no macro actual for three weeks, and nothing said so ----------
+
+_RELEASE = datetime(2026, 11, 25, 13, 30)  # naive UTC, as the store keeps it: 08:30 ET
+_LATER = datetime(2026, 11, 25, 18, 0, tzinfo=UTC)  # four and a half hours after it
+_LAST_ANSWER = datetime(2026, 11, 10, 11, 10, tzinfo=UTC)
+
+
+def _release(**kw):
+    from src.news.store.models import EconEventRow
+
+    base = dict(
+        event_key="2026-11-25T13:30|Core PCE Price Index m/m",
+        title="Core PCE Price Index m/m",
+        playbook_key="core_pce",
+        scheduled_at=_RELEASE,
+        impact="High",
+        forecast="0.3%",
+        previous="0.3%",
+        consensus=None,
+        actual=None,
+        alerted=False,
+    )
+    base.update(kw)
+    return EconEventRow(**base)
+
+
+def _news(row, *, answered: datetime | None = _LAST_ANSWER) -> None:
+    from src.news.store.session import news_session
+    from src.news.store.state import record_source_ok
+
+    with news_session() as s:
+        s.add(row)
+    if answered is not None:
+        record_source_ok("econ_actuals", answered)
+
+
+def _econ(now: datetime = _LATER) -> Check:
+    from src.ops.watchdog import econ_actuals_check
+
+    return econ_actuals_check(now, overdue_hours=3, lookback_days=14)
+
+
+def test_econ_actuals_alerts_on_an_overdue_release_from_a_silent_source(news_db):
+    _news(_release())
+    c = _econ()
+    assert (c.name, c.ok) == ("econ_actuals", False)
+    assert "Core PCE Price Index m/m" in c.detail and "Nov 25 08:30 ET" in c.detail
+    assert "last answered 15d 6h ago" in c.detail
+
+
+def test_econ_actuals_alerts_when_the_source_never_answered(news_db):
+    _news(_release(), answered=None)
+    c = _econ()
+    assert c.ok is False and "last answered never" in c.detail
+
+
+def test_econ_actuals_is_quiet_while_the_source_answers(news_db):
+    """One release left unmatched while the source answers is the news service's own warning."""
+    _news(_release(), answered=_LATER - timedelta(hours=1))
+    assert _econ().ok is True
+
+
+def test_econ_actuals_waits_until_a_release_is_well_overdue(news_db):
+    _news(_release())
+    release = _RELEASE.replace(tzinfo=UTC)
+    assert _econ(release + timedelta(hours=2, minutes=59)).ok is True
+    assert _econ(release + timedelta(hours=3, minutes=1)).ok is False
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"impact": "Medium"},
+        {"actual": "0.3%"},
+        {"title": "FOMC Meeting Minutes", "playbook_key": None, "forecast": None, "previous": None},
+        {"scheduled_at": datetime(2026, 11, 5, 13, 30)},
+    ],
+    ids=["medium", "has_its_actual", "prints_no_number", "past_the_look_back"],
+)
+def test_econ_actuals_is_quiet_for_a_release_that_owes_none(news_db, row):
+    _news(_release(**row))
+    assert _econ().ok is True
+
+
+def test_econ_actuals_leaves_a_missing_news_db_to_the_news_check():
+    assert _econ().ok is True  # conftest points the reader at a file that does not exist
+
+
+def test_econ_actuals_reports_a_news_db_it_cannot_read(tmp_path, monkeypatch):
+    import src.news.store.readonly as ro
+
+    empty = tmp_path / "news.db"
+    empty.write_bytes(b"")
+    ro.reset_engine()
+    monkeypatch.setattr(ro, "_resolve_path", lambda: str(empty))
+    c = _econ()
+    assert c.ok is False and "cannot read" in c.detail
+
+
+def test_decide_alerts_econ_actuals_once_per_et_day_not_hourly():
+    fail = [Check("econ_actuals", False, "econ_actuals: 2 releases with no actual")]
+    alerts, state = decide_alerts(fail, {}, NOW, realert_minutes=60)
+    assert len(alerts) == 1
+    alerts, state = decide_alerts(fail, state, NOW + timedelta(hours=5), realert_minutes=60)
+    assert alerts == []
+    alerts, _ = decide_alerts(fail, state, NOW + timedelta(days=1), realert_minutes=60)
+    assert len(alerts) == 1

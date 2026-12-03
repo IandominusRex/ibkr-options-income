@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -23,11 +24,11 @@ from src.data.factory import (
     get_news_provider,
     get_news_search_provider,
 )
-from src.data.protocols import NewsItem
+from src.data.protocols import EconActualItem, NewsItem
 from src.news.aliases import load_aliases
 from src.news.earnings import merge_earnings, upsert_earnings
 from src.news.ingest import IngestResult, ingest
-from src.news.playbook import load_playbook, norm_event_title, surprise_dir
+from src.news.playbook import Playbook, load_playbook, norm_event_title, parse_value, surprise_dir
 from src.news.schemas import EconEventView
 from src.news.store.models import EconEventRow, FeedStateRow
 from src.news.store.queries import econ_view, naive_utc, state_values
@@ -74,6 +75,27 @@ def _yf_items(raw: list[dict]) -> list[NewsItem]:
 
 def _event_key(scheduled_at: datetime, title: str) -> str:
     return f"{scheduled_at.astimezone(UTC):%Y-%m-%dT%H:%M}|{title}"
+
+
+def actual_row(
+    event: EconEventRow, hhmm: str, rows: Sequence[EconActualItem], pb: Playbook
+) -> EconActualItem | None:
+    """The calendar row that answers *event*, released at *hhmm* ET: a row of the release's own
+    title, else one sharing its playbook key. Where several answer (month on month and year on
+    year share a title), the one whose previous reading, else consensus, is the schedule's; if
+    that leaves several, none: a missing actual is reported, a wrong one is not."""
+    timed = [a for a in rows if a.et_time == hhmm and a.actual is not None]
+    title = norm_event_title(event.title)
+    found = [a for a in timed if norm_event_title(a.title) == title]
+    if not found and event.playbook_key:
+        found = [
+            a for a in timed if (m := pb.match(a.title)) is not None and m.key == event.playbook_key
+        ]
+    for ours, theirs in ((event.previous, "previous"), (event.forecast, "consensus")):
+        want = parse_value(ours)
+        if len(found) > 1 and want is not None:
+            found = [a for a in found if parse_value(getattr(a, theirs)) == want] or found
+    return found[0] if len(found) == 1 else None
 
 
 class Collector:
@@ -275,23 +297,14 @@ class Collector:
             rows_by_day = {d: get_econ_actuals_provider().actuals(d) for d in days if pending}
             for r in pending:
                 et_at = r.scheduled_at.replace(tzinfo=UTC).astimezone(ET)
-                for a in rows_by_day.get(et_at.date(), []):
-                    if a.et_time != f"{et_at:%H:%M}" or a.actual is None:
-                        continue
-                    same_key = (
-                        r.playbook_key
-                        and (m := pb.match(a.title)) is not None
-                        and m.key == r.playbook_key
-                    )
-                    same_title = norm_event_title(a.title) == norm_event_title(r.title)
-                    if not (same_key or same_title):
-                        continue
-                    r.actual, r.consensus, r.actual_seen_at = a.actual, a.consensus, naive_utc(now)
-                    entry = pb.match(r.title)
-                    if entry is not None:
-                        r.surprise_dir = surprise_dir(entry, a.actual, r.forecast or a.consensus)
-                    released.append(r.event_key)
-                    break
+                a = actual_row(r, f"{et_at:%H:%M}", rows_by_day.get(et_at.date(), []), pb)
+                if a is None:
+                    continue
+                r.actual, r.consensus, r.actual_seen_at = a.actual, a.consensus, naive_utc(now)
+                entry = pb.match(r.title)
+                if entry is not None:
+                    r.surprise_dir = surprise_dir(entry, a.actual, r.forecast or a.consensus)
+                released.append(r.event_key)
         if any(rows_by_day.values()):
             record_source_ok("econ_actuals", now)
         return released

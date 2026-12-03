@@ -826,6 +826,9 @@ class WatchdogCfg(BaseModel):
     # The news service (scripts/run_news.py) beats data/news.db's heartbeat every loop
     # iteration; checked only while news.enabled.
     news_max_age_minutes: int = 30
+    # A High-impact release this many hours past its time with no actual, while the actuals source
+    # has not answered with data for as long, alerts once a day (checked only while news.enabled).
+    econ_actuals_overdue_hours: int = Field(default=3, ge=1)
     # The value service's nightly run (scripts/run_value.py): one must have finished within this
     # many hours of the newest session close (it runs the next morning). Checked only while the
     # private config/value.yaml exists (Part 6, ruling 15).

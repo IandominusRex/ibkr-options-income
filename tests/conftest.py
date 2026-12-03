@@ -438,6 +438,18 @@ def _no_network_for_regime(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_network_for_calendar(monkeypatch):
+    """The news calendar's one network touch point refuses in every test
+    (``src.data.nasdaq_backend._fetch``: curl, or httpx without it). A test that needs a response
+    patches the same seam; tests never reach the network."""
+
+    def refuse(url: str) -> tuple[int, bytes]:
+        raise ConnectionError("tests never touch the network")
+
+    monkeypatch.setattr("src.data.nasdaq_backend._fetch", refuse)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_telegram_for_news(monkeypatch):
     """src.news.publish builds its own Bot from .env; never let a test talk to Telegram."""
     from unittest.mock import MagicMock

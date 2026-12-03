@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 
+import pytest
+
 from src.data.protocols import EconActualItem, EconScheduleItem, FeedFetch, NewsItem
 
 
@@ -127,6 +129,68 @@ def test_econ_schedule_then_actual_matched_by_playbook_and_time(news_db, monkeyp
         row.actual == "197K" and row.playbook_key == "jobless_claims" and row.surprise_dir == "hot"
     )
     assert col.refresh_econ_actuals(NOW) == []  # reported once
+
+
+def _retail(forecast: str, previous: str, title: str) -> EconScheduleItem:
+    from zoneinfo import ZoneInfo
+
+    return EconScheduleItem(
+        title=title,
+        country="USD",
+        scheduled_at=datetime(2026, 11, 17, 8, 30, tzinfo=ZoneInfo("America/New_York")),
+        impact="High",
+        forecast=forecast,
+        previous=previous,
+    )
+
+
+def _actuals_of(monkeypatch, schedule: list[EconScheduleItem]) -> dict[str, str | None]:
+    import json
+    from pathlib import Path
+
+    from src.common.config import get_config
+    from src.data.nasdaq_backend import parse_nasdaq_econ
+    from src.news.collectors import Collector
+    from src.news.store.models import EconEventRow
+    from src.news.store.session import news_session
+
+    recorded = Path(__file__).parent / "fixtures" / "news" / "nasdaq_econ_2026-11-18.json"
+    rows = parse_nasdaq_econ(json.loads(recorded.read_text()), date(2026, 11, 17))
+    _patch(monkeypatch, schedule=schedule, actuals=rows)
+    now = datetime(2026, 11, 17, 14, 0, tzinfo=UTC)
+    col = Collector(get_config().news)
+    col.refresh_econ_schedule(now)
+    col.refresh_econ_actuals(now)
+    with news_session() as s:
+        return {r.title: r.actual for r in s.query(EconEventRow)}
+
+
+def test_a_release_takes_its_own_row_not_one_sharing_its_playbook_key(news_db, monkeypatch) -> None:
+    """The recorded 11-17 response: "Core Retail Sales" comes first and shares the headline's
+    playbook key, and "Retail Sales" is listed year on year (6.82%) before month on month (0.2%).
+    The first-match rule gave the headline the core figure."""
+    got = _actuals_of(
+        monkeypatch,
+        [
+            _retail("0.4%", "0.9%", "Core Retail Sales m/m"),
+            _retail("0.1%", "0.8%", "Retail Sales m/m"),
+        ],
+    )
+    assert got == {"Core Retail Sales m/m": "0.6%", "Retail Sales m/m": "0.2%"}
+
+
+@pytest.mark.parametrize(
+    ("forecast", "previous", "expected"),
+    [
+        ("0.1%", "9.9%", "0.2%"),  # a revised previous: the consensus decides
+        ("9.9%", "9.9%", None),  # neither: left missing, never guessed
+    ],
+)
+def test_two_rows_of_one_title_are_never_guessed_between(
+    news_db, monkeypatch, forecast: str, previous: str, expected: str | None
+) -> None:
+    got = _actuals_of(monkeypatch, [_retail(forecast, previous, "Retail Sales m/m")])
+    assert got == {"Retail Sales m/m": expected}
 
 
 def test_fast_window(news_db, monkeypatch) -> None:

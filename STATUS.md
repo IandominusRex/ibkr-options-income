@@ -392,6 +392,20 @@ The daemons run none of it until the merge and one `./ibkr restart`.
   `time.monotonic()`, so a run that straddled a sleep was never killed on time. They, and the amendment-poll spacing, use the
   wall clock now; the stored scheduler state holds only dates, as before. A run that slept through its window is killed on
   wake, and the EOD is still not re-run the same day after a kill.
+- **No macro actual from 2026-11-10, and nothing said so (R-2).** Nasdaq's edge answered 403 ("Access Denied") to Python's
+  HTTP clients (httpx and urllib) with the old browser-like headers, with plain ones and with none, while `curl` on the same
+  URL got 200 with either set: the refusal keys on the client, not on the headers or the date. The calendar is now asked
+  through the system `curl` with plain headers (`calendar-client/1.0`, no browser masquerade, no redirects; httpx when there
+  is no `curl`). Verified live on 2026-12-03 through the provider: the 11-25 releases (47 of 49 US rows with an actual), the
+  12-02 ones (19 of 19) and the 12-02 earnings calendar (39 rows). A refusal is a WARNING at most once an hour, and the
+  watchdog's new `econ_actuals` check alerts once a day when a High-impact release is 3 hours overdue and the source has
+  been silent as long.
+- **A release could take another row's figure.** Matching took the first row at the release time with the same playbook key
+  or title, so on the recorded 11-17 response "Retail Sales m/m" got the core figure (0.6% for 0.2%), and on 11-13 "PPI m/m"
+  got Core PPI's. A release now takes its own title first, then its playbook key, and among several rows of one title the one
+  matching the schedule's previous reading, else its consensus; still several, it stays without an actual.
+  **Known limits:** the endpoint is undocumented and may refuse `curl` too; releases older than 14 days (11-10, 11-13, 11-17)
+  are not asked for again; titles the playbook does not alias (the Philadelphia Fed index, GDP's price index) still get none.
 
 ## Built (2026-12-02 — Mastermind B2 Part 2: HP, Claude's paper put budget, and C1; built with the instrument gate waived). **A re-review is owed.**
 
@@ -2850,8 +2864,10 @@ news fence"; `tests/test_news_fence.py`, `tests/test_eval_skills.py`, `tests/tes
 
 **Known limitations:**
 - ForexFactory's feed has no actuals; Nasdaq supplies them under a D+1 date key (probed 2026-10-09).
-  Both endpoints are unofficial and can change or vanish; breakers and the probe script are the
-  mitigation. Nasdaq's economic calendar is not wired as a fallback schedule.
+  Both endpoints are unofficial and can change or vanish; breakers, the probe script, the hourly refusal
+  warning and the watchdog's `econ_actuals` check are the mitigation. The calendar is asked with `curl`
+  because its edge refuses Python's clients (2026-12-03). Nasdaq's economic calendar is not wired as a
+  fallback schedule.
 - Earnings-release alerts need `FINNHUB_API_KEY`: Finnhub is the only source of EPS actuals.
   Finnhub's free tier is personal-use only and 60 calls/min (the client stays under 50).
 - yfinance futures and intraday quotes lag ~10 minutes, so 📈 can read "pending" until

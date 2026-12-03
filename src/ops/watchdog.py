@@ -108,6 +108,47 @@ def news_check(now: datetime, *, max_age_min: int) -> Check:
     return heartbeat_check("news", hb, now, max_age_min=max_age_min)
 
 
+def econ_actuals_check(now: datetime, *, overdue_hours: int, lookback_days: int) -> Check:
+    """Fails when a High-impact release that prints a number is *overdue_hours* past its time with
+    no actual and the actuals source has not answered with data for as long. From 2026-11-10 the
+    calendar refused the news service for three weeks and nothing said so. While the source
+    answers, a single unmatched release is the news service's own warning. Reads data/news.db
+    through the news store's read-only engine and shared queries; a missing file is the ``news``
+    check's failure, not this one's.
+    """
+    from src.news.store.queries import econ_events_between, state_values
+    from src.news.store.readonly import read_only_session
+
+    now = now if now.tzinfo else now.replace(tzinfo=UTC)
+    with read_only_session() as s:
+        if s is None:
+            return Check("econ_actuals", True, "")
+        try:
+            events = econ_events_between(
+                s, now - timedelta(days=lookback_days), now - timedelta(hours=overdue_hours)
+            )
+            answered = state_values(s, "source_ok:econ_actuals").get("source_ok:econ_actuals")
+        except Exception as exc:  # noqa: BLE001 — no schema yet, or locked: alert, never raise
+            return Check(
+                "econ_actuals",
+                False,
+                f"econ_actuals: cannot read data/news.db ({type(exc).__name__})",
+            )
+    overdue = [e for e in events if e.impact == "High" and e.actual is None and e.expects_actual]
+    age = _age_minutes(answered, now)
+    if not overdue or (age is not None and age <= overdue_hours * 60):
+        return Check("econ_actuals", True, "")
+    at = overdue[0].scheduled_at.astimezone(_ET)
+    last = "never" if age is None else f"{_words(timedelta(minutes=age))} ago"
+    return Check(
+        "econ_actuals",
+        False,
+        f"econ_actuals: {len(overdue)} High-impact release(s) over {overdue_hours}h old with no "
+        f"actual (oldest: {overdue[0].title}, {at:%b %d %H:%M} ET), and the actuals source last "
+        f"answered {last} - check ./ibkr logs news and python -m scripts.news_probe",
+    )
+
+
 def value_expected() -> bool:
     """Whether the value service is expected to run: the operator's private ``config/value.yaml``
     exists (a fork without the value book is never alerted). ``IBKR_CONFIG_USE_EXAMPLES=1`` (the
@@ -347,11 +388,11 @@ def _et_date(dt: datetime) -> date:
 def _alert_due(name: str, prev: dict, now: datetime, *, realert_minutes: int) -> bool:
     """Whether a still-failing check is due to alert again this cycle.
 
-    Every check re-sends on a fixed ``realert_minutes`` cadence, *except* ``iv_history``: the
-    brief's checks table says it is "evaluated once per day and reported in one message" —
-    the shared ``realert_minutes`` (default 60) would otherwise re-fire it roughly hourly all
-    day, which is not "once per day". ``iv_history`` instead re-alerts only once the ET
-    calendar date has advanced past its last alert's date.
+    Every check re-sends on a fixed ``realert_minutes`` cadence, *except* the two data checks,
+    ``iv_history`` and ``econ_actuals``: the brief's checks table says iv_history is "evaluated
+    once per day and reported in one message" — the shared ``realert_minutes`` (default 60) would
+    otherwise re-fire them roughly hourly all day (and all weekend), which is not "once per day".
+    Both instead re-alert only once the ET calendar date has advanced past the last alert's date.
     """
     if not prev.get("failing"):
         return True  # fresh ok→fail transition always alerts
@@ -359,7 +400,7 @@ def _alert_due(name: str, prev: dict, now: datetime, *, realert_minutes: int) ->
     if last_alert is None:
         return True
     last_alert_dt = datetime.fromisoformat(last_alert)
-    if name == "iv_history":
+    if name in ("iv_history", "econ_actuals"):
         return _et_date(now) != _et_date(last_alert_dt)
     return now - last_alert_dt >= timedelta(minutes=realert_minutes)
 
@@ -462,6 +503,15 @@ def run_checks(now: datetime, cfg: WatchdogCfg) -> list[Check]:
     value = value_check(now, grace_hours=cfg.value_grace_hours, expected=value_expected())
     if value is not None:
         checks.append(value)
+
+    if full_cfg.news.enabled:
+        checks.append(
+            econ_actuals_check(
+                now,
+                overdue_hours=cfg.econ_actuals_overdue_hours,
+                lookback_days=full_cfg.news.actuals_lookback_days,
+            )
+        )
 
     if in_rth:
         checks.append(
