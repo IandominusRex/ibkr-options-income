@@ -406,6 +406,9 @@ The daemons run none of it until the merge and one `./ibkr restart`.
   matching the schedule's previous reading, else its consensus; still several, it stays without an actual.
   **Known limits:** the endpoint is undocumented and may refuse `curl` too; releases older than 14 days (11-10, 11-13, 11-17)
   are not asked for again; titles the playbook does not alias (the Philadelphia Fed index, GDP's price index) still get none.
+- **A quiet cycle read as an outage (R-8).** When the materiality gate skipped all 30 names, Telegram said "no option chain
+  data returned this cycle — market may be closed" during the session. It now says every name moved too little (or, if the
+  fetch budget did it, that every name was skipped), once; the outage wording stays for fetches that failed.
 
 ## Built (2026-12-02 — Mastermind B2 Part 2: HP, Claude's paper put budget, and C1; built with the instrument gate waived). **A re-review is owed.**
 

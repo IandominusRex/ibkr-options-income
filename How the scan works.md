@@ -228,7 +228,9 @@ the gate keeps the median at **1** material symbol (mean 3.8) — but 6% of cycl
 (IV, technicals, fundamentals) and Reddit sentiment that cycle — those are cheap yfinance/Reddit
 calls — but with no option quotes, neither the covered-call screen nor the cash-secured-put screen
 runs for it, so it cannot produce a card. Every threshold in this document is a rule for
-**deciding who pays the expensive cost.**
+**deciding who pays the expensive cost.** A cycle that skips every name says so on the empty
+screens ("no chain fetched this cycle: 30/30 names moved too little"); "market may be closed" is
+kept for a cycle whose chain fetches failed.
 
 **The Claude/Ollama review step (the "review" line in the 56s intercept above) got a new, much
 wider worst case with Task 11's news-grounded review — and Task 11 fix round 1 moved it off the

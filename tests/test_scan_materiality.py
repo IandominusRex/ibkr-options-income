@@ -1065,6 +1065,8 @@ async def test_quiet_intraday_cycle_explains_why_chains_were_skipped(tmp_path, m
 
     reasons = [c.kwargs.get("empty_reason", "") for c in send_candidates.await_args_list]
     assert any("2/2 names moved" in (r or "") for r in reasons), reasons
+    for reason in reasons:  # every name was skipped: no outage wording, and said once
+        assert "market may be closed" not in reason and reason.count("moved too little") == 1
 
 
 @pytest.mark.asyncio
@@ -1093,6 +1095,65 @@ async def test_full_sweep_omits_the_materiality_clause(tmp_path, monkeypatch):
 
     for call in send_candidates.await_args_list:
         assert "names moved" not in (call.kwargs.get("empty_reason") or "")
+
+
+def _quiet_result(*, material: int, skipped: int = 30, failed: int = 0):
+    import src.orchestrator.scan as scanmod
+
+    result = scanmod.ScanResult(total_symbols=30, material_count=material)
+    result.provenance.chain_skipped = skipped
+    result.provenance.chain_failed = failed
+    return result
+
+
+@pytest.mark.parametrize("intraday", [True, False], ids=["intraday", "full_sweep"])
+@pytest.mark.parametrize("strategy", ["covered_call", "cash_secured_put"])
+def test_a_cycle_that_skipped_every_name_says_so_once(strategy: str, intraday: bool) -> None:
+    """Pre-open review R-8: at 03:30 SGT on 2026-12-03 the gate skipped 30 of 30 and Telegram read
+    "no option chain data returned this cycle — market may be closed", mid-session."""
+    import src.orchestrator.scan as scanmod
+
+    held = [PositionSnapshot(symbol="AAPL", sec_type="STK", position=100, avg_cost=180)]
+    reason = scanmod._no_candidates_reason(
+        _quiet_result(material=0), 0, strategy=strategy, positions=held, intraday=intraday
+    )
+    assert reason == (
+        "no chain fetched this cycle: 30/30 names moved too little (chain re-fetch skipped)"
+    )
+
+
+def test_a_cycle_skipped_past_the_fetch_budget_does_not_say_the_names_were_quiet() -> None:
+    import src.orchestrator.scan as scanmod
+
+    reason = scanmod._no_candidates_reason(
+        _quiet_result(material=4), 0, strategy="cash_secured_put", intraday=True
+    )
+    assert reason.startswith("no chain fetched this cycle: all 30 names were skipped")
+    assert "market may be closed" not in reason
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        _quiet_result(material=5, skipped=25, failed=5),  # the fetches that ran all failed
+        _quiet_result(material=30, skipped=0),  # nothing fetched, failed or skipped
+    ],
+    ids=["failed", "nothing_at_all"],
+)
+def test_a_real_failure_keeps_the_outage_wording(result) -> None:
+    import src.orchestrator.scan as scanmod
+
+    reason = scanmod._no_candidates_reason(result, 0, strategy="cash_secured_put", intraday=True)
+    assert "market may be closed" in reason
+
+
+def test_a_covered_call_screen_with_no_shares_still_says_so() -> None:
+    import src.orchestrator.scan as scanmod
+
+    reason = scanmod._no_candidates_reason(
+        _quiet_result(material=0), 0, strategy="covered_call", positions=[], intraday=True
+    )
+    assert reason.startswith("no long stock positions held") and "30/30 names moved" in reason
 
 
 def test_materiality_clause_is_empty_when_everything_was_fetched() -> None:

@@ -1238,16 +1238,35 @@ def _no_candidates_reason(
     On an intraday cycle the answer is often "we didn't look" rather than "we looked and
     found nothing" — the materiality gate (S1) skips the chain fetch for names that barely
     moved. That distinction is appended so a deliberately quiet market never reads as a dead
-    daemon; it used to live in a separate heartbeat message that could not actually fire.
+    daemon; it used to live in a separate heartbeat message that could not actually fire. A
+    cycle that skipped every name says only that.
     """
-    return _empty_screen_base(
+    base = _empty_screen_base(
         result,
         all_count,
         strategy=strategy,
         positions=positions,
         rejection_tally=rejection_tally,
         symbol_count=symbol_count,
-    ) + _materiality_clause(result, intraday)
+    )
+    if base == _all_skipped_reason(result):
+        return base  # it already says what the clause would
+    return base + _materiality_clause(result, intraday)
+
+
+def _all_skipped_reason(result: ScanResult) -> str | None:
+    """The reason of a cycle that fetched no chain because it skipped every name, which is no
+    outage; None for any other cycle. The materiality gate skips a name that moved too little
+    (``material_count`` 0 when it skipped them all); the fetch budget can skip material ones."""
+    prov, total = result.provenance, result.total_symbols
+    if total <= 0 or prov.chain_ibkr or prov.chain_failed or prov.chain_skipped < total:
+        return None
+    if result.material_count == 0:
+        return (
+            f"no chain fetched this cycle: {total}/{total} names moved too little"
+            " (chain re-fetch skipped)"
+        )
+    return f"no chain fetched this cycle: all {total} names were skipped"
 
 
 def _empty_screen_base(
@@ -1284,6 +1303,11 @@ def _empty_screen_base(
                 " but no quotes met delta/DTE/ROC/yield criteria"
                 " (check market hours and filter thresholds)"
             )
+
+        # Every name skipped: nothing was asked of the market, so nothing is wrong with it.
+        skipped = _all_skipped_reason(result)
+        if skipped is not None:
+            return skipped
 
         # Fallback: chains returned nothing and nothing failed either (shouldn't happen in full scan).
         return "no option chain data returned this cycle — market may be closed"
