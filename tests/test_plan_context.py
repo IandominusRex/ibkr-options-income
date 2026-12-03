@@ -164,11 +164,20 @@ def test_the_block_is_labelled_llm_prose(mm: Path) -> None:
     block = plan_context.build(["AAPL"], NOW, _run_id(held=False))
     assert (block.shown, block.brief_id, block.key) == (True, brief_id, f"shown:{brief_id}")
     assert block.text.splitlines()[0] == (
-        "=== PLAN (written by a language model at 22:30Z; context for you, not a Python fact; "
-        "Python applies none of it today) ==="
+        "=== PLAN (written by a language model at 22:30Z; context for you, not a Python fact. "
+        "Python applies none of it itself: only the cut you return can lower a size) ==="
     )
     # the thesis follows the header, on one line
     assert block.text.splitlines()[1].startswith("Support at ")
+
+
+def test_the_plan_header_says_only_the_reviewers_cut_can_lower_a_size(mm: Path) -> None:
+    """``cut`` ships at R1, so the review's own cut applies in paper with the plan in front of the
+    reviewer: the header may not say the plan changes nothing (R-T1)."""
+    _plan()
+    header = plan_context.build(["AAPL"], NOW, _run_id(held=False)).text.splitlines()[0]
+    assert "only the cut you return" in header
+    assert "applies none of it today" not in header
 
 
 def test_the_block_prints_no_id_of_the_briefs(mm: Path) -> None:

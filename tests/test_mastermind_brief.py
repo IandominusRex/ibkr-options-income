@@ -488,6 +488,21 @@ def test_a_crash_inside_the_run_is_logged_and_exits_zero(world, quiet, monkeypat
     assert (run.status, run.cause, run.day) == ("missing", "error", PLAN_DAY)
 
 
+def test_the_roles_say_the_plan_reaches_the_reviewer() -> None:
+    """``cut`` ships at R1: the planner is told its plan may be shown to a put's reviewer, whose
+    cut applies, and that the plan's own cap is only recorded. Not every reviewer sees it (a
+    quarter of scans are held out and the local reviewer gets none), so "may be"."""
+    for role in (prompts.ROLE, prompts.AMEND_ROLE):
+        assert "may be shown to the reviewer" in role
+        assert "the plan's own cap on a name is recorded, not applied" in role
+        assert "down only, never up" in role
+        assert "today it is recorded" not in role and "reviewer of each" not in role
+
+
+def test_the_prompt_version_was_bumped() -> None:
+    assert prompts.PROMPT_VERSION == "2026-12-b2.4"
+
+
 def test_the_runner_never_names_ollama() -> None:
     for rel in ("src/mastermind/brief.py", "scripts/run_mastermind.py"):
         assert "ollama" not in (ROOT / rel).read_text(encoding="utf-8").lower(), rel

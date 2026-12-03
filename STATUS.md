@@ -366,6 +366,15 @@ The daemons run none of it until the merge and one `./ibkr restart`.
   `sentiment_history.json`; the same audit of the fixed suite opens nothing under `data/`.
   Not covered: a test run still loads `.env` (`get_config` calls `load_dotenv`) and a subprocess a test starts gets none of the
   fixture's redirects (today the subprocess tests only import modules).
+- **The wording about what the plan can do was false (R-T1, R-6).** The `=== PLAN ===` header and the brief's and amendment's
+  roles said the plan was recorded and not applied. `cut` ships at R1, so the review's cut applies in paper with the plan in
+  front of the reviewer. The header now reads "Python applies none of it itself: only the cut you return can lower a size", and
+  both roles say the plan may be shown to the reviewer of a new put, whose cut Python can apply (down only), while the plan's own
+  cap is recorded, not applied (`PROMPT_VERSION` `2026-12-b2.4`). **Not changed:** the web's "Today's plan" card and the API
+  description still read "record only" and the card says it changes no size; that is true of the plan's cap only.
+- **An edit to the PLAN block opened no measurement window (R-3).** `src/claude/plan_context.py` was in neither the review's
+  prompt hash nor the context version; it is now in `fact_context.CONTEXT_MODULES`. This branch opens one new window for the
+  B1 `cut` record and the `plan_cap` record (and, because the context version is shared, the roll review's).
 
 ## Built (2026-12-02 — Mastermind B2 Part 2: HP, Claude's paper put budget, and C1; built with the instrument gate waived). **A re-review is owed.**
 
@@ -420,8 +429,8 @@ record, **before `hedge.hp.enabled` is set**. HP ships disabled, and sends nothi
 Plan `docs/superpowers/plans/2026-11-28-mastermind-b2-brief-and-authority.md` (Part 1: Tasks 1-19; spec
 `docs/superpowers/specs/2026-11-12-mastermind-design.md` §5, §9-§12) on `feat/mastermind-b2`, **merged to `main` and pushed 2026-12-02 (`ee953d9`)**. The daemons run none of it
 until `./ibkr restart` (trading processes before the API, so `init_db()` adds the new columns first). **It ships off
-(`mastermind.enabled: false`; the operator turned it on in their private config on 2026-12-02, a paper account, waiving the claim-audit condition) and grants Claude nothing:** the new `plan_cap` rung is R0, so the plan input is recorded and never
-applied. Part 2 (the hedge roles) is a separate branch, gated.
+(`mastermind.enabled: false`; the operator turned it on in their private config on 2026-12-02, a paper account, waiving the claim-audit condition) and its new `plan_cap` rung grants Claude nothing:**
+`plan_cap` ships at R0, so the plan's own cap is recorded, never applied; the plan's stances are context in the reviewer's `=== PLAN ===` block, and the review's cut applies under the `cut` rung (R1 shipped, paper), so a stance can lower a CSP only through that cut. (Reworded 2026-12-03: the earlier text read as if nothing of the plan could reach a size.) Part 2 (the hedge roles) is a separate branch, gated.
 
 - **Built.**
   1. *The process and its database.* `src/mastermind/` (`brief.py`, `check.py`, `amend.py`, `context.py`, `prompts.py`, `plan.py`,
@@ -479,7 +488,9 @@ applied. Part 2 (the hedge roles) is a separate branch, gated.
   7. **A cap that binds only at send time is in no episode**, so the tail and posterior rules cannot see its loss. **Demotion reads
      all windows since Run 2**, does not demote on a window change in paper, and a demoted rung can be promoted again on its old
      signed report while its window holds (the pre-registrations say a fresh record; no code enforces it).
-  8. **Before `plan_cap` is promoted:** the `=== PLAN ===` header's "Python applies none of it today" must change; numbers in the
+  8. **The wording about what the plan does changed on 2026-12-03** (the `=== PLAN ===` header, the brief's and the amendment's
+     role): `plan_cap` ships at R0, so the plan's own cap is recorded, never applied; the plan's stances are context in the reviewer's `=== PLAN ===` block, and the review's cut applies under the `cut` rung (R1 shipped, paper), so a stance can lower a CSP only through that cut.
+     **Before `plan_cap` is promoted** the header and both roles must change again (they say the cap is not applied); numbers in the
      plan's prose become grounding references for the reviewer's own sentences; the `cut` record counts a plan-set size as the
      review's applied cut; the blocked menu includes record-only rows (`envelope_record`, `tech_cap_record`, `stacking_record`) and a
      floor lot's stored "deterministic" value is the let-through lot's.

@@ -160,6 +160,24 @@ def test_context_version_changes_with_a_fact_module(
     assert fact_context.context_version() != first
 
 
+def test_a_change_to_the_plan_block_is_a_new_context_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """The PLAN block is part of what the reviewer reads and was in neither digest, so an edit to
+    its header opened no B1 window (pre-open review R-3)."""
+    plan = "src/claude/plan_context.py"
+    for rel in {*fact_context.CONTEXT_MODULES, plan}:
+        copy = tmp_path / rel
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes((fact_context._ROOT / rel).read_bytes())
+    monkeypatch.setattr(fact_context, "_ROOT", tmp_path)
+    before = fact_context.context_version()
+    source = (tmp_path / plan).read_text(encoding="utf-8")
+    assert "=== PLAN (" in source
+    (tmp_path / plan).write_text(source.replace("=== PLAN (", "=== TODAY'S PLAN ("), "utf-8")
+    assert fact_context.context_version() != before
+
+
 def test_the_real_context_modules_all_exist() -> None:
     for rel in fact_context.CONTEXT_MODULES:
         assert (fact_context._ROOT / rel).is_file(), rel

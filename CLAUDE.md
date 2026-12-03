@@ -130,8 +130,10 @@ is no plan), read through `src/common/plan_view.py` at queue time and again at s
 and is charged against what the name already opened today. It applies only while **both** the `cut` and the `plan_cap`
 rungs read above R0, only to an opening CSP the system auto-opens, only downward, and under the cut's own settings
 (`apply_in_paper`, `apply_live`, the daily breaker); a lot may also wait up to `mastermind.pause_minutes` for an
-amendment, only where the input applies. **`plan_cap` ships at R0, so today the plan input is recorded
-(`plan_cap_records`), never applied.** Its promotion bars are `docs/runs/run-2/preregistration-mastermind-b2.md`'s;
+amendment, only where the input applies. **`plan_cap` ships at R0, so the plan's own cap is recorded, never applied;
+the plan's stances are context in the reviewer's `=== PLAN ===` block, and the review's cut applies under the `cut`
+rung (R1 shipped, paper), so a stance can lower a CSP only through that cut.** The cap's readings are in
+`plan_cap_records`. Its promotion bars are `docs/runs/run-2/preregistration-mastermind-b2.md`'s;
 no other plan field (a stance on a covered call or a roll, the hedge stance, the put-budget letter, Claude's views) reaches an order. Claude still never places, prices,
 gates any other field, or touches a close, a roll or a covered call: its structured roll review can only
 **propose** a close or a let-it-assign to a human (X1, a tap-only button on the roll decision card, sent through
@@ -385,12 +387,15 @@ clamped integers, enums and letters, for today's ET date, from CLI-written rows 
 send-time pass of `approval.py` do. **Everyone else reads `src/common/brief_view.py`** (the same pattern, enrichment-side:
 the episode recorder, the API, the reports, `src/claude/plan_context.py`), which `engine/`, `execution/`, `strategies/` and the
 hedge package never name. `src/claude/plan_context.py` (the reviewer's `=== PLAN ===` block and the plan-blind holdout) is
-enrichment tier: prompt text only, labelled as a language model's prose. The two trading-side stores, `src/storage/plan_caps.py`
+enrichment tier: prompt text only, labelled as a language model's prose, and in `fact_context.CONTEXT_MODULES` (an edit
+to it opens a new B1 window). `plan_cap` ships at R0, so the plan's own cap is recorded, never applied; the plan's
+stances are context in the reviewer's `=== PLAN ===` block, and the review's cut applies under the `cut` rung (R1
+shipped, paper), so a stance can lower a CSP only through that cut. The two trading-side stores, `src/storage/plan_caps.py`
 (the availability log, `plan_cap_records`) and `src/storage/mastermind_triggers.py` (the intraday triggers), are deterministic
 tier and may not import the Mastermind. Nothing on the trading path reads a plan item, a brief or a view to decide anything
 but the cap above and, in paper, HP's letter (the third written exception, read through `plan_view.hp_letter`), and the scan, the monitor and the notifier only **write** the review records
 (`review_outcomes.record`). Enforced by `tests/test_mastermind_b2_fence.py`, `tests/test_mastermind_b1_fence.py`,
-`tests/test_regime_fence.py` and `tests/test_eval_skills.py`. A change to the brief's prompt file, the configured model or effort, or the fact blocks is a new
+`tests/test_regime_fence.py` and `tests/test_eval_skills.py`. A change to the brief's prompt file, the configured model or effort, or the fact blocks (the context version, which also covers `plan_context.py`) is a new
 measurement window for `plan_cap` (pre-registration section 12).
 
 The trap: `analytics/fair_value.py` produces the ideal-price zone, and its output reaches the

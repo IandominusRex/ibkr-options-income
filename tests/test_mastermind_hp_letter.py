@@ -432,7 +432,7 @@ def test_validate_hedge_reads_every_failure_as_no_buy() -> None:
 
 
 def test_the_prompt_version_moved_and_the_hash_follows() -> None:
-    assert prompts.PROMPT_VERSION == "2026-12-b2.3"
+    assert prompts.PROMPT_VERSION == "2026-12-b2.4"
     assert len(prompts.prompt_hash()) == 12
 
 

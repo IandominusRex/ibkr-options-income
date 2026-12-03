@@ -5,7 +5,12 @@ A share of scans (``mastermind.holdout_pct``, 25) is held out: its reviewer is n
 so the record can say whether a reviewer that sees it anchors on it. The scan's own id decides, so
 the split is reproducible and blind to the candidates.
 
-The block is language-model prose and says so in its header. It prints **no id of the brief's**
+The block is language-model prose and says so in its header, which also says what it can do:
+``plan_cap`` ships at R0, so Python applies none of the plan itself, while the reviewer's own cut
+applies under the ``cut`` rung (R1, paper), so a stance can lower a put only through that cut. The
+module is in ``fact_context.CONTEXT_MODULES``: an edit here opens a new B1 measurement window.
+
+It prints **no id of the brief's**
 (``BK#``, ``MK#``, ``EV#``, ``NM#``, ``TR#`` and the menus' ``BL#``, ``RP#``, ``PQ#``): those ids
 are positional, and the same id names another fact in the reviewer's prompt. An event end reads
 "until an event", a falsifier as its fact's key, direction and level, and the items' reasons and
@@ -82,7 +87,8 @@ def _render(day: date, written: datetime, items: Sequence[PlanItemView]) -> str:
     falsifiers = {f.symbol: f for f in brief_view.falsifiers(day) if f.symbol}
     lines = [
         f"=== PLAN (written by a language model at {written.astimezone(UTC):%H:%M}Z; context for "
-        "you, not a Python fact; Python applies none of it today) ==="
+        "you, not a Python fact. Python applies none of it itself: only the cut you return can "
+        "lower a size) ==="
     ]
     thesis = brief_view.thesis(day)
     prose = " ".join(thesis[0].split()) if thesis else ""

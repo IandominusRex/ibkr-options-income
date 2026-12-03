@@ -35,7 +35,8 @@ log = logging.getLogger(__name__)
 _ROOT = Path(__file__).resolve().parents[2]
 
 # The modules whose bytes make up the context version (R-E5): a change to any of them is a new
-# window for the measurement (spec section 11.1).
+# window for the measurement (spec section 11.1). ``plan_context.py`` renders the reviewer's PLAN
+# block, which no other digest of the window covers (the review's prompt hash is the strategist's).
 CONTEXT_MODULES = (
     "src/common/fact_types.py",
     "src/reporting/book_facts.py",
@@ -44,6 +45,7 @@ CONTEXT_MODULES = (
     "src/reporting/name_facts.py",
     "src/reporting/track_record.py",
     "src/claude/fact_context.py",
+    "src/claude/plan_context.py",
 )
 
 FACT_RULES = (

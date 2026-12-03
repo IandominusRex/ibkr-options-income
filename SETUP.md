@@ -2879,13 +2879,15 @@ false`): with it off the launcher schedules nothing, the process exits at once a
 **Part 2 adds a `hedge` answer** to the brief and the amendments: a letter of HP's menu (Claude's paper put budget, §20) and C1's stance
 on the bridge. It is shown only with `hedge.hp.enabled`, and a letter reaches an order only as §20 describes.
 
-### What it changes: nothing, until you promote it
+### What it changes before you promote it
 
 The plan reaches the trading path through one read-only window and one rung. **The `plan_cap` rung ships at R0**, so a plan's
 cap on new cash-secured puts is only **recorded**: every auto-opened put gets a `plan_cap_records` row (what the plan allowed,
-what the review allowed, what each would have cut), at queue time and again at send time, and **the deterministic size
-stands.** At R0 nothing a brief writes changes a size, a price, a gate or an order. What the plan *is* used for today: the candidate reviewer is shown the plan as labelled prose (a
-`=== PLAN ===` block) in three scans out of four (`mastermind.holdout_pct` of scans, 25, are held out, so the record can say
+what the review allowed, what each would have cut), at queue time and again at send time. A brief changes no price and no gate.
+In one sentence: `plan_cap` ships at R0, so the plan's own cap is recorded, never applied; the plan's stances are context in the reviewer's `=== PLAN ===` block, and the review's cut applies under the `cut` rung (R1 shipped, paper), so a stance can lower a CSP only through that cut.
+
+The candidate reviewer is shown the plan as labelled prose (a `=== PLAN ===` block, whose header says only the reviewer's cut
+can lower a size) in three scans out of four (`mastermind.holdout_pct` of scans, 25, are held out, so the record can say
 whether the reviewer anchors on it; the local Ollama reviewer is shown none, and neither is `/scan TICKER`), and the EOD
 records what each plan, blocked-lot and repair view would have done (the `plan`, `blocked` and `repair` episodes of §22).
 
@@ -2956,6 +2958,8 @@ runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scrip
 * **The "Today's plan" card** on **More > What Claude knows** (`/more/claude`): the day's plan state and cause, each name's
   stance in words (`No new puts`, `Hold: up to 2 new lots`, `Add: recorded, no effect`), the 08:45 check's flags, the plan's
   availability counts, a 20-day strip of which sessions had a plan, and the header "record-only". It reads `GET /claude/plan`.
+  (The card still says "it changes no size, no gate and no order". That holds for the plan's own cap only; see the sentence
+  above on the review's cut. The web wording was not changed on 2026-12-03.)
   With the Mastermind off it says so and not "no plan".
 * **The reports.** `python -m scripts.episode_report --lever plan_cap|ease|repair` (§22; the file names the window and each
   bar). The pre-registration is fixed once the brief is turned on: a change is a new version file.

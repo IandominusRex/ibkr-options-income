@@ -16,17 +16,17 @@ if TYPE_CHECKING:
     from src.common.hedge_view import HpItemView
     from src.mastermind.context import BriefInputs, HpBlock
 
-PROMPT_VERSION = "2026-12-b2.3"
+PROMPT_VERSION = "2026-12-b2.4"
 
-ROLE = (
-    "You plan tomorrow's session for a cash-secured put and covered call book. Python decides "
-    "every order; your plan can only lower how many new puts Python opens on a name, and today "
-    "it is recorded, not applied."
+# What the plan can do, true while ``plan_cap`` ships at R0 and ``cut`` at R1: both roles say it.
+_AUTHORITY = (
+    "Python decides every order. Your plan may be shown to the reviewer of a new put, whose cut "
+    "Python can apply (down only, never up); the plan's own cap on a name is recorded, not applied."
 )
+ROLE = f"You plan tomorrow's session for a cash-secured put and covered call book. {_AUTHORITY}"
 AMEND_ROLE = (
     "You amend today's plan for a cash-secured put and covered call book: something since it was "
-    "written flagged the names below. Python decides every order; your plan can only lower how "
-    "many new puts Python opens on a name, and today it is recorded, not applied."
+    f"written flagged the names below. {_AUTHORITY}"
 )
 
 _ITEM_JSON = (
