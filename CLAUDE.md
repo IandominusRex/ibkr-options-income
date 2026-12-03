@@ -23,7 +23,7 @@ read both before making structural changes.
 | **`SETUP.md`** | New users | Complete step-by-step guide from fresh machine to first live trade |
 | **`ARCHITECTURE.md`** | Non-technical users and new contributors | The full technical deep dive: "The pipeline, stage by stage" (the detailed How-it-works/In-plain-English walkthrough — moved here from `README.md`), the folder-by-folder guide (every folder including `web/` and the root `ibkr` script), the process/clientId model, data-flow schemas, key invariants, and operational risk handling |
 | **`STATUS.md`** | Claude and developers | What's built vs. deliberately not built, tech stack, unenforced config, items needing live verification, the live-cutover gate |
-| **`UNIVERSE_RESEARCH.md`** | Claude Code + headless `claude -p` | Deep-research reference for every ticker: tier, verified prices/IV ranks (Jun 2026), CC vs CSP appropriateness, leveraged-ETF assignment rules, IV rank methodology, data-quality warnings. A compact version is injected into every trade-review prompt via `src/claude/prompts/strategist.py`. |
+| **`docs/archive/UNIVERSE_RESEARCH.md`** | Claude Code + headless `claude -p` | Deep-research reference for every ticker: tier, verified prices/IV ranks (Jun 2026), CC vs CSP appropriateness, leveraged-ETF assignment rules, IV rank methodology, data-quality warnings. A compact version is injected into every trade-review prompt via `src/claude/prompts/strategist.py`. |
 | **`How the scan works.md`** | Anyone | Operator-facing explanation of scan scheduling and the materiality gate: what `indexes`/`watchlist`/`would_own`/`actively_wheeling` each mean to the scan loop, the 15-min / 120-min clocks, the 0.5% / 2% / 3% thresholds and their directions, and a worked scenario. Update it whenever `market_data.*_pct`, `force_full_scan_minutes`, `intraday_loop_minutes`, or `_compute_material_symbols` changes |
 | **`CLAUDE.md`** | Claude Code | Invariants, conventions, safety rules, change workflow — read before any structural change |
 | **`ib_async_documentation.md`** | Claude and developers | Authoritative IBKR API reference — consult before guessing any ib_async signature |
@@ -52,7 +52,7 @@ row that matches:
 | **New storage model** (ORM class) added to `models.py` | `ARCHITECTURE.md` src/storage/ section |
 | Feature built / deferred, or a limitation changes | `STATUS.md` (what's built / not built / known limitations) |
 | Bug fix that changes behaviour users would notice | `SETUP.md` troubleshooting table if relevant |
-| **Ticker added/removed from `universe.yaml`** | `UNIVERSE_RESEARCH.md` — add/remove ticker section · `src/claude/prompts/strategist.py` `_UNIVERSE_CONTEXT` table |
+| **Ticker added/removed from `universe.yaml`** | `docs/archive/UNIVERSE_RESEARCH.md` — add/remove ticker section · `src/claude/prompts/strategist.py` `_UNIVERSE_CONTEXT` table |
 | **New command kind registered** in `command_drain.py` | `docs/web/commands.md` |
 | **New module under `src/reporting/`** | `ARCHITECTURE.md` folder guide · root `CLAUDE.md` analytics-tier section |
 | **New module under `src/news/`** or a new key in `config/examples/news.yaml` | `ARCHITECTURE.md` `src/news/` section · `SETUP.md` §17 News thread if operator-facing · root `CLAUDE.md` news-fence section if it changes what the package may import |
