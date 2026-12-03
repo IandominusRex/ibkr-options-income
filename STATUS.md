@@ -375,6 +375,10 @@ The daemons run none of it until the merge and one `./ibkr restart`.
 - **An edit to the PLAN block opened no measurement window (R-3).** `src/claude/plan_context.py` was in neither the review's
   prompt hash nor the context version; it is now in `fact_context.CONTEXT_MODULES`. This branch opens one new window for the
   B1 `cut` record and the `plan_cap` record (and, because the context version is shared, the roll review's).
+- **Overdue macro prints reached Claude with no date (R-4).** On 2026-12-02 the brief was shown 11-25 prints that read as that
+  day's. The EVENTS line now reads `Nov 25 08:30 ET: Core PCE Price Index m/m, no actual yet`. The date is not a grounding
+  value of the fact, as for the block's other dated lines: a candidate or roll review may quote it (its references are every
+  number the prompt shows); a brief item note that quotes it is dropped, as one quoting a macro release's day already is.
 
 ## Built (2026-12-02 — Mastermind B2 Part 2: HP, Claude's paper put budget, and C1; built with the instrument gate waived). **A re-review is owed.**
 

@@ -234,10 +234,38 @@ def test_an_unresolved_print_is_shown(news_db) -> None:
     block = build_events_block(NOW, [])
     texts = _by_key(block)
     assert texts["unresolved.2026-11-24T14:00|Retail Sales m/m"] == (
-        "Retail Sales m/m 09:00 ET: no actual yet"
+        "Nov 24 09:00 ET: Retail Sales m/m, no actual yet"
     )
     unresolved = [k for k in texts if k.startswith("unresolved.")]
     assert len(unresolved) == 1  # not Medium, not within 30 minutes, not already resolved
+
+
+def test_an_overdue_print_carries_its_date(news_db) -> None:
+    """Pre-open review R-4: on 2026-12-02 the brief was shown prints of 11-25 as "Core PCE Price
+    Index m/m 08:30 ET: no actual yet", which read as that day's."""
+    from src.common.fact_types import shown_facts
+    from src.common.grounding import extract_numbers, ground_text
+    from src.news.store.session import news_session
+
+    with news_session() as s:
+        s.add(
+            _econ(
+                event_key="2026-11-18T13:30|CPI m/m",
+                forecast="0.3%",
+                scheduled_at=datetime(2026, 11, 18, 13, 30),
+            )
+        )
+    block = build_events_block(NOW, [])
+    (fact,) = [f for f in block.facts if f.key.startswith("unresolved.")]
+    assert fact.text == "Nov 18 08:30 ET: CPI m/m, no actual yet"
+    # grounded as the block's other dated facts are: the date's digits are not a fact's values; a
+    # review, whose references are every number the prompt shows, may quote the day
+    assert fact.values == ()
+    sentence = "The print of Nov 18 is still missing."
+    shown = shown_facts([block], NOW)
+    assert ground_text(sentence, [], shown).dropped == 1
+    refs = [v for v, _d, _m in extract_numbers(render_block(block, NOW))]
+    assert ground_text(sentence, [], shown, extra_refs=refs).dropped == 0
 
 
 def test_consensus_comes_from_news_db_only_at_the_same_time(news_db, monkeypatch) -> None:

@@ -308,7 +308,8 @@ def build_events_block(now: datetime, names: Sequence[str]) -> FactBlock:
             continue
         et = r.scheduled_at.astimezone(_ET)
         key = f"unresolved.{r.event_key}"
-        text = f"{r.title} {et:%H:%M} ET: no actual yet"
+        # dated as the block's other lines are: undated, a print of last week reads as today's
+        text = f"{_month_day(et.date())} {et:%H:%M} ET: {r.title}, no actual yet"
         rows.append((et.date(), _KIND_ORDER["unresolved"], key, Fact(key, text)))
 
     rows.sort(key=lambda r: (r[0], r[1], r[2]))
