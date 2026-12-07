@@ -81,15 +81,21 @@ def actual_row(
     event: EconEventRow, hhmm: str, rows: Sequence[EconActualItem], pb: Playbook
 ) -> EconActualItem | None:
     """The calendar row that answers *event*, released at *hhmm* ET: a row of the release's own
-    title, else one sharing its playbook key. Where several answer (month on month and year on
-    year share a title), the one whose previous reading, else consensus, is the schedule's; if
-    that leaves several, none: a missing actual is reported, a wrong one is not."""
+    title, else one sharing its playbook key and, as it does, core or not (a key may cover both
+    series). Where several answer (month on month and year on year share a title), the one whose
+    previous reading, else consensus, is the schedule's; if that leaves several, none: rather a
+    missing actual than another release's figure."""
     timed = [a for a in rows if a.et_time == hhmm and a.actual is not None]
     title = norm_event_title(event.title)
     found = [a for a in timed if norm_event_title(a.title) == title]
     if not found and event.playbook_key:
+        core = "core" in title.split()
         found = [
-            a for a in timed if (m := pb.match(a.title)) is not None and m.key == event.playbook_key
+            a
+            for a in timed
+            if (m := pb.match(a.title)) is not None
+            and m.key == event.playbook_key
+            and ("core" in norm_event_title(a.title).split()) == core
         ]
     for ours, theirs in ((event.previous, "previous"), (event.forecast, "consensus")):
         want = parse_value(ours)

@@ -193,6 +193,37 @@ def test_two_rows_of_one_title_are_never_guessed_between(
     assert got == {"Retail Sales m/m": expected}
 
 
+@pytest.mark.parametrize(
+    ("title", "rows", "expected"),
+    [
+        # The headline is listed under another name, and its previous reading has been revised, so
+        # the core row is the only one whose previous matches the schedule's.
+        (
+            "Producer Price Index m/m",
+            [("PPI", "0.3%", "0.1%"), ("Core PPI", "0.1%", "0.2%")],
+            "0.3%",
+        ),
+        # Only the other series printed a row: missing, never borrowed.
+        ("Core PPI m/m", [("PPI", "0.3%", "0.2%")], None),
+        ("Producer Price Index m/m", [("Core PPI", "0.1%", "0.2%")], None),
+    ],
+)
+def test_a_core_series_never_answers_a_headline_release_or_the_reverse(
+    title: str, rows: list[tuple[str, str, str]], expected: str | None
+) -> None:
+    from src.news.collectors import actual_row
+    from src.news.playbook import load_playbook
+    from src.news.store.models import EconEventRow
+
+    event = EconEventRow(title=title, playbook_key="ppi", previous="0.2%", forecast=None)
+    items = [
+        EconActualItem(title=t, et_day=date(2026, 11, 13), et_time="08:30", actual=a, previous=p)
+        for t, a, p in rows
+    ]
+    got = actual_row(event, "08:30", items, load_playbook())
+    assert (got.actual if got else None) == expected
+
+
 def test_fast_window(news_db, monkeypatch) -> None:
     from zoneinfo import ZoneInfo
 

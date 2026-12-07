@@ -406,8 +406,9 @@ The daemons run none of it until the merge and one `./ibkr restart`.
   been silent as long.
 - **A release could take another row's figure.** Matching took the first row at the release time with the same playbook key
   or title, so on the recorded 11-17 response "Retail Sales m/m" got the core figure (0.6% for 0.2%), and on 11-13 "PPI m/m"
-  got Core PPI's. A release now takes its own title first, then its playbook key, and among several rows of one title the one
-  matching the schedule's previous reading, else its consensus; still several, it stays without an actual.
+  got Core PPI's. A release now takes its own title first, then its playbook key (a core series never answers a headline one,
+  or the reverse), and among several rows of one title the one matching the schedule's previous reading, else its consensus;
+  still several, it stays without an actual.
   **Known limits:** the endpoint is undocumented and may refuse `curl` too; releases older than 14 days (11-10, 11-13, 11-17)
   are not asked for again; titles the playbook does not alias (the Philadelphia Fed index, GDP's price index) still get none.
 - **A quiet cycle read as an outage (R-8).** When the materiality gate skipped all 30 names, Telegram said "no option chain
