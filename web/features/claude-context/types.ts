@@ -33,7 +33,7 @@ export type Rung = S["RungOut"];
 export type Audits = S["AuditsResponse"];
 export type WeekVerdict = S["WeekVerdictOut"];
 
-// Mastermind B2 (plan Task 17/18): today's plan, record-only.
+// Mastermind B2 (plan Task 17/18): today's plan, read-only here.
 export type Plan = S["PlanResponse"];
 export type PlanItem = S["PlanItemOut"];
 export type PlanCheck = S["PlanCheckOut"];

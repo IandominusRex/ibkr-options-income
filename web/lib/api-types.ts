@@ -1219,7 +1219,7 @@ export interface paths {
         };
         /**
          * Plan
-         * @description The Mastermind's plan for one session, record-only today: the day's state and cause, the
+         * @description The Mastermind's plan for one session, read-only: the day's state and cause, the
          *     newest brief's stamp, thesis and items, the 08:45 check, the last 20 days' state and the
          *     plan input's availability counts.
          */

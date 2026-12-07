@@ -906,7 +906,7 @@ features/claude-context/  What Claude knows (read-only): ClaudeContextPage (reac
                     blockers as a list) and AuditCard (`GET /claude/audits`: weeks newest first with
                     counts and Passed / Failed / hatched Pending, and "n of 4 consecutive passing weeks").
                     Mastermind B2 (2026-12-02) appended PlanCard (`GET /claude/plan` through `usePlan`: the
-                    plan day and a "Record only" word, "The Mastermind is off" when it is, the day's thesis
+                    plan day, one sentence on what the review may do with the plan, "The Mastermind is off" when it is, the day's thesis
                     and brief figures, each item's stance in words, the 08:45 check's flags and falsifier
                     states, the availability counts, and the strip of the last 20 plan days; `plan.ts`
                     holds the words) and gave EpisodesCard and RungsCard the plan's cap, blocked lots and

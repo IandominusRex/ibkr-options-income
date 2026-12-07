@@ -228,7 +228,7 @@ function Body({ plan }: { plan: Plan }) {
   );
 }
 
-/** The Mastermind's plan for the session: record-only, read from the brief, the 08:45 check and the plan log. */
+/** The Mastermind's plan for the session, read from the brief, the 08:45 check and the plan log. */
 export function PlanCard() {
   const { data, isError, isPending } = usePlan();
   return (
@@ -237,14 +237,11 @@ export function PlanCard() {
         <h2 id="plan-title" className="text-[1.0625rem] font-bold">
           Today&apos;s plan
         </h2>
-        <div className="flex items-center gap-2">
-          {data && <span className="text-[0.8125rem] font-semibold text-muted">{weekdayDay(data.day)}</span>}
-          <StatusWord>Record only</StatusWord>
-        </div>
+        {data && <span className="text-[0.8125rem] font-semibold text-muted">{weekdayDay(data.day)}</span>}
       </div>
       <p className="mt-1 text-[0.8125rem] text-muted">
-        Claude&apos;s brief for the next session, one stance per name. Record only: it changes no size, no gate and no
-        order.
+        Claude&apos;s brief for the next session, one stance per name. The review of a new put may read it. In paper, that
+        review can lower how many contracts are sent automatically, never raise it.
       </p>
       {isPending ? (
         <div role="status" aria-label="Loading today's plan" aria-busy="true" className="mt-3 grid gap-2">

@@ -374,8 +374,8 @@ The daemons run none of it until the merge and one `./ibkr restart`.
   roles said the plan was recorded and not applied. `cut` ships at R1, so the review's cut applies in paper with the plan in
   front of the reviewer. The header now reads "Python applies none of it itself: only the cut you return can lower a size", and
   both roles say the plan may be shown to the reviewer of a new put, whose cut Python can apply (down only), while the plan's own
-  cap is recorded, not applied (`PROMPT_VERSION` `2026-12-b2.4`). **Not changed:** the web's "Today's plan" card and the API
-  description still read "record only" and the card says it changes no size; that is true of the plan's cap only.
+  cap is recorded, not applied (`PROMPT_VERSION` `2026-12-b2.4`). The web's "Today's plan" card said the same false thing
+  ("it changes no size") and was reworded on 2026-12-07, with the API route's description.
 - **An edit to the PLAN block opened no measurement window (R-3).** `src/claude/plan_context.py` was in neither the review's
   prompt hash nor the context version; it is now in `fact_context.CONTEXT_MODULES`. This branch opens one new window for the
   B1 `cut` record and the `plan_cap` record (and, because the context version is shared, the roll review's).
@@ -519,7 +519,7 @@ until `./ibkr restart` (trading processes before the API, so `init_db()` adds th
   6. *The probability guardrail.* Python's exogenous questions with the market's N(d2) beside Claude's probability, settled from
      the date's settled close; `python -m scripts.probability_report`. Calibration record only.
   7. *The views and the surfaces.* `src/common/brief_view.py` (everyone else's read-only window), `GET /claude/plan` and the
-     "Today's plan" card on `/more/claude` (record-only; the `RungsCard` and `EpisodesCard` words for the new levers).
+     "Today's plan" card on `/more/claude` (read-only; the `RungsCard` and `EpisodesCard` words for the new levers).
   8. *Housekeeping.* The hedge capture funnel (`src/hedge/capture.py`'s `Funnel`, the `hedge_capture_funnel` setting,
      `python -m scripts.hedge_capture_report --funnel`: where an instrument's menu emptied). `tests/test_mastermind_b2_fence.py`
      and a new test in `tests/test_mastermind_b1_fence.py` (the scan, monitor and notifier only write the review records).

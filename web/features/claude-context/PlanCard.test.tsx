@@ -73,13 +73,18 @@ const loaded = () => screen.findByRole("region", { name: "The 08:45 check" });
 const serve = (over: Partial<Plan> = {}) => renderWithQuery(<PlanCard />, { "/claude/plan": { ...base, ...over } });
 
 describe("Today's plan card", () => {
-  it("names the plan day and says the plan is record only", async () => {
+  it("names the plan day and says the review can read it and cut a put's size", async () => {
     serve();
     await loaded();
     expect(screen.getByRole("heading", { name: "Today's plan" })).toBeInTheDocument();
     expect(screen.getByText("Wed, Dec 2")).toBeInTheDocument();
-    expect(screen.getByText("Record only")).toBeInTheDocument();
-    expect(screen.getByText(/changes no size, no gate and no order/i)).toBeInTheDocument();
+    expect(screen.getByText(/the review of a new put may read it/i)).toBeInTheDocument();
+    expect(screen.getByText(/can lower how many contracts are sent automatically, never raise it/i)).toBeInTheDocument();
+    // The plan reaches the review, so the card as a whole may not claim to change nothing.
+    expect(screen.queryByText("Record only")).not.toBeInTheDocument();
+    expect(screen.queryByText(/changes no size/i)).not.toBeInTheDocument();
+    // The plan's own cap is the part that is only logged, and it says so where the counts are.
+    expect(screen.getByText(/it is not applied while its rung is R0/i)).toBeInTheDocument();
   });
 
   it("shows the day's state, the thesis and what the brief cost", async () => {

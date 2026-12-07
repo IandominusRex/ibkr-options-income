@@ -2966,9 +2966,9 @@ runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scrip
 
 * **The "Today's plan" card** on **More > What Claude knows** (`/more/claude`): the day's plan state and cause, each name's
   stance in words (`No new puts`, `Hold: up to 2 new lots`, `Add: recorded, no effect`), the 08:45 check's flags, the plan's
-  availability counts, a 20-day strip of which sessions had a plan, and the header "record-only". It reads `GET /claude/plan`.
-  (The card still says "it changes no size, no gate and no order". That holds for the plan's own cap only; see the sentence
-  above on the review's cut. The web wording was not changed on 2026-12-03.)
+  availability counts and a 20-day strip of which sessions had a plan. It reads `GET /claude/plan`. The line under its title
+  says what the plan can reach: the review of a new put may read it, and in paper that review can lower an automatic put's
+  contracts, never raise them. The plan's own cap is only logged while its rung is R0.
   With the Mastermind off it says so and not "no plan".
 * **The reports.** `python -m scripts.episode_report --lever plan_cap|ease|repair` (§22; the file names the window and each
   bar). The pre-registration is fixed once the brief is turned on: a change is a new version file.

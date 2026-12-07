@@ -1259,8 +1259,10 @@ then the names), so da-vinci's structure workshop was skipped: pinned beats roll
   an absent figure is a hatched n/a, never a zero. No lime, no control, no new token.
 - **TODAY'S PLAN (2026-12-02, plan 2026-11-28-mastermind-b2 Task 18):** a fifth Mastermind card appended after Claim
   audit, reading its own route (`/claude/plan`), so it failing is a sentence in its own card. The header is "Today's
-  plan" with the plan day ("Wed, Dec 2") and a neutral word "Record only" at the right, and the sentence under it says
-  the plan changes no size, no gate and no order. When the Mastermind is off (`mastermind.enabled` false, the shipped
+  plan" with the plan day ("Wed, Dec 2") at the right, and the sentence under it says what the plan can reach: the
+  review of a new put may read it, and in paper that review can lower an automatic put's contracts, never raise them.
+  The card carries no "Record only" word, which was false for the card as a whole: only the plan's own cap is logged and
+  not applied, and "Where the plan would bind" says that. When the Mastermind is off (`mastermind.enabled` false, the shipped
   state) a flag word "The Mastermind is off" says so, and no "No plan for this day" appears: every day would read so
   for the wrong reason. A day with a plan says "Plan in place", Claude's thesis (labelled as Claude's), the regime
   it reads, and figure lines for the brief (model and effort, when it was written, how long it took, what it cost; a
@@ -1320,6 +1322,9 @@ sibling keys; re-run the check after edits.
 
 ## Decision Log
 
+- 2026-12-07: **Today's plan says what the plan can reach.** Removed the card's "Record only" word and the sentence
+  "it changes no size, no gate and no order": the candidate review is shown the plan and its cut applies in paper. Copy
+  only; no new token, colour, font, radius or elevation.
 - 2026-12-02: **Today's plan on What Claude knows** (plan 2026-11-28-mastermind-b2 Task 18). Added `PlanCard` (Surfaces,
   What Claude knows) after Claim audit, with `plan.ts` (the words: stances, causes, units) and a `usePlan` hook. Extends an
   existing surface, so no structure workshop and no new route. The 20-day strip is solid against hatched, so state never
