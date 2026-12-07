@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -457,9 +457,10 @@ def test_the_eod_message_carries_the_gate_lines() -> None:
 def test_the_cli_shows_and_marks(tmp_path, monkeypatch, capsys) -> None:
     from scripts import activation as cli
 
+    due = date.today() + timedelta(days=30)  # the CLI reads the real clock: a fixed date expires
     path = _ledger(
         tmp_path,
-        '{id: cal, title: "Calibration", target_date: 2026-12-05, detector: manual, process: none}',
+        f'{{id: cal, title: "Calibration", target_date: {due}, detector: manual, process: none}}',
     )
     monkeypatch.setattr(act, "LEDGER_PATH", path)
     assert cli.main(["show"]) == 0
