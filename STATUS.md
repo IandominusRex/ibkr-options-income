@@ -352,6 +352,24 @@ Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_
 
 ---
 
+## Built (2026-12-08 — the premium trial and the daily "why no puts" message)
+
+**Why.** After the 20 and 23 November whipsaw, 90% of otherwise tradeable puts from 30 November to 7 December failed
+only the premium tests (`premium_below_fair_value`, `iv_rv_below_minimum`), and nothing told the operator so plainly.
+
+- **Premium trial** (paper only; `premium_trial:` in `risk_limits.yaml`, ships off; `src/engine/premium_trial.py`,
+  `src/storage/premium_trial.py`): a put that fails only those two tests may open as a one-contract lot, one new lot a
+  day, open trial puts at most 15% of net liquidation. Every other gate binds, Claude's cut included.
+- **Daily message** (`src/reporting/put_day.py`, `formatters.format_put_day`): after the close the EOD run posts to the
+  puts thread what opened, what stopped each name, the names never looked at, when a recent outsized market day leaves
+  the test's windows, the trial's use and the Mastermind's text, labelled as Claude's words. Once a trading day.
+
+**Limitations.** A trial put that is rolled or assigned stops counting towards the trial's 15%. The trial offers one
+lot a scan, the best-scored; if Claude's review cuts it to zero nothing else is offered that scan. Outcomes are told apart only by `premium_trial` in the order's snapshot (no report of its own).
+The Mastermind is not told a lot is a trial. The intraday "no candidates" line still names only the last gate's reasons.
+
+---
+
 ## Bugs fixed (2026-12-03 — pre-open touch-ups)
 
 Plan `docs/superpowers/plans/2026-12-02-pre-open-touchups.md` (its "Amendments (2026-12-03)" section), on `fix/preopen-touchups`.

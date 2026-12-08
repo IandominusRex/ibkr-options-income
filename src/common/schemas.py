@@ -861,6 +861,10 @@ class TradeCandidate(BaseModel):
     # the plan's cap may lower the size ("apply") or is only recorded ("record"); "off" for every
     # other order. The executor never reads a rung itself.
     plan_input: Literal["off", "record", "apply"] = "off"
+    # CSP only: a premium-trial lot (``premium_trial:`` in risk_limits.yaml, paper only). The
+    # sizer sets it on a put whose only fault is a premium under the fair-value floor or an IV/RV
+    # ratio under the minimum; the Rules Engine alone decides whether it may open.
+    premium_trial: bool = False
 
 
 RepairKind = Literal["cc_overlay", "stop_adding", "trim", "delever"]

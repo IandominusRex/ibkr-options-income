@@ -45,6 +45,7 @@ from src.common.schemas import (
     TradeCandidate,
     Verdict,
 )
+from src.engine import premium_trial as trial
 from src.engine.capital import (
     Budgets,
     Caps,
@@ -88,6 +89,7 @@ from src.engine.regime_limits import (
     vrp_waiver,
 )
 from src.storage import escalation
+from src.storage.premium_trial import trial_book
 from src.storage.slow_breaker import csp_budget_fraction as slow_breaker_fraction
 
 _INCOME_STRATEGIES = (Strategy.COVERED_CALL, Strategy.CASH_SECURED_PUT)
@@ -303,6 +305,15 @@ def validate_candidates(
 
     A leveraged ETF's exposure counts at its leverage (``leverage_factor``) in the per-ticker and
     CSP budgets, as the generator counts it (§3.5).
+
+    **The premium trial** (operator ruling 2026-12-08, paper only; ``src/engine/premium_trial.py``).
+    A put the sizer tagged ``premium_trial`` whose only reasons are the two premium reasons is set
+    aside from them, competes for the shared budgets after every ordinary candidate, and passes
+    only with room in the trial (new lots today, open trial collateral). Otherwise it keeps those
+    reasons, plus ``premium_trial_limit`` when the trial's room was what stopped it. Every other
+    gate binds it as it binds any put. At the send-time re-gate (``sizing.for_send``) the batch is
+    the queued orders themselves, which do not count against their own room; with no send context
+    they do, so no trial lot is sent (fail closed).
     """
     if not candidates:
         return []
@@ -639,6 +650,31 @@ def validate_candidates(
 
         candidate_reasons[cand.candidate_id] = reasons
 
+    # --- The premium trial: set a covered lot's premium reasons aside. It gets them back below
+    # unless it is accepted. An unreadable trial record sets nothing aside (fail closed).
+    leveraged_names = set(get_config().universe.get("leveraged_etfs", []))
+    waived: dict[str, list[str]] = {
+        cand.candidate_id: candidate_reasons[cand.candidate_id]
+        for cand in candidates
+        if trial.covers(
+            cand,
+            candidate_reasons[cand.candidate_id],
+            leverage=max(
+                leverage_of(cand.underlying), 2 if cand.underlying in leveraged_names else 1
+            ),
+            day=today,
+        )
+    }
+    book = None
+    if waived:
+        for_send = sizing is not None and sizing.for_send
+        sending = {cand.candidate_id for cand in candidates} if for_send else set()
+        book = trial_book(positions, today, sending=sending)
+        if book is None:
+            waived = {}
+    for candidate_id in waived:
+        candidate_reasons[candidate_id] = []
+
     # --- Select the one representative per (underlying, strategy) allowed to spend the
     # shared cumulative budgets. Every other pass-1 survivor in the same group is rejected
     # right here, before ever touching `budgets` or `caps`. With *dedupe_same_symbol* False
@@ -661,8 +697,17 @@ def validate_candidates(
         if not candidate_reasons[cand.candidate_id]
         and cand.strategy not in (Strategy.COVERED_CALL, Strategy.ROLL)
     }
+    # A trial lot never displaces an ordinary put on the same name.
+    ordinary_ids = survivor_ids - waived.keys()
+    taken = {(c.underlying, c.strategy) for c in candidates if c.candidate_id in ordinary_ids}
+    trial_ids = {
+        c.candidate_id
+        for c in candidates
+        if c.candidate_id in waived and (c.underlying, c.strategy) not in taken
+    }
     representative_ids = (
-        _select_budget_representatives(candidates, survivor_ids)
+        _select_budget_representatives(candidates, ordinary_ids)
+        | _select_budget_representatives(candidates, trial_ids)
         if dedupe_same_symbol
         else survivor_ids
     )
@@ -690,7 +735,11 @@ def validate_candidates(
     def _others(by_name: dict[str, str], index: str, underlying: str) -> int:
         return sum(1 for name, idx in by_name.items() if idx == index and name != underlying)
 
-    for cand in candidates:
+    trial_lots = 0  # trial lots accepted earlier in this batch, and their collateral
+    trial_usd = 0.0
+
+    # Score order, with every trial lot after the last ordinary put (the sort is stable).
+    for cand in sorted(candidates, key=lambda c: c.candidate_id in waived):
         if cand.candidate_id not in representative_ids:
             continue
         reasons = candidate_reasons[cand.candidate_id]
@@ -797,6 +846,18 @@ def validate_candidates(
         # order and every distinct reason, so a duplicate never reaches the DB. Exactly as
         # the single-pass version always did.
         reasons = list(dict.fromkeys(reasons))
+        if cand.candidate_id in waived and not reasons:
+            assert book is not None
+            if trial.has_room(
+                used_today=book.used_today + trial_lots,
+                open_usd=book.open_usd + trial_usd,
+                new_usd=cand.collateral,
+                net_liq=net_liq,
+            ):
+                trial_lots += 1
+                trial_usd += cand.collateral
+            else:
+                reasons = [trial.REASON_LIMIT]
         candidate_reasons[cand.candidate_id] = reasons
 
         # Consume budget only for accepted candidates so later representatives see reduced
@@ -853,6 +914,13 @@ def validate_candidates(
                     )
                     if sizing.for_send and tag == "name":
                         accepted_signal_lot.add(cand.underlying)
+
+    # A trial lot that did not get through keeps what the premium tests said about it.
+    for candidate_id, premium_reasons in waived.items():
+        if candidate_reasons[candidate_id]:
+            candidate_reasons[candidate_id] = list(
+                dict.fromkeys(premium_reasons + candidate_reasons[candidate_id])
+            )
 
     return [
         RiskVerdict(

@@ -45,6 +45,7 @@ from src.common.schemas import (
 )
 
 if TYPE_CHECKING:
+    from src.reporting.put_day import PutDay
     from src.reporting.scoreboard import Scoreboard
     from src.storage.envelope_switches import ProtectionStatus
 from src.engine.regime_limits import claude_cut
@@ -117,6 +118,8 @@ def _size_line(c: TradeCandidate) -> str | None:
     whose credit is under the fair-value floor says so (``bottoming-signal lot: fair-value floor
     waived``), cut or not. Plain text: the caller escapes it.
     """
+    if c.premium_trial:
+        return f"Size {c.contracts} (premium trial: the credit is thin against recent price swings)"
     note = c.sizing
     if note is None:
         return None
@@ -705,6 +708,7 @@ _REJECT_REASON_LABELS: dict[str, str] = {
     "roc_below_minimum": "return-on-capital below floor",
     "yield_below_minimum": "annualized yield below floor",
     "premium_below_fair_value": "credit is below fair value for the risk (no variance premium)",
+    "premium_trial_limit": "the premium trial's room is used up",
     "earnings_blackout": "earnings inside the window",
     "no_contracts": "no contracts at the target strike",
     "negative_bid_sentinel": "no real bid (stale / illiquid quote)",
@@ -1711,6 +1715,8 @@ def format_auto_trade_notification(candidates: list[TradeCandidate]) -> str:
             f" · ROC {_md(f'{c.roc_pct:.2f}')}%"
             f" · Ann\\. {_md(f'{c.annualized_yield_pct:.1f}')}%"
         )
+        if c.premium_trial:
+            lines.append("   _Premium trial: the credit is thin against recent price swings_")
     lines += ["", "_The risk gate re\\-validates each order before execution\\._"]
     all_src = ["IBKR option chain"]
     if any(c.price_source == "yfinance" for c in candidates):
@@ -1718,6 +1724,98 @@ def format_auto_trade_notification(candidates: list[TradeCandidate]) -> str:
     if any(c.greeks_source != "ibkr" for c in candidates):
         all_src.append("yfinance Greeks \\(fallback\\)")
     lines += ["", f"_Sources: {' · '.join(all_src)}_"]
+    return "\n".join(lines)
+
+
+# What stopped a name's closest put: (said of several, said of one). Keys are
+# ``src.reporting.put_day.CATEGORIES`` less "passed".
+_PUT_DAY_WHY: dict[str, tuple[str, str]] = {
+    "premium": (
+        "didn't pay enough for how much they have been moving",
+        "didn't pay enough for how much it has been moving",
+    ),
+    "lower_price": (
+        "are waiting for a lower price before adding",
+        "is waiting for a lower price before adding",
+    ),
+    "earnings": ("report earnings too soon", "reports earnings too soon"),
+    "low_score": ("scored under the quality floor", "scored under the quality floor"),
+    "market_state": (
+        "were held back by the market-state size limits",
+        "was held back by the market-state size limits",
+    ),
+    "account_limit": ("hit an account limit", "hit an account limit"),
+    "no_contract": (
+        "had no put in range with enough trading",
+        "had no put in range with enough trading",
+    ),
+}
+_PUT_DAY_NAMES = 12  # names listed on a line before "and N more"
+_PUT_DAY_THESIS_CHARS = 700
+
+
+def _names(symbols: list[str]) -> str:
+    shown = ", ".join(symbols[:_PUT_DAY_NAMES])
+    extra = len(symbols) - _PUT_DAY_NAMES
+    return f"{shown} and {extra} more" if extra > 0 else shown
+
+
+def _day_words(day: date) -> str:
+    return f"{day.day} {day:%b}"
+
+
+def _whole_sentences(text: str) -> str:
+    """As many whole sentences of *text* as fit the message."""
+    kept = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        longer = f"{kept} {sentence}".strip()
+        if len(longer) > _PUT_DAY_THESIS_CHARS:
+            break
+        kept = longer
+    return kept or text.strip()[:_PUT_DAY_THESIS_CHARS].rsplit(" ", 1)[0] + "…"
+
+
+def format_put_day(report: PutDay) -> str:
+    """The daily "why no puts" message, as plain text (no Markdown)."""
+    opened = ", ".join(report.opened) if report.opened else "none opened"
+    lines = [f"Puts, {report.day:%a} {_day_words(report.day)}: {opened}."]
+    if report.checked == 0:
+        lines += ["", "No put scan was recorded today."]
+    else:
+        lines += ["", f"Of {report.checked} names looked at:"]
+        for key, symbols in sorted(report.blocked.items(), key=lambda kv: -len(kv[1])):
+            many, one = _PUT_DAY_WHY[key]
+            count = len(symbols)
+            lines.append(f"• {count} {one if count == 1 else many}: {_names(symbols)}")
+        if report.claude_stopped:
+            lines.append(f"• Claude's review stopped: {_names(report.claude_stopped)}")
+        if report.not_checked:
+            lines.append(f"Not looked at today: {_names(report.not_checked)}")
+    ease = report.ease
+    if ease is not None and "premium" in report.blocked:
+        lines += [
+            "",
+            f"When this may ease: {ease.symbol}'s {ease.move_pct:+.1f}% day on "
+            f"{_day_words(ease.move_day)} stops counting against premiums around "
+            f"{_day_words(ease.short_clears)} (20-day test) and "
+            f"{_day_words(ease.long_clears)} (30-day test), if nothing like it happens again.",
+        ]
+    trial = report.trial
+    if trial is not None:
+        if trial.starts is not None:
+            line = f"Premium trial: starts {_day_words(trial.starts)}."
+        else:
+            line = (
+                f"Premium trial: {trial.used_today} of {trial.per_day} used today, "
+                f"${trial.open_usd:,.0f} of ${trial.limit_usd:,.0f} open."
+            )
+        lines += ["", line]
+    if report.thesis:
+        lines += [
+            "",
+            "The Mastermind's plan for today, in Claude's words: "
+            f"{_whole_sentences(report.thesis)}",
+        ]
     return "\n".join(lines)
 
 

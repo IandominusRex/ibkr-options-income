@@ -81,6 +81,7 @@ _REASON_LABELS: dict[str, str] = {
     "roc_below_minimum": "return-on-capital below floor",
     "yield_below_minimum": "annualized yield below floor",
     "premium_below_fair_value": "credit is below fair value for the risk (no variance premium)",
+    "premium_trial_limit": "the premium trial's room is used up",
     "earnings_blackout": "earnings inside the window",
     "no_contracts": "no contracts at the target strike",
     "negative_bid_sentinel": "no real bid (stale / illiquid quote)",
