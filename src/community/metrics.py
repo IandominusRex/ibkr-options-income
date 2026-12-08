@@ -58,7 +58,8 @@ def _number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def _price_facts(facts: TickerFacts, bars: pd.DataFrame, window: int) -> None:
+def price_facts(facts: TickerFacts, bars: pd.DataFrame, window: int) -> None:
+    """What daily bars alone say: price, swings, distance below the high, money traded."""
     if bars is None or bars.empty or "Close" not in bars:
         facts.notes.append("no price history")
         return
@@ -116,6 +117,9 @@ def _option_facts(
     market_open: bool,
 ) -> None:
     expiries = chains.expirations(facts.symbol)
+    if expiries is None:  # not read: unknown, never "no options"
+        facts.notes.append("the option list could not be read")
+        return
     facts.has_options = bool(expiries)
     price = facts.price
     if not expiries or price is None:
@@ -180,7 +184,7 @@ def build_facts(
     facts = TickerFacts(symbol=symbol, name=security.name.split(" - ")[0], is_etf=security.is_etf)
     try:
         window = int((risk.get("iv") or {}).get("realized_vol_window", 20))
-        _price_facts(facts, providers.prices.get_ohlcv(symbol, lookback_days=365), window)
+        price_facts(facts, providers.prices.get_ohlcv(symbol, lookback_days=365), window)
         if market_open and facts.price is not None:  # price the put off the live quote
             facts.price = providers.prices.get_last_price(symbol) or facts.price
         info = providers.fundamentals.get_info(symbol) or {}

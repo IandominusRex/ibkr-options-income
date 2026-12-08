@@ -1,6 +1,7 @@
-"""One weekly run: read the forums, count who is selling what, check each name, ask Claude, write
-the report and post the short summary. ``scripts/run_community.py`` is the command; the launcher
-runs it weekly while ``community.enabled`` is true."""
+"""One weekly run: screen the market for names, read the forums and the pages the operator saved,
+check each name, ask Claude, write the report and post the short summary. With ``--paste`` it only
+saves the names on a copied page. ``scripts/run_community.py`` is the command; the launcher runs it
+weekly while ``community.enabled`` is true."""
 
 from __future__ import annotations
 
@@ -8,28 +9,59 @@ import argparse
 import logging
 import time
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+import pandas as pd
 
 from src.common.config import Config, get_config
 from src.common.logging import setup_logging
 from src.common.market_hours import is_rth
-from src.community import analyst, book, extract, notify, report, sources, store, verdict
+from src.community import (
+    analyst,
+    book,
+    extract,
+    notify,
+    paste,
+    report,
+    screen,
+    sources,
+    store,
+    verdict,
+)
 from src.community.metrics import Providers, build_facts
-from src.community.schemas import ForumPost, ScanReport, SourceReport, TickerReport, TickerTally
+from src.community.schemas import (
+    ForumPost,
+    ScanReport,
+    ScreenSummary,
+    SourceReport,
+    TickerReport,
+    TickerTally,
+    Verdict,
+)
 from src.data.factory import (
+    get_daily_bars_provider,
     get_fundamentals_provider,
     get_listed_securities_provider,
     get_option_chain_provider,
     get_price_provider,
 )
-from src.data.protocols import ListedSecuritiesProvider, ListedSecurity
+from src.data.protocols import (
+    DailyBarsProvider,
+    ListedSecuritiesProvider,
+    ListedSecurity,
+    PriceProvider,
+)
 
 log = logging.getLogger("community")
 
 _ET = ZoneInfo("America/New_York")
 _BELOW_BAR_SHOWN = 40
+_CHUNK = 100  # symbols in one batched price download
+_HISTORY = "1y"
+_MIN_COVERAGE = 0.5  # of the pool must have prices, or the screen does not run
+_MAX_ASKED = 60  # names in Claude's one call
 
 
 def _providers() -> Providers:
@@ -40,8 +72,29 @@ def _listed_provider() -> ListedSecuritiesProvider:
     return get_listed_securities_provider()
 
 
+def _bars_provider() -> DailyBarsProvider:
+    return get_daily_bars_provider()
+
+
 def _pause(seconds: float) -> None:
     time.sleep(seconds)
+
+
+class _Downloaded:
+    """The price source for the option checks: the screen's downloaded bars where it has them."""
+
+    def __init__(self, bars: dict[str, pd.DataFrame], source: PriceProvider) -> None:
+        self._bars = bars
+        self._source = source
+
+    def get_ohlcv(self, symbol: str, lookback_days: int = 365) -> pd.DataFrame:
+        frame = self._bars.get(symbol)
+        if frame is None:
+            return self._source.get_ohlcv(symbol, lookback_days=lookback_days)
+        return frame
+
+    def get_last_price(self, symbol: str) -> float | None:
+        return self._source.get_last_price(symbol)
 
 
 def _collect(cfg: Config, since: datetime) -> tuple[list[ForumPost], list[SourceReport]]:
@@ -105,11 +158,63 @@ def _choose(
     return chosen, below[:_BELOW_BAR_SHOWN], added
 
 
+def _screen(
+    cfg: Config,
+    base: Path,
+    today: date,
+    *,
+    listed: dict[str, ListedSecurity],
+    taken: set[str],
+    rules: verdict.Rules,
+    nlv: float | None,
+    notes: list[str],
+) -> tuple[list[str], ScreenSummary | None, dict[str, pd.DataFrame]]:
+    """``(names to check, what was done, their daily bars)``. *taken* are the names already
+    yours, reserved or leveraged."""
+    names = screen.pool(cfg.community.screen, primary=cfg.value.universe.share_class_primary)
+    pool = [s for s in names if s in listed and s not in taken]
+    provider = _bars_provider()
+    bars: dict[str, pd.DataFrame] = {}
+    for start in range(0, len(pool), _CHUNK):
+        if start:
+            _pause(cfg.community.request_pause_seconds)
+        for symbol, frame in provider.daily_bars(pool[start : start + _CHUNK], _HISTORY).items():
+            bars[symbol] = frame[frame.index.date < today]  # settled days only
+    if not pool or len(bars) < len(pool) * _MIN_COVERAGE:
+        notes.append(
+            "The market screen did not run: prices could not be downloaded "
+            f"({len(bars)} of {len(pool)} names)."
+        )
+        return [], None, {}
+    window = int((cfg.risk.get("iv") or {}).get("realized_vol_window", 20))
+    passed, dropped = screen.prefilter(bars, pool, rules, window=window, nlv=nlv)
+    last_checked, keep = store.screen_history(base, today)
+    picked = screen.pick(
+        passed, last_checked=last_checked, keep=keep, limit=cfg.community.screen.max_checks
+    )
+    done = ScreenSummary(pool=len(pool), passed=len(passed), checked=len(picked), dropped=dropped)
+    return picked, done, bars
+
+
+def _to_ask(tickers: list[TickerReport]) -> list[TickerReport]:
+    """Claude's names: everything someone named, then the screen's that could still be added."""
+    named = [
+        t
+        for t in tickers
+        if not t.from_screen or t.tally.selling_people or t.pasted_pages or t.added_by_you
+    ]
+    open_ones = [t for t in tickers if t not in named]
+    for level in (Verdict.ADD, Verdict.WATCH):
+        named += [t for t in open_ones if t.baseline.verdict is level]
+    return named[:_MAX_ASKED]
+
+
 def run(
     now: datetime,
     *,
     use_claude: bool = True,
     send: bool = True,
+    use_screen: bool = True,
     out_dir: Path | None = None,
     symbols: Sequence[str] = (),
 ) -> Path:
@@ -124,27 +229,68 @@ def run(
     posts, source_reports = _collect(cfg, since)
     if not any(s.name.startswith("r/") and s.status != "failed" for s in source_reports):
         notes.append(
-            "Reddit, where most of this talk happens, was not read, so the picture is thin."
+            "Reddit was not read (it needs an app Reddit already approved). "
+            "Save pages you read with ./ibkr paste to include them."
         )
     listed = _symbol_list(base, notes)
     rows = extract.tally(posts, listed)
     marks = book.universe_marks(cfg.universe)
     chosen, below, added = _choose(cfg, rows, listed, marks, symbols, notes)
-
-    market_open = is_rth(now)
-    nlv = book.net_liquidation() if chosen else None
-    if chosen and not market_open:
-        notes.append("The US market was closed, so option prices were mostly unavailable.")
-    if chosen and nlv is None:
-        notes.append("Account size unknown (no portfolio snapshot), so size checks did not run.")
     if listed and not any(row.selling_people >= c.min_people for row in rows):
         notes.append(
             f"No forum name had {c.min_people} or more people saying they sold it this week."
         )
 
+    saved = {
+        symbol: found
+        for symbol, found in store.pasted_since(
+            base, today - timedelta(days=c.lookback_days)
+        ).items()
+        if symbol in listed
+    }
+    saved_names = sorted(saved, key=lambda s: (-saved[s][0], s))[: c.max_pasted]
+
     rules = verdict.rules_from(cfg)
     reserved = {s.upper() for s in cfg.spreads.book_underlyings}
     leveraged = {str(s).upper() for s in cfg.universe.get("leveraged_etfs") or []}
+    market_open = is_rth(now)
+    screening = use_screen and c.screen.enabled and bool(listed)
+    nlv = book.net_liquidation() if chosen or saved_names or screening else None
+
+    screened: list[str] = []
+    summary: ScreenSummary | None = None
+    bars: dict[str, pd.DataFrame] = {}
+    if screening and market_open:
+        screened, summary, bars = _screen(
+            cfg,
+            base,
+            today,
+            listed=listed,
+            taken=set(marks) | reserved | leveraged,
+            rules=rules,
+            nlv=nlv,
+            notes=notes,
+        )
+    elif screening:
+        notes.append(
+            "The market screen did not run: it needs live option prices, and the US market was "
+            "closed."
+        )
+
+    by_symbol = {r.symbol: r for r in rows}
+    have = {r.symbol for r in chosen}
+    screen_only = set(screened) - have - set(saved_names)
+    for symbol in [*saved_names, *screened]:
+        if symbol not in have:
+            chosen.append(by_symbol.get(symbol) or TickerTally(symbol=symbol))
+            have.add(symbol)
+    below = [r for r in below if r.symbol not in have]
+
+    if chosen and not market_open:
+        notes.append("The US market was closed, so option prices were mostly unavailable.")
+    if chosen and nlv is None:
+        notes.append("Account size unknown (no portfolio snapshot), so size checks did not run.")
+
     earlier = store.previous(base, today)
     seen_before = (
         {t.facts.symbol for t in earlier.tickers} | {t.symbol for t in earlier.below_bar}
@@ -152,6 +298,10 @@ def run(
         else None
     )
     providers = _providers()
+    if bars:
+        providers = Providers(
+            _Downloaded(bars, providers.prices), providers.fundamentals, providers.chains
+        )
     tickers: list[TickerReport] = []
     for row in chosen:
         symbol = row.symbol
@@ -164,6 +314,7 @@ def run(
             today=today,
             market_open=market_open,
         )
+        pages, kinds = saved.get(symbol, (0, []))
         tickers.append(
             TickerReport(
                 tally=row,
@@ -172,16 +323,36 @@ def run(
                 universe_lists=marks.get(symbol, []),
                 suggested_lists=verdict.suggest_lists(facts, reserved=symbol in reserved),
                 suggested_sector=verdict.suggest_sector(facts),
-                new_this_week=seen_before is not None and symbol not in seen_before,
+                new_this_week=seen_before is not None
+                and symbol not in seen_before
+                and symbol not in screen_only,
                 added_by_you=symbol in added,
                 reserved=symbol in reserved,
+                from_screen=symbol in screened,
+                pasted_pages=pages,
+                pasted_kinds=kinds,
             )
         )
         _pause(c.request_pause_seconds)
 
+    if summary is not None:
+        summary.unread = sum(
+            1
+            for t in tickers
+            if t.from_screen
+            and (
+                t.facts.has_options is None or (t.facts.has_options and t.facts.spread_pct is None)
+            )
+        )
+        if summary.unread:
+            notes.append(
+                f"Options could not be read for {summary.unread} screened names; they get another "
+                "turn next run."
+            )
+
     if use_claude:
         try:
-            views, claude_status = analyst.ask(tickers, rules)
+            views, claude_status = analyst.ask(_to_ask(tickers), rules)
         except Exception:  # noqa: BLE001 - the report is written with or without Claude
             log.warning("community: asking Claude failed", exc_info=True)
             views, claude_status = {}, "no view this week: asking it failed"
@@ -201,6 +372,7 @@ def run(
         account_known=nlv is not None,
         market_open=market_open,
         notes=notes,
+        screen=summary,
     )
     path = store.save(base, result, report.render_markdown(result))
     log.info("community: report written to %s (%d names checked)", path, len(tickers))
@@ -209,10 +381,48 @@ def run(
     return path
 
 
+def paste_in(now: datetime, out_dir: Path | None = None) -> int:
+    """Save the names on a copied page, and say what was kept. Runs no scan."""
+    base = out_dir or store._resolve_dir()
+    page = paste.read_page()
+    if not page.strip():
+        print("Nothing to read: copy a page first (select all, then copy) and run this again.")
+        return 1
+    listed = _symbol_list(base, [])
+    if not listed:
+        print("The exchange's symbol list could not be fetched, so nothing was saved. Try later.")
+        return 1
+    selling, others = paste.named(page, listed)
+    also = f" Named with no sign of selling: {', '.join(others[:20])}." if others else ""
+    if not selling:
+        print("No name being sold was found on that page, so nothing was saved." + also)
+        return 1
+    day = now.astimezone(_ET).date()
+    kept = ", ".join(f"{s} ({'/'.join(kinds)})" for s, kinds in sorted(selling.items()))
+    if store.add_paste(base, day, paste.digest(page), selling):
+        print(f"Saved: {kept}.{also}")
+    else:
+        print(f"That page was already saved: {kept}.")
+    if get_config().community.enabled:
+        print("They are checked at the next weekly run.")
+    else:
+        print(
+            "The weekly run is off (community.enabled), so check them by hand while the US market "
+            "is open: .venv/bin/python -m scripts.run_community"
+        )
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Weekly report on what options sellers are talking about (changes nothing)"
+        description="Weekly report of names worth considering for the wheel (changes nothing)"
     )
+    parser.add_argument(
+        "--paste",
+        action="store_true",
+        help="save the names on a page you copied (piped text, else the clipboard) and stop",
+    )
+    parser.add_argument("--no-screen", action="store_true", help="leave the market screen out")
     parser.add_argument("--no-telegram", action="store_true", help="write the report only")
     parser.add_argument("--no-claude", action="store_true", help="skip Claude's view")
     parser.add_argument("--output-dir", type=Path, help="write somewhere other than output_dir")
@@ -225,12 +435,16 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     setup_logging()
+    out_dir = args.output_dir.resolve() if args.output_dir else None
     try:
+        if args.paste:
+            return paste_in(datetime.now(UTC), out_dir)
         run(
             datetime.now(UTC),
             use_claude=not args.no_claude,
             send=not args.no_telegram,
-            out_dir=args.output_dir.resolve() if args.output_dir else None,
+            use_screen=not args.no_screen,
+            out_dir=out_dir,
             symbols=[s for s in args.symbols.split(",") if s.strip()],
         )
     except Exception:

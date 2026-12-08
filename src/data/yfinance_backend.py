@@ -131,15 +131,15 @@ class YFinanceOptionChainProvider:
     (returned here as None). Research and the community scan only: the trading path reads IBKR.
     """
 
-    def expirations(self, symbol: str) -> list[date]:
+    def expirations(self, symbol: str) -> list[date] | None:
         breaker = get_breaker("yfinance_options")
         if not breaker.allow():
-            return []
+            return None
         try:
             raw = yf.Ticker(symbol).options or ()
         except Exception:
             breaker.record_failure()
-            return []
+            return None
         breaker.record_success()
         out = []
         for text in raw:
@@ -351,6 +351,37 @@ def closes(symbols: list[str], days: int = 3) -> dict[date, dict[str, float]]:
         if values:
             out[day] = values
     return out
+
+
+class YFinanceDailyBarsProvider:
+    """``DailyBarsProvider`` backed by one batched yfinance download."""
+
+    def daily_bars(self, symbols: list[str], period: str) -> dict[str, pd.DataFrame]:
+        if not symbols:
+            return {}
+        breaker = get_breaker("yfinance_prices")
+        if not breaker.allow():
+            return {}
+        try:
+            frame = _download_closes(symbols, period)
+            if frame is None or frame.empty:
+                breaker.record_failure()
+                return {}
+            close, volume = frame["Close"], frame["Volume"]
+            if isinstance(close, pd.Series):
+                close, volume = close.to_frame(symbols[0]), volume.to_frame(symbols[0])
+            out: dict[str, pd.DataFrame] = {}
+            for symbol in close.columns:
+                bars = pd.DataFrame({"Close": close[symbol], "Volume": volume[symbol]})
+                bars = bars[bars["Close"].notna() & (bars["Close"] > 0)]
+                if not bars.empty:
+                    out[str(symbol)] = bars
+        except Exception:
+            log.warning("yfinance_backend: daily bars download failed", exc_info=True)
+            breaker.record_failure()
+            return {}
+        breaker.record_success()
+        return out
 
 
 class YFinanceClosesProvider:

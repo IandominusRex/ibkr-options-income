@@ -990,6 +990,7 @@ the EOD report.
 ./ibkr logs approval             # tail logs/approval.log (also: monitor|api|research|eod|spreads|watchdog|supervisor|community)
 ./ibkr watchdog                  # run one watchdog health check right now (not through launchd)
 ./ibkr autonomy [level]         # show/set the autonomy rung (scripts/autonomy.py)
+./ibkr paste                     # save the tickers on a page you copied, for the weekly scan (§24)
 ```
 
 **Running paper on `full` (Task 12):** `config/settings.yaml → automation.paper_skip_promotion_gate`
@@ -3019,29 +3020,43 @@ runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scrip
 
 ## 24. The weekly community ticker scan (optional)
 
-Once a week it reads what options sellers say they are selling puts and covered calls on, checks each
-name with public market data, asks Claude for a second opinion and writes a report. **It changes
-nothing**: no config, no universe, no orders. You read the report and add names by hand. It holds no
-IBKR connection. Claude is shown only tickers, counts and figures, never anyone's post.
+Once a week it looks for names that might be worth adding to your universe, checks each with public
+market data, asks Claude for a second opinion and writes a report. **It changes nothing**: no
+config, no universe, no orders. You read the report and add names by hand. It holds no IBKR
+connection. Claude is shown only tickers, counts and figures, never anyone's post.
+
+Names reach it three ways:
+
+1. **The market screen** (no sign-in, no forum). It starts from the S&P 500 snapshot
+   (`config/value_evidence_universe.csv`) plus the funds and large names in
+   `community.screen.extra_symbols`, leaves out names already yours, and drops on daily prices the
+   ones that trade too little, swing too hard, have fallen too far or cost too much for the account.
+   The rest take turns: `max_checks` (60) get the option check each run, last run's passes first,
+   so the whole list is covered over several weeks. It runs only while the US market is open.
+2. **Pages you save.** While reading a forum, select all, copy, then run **`./ibkr paste`**. It reads
+   the clipboard, keeps only the tickers the page says are being sold (never its text), and says what
+   it kept. The next weekly run checks them. Text can also be piped in.
+3. **Forums that allow a script** (the table below). Without a sign-in they carry very little.
 
 ### What you get
 
 * `data/community/reports/community-<day>.md`: names worth considering (with the list and sector tag
-  they would go under), names where the code and Claude disagree, watch / skip / too risky, how your
-  own names look, which sources could not be read, and the figures behind each verdict.
+  they would go under), names where the code and Claude disagree, watch / skip / too risky, what the
+  screen left out and why, how your own names look, which sources could not be read, and the figures
+  behind each verdict.
 * One short Telegram summary (`TELEGRAM_THREAD_COMMUNITY`, or the main chat when empty).
 
 ### Turn it on
 
 1. Add the `community:` block from `config/examples/settings.yaml` to your private
    `config/settings.yaml` and set `enabled: true`.
-2. Add at least one of the sign-ins below to `.env`. **Without one the report will be nearly empty:**
-   the sources that need no sign-in carried only a couple of posts in the week this was built.
-3. Try it: `python -m scripts.run_community --no-telegram` (best while the US market is open).
+2. No sign-in is needed. The ones below add forum talk.
+3. Try it while the US market is open: `python -m scripts.run_community --no-telegram`
+   (a full run takes a few minutes).
 4. `./ibkr restart`. It then runs every **Friday 12:30 ET, which is Saturday 01:30 in Singapore**
    (00:30 during US summer time). It runs then because free option prices exist only while the US
    market is open. If the Mac was off, it runs at the next open session; after `max_wait_days` it runs
-   anyway and says the option prices are missing.
+   anyway, without the screen, and says the option prices are missing.
 
 ### Sources and access rules (checked 2026-12-08)
 
@@ -3066,8 +3081,8 @@ apps must be registered with Reddit by **12 January 2027**, and public API acces
 
 * If you already have an app (<https://www.reddit.com/prefs/apps> shows it), put its client ID (under
   the app's name) and secret in `.env`, and check Reddit's registration notice before 12 January 2027.
-* If you do not, assume you cannot get one now. Use Bluesky, or type in names you saw yourself:
-  `python -m scripts.run_community --symbols HIMS,PLTR,SOFI`.
+* If you do not, assume you cannot get one now. Read it yourself and save pages with `./ibkr paste`,
+  or type in names: `python -m scripts.run_community --symbols HIMS,PLTR,SOFI`.
 
 Check Reddit's own pages before relying on these dates; this was written from press reports.
 
@@ -3078,7 +3093,11 @@ Check Reddit's own pages before relying on these dates; this was written from pr
   `community.checks`.
 * **Claude says** is a second opinion from its own knowledge plus the figures. A reply that is not one
   of the four verdicts is ignored; a sentence with a number that is not in the data is removed.
-* A name needs `min_people` (2) different people selling it before it is checked at all.
+* A forum name needs `min_people` (2) different people selling it before it is checked. Screened
+  names, saved pages and typed names do not.
+* A screened name that "passes" can be traded within your rules. That says nothing about whether the
+  company is a good one to own. "Watch: options are cheap for how much it moves" is about today's
+  prices, not about the company.
 * Ticker reading is rule-based: lower-case names are missed, and some posts will be misread.
 
 ### Commands
@@ -3086,6 +3105,8 @@ Check Reddit's own pages before relying on these dates; this was written from pr
 | Command | What it does |
 |---|---|
 | `python -m scripts.run_community` | One run, posting the summary |
+| `./ibkr paste` | Save the tickers on the page you copied (same as `--paste`) |
+| `python -m scripts.run_community --no-screen` | Forums, saved pages and typed names only |
 | `python -m scripts.run_community --no-telegram` | Report only |
 | `python -m scripts.run_community --no-claude` | No Claude call |
 | `python -m scripts.run_community --symbols A,B` | Also check these tickers |
@@ -3095,8 +3116,9 @@ Check Reddit's own pages before relying on these dates; this was written from pr
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Community report is nearly empty ("No forum name had 2 or more people") | Reddit and Bluesky were not read (see "Where this came from" in the report), and the no-sign-in feeds are very quiet | Add a sign-in (§24), or pass `--symbols` |
-| Community report says option prices were not read | It ran outside US market hours (by hand, or a catch-up after `max_wait_days`) | Run `python -m scripts.run_community` while the market is open |
+| Community report has no screened names ("The market screen did not run") | It ran outside US market hours (by hand, or a catch-up after `max_wait_days`), or Yahoo's price download failed (the note says which) | Run `python -m scripts.run_community` while the market is open |
+| Community report says "Options could not be read for N screened names" | Yahoo limited or refused some option requests | Nothing to do: those names get another turn next run. If it is most of them every week, lower `community.screen.max_checks` or raise `request_pause_seconds` |
+| `./ibkr paste` says no name being sold was found | The copied text names no ticker in a sentence about selling puts, covered calls or the wheel | Copy the part of the page with the trades, or type the names with `--symbols` |
 | Config load fails with `ibkr.client_ids.X and ibkr.client_ids.Y share clientId N` (every service refuses to start) | The load-time uniqueness check added with the hedge's clientId 32: two processes were given the same IBKR client id in the private `config/settings.yaml` (typically `hedge: 32` was added while another name already used 32) | Give every entry under `ibkr.client_ids` its own number (the example `config/examples/settings.yaml` lists a working set, `hedge: 32` included), then `./ibkr restart` |
 | Telegram says *"IV data alert: QQQ <date> flagged as implausible and excluded from IV rank…"*; or a symbol's IV rank or `/health` IV age stops moving | The EOD IV capture stored an observation the sanity check judged implausible (its ratio to ^VIX/^VXN, or its own 20-session median, was outside the band in `risk_limits.yaml → iv_sanity`). The row is kept but every reader skips it, so rank and staleness read from the last good row | Usually nothing: the next good observation resumes it. If a real regime change keeps getting flagged, widen the band in `iv_sanity` (restart the trading service). With no `^VIX`/`^VXN` history in `price_history`, index ETFs are never flagged: run `python -m scripts.backfill_prices` |
 | The logs show `usage limit reached — not retrying` / `You've hit your session limit`, and reviews, news cards or summaries come from the local model | The Claude plan's 5-hour (or weekly) limit was reached. The call is not retried; Ollama answers instead | Wait for the reset time in the message. `python -m scripts.claude_usage` shows which call kinds spend the most; the slim call (`claude.slim_context`) and Haiku routing (`claude.review_model`, `news.llm.model`) are what keep this rare |

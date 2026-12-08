@@ -136,6 +136,8 @@ def world(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(runner.book, "net_liquidation", lambda: 200_000.0)
     monkeypatch.setattr(runner, "_pause", lambda seconds: None)
+    # the market screen has its own tests (test_community_screen.py)
+    monkeypatch.setattr(runner, "_screen", lambda *args, **kwargs: ([], None, {}))
     monkeypatch.setattr(runner.notify, "send", lambda text: sent.append(text) or True)
     cli = _Cli(_REPLY)
     monkeypatch.setattr("src.claude.cli.asyncio.create_subprocess_exec", cli)

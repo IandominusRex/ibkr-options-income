@@ -638,7 +638,16 @@ community:
   min_people: 2                    # distinct people selling a name before it is checked
   max_tickers: 25                  # most names not already in your universe checked a week
   max_universe_tickers: 10         # most names already in your universe checked a week
-  reddit:                          # official API; needs REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET from an app Reddit already approved
+  max_pasted: 25                   # most names from pages you saved (./ibkr paste) checked a week
+  screen:                          # the market screen: needs no forum, runs only while the US market is open
+    enabled: true
+    lists: [config/value_evidence_universe.csv]   # CSV snapshots with a symbol column (the S&P 500)
+    extra_symbols: [QQQ, IWM, DIA, XLB, XLC, XLE, XLF, XLI, XLK, XLP, XLRE, XLU, XLV, XLY, SMH, SOXX,
+      IGV, HACK, XBI, IBB, KRE, XOP, XHB, ITB, GDX, GLD, SLV, TLT, HYG, EEM, EFA, FXI, KWEB, ARKK,
+      JETS, URA, IBIT, TSM, ASML, ARM, BABA, PDD, MELI, SHOP, NVO, SE, NU, CPNG, SOFI, SNOW, NET,
+      MDB, ZS]
+    max_checks: 60                 # names given the full option check each run; the rest take turns
+  reddit:                         # official API; needs REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET from an app Reddit already approved
     enabled: true
     subreddits: [thetagang, Optionswheel, CoveredCalls]
     general_subreddits: [options]  # only posts that say something is being sold count here

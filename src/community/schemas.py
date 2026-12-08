@@ -112,6 +112,19 @@ class TickerReport(BaseModel):
     new_this_week: bool = False
     added_by_you: bool = False  # --symbols
     reserved: bool = False  # a spreads-book underlying: the wheel may not trade it
+    from_screen: bool = False  # picked by the market screen
+    pasted_pages: int = 0  # saved pages that named it as being sold
+    pasted_kinds: list[str] = Field(default_factory=list)  # "put" | "call" | "wheel"
+
+
+class ScreenSummary(BaseModel):
+    """What the market screen did in one run."""
+
+    pool: int  # names on the lists that are not already yours
+    passed: int  # of those, how many passed on price, size and money traded
+    checked: int  # given the option check this run
+    dropped: dict[str, int] = Field(default_factory=dict)  # reason -> names
+    unread: int = 0  # checked, but the options could not be read
 
 
 class ScanReport(BaseModel):
@@ -125,3 +138,4 @@ class ScanReport(BaseModel):
     account_known: bool = False
     market_open: bool = False
     notes: list[str] = Field(default_factory=list)
+    screen: ScreenSummary | None = None  # None = the screen did not run

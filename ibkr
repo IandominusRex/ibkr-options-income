@@ -25,6 +25,7 @@ Usage: ibkr <command> [args]
   status                     Agent state/pid plus the watchdog's own health checks
   logs <name>                Tail a log: approval|monitor|api|research|eod|spreads|news|value|mastermind|watchdog|supervisor|community
   watchdog                   Run one watchdog health check now (not through launchd)
+  paste                      Save the tickers on a page you copied, for the weekly scan
   autonomy [level]           Show/set the autonomy rung (scripts/autonomy.py, Task 12)
 EOF
 }
@@ -78,6 +79,9 @@ case "${cmd}" in
     ;;
   autonomy)
     cd "${REPO}" && exec "${PYTHON}" -m scripts.autonomy "$@"
+    ;;
+  paste)
+    cd "${REPO}" && exec "${PYTHON}" -m scripts.run_community --paste "$@"
     ;;
   ""|help|-h|--help)
     usage

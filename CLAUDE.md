@@ -443,6 +443,13 @@ merely reorder candidates, it would move `min_credit` and let news tone and crow
 `fair_value.py` still has no reject path of its own: it computes and returns numbers, and the Rules
 Engine is what refuses the order. The Rules Engine remains the sole path to an order.
 
+**The community scan (2026-12) is enrichment and report only.** `src/community/` (the weekly screen for names
+worth adding, `scripts/run_community.py`, `SETUP.md` §24) writes a report and files under `community.output_dir`
+and nothing else: it reads the trading database only `mode=ro`, cannot write a config file (so it never edits the
+universe), is imported by nothing but its own command, and Claude is shown only tickers, counts and figures, never
+post or page text. It reads only sources that allow a script: **never add a source by imitating a browser, driving a
+signed-in session or getting round a block.** Enforced by `tests/test_community_fence.py`.
+
 ### Regime sizing — a deterministic module family
 
 The market regime, the scale-in ladder, the bottoming signal and the regime limits are

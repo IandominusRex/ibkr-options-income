@@ -27,10 +27,11 @@ _MAX_REASON = 400
 
 
 def _intro(rules: Rules) -> str:
-    return f"""You are giving a second opinion on stocks and funds that people in options-selling \
-forums say they are selling puts or covered calls on this week. The reader sells cash-secured puts \
-on names they would be glad to own, then covered calls if they are assigned. They add names to \
-their own list by hand. You trade nothing.
+    return f"""You are giving a second opinion on stocks and funds picked up for this week's check: \
+found by a market screen of large US names, named in pages the reader saved, or that people in \
+options-selling forums say they are selling puts or covered calls on. Each says which. The reader \
+sells cash-secured puts on names they would be glad to own, then covered calls if they are \
+assigned. They add names to their own list by hand. You trade nothing.
 
 Give each name one verdict:
 ADD = worth adding to the names they sell puts on (if already listed: still belongs)
@@ -59,11 +60,19 @@ def _lines(row: TickerReport) -> list[str]:
     t, f = row.tally, row.facts
     kind = "fund" if f.is_etf else "stock"
     group = ", ".join(x for x in (f.sector, f.industry, f.category) if x)
-    lines = [
-        f"{f.name} ({kind}{'; ' + group if group else ''})",
-        f"people this week: {t.put_people} selling puts, {t.call_people} selling covered calls, "
-        f"{t.wheel_people} running the wheel, {t.people} mentioning it",
-    ]
+    lines = [f"{f.name} ({kind}{'; ' + group if group else ''})"]
+    if row.from_screen:
+        lines.append("found by a market screen (liquid and not too volatile)")
+    if row.pasted_pages:
+        lines.append(
+            f"named as being sold on {row.pasted_pages} page(s) saved by the reader "
+            f"({', '.join(row.pasted_kinds)})"
+        )
+    if t.people or not (row.from_screen or row.pasted_pages):
+        lines.append(
+            f"people this week: {t.put_people} selling puts, {t.call_people} selling covered "
+            f"calls, {t.wheel_people} running the wheel, {t.people} mentioning it"
+        )
     price = []
     if f.price is not None:
         price.append(f"share price ${f.price:,.2f}")

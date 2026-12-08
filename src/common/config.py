@@ -3477,6 +3477,27 @@ class CommunityClaudeCfg(BaseModel):
         return v
 
 
+def _screen_extras() -> list[str]:
+    """Liquid ETFs, then large US-listed names outside the S&P 500 (the example config lists the
+    same)."""
+    return (
+        "QQQ IWM DIA XLB XLC XLE XLF XLI XLK XLP XLRE XLU XLV XLY SMH SOXX IGV HACK XBI IBB KRE "
+        "XOP XHB ITB GDX GLD SLV TLT HYG EEM EFA FXI KWEB ARKK JETS URA IBIT "
+        "TSM ASML ARM BABA PDD MELI SHOP NVO SE NU CPNG SOFI SNOW NET MDB ZS"
+    ).split()
+
+
+class CommunityScreenCfg(BaseModel):
+    """The market screen: names from committed lists, filtered on price data, then a limited number
+    given the full option check each run, taking turns."""
+
+    enabled: bool = True
+    # CSV snapshots with a symbol column, relative to the repo (the S&P 500 by default).
+    lists: list[str] = Field(default_factory=lambda: ["config/value_evidence_universe.csv"])
+    extra_symbols: list[str] = Field(default_factory=_screen_extras)
+    max_checks: int = Field(default=60, ge=1, le=120)  # names given the option check each run
+
+
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
@@ -3506,6 +3527,8 @@ class CommunityCfg(BaseModel):
     min_people: int = Field(default=2, ge=1)  # distinct people selling before a name is checked
     max_tickers: int = Field(default=25, ge=1, le=40)  # names not already in the universe
     max_universe_tickers: int = Field(default=10, ge=0, le=40)
+    max_pasted: int = Field(default=25, ge=0, le=60)  # names from pages you saved
+    screen: CommunityScreenCfg = Field(default_factory=CommunityScreenCfg)
     reddit: CommunityRedditCfg = Field(default_factory=CommunityRedditCfg)
     bluesky: CommunityBlueskyCfg = Field(default_factory=CommunityBlueskyCfg)
     feeds: list[CommunityFeedCfg] = Field(default_factory=_community_feeds)

@@ -20,6 +20,7 @@ from src.data.protocols import (
     BreadthProvider,
     BulkPriceProvider,
     ClosesProvider,
+    DailyBarsProvider,
     EarningsCalendarProvider,
     EconActualsProvider,
     EconScheduleProvider,
@@ -261,6 +262,14 @@ def get_listed_securities_provider() -> ListedSecuritiesProvider:
     from src.data.nasdaqtrader_backend import NasdaqTraderListedProvider
 
     return NasdaqTraderListedProvider()
+
+
+@functools.lru_cache(maxsize=1)
+def get_daily_bars_provider() -> DailyBarsProvider:
+    """Batched daily close and volume (yfinance): the community scan's market screen."""
+    from src.data.yfinance_backend import YFinanceDailyBarsProvider
+
+    return YFinanceDailyBarsProvider()
 
 
 @functools.lru_cache(maxsize=1)

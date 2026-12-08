@@ -81,4 +81,5 @@ def test_option_chain_never_raises(monkeypatch) -> None:
 
     monkeypatch.setattr("src.data.yfinance_backend.yf.Ticker", boom)
     provider = YFinanceOptionChainProvider()
-    assert provider.expirations("X") == [] and provider.puts("X", date(2026, 12, 31)) == []
+    assert provider.expirations("X") is None  # unread, not "no options"
+    assert provider.puts("X", date(2026, 12, 31)) == []

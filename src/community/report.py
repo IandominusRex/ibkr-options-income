@@ -31,24 +31,31 @@ def _share(pct: float) -> str:
     return "under 1%" if pct < 1 else f"{pct:.0f}%"
 
 
-def _who(row: TickerReport) -> str:
+def _where(row: TickerReport) -> str:
+    """How the name got into this run."""
     t = row.tally
-    return f"{t.put_people} / {t.call_people}" + (
-        f" (+{t.wheel_people} wheel)" if t.wheel_people else ""
-    )
+    out = []
+    if t.selling_people:
+        wheel = f", {t.wheel_people} wheeling" if t.wheel_people else ""
+        out.append(f"forums: {t.put_people} puts, {t.call_people} calls{wheel}")
+    if row.pasted_pages:
+        out.append(f"your saved pages ({row.pasted_pages})")
+    if row.from_screen:
+        out.append("market screen")
+    if row.added_by_you:
+        out.append("typed in")
+    return "; ".join(out) or "mentioned"
 
 
 def _name(row: TickerReport) -> str:
-    marks = ("new" if row.new_this_week else "", "typed in" if row.added_by_you else "")
-    extra = ", ".join(m for m in marks if m)
-    return f"**{row.facts.symbol}**" + (f" ({extra})" if extra else "")
+    return f"**{row.facts.symbol}**" + (" (new)" if row.new_this_week else "")
 
 
 def _table(rows: Sequence[TickerReport], *, add_to: bool = False) -> list[str]:
     head = [
         "Name",
         "Company",
-        "People selling puts / calls",
+        "Where from",
         "Code says",
         "Claude says",
         "Why (code)",
@@ -60,7 +67,7 @@ def _table(rows: Sequence[TickerReport], *, add_to: bool = False) -> list[str]:
         cells = [
             _name(row),
             _cell(row.facts.name),
-            _who(row),
+            _where(row),
             _word(row, row.baseline.verdict),
             _claude(row),
             _cell("; ".join(row.baseline.reasons[:2])),
@@ -79,12 +86,15 @@ class Groups:
     def __init__(self, rows: Sequence[TickerReport]) -> None:
         new = [r for r in rows if not r.universe_lists]
         self.mine = [r for r in rows if r.universe_lists]
-        self.consider = [
-            r
-            for r in new
-            if r.baseline.verdict is Verdict.ADD
-            and (r.claude is None or r.claude.verdict is Verdict.ADD)
-        ]
+        self.consider = sorted(
+            (
+                r
+                for r in new
+                if r.baseline.verdict is Verdict.ADD
+                and (r.claude is None or r.claude.verdict is Verdict.ADD)
+            ),
+            key=lambda r: -(r.facts.iv_rv or 0.0),  # the richest premium first
+        )
         self.differ = [
             r
             for r in new
@@ -116,10 +126,15 @@ def _detail(row: TickerReport) -> list[str]:
         out.append("- **Claude:** no view.")
     for note in row.baseline.notes:
         out.append(f"- Note: {note}.")
-    out.append(
-        f"- People: {t.put_people} selling puts, {t.call_people} selling covered calls, "
-        f"{t.wheel_people} wheeling, {t.people} mentioned it ({', '.join(t.sources) or 'none'})."
-    )
+    if t.people:
+        out.append(
+            f"- People: {t.put_people} selling puts, {t.call_people} selling covered calls, "
+            f"{t.wheel_people} wheeling, {t.people} mentioned it ({', '.join(t.sources)})."
+        )
+    if row.pasted_pages:
+        out.append(f"- On {row.pasted_pages} of your saved pages ({', '.join(row.pasted_kinds)}).")
+    if row.from_screen:
+        out.append("- Found by the market screen.")
     facts = []
     if f.price is not None:
         facts.append(f"price ${f.price:,.2f}")
@@ -160,13 +175,24 @@ def _detail(row: TickerReport) -> list[str]:
     return [*out, ""]
 
 
+def _screen_line(report: ScanReport) -> str:
+    s = report.screen
+    if s is None:
+        return ""
+    return (
+        f"{s.pool} names on the lists that are not already yours, {s.passed} passed on price, "
+        f"size and money traded, {s.checked} given the option check this run"
+    )
+
+
 def render_markdown(report: ScanReport) -> str:
     g = Groups(report.tickers)
     out = [
         f"# Community scan, week to {report.day:%A %d %B %Y}",
         "",
-        "What people in options-selling places said they were selling, checked by code, with "
-        f"Claude's view. Posts from {report.since:%d %b} to {report.generated_at:%d %b}.",
+        "Names from a screen of large US stocks and funds, from pages you saved and from what "
+        "options-selling places said they were selling, checked by code, with Claude's view. "
+        f"Posts from {report.since:%d %b} to {report.generated_at:%d %b}.",
         "**Nothing was changed.** To add a name, edit `config/universe.yaml` yourself.",
         "",
         f"- Claude: {report.claude_status}.",
@@ -186,19 +212,40 @@ def render_markdown(report: ScanReport) -> str:
     if report.below_bar:
         listed = ", ".join(f"{t.symbol} ({t.selling_people})" for t in report.below_bar)
         out += ["", "## Too few people to check", "", f"Name (people selling it): {listed}."]
+    if report.screen is not None:
+        out += ["", "## The market screen", "", f"{_screen_line(report)}."]
+        if report.screen.dropped:
+            reasons = sorted(report.screen.dropped.items(), key=lambda item: -item[1])
+            out.append("Left out: " + ", ".join(f"{why} ({n})" for why, n in reasons) + ".")
+        if report.screen.passed > report.screen.checked:
+            out.append("The names that passed take turns, so later runs cover the rest.")
     out += ["", "## Where this came from", "", "| Source | Result | Posts read |", "|---|---|---|"]
     for s in report.sources:
         result = s.status + (f": {s.note}" if s.note else "")
         out.append(f"| {_cell(s.name)} | {_cell(result)} | {s.posts} |")
-    if report.tickers:
+    # a screened name nobody could add keeps its table row only
+    shown = {r.facts.symbol for r in [*g.consider, *g.differ]}
+    detailed = [
+        r
+        for r in report.tickers
+        if r.facts.symbol in shown
+        or not r.from_screen
+        or r.tally.selling_people
+        or r.pasted_pages
+        or r.added_by_you
+    ]
+    if detailed:
         out += ["", "## Each name", ""]
-        for row in report.tickers:
+        for row in detailed:
             out += _detail(row)
     out += [
         "",
         "## How to read this",
         "",
         "- A name being popular is not a reason to own it. Forum posts can be hype or pumping.",
+        "- The screen reads committed lists (the S&P 500 plus set funds and other large names), "
+        "not every US stock. Passing it says a name can be traded, not that it is a good company.",
+        "- Your saved pages are counted as pages, not people.",
         "- People are counted once each; the same text posted by many accounts counts once.",
         "- Which tickers a post means is worked out by simple rules, so some will be missed or wrong.",
         "- Market figures are free delayed data (Yahoo), not your broker's quotes.",
@@ -218,6 +265,11 @@ def telegram_summary(report: ScanReport, path: str) -> str:
     g = Groups(report.tickers)
     out = [f"Community scan, week to {report.day:%d %b}"]
     out.append(f"Worth considering: {_symbols(g.consider) if g.consider else 'none this week'}")
+    if report.screen is not None:
+        out.append(f"Market screen: {_screen_line(report)}")
+    saved = [r for r in report.tickers if r.pasted_pages]
+    if saved:
+        out.append(f"From your saved pages: {_symbols(saved)}")
     if g.differ:
         pairs = ", ".join(
             f"{r.facts.symbol} (code {_WORDS[r.baseline.verdict]}, Claude {_claude(r)})"

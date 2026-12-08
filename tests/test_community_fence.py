@@ -21,6 +21,7 @@ _ALLOWED = {
     "src.common.grounding",
     "src.common.logging",
     "src.common.market_hours",
+    "src.common.value_universe",  # reads a committed list; imports only src.common.config
     "src.data.factory",
     "src.data.protocols",
     "src.analytics.black_scholes",  # pure maths; the analytics stores write to the trading DB

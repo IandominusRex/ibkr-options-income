@@ -354,25 +354,31 @@ Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_
 
 ## Built (2026-12-08 — the weekly community ticker scan, report only)
 
-On `feat/community-ticker-scan`, unmerged. `src/community/` + `scripts/run_community.py`
-(`SETUP.md` §24, `ARCHITECTURE.md` `src/community/`). Reads what options sellers say they are selling,
-checks each name, asks Claude for a view (one slim, tool-less call; no Ollama) and writes
-`data/community/reports/community-<day>.md` plus a Telegram summary. Enrichment tier, fenced
+`src/community/` + `scripts/run_community.py` (`SETUP.md` §24, `ARCHITECTURE.md` `src/community/`).
+Finds names three ways (a screen of large stocks and funds; pages the operator saves with `./ibkr paste`,
+tickers only; forums that allow a script), checks each, asks Claude for a view (one slim, tool-less call;
+no Ollama) and writes `data/community/reports/community-<day>.md` plus a Telegram summary. The screen and
+the saved pages were added on 2026-12-09 because Reddit cannot be read without an already-approved app and
+the operator will not pay for X. Enrichment tier, fenced
 (`tests/test_community_fence.py`); it changes no config and no trading data. Ships off
 (`community.enabled: false`); the launcher runs it Friday 12:30 ET.
 
 **Known limitations:**
 
-- **Reddit, the main source, needs an app Reddit already approved.** Unauthenticated JSON and RSS are
-  gone; press reports say new API requests closed on 2026-10-31, registration is due by 2027-01-12 and
-  public access ends in March 2027. These dates were not confirmed on Reddit's own pages (they block
-  the tools used). The Reddit and Bluesky adapters are tested against mocked responses only: **neither
-  has run against the real service.**
-- **Without a sign-in the report is nearly empty:** the Elite Trader and Mastodon feeds held 2 posts
-  in the week of the build, and no ticker.
-- **Live option quotes are unverified.** The build's dry run was outside US market hours, so spread,
-  open interest and implied volatility have only been exercised with test data. yfinance's quotes are
-  delayed, and are not read at all while the market is closed.
+- **Reddit needs an app Reddit already approved.** Unauthenticated JSON and RSS are gone; press reports
+  say new API requests closed on 2026-10-31, registration is due by 2027-01-12 and public access ends in
+  March 2027. These dates were not confirmed on Reddit's own pages (they block the tools used). The
+  Reddit and Bluesky adapters are tested against mocked responses only: **neither has run against the
+  real service.** Without a sign-in the forum feeds held 2 posts in the week of the build.
+- **The screen is not the whole market:** a committed S&P 500 snapshot (2026-10-29, not refreshed by
+  itself) plus a hand-written list of funds and large names. About 480 names pass its price filter, so at
+  60 a run one full pass takes about eight weeks.
+- **The screen judges tradability, not quality.** No earnings, balance sheet or valuation figure is read.
+- **"Add" depends on the day:** a name whose premium is cheap this week reads "watch" however suitable it
+  is, and comes round again only at its next turn.
+- The screen runs only while the US market is open; yfinance's quotes are delayed and unofficial.
+- Saved pages are read by simple rules (as forum posts are): page furniture can be missed or misread, and
+  a count is of pages, not people.
 - Ticker reading is rule-based: lower-case names are missed, sarcasm and "never sell puts on X" are
   counted, and symbols that are also words need `$` or a strike.
 - The `community.checks` lines (price, market value, volume, volatility, biggest day, drawdown) are

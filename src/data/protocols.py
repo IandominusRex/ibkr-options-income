@@ -321,12 +321,24 @@ class OptionRow(BaseModel):
 
 @runtime_checkable
 class OptionChainProvider(Protocol):
-    """Listed option expiries and the puts of one expiry. Empty lists when unavailable.
-    Never raises. (Research and the community scan only; the trading path reads IBKR.)"""
+    """Listed option expiries and the puts of one expiry. Never raises. (Research and the
+    community scan only; the trading path reads IBKR.)
 
-    def expirations(self, symbol: str) -> list[date]: ...
+    ``expirations`` is ``[]`` for a name with no options and None when the list could not be read,
+    so a rate limit is never mistaken for a name without options. ``puts`` is ``[]`` either way."""
+
+    def expirations(self, symbol: str) -> list[date] | None: ...
 
     def puts(self, symbol: str, expiry: date) -> list[OptionRow]: ...
+
+
+@runtime_checkable
+class DailyBarsProvider(Protocol):
+    """Daily ``Close`` and ``Volume`` for many symbols in one batched download, ascending. A symbol
+    with no data is absent; ``{}`` when unavailable. Never raises. (The community scan's market
+    screen.)"""
+
+    def daily_bars(self, symbols: list[str], period: str) -> dict[str, pd.DataFrame]: ...
 
 
 @runtime_checkable
