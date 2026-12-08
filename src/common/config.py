@@ -84,6 +84,11 @@ class Secrets(BaseSettings):
     # The value book's thread (docs/superpowers/specs/2026-10-28-value-swing-book-design.md §9.7).
     telegram_thread_value: str = Field(default="", alias="TELEGRAM_THREAD_VALUE")
     finnhub_api_key: str = Field(default="", alias="FINNHUB_API_KEY")
+    # The weekly community ticker scan (src/community/). Its Reddit source reuses
+    # REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET above; empty = that source is skipped.
+    telegram_thread_community: str = Field(default="", alias="TELEGRAM_THREAD_COMMUNITY")
+    bluesky_handle: str = Field(default="", alias="BLUESKY_HANDLE")
+    bluesky_app_password: str = Field(default="", alias="BLUESKY_APP_PASSWORD")
 
 
 class ReconnectCfg(BaseModel):
@@ -3356,6 +3361,143 @@ class MastermindCfg(BaseModel):
         return v
 
 
+class CommunityFeedCfg(BaseModel):
+    """One published RSS feed the community scan reads."""
+
+    name: str
+    url: str
+    # True: a mention counts only when the post says something is being sold (general forums and
+    # hashtags). False: strike notation such as "NVDA 150p" is enough (options-selling places).
+    selling_only: bool = True
+
+    @field_validator("url")
+    @classmethod
+    def _https(cls, v: str) -> str:
+        if not v.startswith("https://"):
+            raise ValueError("community.feeds url must start with https://")
+        return v
+
+
+def _community_feeds() -> list[CommunityFeedCfg]:
+    """The published feeds that need no sign-in (the example config lists the same)."""
+    tags = ("coveredcalls", "cashsecuredputs", "wheelstrategy", "optionselling", "optionstrading")
+    return [
+        CommunityFeedCfg(
+            name="elitetrader-options",
+            url="https://www.elitetrader.com/et/forums/options.12/index.rss",
+        ),
+        CommunityFeedCfg(
+            name="mastodon-thetagang",
+            url="https://mastodon.social/tags/thetagang.rss",
+            selling_only=False,
+        ),
+        *(
+            CommunityFeedCfg(name=f"mastodon-{t}", url=f"https://mastodon.social/tags/{t}.rss")
+            for t in tags
+        ),
+    ]
+
+
+class CommunityRedditCfg(BaseModel):
+    """Reddit through its official OAuth API (REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET)."""
+
+    enabled: bool = True
+    subreddits: list[str] = Field(
+        default_factory=lambda: ["thetagang", "Optionswheel", "CoveredCalls"]
+    )
+    general_subreddits: list[str] = Field(default_factory=lambda: ["options"])
+    listing_limit: int = Field(default=100, ge=1, le=100)  # posts per listing request
+    comment_threads: int = Field(default=10, ge=0, le=25)  # busiest threads read, per subreddit
+
+
+class CommunityBlueskyCfg(BaseModel):
+    """Bluesky's official search API (BLUESKY_HANDLE / BLUESKY_APP_PASSWORD)."""
+
+    enabled: bool = True
+    queries: list[str] = Field(
+        default_factory=lambda: ["cash secured put", "covered call", "thetagang", "sold puts"]
+    )
+
+
+class CommunityChecksCfg(BaseModel):
+    """The scan's own risk lines. Everything the trading rules already set (option spread, open
+    interest, IV against realised, earnings blackout, per-name caps) is read from
+    config/risk_limits.yaml instead, so the two can never disagree."""
+
+    min_price: float = Field(default=5.0, ge=0)
+    min_market_cap_usd: float = Field(default=2_000_000_000, ge=0)  # stocks only
+    min_dollar_volume_usd: float = Field(default=50_000_000, ge=0)  # shares traded a day
+    max_realized_vol_pct: float = Field(default=90.0, gt=0)
+    max_daily_move_pct: float = Field(default=25.0, gt=0)  # biggest one-day move, 60 sessions
+    max_drawdown_pct: float = Field(default=55.0, gt=0)  # below the 1-year high
+
+
+class CommunityClaudeCfg(BaseModel):
+    """The one slim, tool-less ``claude -p`` call that gives Claude's view. No Ollama."""
+
+    enabled: bool = True
+    model: str = ""  # "" = claude.model
+    effort: Literal["", "low", "medium", "high", "xhigh", "max"] = "medium"
+    timeout_seconds: float = Field(default=300.0, gt=0)
+    workdir: str = "~/.cache/ibkr-community"
+
+    @field_validator("workdir")
+    @classmethod
+    def _outside_repo(cls, v: str) -> str:
+        p = Path(v).expanduser()
+        if not p.is_absolute():
+            raise ValueError("community.claude.workdir must be absolute or start with ~")
+        if p.resolve() == ROOT or ROOT in p.resolve().parents:
+            raise ValueError("community.claude.workdir must be outside the repo")
+        return v
+
+
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+class CommunityCfg(BaseModel):
+    """The weekly community ticker scan (src/community/, scripts/run_community.py).
+
+    Report only and enrichment tier: it reads forum posts, checks the names with public market
+    data, asks Claude for a view and writes a report. It never edits the universe or any config
+    and nothing on the trading path reads it. ``enabled`` governs the launcher's weekly run only;
+    ``python -m scripts.run_community`` runs whenever it is asked to."""
+
+    enabled: bool = False
+    output_dir: str = "data/community"
+    # The weekly slot, ET. It must fall inside US market hours: free option quotes are zero
+    # outside them. Friday 12:30 ET is Saturday 01:30 in Singapore (00:30 in US summer).
+    run_day: Literal[
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"
+    ] = "friday"
+    run_time_et: str = "12:30"
+    # A missed slot runs at the next open session; after this many days it runs even if closed.
+    max_wait_days: int = Field(default=4, ge=1, le=6)
+    run_timeout_minutes: int = Field(default=30, ge=1)
+    telegram: bool = True
+    lookback_days: int = Field(default=7, ge=1, le=31)
+    user_agent: str = "weekly-forum-digest/1.0"  # generic on purpose: no names, no addresses
+    request_pause_seconds: float = Field(default=1.5, ge=0)
+    min_people: int = Field(default=2, ge=1)  # distinct people selling before a name is checked
+    max_tickers: int = Field(default=25, ge=1, le=40)  # names not already in the universe
+    max_universe_tickers: int = Field(default=10, ge=0, le=40)
+    reddit: CommunityRedditCfg = Field(default_factory=CommunityRedditCfg)
+    bluesky: CommunityBlueskyCfg = Field(default_factory=CommunityBlueskyCfg)
+    feeds: list[CommunityFeedCfg] = Field(default_factory=_community_feeds)
+    checks: CommunityChecksCfg = Field(default_factory=CommunityChecksCfg)
+    claude: CommunityClaudeCfg = Field(default_factory=CommunityClaudeCfg)
+
+    @field_validator("run_time_et")
+    @classmethod
+    def _time(cls, v: str) -> str:
+        return _hhmm(v)
+
+    @property
+    def run_weekday(self) -> int:
+        """Monday = 0, as :meth:`datetime.date.weekday`."""
+        return _WEEKDAYS.index(self.run_day)
+
+
 class Config(BaseModel):
     """Top-level config: settings.yaml sections + the rules/universe/weights dicts."""
 
@@ -3381,6 +3523,7 @@ class Config(BaseModel):
     web: WebCfg = Field(default_factory=WebCfg)
     value: ValueCfg = Field(default_factory=ValueCfg)
     mastermind: MastermindCfg = Field(default_factory=MastermindCfg)
+    community: CommunityCfg = Field(default_factory=CommunityCfg)
     # These three stay as plain dicts — they are tuning tables, not typed schemas,
     # so users can extend them in YAML without touching code.
     risk: dict[str, Any]
@@ -3608,6 +3751,7 @@ def get_config() -> Config:
         web=WebCfg(**(settings.get("web") or {})),
         value=ValueCfg(**_load_yaml("value.yaml")),
         mastermind=MastermindCfg(**(settings.get("mastermind") or {})),
+        community=CommunityCfg(**(settings.get("community") or {})),
         risk=_load_yaml("risk_limits.yaml"),
         universe=_load_yaml("universe.yaml"),
         weights=_load_yaml("scoring_weights.yaml"),

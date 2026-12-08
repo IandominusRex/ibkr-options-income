@@ -1,0 +1,127 @@
+"""The community scan's own shapes. Only :class:`ForumPost` holds forum text or an author, and it
+lives in memory for one run: nothing stored or shown carries either."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class ForumPost(BaseModel):
+    """One post or comment, in memory only. ``author`` is used to count distinct people."""
+
+    source: str  # "reddit:thetagang", "elitetrader-options", "bluesky", ...
+    platform: str = ""  # the site whose accounts these are; "" = the source up to ":"
+    author: str = ""  # "" = unknown: all unknown authors of a source count as one person
+    title: str = ""
+    text: str = ""
+    posted_at: datetime | None = None
+    selling_only: bool = False  # a mention counts only where something is being sold
+
+
+SourceStatus = Literal["ok", "partial", "skipped", "failed"]
+
+
+class SourceReport(BaseModel):
+    name: str
+    status: SourceStatus
+    note: str = ""
+    posts: int = 0  # posts and comments inside the window
+
+
+class TickerTally(BaseModel):
+    """How many distinct people did what with one symbol this week."""
+
+    symbol: str
+    put_people: int = 0
+    call_people: int = 0
+    wheel_people: int = 0
+    selling_people: int = 0  # puts, calls or the wheel
+    people: int = 0  # anyone who mentioned it
+    mentions: int = 0
+    sources: list[str] = Field(default_factory=list)
+
+
+class TickerFacts(BaseModel):
+    """Everything Python measured about one name. None = could not be measured."""
+
+    symbol: str
+    name: str = ""
+    is_etf: bool = False
+    sector: str | None = None
+    industry: str | None = None
+    category: str | None = None  # fund category
+    price: float | None = None
+    market_cap: float | None = None
+    dollar_volume: float | None = None  # average daily, 20 sessions
+    realized_vol_pct: float | None = None  # annualised, the system's window
+    max_daily_move_pct: float | None = None  # largest absolute one-day move, 60 sessions
+    below_high_pct: float | None = None  # how far under the 1-year high (positive = below)
+    next_earnings: date | None = None
+    days_to_earnings: int | None = None
+    has_options: bool | None = None
+    expiry: date | None = None
+    dte: int | None = None
+    put_strike: float | None = None  # the put the wheel would look at
+    put_delta: float | None = None
+    iv_pct: float | None = None  # implied vol from the live mid
+    iv_rv: float | None = None
+    spread_pct: float | None = None  # of mid, at put_strike
+    open_interest: int | None = None
+    option_volume: int | None = None
+    collateral_usd: float | None = None  # one put contract
+    collateral_pct: float | None = None  # of net liquidation
+    risk_units_pct: float | None = None  # collateral x IV x sqrt(DTE/365), of net liquidation
+    leveraged: bool = False
+    option_income_fund: bool = False
+    notes: list[str] = Field(default_factory=list)  # what could not be measured, and why
+
+
+class Verdict(StrEnum):
+    ADD = "ADD"
+    WATCH = "WATCH"
+    SKIP = "SKIP"
+    TOO_RISKY = "TOO_RISKY"
+
+
+class Baseline(BaseModel):
+    """Python's verdict and why."""
+
+    verdict: Verdict
+    reasons: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+class ClaudeView(BaseModel):
+    verdict: Verdict
+    reason: str = ""  # "" when its text could not be grounded in the facts shown
+    sentences_removed: int = 0
+
+
+class TickerReport(BaseModel):
+    tally: TickerTally
+    facts: TickerFacts
+    baseline: Baseline
+    claude: ClaudeView | None = None
+    universe_lists: list[str] = Field(default_factory=list)  # lists it is already on
+    suggested_lists: list[str] = Field(default_factory=list)
+    suggested_sector: str = ""
+    new_this_week: bool = False
+    added_by_you: bool = False  # --symbols
+    reserved: bool = False  # a spreads-book underlying: the wheel may not trade it
+
+
+class ScanReport(BaseModel):
+    day: date  # ET
+    generated_at: datetime
+    since: datetime
+    sources: list[SourceReport] = Field(default_factory=list)
+    tickers: list[TickerReport] = Field(default_factory=list)
+    below_bar: list[TickerTally] = Field(default_factory=list)  # too few people to check
+    claude_status: str = ""
+    account_known: bool = False
+    market_open: bool = False
+    notes: list[str] = Field(default_factory=list)

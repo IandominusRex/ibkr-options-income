@@ -139,6 +139,8 @@ _ENRICHMENT_ONLY = (
     "src.mastermind",
     "src.common.brief_view",
     "src.claude.plan_context",
+    # The weekly community ticker scan: a report a human reads, nothing else
+    "src.community",
 )
 
 

@@ -292,6 +292,43 @@ class BreadthProvider(Protocol):
     def history(self) -> list[BreadthCount]: ...
 
 
+class ListedSecurity(BaseModel):
+    """One security on the US exchange lists (stocks and ETFs)."""
+
+    symbol: str
+    name: str = ""
+    is_etf: bool = False
+
+
+@runtime_checkable
+class ListedSecuritiesProvider(Protocol):
+    """Every symbol listed on the US exchanges, test issues left out. Empty list when
+    unavailable. Never raises. (The community scan validates forum words against it.)"""
+
+    def listed(self) -> list[ListedSecurity]: ...
+
+
+class OptionRow(BaseModel):
+    """One strike of an option chain as the free source shows it. A ``bid``/``ask`` of 0 is what
+    yfinance returns while the options market is closed, so both read None then."""
+
+    strike: float
+    bid: float | None = None
+    ask: float | None = None
+    volume: int | None = None
+    open_interest: int | None = None
+
+
+@runtime_checkable
+class OptionChainProvider(Protocol):
+    """Listed option expiries and the puts of one expiry. Empty lists when unavailable.
+    Never raises. (Research and the community scan only; the trading path reads IBKR.)"""
+
+    def expirations(self, symbol: str) -> list[date]: ...
+
+    def puts(self, symbol: str, expiry: date) -> list[OptionRow]: ...
+
+
 @runtime_checkable
 class ClosesProvider(Protocol):
     """Recent daily closes for many symbols in one batched call (the breadth oscillator's own count).

@@ -27,8 +27,10 @@ from src.data.protocols import (
     FilingsProvider,
     FundamentalsProvider,
     IntradayPriceProvider,
+    ListedSecuritiesProvider,
     NewsProvider,
     NewsSearchProvider,
+    OptionChainProvider,
     PriceProvider,
     SymbolDirectoryProvider,
 )
@@ -251,3 +253,19 @@ def get_intraday_price_provider() -> IntradayPriceProvider:
 
         return YFinanceIntradayProvider()
     raise ValueError(f"Unknown data.intraday_price_provider backend: {name!r}")
+
+
+@functools.lru_cache(maxsize=1)
+def get_listed_securities_provider() -> ListedSecuritiesProvider:
+    """Every US-listed symbol (Nasdaq Trader's published directory files)."""
+    from src.data.nasdaqtrader_backend import NasdaqTraderListedProvider
+
+    return NasdaqTraderListedProvider()
+
+
+@functools.lru_cache(maxsize=1)
+def get_option_chain_provider() -> OptionChainProvider:
+    """Free option chains (yfinance): research and the community scan, never the trading path."""
+    from src.data.yfinance_backend import YFinanceOptionChainProvider
+
+    return YFinanceOptionChainProvider()

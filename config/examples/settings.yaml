@@ -621,3 +621,50 @@ mastermind:
   index_shock_pct: 2.0             # intraday trigger: SPY or QQQ -this %
   probability_questions: 5         # §11.4: the guardrail's count
   workdir: ~/.cache/ibkr-mastermind   # where the headless calls run (outside the repo)
+
+# The weekly community ticker scan (src/community/, SETUP.md §24). Report only: it never edits the
+# universe or any config, and nothing on the trading path reads it.
+community:
+  enabled: false                   # the launcher's weekly run; `python -m scripts.run_community` runs it by hand either way
+  output_dir: data/community       # reports/ and runs/ live here (git-ignored)
+  run_day: friday                  # ET. Keep it inside US market hours: free option quotes are zero outside them
+  run_time_et: "12:30"             # Friday 12:30 ET = Saturday 01:30 Singapore (00:30 in US summer)
+  max_wait_days: 4                 # a missed week runs at the next open session; after this many days, even if closed
+  run_timeout_minutes: 30          # the launcher kills a run past this
+  telegram: true                   # post the short summary (TELEGRAM_THREAD_COMMUNITY; empty = main chat)
+  lookback_days: 7                 # only posts from this many days back
+  user_agent: "weekly-forum-digest/1.0"   # generic on purpose: no names, no addresses
+  request_pause_seconds: 1.5       # between requests to a forum, and between market-data names
+  min_people: 2                    # distinct people selling a name before it is checked
+  max_tickers: 25                  # most names not already in your universe checked a week
+  max_universe_tickers: 10         # most names already in your universe checked a week
+  reddit:                          # official API; needs REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET from an app Reddit already approved
+    enabled: true
+    subreddits: [thetagang, Optionswheel, CoveredCalls]
+    general_subreddits: [options]  # only posts that say something is being sold count here
+    listing_limit: 100             # posts per listing request
+    comment_threads: 10            # busiest threads whose comments are read, per subreddit
+  bluesky:                         # official search API; needs BLUESKY_HANDLE / BLUESKY_APP_PASSWORD (free app password)
+    enabled: true
+    queries: ["cash secured put", "covered call", "thetagang", "sold puts"]
+  feeds:                           # published RSS feeds, no sign-in; selling_only false = "NVDA 150p" alone counts
+    - {name: elitetrader-options, url: "https://www.elitetrader.com/et/forums/options.12/index.rss", selling_only: true}
+    - {name: mastodon-thetagang, url: "https://mastodon.social/tags/thetagang.rss", selling_only: false}
+    - {name: mastodon-coveredcalls, url: "https://mastodon.social/tags/coveredcalls.rss", selling_only: true}
+    - {name: mastodon-cashsecuredputs, url: "https://mastodon.social/tags/cashsecuredputs.rss", selling_only: true}
+    - {name: mastodon-wheelstrategy, url: "https://mastodon.social/tags/wheelstrategy.rss", selling_only: true}
+    - {name: mastodon-optionselling, url: "https://mastodon.social/tags/optionselling.rss", selling_only: true}
+    - {name: mastodon-optionstrading, url: "https://mastodon.social/tags/optionstrading.rss", selling_only: true}
+  checks:                          # the scan's own risk lines; spread, open interest, IV/RV, earnings and caps come from risk_limits.yaml
+    min_price: 5.0
+    min_market_cap_usd: 2000000000      # stocks only
+    min_dollar_volume_usd: 50000000     # shares traded a day
+    max_realized_vol_pct: 90.0
+    max_daily_move_pct: 25.0            # biggest one-day move over the last 60 sessions
+    max_drawdown_pct: 55.0              # below the 1-year high
+  claude:                          # one slim, tool-less `claude -p` call; no Ollama
+    enabled: true
+    model: ""                      # "" = claude.model above
+    effort: medium
+    timeout_seconds: 300
+    workdir: ~/.cache/ibkr-community   # outside the repo

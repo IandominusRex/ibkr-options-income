@@ -352,6 +352,36 @@ Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_
 
 ---
 
+## Built (2026-12-08 — the weekly community ticker scan, report only)
+
+On `feat/community-ticker-scan`, unmerged. `src/community/` + `scripts/run_community.py`
+(`SETUP.md` §24, `ARCHITECTURE.md` `src/community/`). Reads what options sellers say they are selling,
+checks each name, asks Claude for a view (one slim, tool-less call; no Ollama) and writes
+`data/community/reports/community-<day>.md` plus a Telegram summary. Enrichment tier, fenced
+(`tests/test_community_fence.py`); it changes no config and no trading data. Ships off
+(`community.enabled: false`); the launcher runs it Friday 12:30 ET.
+
+**Known limitations:**
+
+- **Reddit, the main source, needs an app Reddit already approved.** Unauthenticated JSON and RSS are
+  gone; press reports say new API requests closed on 2026-10-31, registration is due by 2027-01-12 and
+  public access ends in March 2027. These dates were not confirmed on Reddit's own pages (they block
+  the tools used). The Reddit and Bluesky adapters are tested against mocked responses only: **neither
+  has run against the real service.**
+- **Without a sign-in the report is nearly empty:** the Elite Trader and Mastodon feeds held 2 posts
+  in the week of the build, and no ticker.
+- **Live option quotes are unverified.** The build's dry run was outside US market hours, so spread,
+  open interest and implied volatility have only been exercised with test data. yfinance's quotes are
+  delayed, and are not read at all while the market is closed.
+- Ticker reading is rule-based: lower-case names are missed, sarcasm and "never sell puts on X" are
+  counted, and symbols that are also words need `$` or a strike.
+- The `community.checks` lines (price, market value, volume, volatility, biggest day, drawdown) are
+  first guesses, not tested against outcomes.
+- Seen in passing, not changed: `src/analytics/sentiment.py` fetches StockTwits by imitating a Chrome
+  browser (`curl_cffi`), and its Reddit source needs the same approved app.
+
+---
+
 ## Bugs fixed (2026-12-03 — pre-open touch-ups)
 
 Plan `docs/superpowers/plans/2026-12-02-pre-open-touchups.md` (its "Amendments (2026-12-03)" section), on `fix/preopen-touchups`.

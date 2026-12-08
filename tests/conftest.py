@@ -87,6 +87,7 @@ _STR_RESOLVERS = {
 _PATH_RESOLVERS = {
     "src.common.benchmark_view._path": "research.db",
     "src.common.brief_view._path": "mastermind.db",
+    "src.community.store._resolve_dir": "community",
     "src.common.hedge_view._path": "income_system.db",
     "src.common.plan_view._path": "mastermind.db",
     "src.common.spreads_view._path": "spreads.db",
@@ -394,6 +395,16 @@ def _mock_telegram_sender(monkeypatch):
     executor tests make real HTTP round-trips (~1–2 s each) to Telegram.
     """
     monkeypatch.setattr("src.notify.sender.send_order_notification", AsyncMock())
+
+
+@pytest.fixture(autouse=True)
+def _no_real_telegram_for_community(monkeypatch):
+    """src.community.notify builds its own Bot from .env; never let a test talk to Telegram."""
+    from unittest.mock import MagicMock
+
+    monkeypatch.setattr(
+        "src.community.notify.Bot", MagicMock(side_effect=ConnectionError("no Telegram in tests"))
+    )
 
 
 @pytest.fixture(autouse=True)

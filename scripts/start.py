@@ -7,6 +7,10 @@ spawns a one-shot ``scripts.run_eod`` subprocess. **No cron job is required.** W
 ``mastermind.enabled`` is true it also spawns the Mastermind's one-shots
 (``scripts.run_mastermind``): the post-close brief, the 08:45 ET check and, between
 ``intraday_from`` and ``intraday_until``, an amendment poll every ``trigger_poll_minutes``.
+While ``community.enabled`` is true it spawns the weekly community ticker scan
+(``scripts.run_community``) at ``community.run_day`` / ``run_time_et``; a missed week runs at the
+next open session (or after ``max_wait_days``). Its last slot is kept in
+``data/community_scheduler_state.json``.
 
 Covers the two IBKR daemons (approval service, intraday monitor) plus the web
 API and research worker, which hold no ``ib_async`` connection or clientId and
@@ -25,6 +29,7 @@ Usage:
     python -m scripts.start --no-value     # skip the value book's nightly service
     python -m scripts.start --no-eod       # skip the built-in EOD scheduler
     python -m scripts.start --no-mastermind  # skip the Mastermind's scheduled runs
+    python -m scripts.start --no-community   # skip the weekly community scan
 
 The EOD report fires at ``scheduler.eod_report`` (config/settings.yaml, default
 16:15 ET) on NYSE trading days only. The last-run date is persisted to
@@ -64,7 +69,7 @@ import signal
 import subprocess
 import sys
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -120,6 +125,13 @@ MASTERMIND_MODULE = "scripts.run_mastermind"
 MASTERMIND_LOG = PROJECT_ROOT / "logs" / "mastermind.log"
 MASTERMIND_STATE_FILE = PROJECT_ROOT / "data" / "mastermind_scheduler_state.json"
 _ET = ZoneInfo("America/New_York")
+
+# The weekly community ticker scan (src/community/): a one-shot like the EOD report.
+COMMUNITY_LABEL = "community_scan"
+COMMUNITY_MODULE = "scripts.run_community"
+COMMUNITY_LOG = PROJECT_ROOT / "logs" / "community.log"
+COMMUNITY_STATE_FILE = PROJECT_ROOT / "data" / "community_scheduler_state.json"
+COMMUNITY_MINUTES_AFTER_OPEN = 30  # option quotes are wild at the open
 
 # Grace pause before launching daemons, so a fast stop→start cycle gives IB Gateway time to
 # release the previous session's client IDs. Without it, the new exec/scan/monitor connects can
@@ -206,6 +218,7 @@ def _find_stale_pids() -> list[int]:
         "scripts.start",
         EOD_MODULE,
         MASTERMIND_MODULE,
+        COMMUNITY_MODULE,
         *(str(cfg["module"]) for cfg in SERVICES.values()),
     }
     try:
@@ -502,27 +515,37 @@ def _start_mastermind(kind: str) -> subprocess.Popen:
     return proc
 
 
-def _supervise_mastermind(
+def _supervise_oneshot(
     proc: subprocess.Popen | None,
     start_time: float | None,
     timeout_minutes: float,
     now: float,
+    label: str,
 ) -> tuple[subprocess.Popen | None, float | None]:
-    """``_supervise_eod``'s logic for a Mastermind run: free the slot once it has exited, or once
+    """``_supervise_eod``'s logic for another one-shot: free the slot once it has exited, or once
     it is killed for running past *timeout_minutes*."""
     if proc is None:
         return None, None
     rc = proc.poll()
     if rc is not None:
         level = logging.DEBUG if rc == 0 else logging.WARNING
-        log.log(level, "%s finished (rc=%d)", MASTERMIND_LABEL, rc)
+        log.log(level, "%s finished (rc=%d)", label, rc)
         return None, None
     started_at = start_time if start_time is not None else now
     if (now - started_at) / 60.0 > timeout_minutes:
-        log.error("%s exceeded %d min — killed", MASTERMIND_LABEL, timeout_minutes)
-        _kill_hung_eod(proc, STOP_GRACE_SECONDS, MASTERMIND_LABEL)
+        log.error("%s exceeded %d min — killed", label, timeout_minutes)
+        _kill_hung_eod(proc, STOP_GRACE_SECONDS, label)
         return None, None
     return proc, start_time
+
+
+def _supervise_mastermind(
+    proc: subprocess.Popen | None,
+    start_time: float | None,
+    timeout_minutes: float,
+    now: float,
+) -> tuple[subprocess.Popen | None, float | None]:
+    return _supervise_oneshot(proc, start_time, timeout_minutes, now, MASTERMIND_LABEL)
 
 
 def _mastermind_tick(
@@ -559,6 +582,87 @@ def _mastermind_tick(
     return proc, now, state, last_poll
 
 
+# --- Community scan scheduling --------------------------------------------
+
+
+def _read_community_last_slot() -> date | None:
+    """The date of the last weekly slot that was run. Tolerant of a missing or damaged file."""
+    try:
+        return date.fromisoformat(json.loads(COMMUNITY_STATE_FILE.read_text())["last_slot"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _write_community_last_slot(d: date) -> None:
+    COMMUNITY_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    COMMUNITY_STATE_FILE.write_text(json.dumps({"last_slot": d.isoformat()}))
+
+
+def _community_due(now_et: datetime, last_slot: date | None, ccfg) -> date | None:
+    """Pure decision: the weekly slot to run at *now_et* (aware, ET), else None. A slot is the
+    newest ``run_day`` / ``run_time_et`` already past. It runs while the market is open (from half
+    an hour after the open), or regardless once it is ``max_wait_days`` old."""
+    from src.common.market_hours import minutes_since_open
+
+    if not ccfg.enabled:
+        return None
+    hh, mm = (int(p) for p in ccfg.run_time_et.split(":"))
+    days_back = (now_et.weekday() - ccfg.run_weekday) % 7
+    slot = (now_et - timedelta(days=days_back)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if slot > now_et:
+        slot -= timedelta(days=7)
+    if last_slot is not None and last_slot >= slot.date():
+        return None
+    open_for = minutes_since_open(now_et)
+    if open_for is not None and open_for >= COMMUNITY_MINUTES_AFTER_OPEN:
+        return slot.date()
+    if now_et - slot >= timedelta(days=ccfg.max_wait_days):
+        return slot.date()
+    return None
+
+
+def _start_community() -> subprocess.Popen:
+    with _open_log(COMMUNITY_LOG) as log_fh:  # the child keeps its own handle
+        proc = subprocess.Popen(
+            [PYTHON, "-m", COMMUNITY_MODULE],
+            cwd=PROJECT_ROOT,
+            stdout=log_fh,
+            stderr=log_fh,
+        )
+    log.info("Started %s  PID=%d  → %s", COMMUNITY_LABEL, proc.pid, COMMUNITY_LOG)
+    return proc
+
+
+def _community_tick(
+    proc: subprocess.Popen | None,
+    start_time: float | None,
+    last_slot: date | None,
+    *,
+    now_et: datetime,
+    now: float,
+    ccfg,
+    start_fn=None,
+) -> tuple[subprocess.Popen | None, float | None, date | None]:
+    """One scheduler-loop pass: supervise a running scan, then spawn one that is due. The slot is
+    marked used when it is spawned, so neither a kill nor a restart runs it twice."""
+    if start_fn is None:
+        start_fn = _start_community
+    proc, start_time = _supervise_oneshot(
+        proc, start_time, ccfg.run_timeout_minutes, now, COMMUNITY_LABEL
+    )
+    if proc is not None:
+        return proc, start_time, last_slot
+    due = _community_due(now_et, last_slot, ccfg)
+    if due is None:
+        return None, None, last_slot
+    proc = start_fn()
+    try:
+        _write_community_last_slot(due)
+    except OSError:
+        log.warning("%s: could not save the scheduler state", COMMUNITY_LABEL, exc_info=True)
+    return proc, now, due
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="IBKR daemon launcher")
     parser.add_argument("--no-monitor", action="store_true", help="Skip intraday monitor")
@@ -575,6 +679,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-eod", action="store_true", help="Skip the built-in EOD scheduler")
     parser.add_argument(
         "--no-mastermind", action="store_true", help="Skip the Mastermind's scheduled runs"
+    )
+    parser.add_argument(
+        "--no-community", action="store_true", help="Skip the weekly community scan"
     )
     return parser
 
@@ -618,6 +725,17 @@ def main() -> None:
         mcfg = get_config().mastermind
         mm_state = _read_mastermind_state()
 
+    # The weekly community scan; nothing is spawned while community.enabled is false.
+    community_proc: subprocess.Popen | None = None
+    community_start: float | None = None
+    community_last: date | None = None
+    ccfg = None
+    if not args.no_community:
+        from src.common.config import get_config
+
+        ccfg = get_config().community
+        community_last = _read_community_last_slot()
+
     def _stop_all(signum, frame):
         log.info("Received signal %s — stopping all daemons…", signum)
         targets: list[subprocess.Popen] = []
@@ -634,6 +752,10 @@ def main() -> None:
             log.info("Terminating %s (PID %d)", MASTERMIND_LABEL, mm_proc.pid)
             mm_proc.terminate()
             targets.append(mm_proc)
+        if community_proc and community_proc.poll() is None:
+            log.info("Terminating %s (PID %d)", COMMUNITY_LABEL, community_proc.pid)
+            community_proc.terminate()
+            targets.append(community_proc)
 
         # SIGTERM alone doesn't guarantee an exit — a hung shutdown (e.g. an unbounded await
         # in cleanup) can ignore it indefinitely. Wait up to STOP_GRACE_SECONDS total (shared
@@ -689,6 +811,12 @@ def main() -> None:
             mcfg.intraday_from,
             mcfg.intraday_until,
         )
+    if ccfg is not None and ccfg.enabled:
+        log.info(
+            "Community scan weekly: %s %s ET (a missed week runs at the next open session).",
+            ccfg.run_day,
+            ccfg.run_time_et,
+        )
 
     while True:
         time.sleep(10)
@@ -740,6 +868,19 @@ def main() -> None:
             except Exception:
                 # a scheduling fault must never take the daemons' supervisor down
                 log.exception("Mastermind scheduler tick failed")
+
+        if ccfg is not None:
+            try:
+                community_proc, community_start, community_last = _community_tick(
+                    community_proc,
+                    community_start,
+                    community_last,
+                    now_et=datetime.now(_ET),
+                    now=time.time(),
+                    ccfg=ccfg,
+                )
+            except Exception:
+                log.exception("Community scan scheduler tick failed")
 
 
 if __name__ == "__main__":

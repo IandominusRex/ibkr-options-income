@@ -50,6 +50,9 @@ data/*.parquet
 data/*.sqlite
 data/eod_scheduler_state.json
 data/mastermind_scheduler_state.json
+data/community_scheduler_state.json
+# The weekly community scan's reports (they show your position sizes as shares of the account)
+data/community/
 data/watchdog_state.json
 data/sentiment_history.json
 data/value_keep_fresh.json

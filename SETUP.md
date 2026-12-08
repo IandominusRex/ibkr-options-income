@@ -57,10 +57,10 @@ sits behind Cloudflare), and `praw` (Reddit). **No API keys or payment are requi
 and news (via yfinance) work out of the box. If the extra is not installed, the scan still runs;
 sentiment simply reports "no data" and contributes nothing.
 
-**Reddit is optional and off until you add free credentials.** To enable it, create a free
-"script" app at <https://www.reddit.com/prefs/apps> (2 minutes, no cost) and set
-`REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` in `.env`. Without them, the Reddit source is skipped
-and the composite uses StockTwits + news only. (The old unauthenticated `.json` URL trick no
+**Reddit is optional and off until you add credentials.** If you already have a Reddit app that
+Reddit approved, set `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` in `.env`. Without them, the
+Reddit source is skipped and the composite uses StockTwits + news only. **A new app can no longer
+be created self-service** (§24 "Reddit access"). (The old unauthenticated `.json` URL trick no
 longer works — Reddit blocks it at the edge.)
 
 ---
@@ -117,6 +117,9 @@ TELEGRAM_THREAD_ACCOUNT=58 # Account snapshot
 TELEGRAM_THREAD_SPREADS=4308 # Daily credit-spread system (src/spreads/)
 TELEGRAM_THREAD_NEWS=4409  # News thread (src/news/, §17)
 TELEGRAM_THREAD_VALUE=     # Value book thread (src/value/, §19 step 10); empty = the main chat
+TELEGRAM_THREAD_COMMUNITY= # Weekly community scan summary (§24); empty = the main chat
+BLUESKY_HANDLE=            # Optional, for the community scan (§24): your Bluesky handle
+BLUESKY_APP_PASSWORD=      # Optional, §24: an app password, never your account password
 FINNHUB_API_KEY=           # Optional free Finnhub key (§17); empty = Finnhub dormant
 
 LIVE_TRADING=false              # Keep false until you are ready to go live
@@ -983,7 +986,7 @@ the EOD report.
 ./ibkr start                   # reloads/restarts the supervisor (+ gateway)
 ./ibkr restart                 # stop, then start (supervisor + gateway only)
 ./ibkr uninstall                # unloads and deletes every installed agent's plist, watchdog included
-./ibkr logs approval             # tail logs/approval.log (also: monitor|api|research|eod|spreads|watchdog|supervisor)
+./ibkr logs approval             # tail logs/approval.log (also: monitor|api|research|eod|spreads|watchdog|supervisor|community)
 ./ibkr watchdog                  # run one watchdog health check right now (not through launchd)
 ./ibkr autonomy [level]         # show/set the autonomy rung (scripts/autonomy.py)
 ```
@@ -3013,10 +3016,86 @@ runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scrip
 3. Turn HP on only as §20 ("Claude's paper put budget, HP") describes: the re-review of the menu against real captures first, then
    `enabled: true` and `python -m scripts.hp start --yes`. It sends nothing while the P7 gate is shut.
 
+## 24. The weekly community ticker scan (optional)
+
+Once a week it reads what options sellers say they are selling puts and covered calls on, checks each
+name with public market data, asks Claude for a second opinion and writes a report. **It changes
+nothing**: no config, no universe, no orders. You read the report and add names by hand. It holds no
+IBKR connection. Claude is shown only tickers, counts and figures, never anyone's post.
+
+### What you get
+
+* `data/community/reports/community-<day>.md`: names worth considering (with the list and sector tag
+  they would go under), names where the code and Claude disagree, watch / skip / too risky, how your
+  own names look, which sources could not be read, and the figures behind each verdict.
+* One short Telegram summary (`TELEGRAM_THREAD_COMMUNITY`, or the main chat when empty).
+
+### Turn it on
+
+1. Add the `community:` block from `config/examples/settings.yaml` to your private
+   `config/settings.yaml` and set `enabled: true`.
+2. Add at least one of the sign-ins below to `.env`. **Without one the report will be nearly empty:**
+   the sources that need no sign-in carried only a couple of posts in the week this was built.
+3. Try it: `python -m scripts.run_community --no-telegram` (best while the US market is open).
+4. `./ibkr restart`. It then runs every **Friday 12:30 ET, which is Saturday 01:30 in Singapore**
+   (00:30 during US summer time). It runs then because free option prices exist only while the US
+   market is open. If the Mac was off, it runs at the next open session; after `max_wait_days` it runs
+   anyway and says the option prices are missing.
+
+### Sources and access rules (checked 2026-12-08)
+
+| Source | Needs | Notes |
+|---|---|---|
+| Reddit: r/thetagang, r/Optionswheel, r/CoveredCalls, r/options | `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET` from an app Reddit **already approved** | See "Reddit access" below. r/options is general, so only posts that say something is being sold count |
+| Bluesky search | `BLUESKY_HANDLE`, `BLUESKY_APP_PASSWORD` | Free and open to anyone: in the Bluesky app, Settings > Privacy and security > App passwords |
+| Elite Trader options forum (RSS) | nothing | A published feed; low volume |
+| Mastodon hashtags (RSS) | nothing | Published feeds; very low volume and some spam |
+
+**Not used, on purpose:** thetagang.com (no published feed or API), Trade2Win (its policy forbids
+automated collection for AI summaries), Substack newsletters (terms forbid crawling), the
+early-retirement.org forum (blocks automated clients), StockTwits (blocks anything that is not a
+browser). The scan never imitates a browser or works around a block.
+
+### Reddit access
+
+Reddit blocked unauthenticated `.json` pages in May 2026 and ended RSS feeds in November 2026. Press
+and developer reports say new Data API access requests stopped being accepted on 31 October 2026,
+apps must be registered with Reddit by **12 January 2027**, and public API access ends in **March
+2027**. So:
+
+* If you already have an app (<https://www.reddit.com/prefs/apps> shows it), put its client ID (under
+  the app's name) and secret in `.env`, and check Reddit's registration notice before 12 January 2027.
+* If you do not, assume you cannot get one now. Use Bluesky, or type in names you saw yourself:
+  `python -m scripts.run_community --symbols HIMS,PLTR,SOFI`.
+
+Check Reddit's own pages before relying on these dates; this was written from press reports.
+
+### Reading it
+
+* **Code says** is Python's rule-based verdict. A figure it could not measure never produces "add".
+  The option-market, premium, earnings and size lines are your `risk_limits.yaml`; the rest are
+  `community.checks`.
+* **Claude says** is a second opinion from its own knowledge plus the figures. A reply that is not one
+  of the four verdicts is ignored; a sentence with a number that is not in the data is removed.
+* A name needs `min_people` (2) different people selling it before it is checked at all.
+* Ticker reading is rule-based: lower-case names are missed, and some posts will be misread.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `python -m scripts.run_community` | One run, posting the summary |
+| `python -m scripts.run_community --no-telegram` | Report only |
+| `python -m scripts.run_community --no-claude` | No Claude call |
+| `python -m scripts.run_community --symbols A,B` | Also check these tickers |
+| `./ibkr logs community` | The scheduled runs' log |
+
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
+| Community report is nearly empty ("No forum name had 2 or more people") | Reddit and Bluesky were not read (see "Where this came from" in the report), and the no-sign-in feeds are very quiet | Add a sign-in (§24), or pass `--symbols` |
+| Community report says option prices were not read | It ran outside US market hours (by hand, or a catch-up after `max_wait_days`) | Run `python -m scripts.run_community` while the market is open |
 | Config load fails with `ibkr.client_ids.X and ibkr.client_ids.Y share clientId N` (every service refuses to start) | The load-time uniqueness check added with the hedge's clientId 32: two processes were given the same IBKR client id in the private `config/settings.yaml` (typically `hedge: 32` was added while another name already used 32) | Give every entry under `ibkr.client_ids` its own number (the example `config/examples/settings.yaml` lists a working set, `hedge: 32` included), then `./ibkr restart` |
 | Telegram says *"IV data alert: QQQ <date> flagged as implausible and excluded from IV rank…"*; or a symbol's IV rank or `/health` IV age stops moving | The EOD IV capture stored an observation the sanity check judged implausible (its ratio to ^VIX/^VXN, or its own 20-session median, was outside the band in `risk_limits.yaml → iv_sanity`). The row is kept but every reader skips it, so rank and staleness read from the last good row | Usually nothing: the next good observation resumes it. If a real regime change keeps getting flagged, widen the band in `iv_sanity` (restart the trading service). With no `^VIX`/`^VXN` history in `price_history`, index ETFs are never flagged: run `python -m scripts.backfill_prices` |
 | The logs show `usage limit reached — not retrying` / `You've hit your session limit`, and reviews, news cards or summaries come from the local model | The Claude plan's 5-hour (or weekly) limit was reached. The call is not retried; Ollama answers instead | Wait for the reset time in the message. `python -m scripts.claude_usage` shows which call kinds spend the most; the slim call (`claude.slim_context`) and Haiku routing (`claude.review_model`, `news.llm.model`) are what keep this rare |

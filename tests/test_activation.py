@@ -385,7 +385,8 @@ DAEMON_LABELS = {
 # Not daemons, so they record nothing: ``run_boundary.py`` is a plain CLI (R-1a), and
 # ``run_mastermind.py`` (Mastermind B2) is a one-shot that loads current code on every run and
 # writes only ``data/mastermind.db`` (its rulings R-A3, R-C1): no start record in the trading DB.
-NOT_DAEMONS = {"run_boundary.py", "run_mastermind.py"}
+# ``run_community.py`` (the weekly community scan) is a one-shot that never writes the trading DB.
+NOT_DAEMONS = {"run_boundary.py", "run_mastermind.py", "run_community.py"}
 
 
 def test_every_run_script_records_its_start() -> None:

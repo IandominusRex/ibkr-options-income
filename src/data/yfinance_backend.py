@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, date, datetime
+from typing import Any
 
 import pandas as pd
 import yfinance as yf
 
 from src.data.breaker import get_breaker
+from src.data.protocols import OptionRow
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +111,65 @@ class YFinanceFundamentalsProvider:
             return cal or {}
         except Exception:
             return {}
+
+
+def _count(value: Any) -> int | None:
+    return None if value is None or pd.isna(value) else int(value)
+
+
+def _quote(value: Any) -> float | None:
+    if value is None or pd.isna(value):
+        return None
+    number = float(value)
+    return number if number > 0 else None
+
+
+class YFinanceOptionChainProvider:
+    """``OptionChainProvider`` backed by yfinance's ``Ticker.options`` / ``option_chain``.
+
+    Yahoo's quotes are live only while the US options market is open; outside it bid and ask read 0
+    (returned here as None). Research and the community scan only: the trading path reads IBKR.
+    """
+
+    def expirations(self, symbol: str) -> list[date]:
+        breaker = get_breaker("yfinance_options")
+        if not breaker.allow():
+            return []
+        try:
+            raw = yf.Ticker(symbol).options or ()
+        except Exception:
+            breaker.record_failure()
+            return []
+        breaker.record_success()
+        out = []
+        for text in raw:
+            try:
+                out.append(date.fromisoformat(text))
+            except ValueError:
+                continue
+        return out
+
+    def puts(self, symbol: str, expiry: date) -> list[OptionRow]:
+        breaker = get_breaker("yfinance_options")
+        if not breaker.allow():
+            return []
+        try:
+            frame = yf.Ticker(symbol).option_chain(expiry.isoformat()).puts
+            rows = [
+                OptionRow(
+                    strike=float(row["strike"]),
+                    bid=_quote(row.get("bid")),
+                    ask=_quote(row.get("ask")),
+                    volume=_count(row.get("volume")),
+                    open_interest=_count(row.get("openInterest")),
+                )
+                for _, row in frame.iterrows()
+            ]
+        except Exception:
+            breaker.record_failure()
+            return []
+        breaker.record_success()
+        return rows
 
 
 class YFinanceBulkPriceProvider:

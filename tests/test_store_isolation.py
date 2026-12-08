@@ -115,6 +115,7 @@ RESOLVERS: dict[str, Callable[[], object]] = {
     ),
     "episode reports (writer)": _episode_reports_writer,
     "claim audit samples": _claim_audit_samples,
+    "community scan folder": _attr("src.community.store", "_resolve_dir"),
 }
 
 
@@ -196,6 +197,7 @@ KNOWN_DATA_SETTINGS = {
     "news.charts_dir",
     "value.db_url",
     "mastermind.db_url",
+    "community.output_dir",
 }
 KNOWN_DATA_MODULES = {
     "src/analytics/sentiment.py",
