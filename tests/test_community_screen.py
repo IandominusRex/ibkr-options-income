@@ -15,8 +15,17 @@ import pandas as pd
 import pytest
 
 from src.common.config import CommunityScreenCfg, get_config
-from src.community import paste, runner, screen, store, verdict
-from src.community.schemas import SourceReport
+from src.community import extract, paste, runner, screen, store, verdict
+from src.community.schemas import (
+    Baseline,
+    ScanReport,
+    ScreenSummary,
+    SourceReport,
+    TickerFacts,
+    TickerReport,
+    TickerTally,
+    Verdict,
+)
 from src.data.protocols import ListedSecurity
 from tests.test_community_run import NOW, TODAY, _Cli, _Market, _posts
 
@@ -340,7 +349,7 @@ def test_daily_bars_come_from_one_batched_download(monkeypatch) -> None:
             [("Close", "AAA"), ("Close", "BBB"), ("Volume", "AAA"), ("Volume", "BBB")]
         ),
     )
-    monkeypatch.setattr(yb, "_download_closes", lambda symbols, period: frame)
+    monkeypatch.setattr(yb, "_download_bars", lambda symbols, period: frame)
     out = yb.YFinanceDailyBarsProvider().daily_bars(["AAA", "BBB", "CCC"], "1y")
     assert sorted(out) == ["AAA", "BBB"]
     assert list(out["BBB"]["Close"]) == [20.0, 21.0] and list(out["AAA"]["Volume"]) == [100] * 3
@@ -348,7 +357,7 @@ def test_daily_bars_come_from_one_batched_download(monkeypatch) -> None:
     def boom(symbols: list[str], period: str) -> pd.DataFrame:
         raise OSError("down")
 
-    monkeypatch.setattr(yb, "_download_closes", boom)
+    monkeypatch.setattr(yb, "_download_bars", boom)
     assert yb.YFinanceDailyBarsProvider().daily_bars(["AAA"], "1y") == {}
 
 
@@ -368,3 +377,122 @@ def test_a_failed_expiry_list_is_unknown_not_empty(monkeypatch) -> None:
     monkeypatch.setattr(yb.yf, "Ticker", _Ticker)
     provider = yb.YFinanceOptionChainProvider()
     assert provider.expirations("NONE") == [] and provider.expirations("BAD") is None
+
+
+# -- what the branch review found -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("missing", "words"),
+    [
+        ("next_earnings", "earnings date"),
+        ("open_interest", "open interest"),
+        ("dollar_volume", "trading volume"),
+        ("max_daily_move_pct", "price history"),
+    ],
+)
+def test_a_figure_that_could_not_be_measured_is_never_add(missing: str, words: str) -> None:
+    facts = TickerFacts(
+        symbol="XYZ",
+        price=100.0,
+        market_cap=5e10,
+        dollar_volume=5e8,
+        realized_vol_pct=30.0,
+        max_daily_move_pct=4.0,
+        below_high_pct=5.0,
+        next_earnings=TODAY + timedelta(days=60),
+        days_to_earnings=60,
+        has_options=True,
+        iv_pct=40.0,
+        iv_rv=1.3,
+        spread_pct=3.0,
+        open_interest=900,
+        collateral_pct=5.0,
+    )
+    assert verdict.baseline(facts, _rules()).verdict is Verdict.ADD
+    setattr(facts, missing, None)
+    result = verdict.baseline(facts, _rules())
+    assert result.verdict is Verdict.WATCH and any(words in r for r in result.reasons)
+
+
+def test_a_screened_name_whose_expiry_list_comes_back_empty_is_unread(world) -> None:
+    """Yahoo answers some errors with an empty list, which is not a large company without options."""
+
+    class _Empty(_ScreenMarket):
+        def expirations(self, symbol: str) -> list[date]:
+            return []
+
+    world["market"].__class__ = _Empty
+    path = runner.run(NOW, out_dir=world["out"], send=False)
+    assert {t["baseline"]["verdict"] for t in _data(world["out"])["tickers"]} == {"WATCH"}
+    assert "no options are listed" not in path.read_text()
+
+
+def test_in_a_healthy_run_an_unreadable_name_does_not_jump_the_queue_again(tmp_path) -> None:
+    def row(symbol: str, spread: float | None) -> TickerReport:
+        return TickerReport(
+            tally=TickerTally(symbol=symbol),
+            facts=TickerFacts(symbol=symbol, has_options=True, spread_pct=spread),
+            baseline=Baseline(verdict=Verdict.WATCH),
+            from_screen=True,
+        )
+
+    def save(day: date, rows: list[TickerReport]) -> None:
+        report = ScanReport(
+            day=day,
+            generated_at=NOW,
+            since=NOW,
+            tickers=rows,
+            screen=ScreenSummary(pool=9, passed=9, checked=len(rows)),
+        )
+        store.save(tmp_path, report, "")
+
+    save(TODAY - timedelta(days=14), [row(f"A{i}", 3.0) for i in range(9)] + [row("ODD", None)])
+    assert "ODD" in store.screen_history(tmp_path, TODAY)[0]  # 9 of 10 read: ODD waits its turn
+    save(TODAY - timedelta(days=7), [row("B1", 3.0), row("B2", None), row("B3", None)])
+    seen = store.screen_history(tmp_path, TODAY)[0]
+    assert "B1" in seen and "B2" not in seen and "B3" not in seen  # a bad run: try them again
+
+
+def test_opening_quotes_are_not_used(world) -> None:
+    early = NOW.replace(hour=14, minute=45)  # 09:45 ET, a quarter of an hour after the open
+    path = runner.run(early, out_dir=world["out"], send=False)
+    assert world["bars"].asked == [] and "had only just opened" in path.read_text()
+
+
+def test_one_very_long_line_is_read_in_pieces() -> None:
+    line = "Sold PLTR 150p and " * 3000
+    assert max(len(s) for s in extract._sentences(line)) <= 2000
+    assert paste.named(line, _listed())[0] == {"PLTR": ["put"]}
+
+
+def test_expiries_and_puts_of_one_name_share_one_yahoo_object(monkeypatch) -> None:
+    from src.data import yfinance_backend as yb
+
+    built: list[str] = []
+
+    class _Ticker:
+        def __init__(self, symbol: str) -> None:
+            built.append(symbol)
+
+        options = ("2026-12-31",)
+
+        def option_chain(self, expiry: str) -> object:
+            return type("Chain", (), {"puts": pd.DataFrame([{"strike": 90.0}])})()
+
+    monkeypatch.setattr(yb.yf, "Ticker", _Ticker)
+    provider = yb.YFinanceOptionChainProvider()
+    for symbol in ("AAA", "BBB"):
+        (expiry,) = provider.expirations(symbol) or []
+        assert [r.strike for r in provider.puts(symbol, expiry)] == [90.0]
+    assert built == ["AAA", "BBB"]
+
+
+def test_the_screens_download_asks_for_one_name_at_a_time(monkeypatch) -> None:
+    """It shares an address with the trading services, so it must not burst."""
+    from src.data import yfinance_backend as yb
+
+    asked: dict = {}
+    monkeypatch.setattr(yb.yf, "download", lambda symbols, **kw: asked.update(kw))
+    assert yb.YFinanceDailyBarsProvider().daily_bars(["AAA"], "1y") == {}
+    assert asked["threads"] is False

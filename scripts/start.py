@@ -132,6 +132,7 @@ COMMUNITY_MODULE = "scripts.run_community"
 COMMUNITY_LOG = PROJECT_ROOT / "logs" / "community.log"
 COMMUNITY_STATE_FILE = PROJECT_ROOT / "data" / "community_scheduler_state.json"
 COMMUNITY_MINUTES_AFTER_OPEN = 30  # option quotes are wild at the open
+COMMUNITY_MINUTES_BEFORE_CLOSE = 30  # a run takes several minutes and needs live quotes
 
 # Grace pause before launching daemons, so a fast stop→start cycle gives IB Gateway time to
 # release the previous session's client IDs. Without it, the new exec/scan/monitor connects can
@@ -602,7 +603,7 @@ def _community_due(now_et: datetime, last_slot: date | None, ccfg) -> date | Non
     """Pure decision: the weekly slot to run at *now_et* (aware, ET), else None. A slot is the
     newest ``run_day`` / ``run_time_et`` already past. It runs while the market is open (from half
     an hour after the open), or regardless once it is ``max_wait_days`` old."""
-    from src.common.market_hours import minutes_since_open
+    from src.common.market_hours import minutes_since_open, session_close
 
     if not ccfg.enabled:
         return None
@@ -613,8 +614,17 @@ def _community_due(now_et: datetime, last_slot: date | None, ccfg) -> date | Non
         slot -= timedelta(days=7)
     if last_slot is not None and last_slot >= slot.date():
         return None
+    if now_et.weekday() == ccfg.run_weekday and slot.date() < now_et.date():
+        return None  # today's own slot is coming
     open_for = minutes_since_open(now_et)
-    if open_for is not None and open_for >= COMMUNITY_MINUTES_AFTER_OPEN:
+    close = session_close(now_et.date())
+    if (
+        open_for is not None
+        and close is not None
+        and open_for >= COMMUNITY_MINUTES_AFTER_OPEN
+        and datetime.combine(now_et.date(), close, tzinfo=now_et.tzinfo) - now_et
+        >= timedelta(minutes=COMMUNITY_MINUTES_BEFORE_CLOSE)
+    ):
         return slot.date()
     if now_et - slot >= timedelta(days=ccfg.max_wait_days):
         return slot.date()

@@ -45,7 +45,8 @@ Their rules: one put should tie up at most {rules.name_cap_pct:.0f}% of the acco
 implied volatility at least {rules.min_iv_rv:.2f} times realised; no new puts within \
 {rules.earnings_blackout_days} days of earnings. They sell no puts on leveraged funds except under \
 a separate rule of their own for deep falls. Forum popularity can be hype or pumping and is not a \
-reason to add anything. When option figures are missing, the market was closed: judge the company.
+reason to add anything. When option figures are missing they could not be read this time: judge \
+the company, and do not count the gap against it.
 
 Reply with this JSON and nothing else, one entry per name:
 {{"tickers": [{{"symbol": "XYZ", "verdict": "ADD|WATCH|SKIP|TOO_RISKY", "reason": "one or two \

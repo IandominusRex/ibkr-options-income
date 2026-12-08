@@ -133,7 +133,7 @@ def _option_facts(
     facts.expiry = expiry
     facts.dte = dte = (expiry - today).days
     if not market_open:  # after hours the free quotes are stale or partial
-        facts.notes.append("the US market was closed, so option prices were not read")
+        facts.notes.append("the US market was closed or just open, so option prices were not read")
         return
     quoted = [(r, m) for r in chains.puts(facts.symbol, expiry) if (m := _mid(r)) is not None]
     if not quoted:

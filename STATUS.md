@@ -372,11 +372,21 @@ the operator will not pay for X. Enrichment tier, fenced
   real service.** Without a sign-in the forum feeds held 2 posts in the week of the build.
 - **The screen is not the whole market:** a committed S&P 500 snapshot (2026-10-29, not refreshed by
   itself) plus a hand-written list of funds and large names. About 480 names pass its price filter, so at
-  60 a run one full pass takes about eight weeks.
+  60 a run (last run's passes among them) one full pass takes eight weeks or more.
 - **The screen judges tradability, not quality.** No earnings, balance sheet or valuation figure is read.
 - **"Add" depends on the day:** a name whose premium is cheap this week reads "watch" however suitable it
   is, and comes round again only at its next turn.
-- The screen runs only while the US market is open; yfinance's quotes are delayed and unofficial.
+- **Most screened names read "skip" on option liquidity** (47 of 60 on 2026-12-08, 44 of them for a gap
+  over 10% on Yahoo's quotes). One expiry (nearest 21 days) and one strike are checked; on ten of the
+  skipped names no other expiry in the window passed both the gap and open-interest rules either. Yahoo's
+  quotes are delayed and may be wider than the broker's, which has not been compared.
+- The screen runs only while the US market is open and from half an hour after the open; yfinance's quotes
+  are delayed and unofficial (the library, which the whole system already uses, presents itself to Yahoo
+  as a browser).
+- The weekly run asks Yahoo for several hundred names during market hours from the same address as the
+  trading services. It asks one at a time; a rate limit has not been seen, and has not been ruled out.
+- A run by hand counts as the previous run for "new" marks, the screen's turns and its re-checked passes.
+- RSS feeds are read whole before the size limit and parsed with the standard library.
 - Saved pages are read by simple rules (as forum posts are): page furniture can be missed or misread, and
   a count is of pages, not people.
 - Ticker reading is rule-based: lower-case names are missed, sarcasm and "never sell puts on X" are
@@ -385,6 +395,14 @@ the operator will not pay for X. Enrichment tier, fenced
   first guesses, not tested against outcomes.
 - Seen in passing, not changed: `src/analytics/sentiment.py` fetches StockTwits by imitating a Chrome
   browser (`curl_cffi`), and its Reddit source needs the same approved app.
+
+**Branch review (Opus, 2026-12-09).** No critical finding; the whole branch, the first build included.
+Fixed: an unknown earnings date, open interest, trading volume or biggest day can no longer read "add"; the
+screen downloads one name at a time and asks Yahoo for a name's expiry list once; an empty expiry list for
+a screened name is a failed read, not "no options"; unreadable names cannot take a slot every week; option
+quotes are not read in the first half hour; the launcher does not start a run in the last half hour of a
+session or run last week's slot on the morning of this week's; a very long line is read in pieces; Claude
+is no longer told that missing figures mean a closed market.
 
 ---
 

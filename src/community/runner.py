@@ -17,7 +17,7 @@ import pandas as pd
 
 from src.common.config import Config, get_config
 from src.common.logging import setup_logging
-from src.common.market_hours import is_rth
+from src.common.market_hours import minutes_since_open
 from src.community import (
     analyst,
     book,
@@ -62,6 +62,7 @@ _CHUNK = 100  # symbols in one batched price download
 _HISTORY = "1y"
 _MIN_COVERAGE = 0.5  # of the pool must have prices, or the screen does not run
 _MAX_ASKED = 60  # names in Claude's one call
+_SETTLE_MINUTES = 30  # after the open, before option quotes are worth reading
 
 
 def _providers() -> Providers:
@@ -253,7 +254,8 @@ def run(
     rules = verdict.rules_from(cfg)
     reserved = {s.upper() for s in cfg.spreads.book_underlyings}
     leveraged = {str(s).upper() for s in cfg.universe.get("leveraged_etfs") or []}
-    market_open = is_rth(now)
+    open_for = minutes_since_open(now)
+    market_open = open_for is not None and open_for >= _SETTLE_MINUTES
     screening = use_screen and c.screen.enabled and bool(listed)
     nlv = book.net_liquidation() if chosen or saved_names or screening else None
 
@@ -274,7 +276,7 @@ def run(
     elif screening:
         notes.append(
             "The market screen did not run: it needs live option prices, and the US market was "
-            "closed."
+            "closed or had only just opened."
         )
 
     by_symbol = {r.symbol: r for r in rows}
@@ -287,7 +289,9 @@ def run(
     below = [r for r in below if r.symbol not in have]
 
     if chosen and not market_open:
-        notes.append("The US market was closed, so option prices were mostly unavailable.")
+        notes.append(
+            "The US market was closed or had only just opened, so option prices were not read."
+        )
     if chosen and nlv is None:
         notes.append("Account size unknown (no portfolio snapshot), so size checks did not run.")
 
@@ -314,6 +318,10 @@ def run(
             today=today,
             market_open=market_open,
         )
+        if symbol in screened and facts.has_options is False:
+            # Yahoo answers some errors with an empty list; every name on these lists has options
+            facts.has_options = None
+            facts.notes.append("the option list came back empty, taken as a failed read")
         pages, kinds = saved.get(symbol, (0, []))
         tickers.append(
             TickerReport(

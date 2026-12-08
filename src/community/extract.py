@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from src.community.schemas import ForumPost, TickerTally
 from src.data.protocols import ListedSecurity
 
+_MAX_SENTENCE = 2000
 _URL = re.compile(r"(?:https?://|www\.)\S+", re.I)
 _PHRASES = re.compile(r"\b(?:S&P|P&L|P/L|M&A|R&D|Q&A)\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -184,7 +185,13 @@ def _symbols(sentence: str, listed: Mapping[str, ListedSecurity]) -> list[tuple[
 
 def _sentences(text: str) -> list[str]:
     cleaned = _PHRASES.sub(" ", _URL.sub(" ", text))
-    return [s for s in _SENTENCE.split(cleaned) if s.strip()]
+    # the work per sentence grows with its square, so a page pasted as one line is cut up
+    return [
+        part[i : i + _MAX_SENTENCE]
+        for part in _SENTENCE.split(cleaned)
+        if part.strip()
+        for i in range(0, len(part), _MAX_SENTENCE)
+    ]
 
 
 def mentions(

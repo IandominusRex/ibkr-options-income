@@ -8,6 +8,7 @@ the Claude CLI, with no local-model fallback."""
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -120,7 +121,10 @@ def test_it_cannot_write_the_universe_or_any_config() -> None:
     for path in _modules():
         text = path.read_text(encoding="utf-8")
         assert "CONFIG_DIR" not in text and "config_path(" not in text, path.name
-        writes = [ln for ln in text.splitlines() if "write_text(" in ln or "open(" in ln]
+        # \b: a file's open() and Path.open(), not a name that ends in "open"
+        writes = [
+            ln for ln in text.splitlines() if "write_text(" in ln or re.search(r"\bopen\(", ln)
+        ]
         assert not writes or path.name == "store.py", (path.name, writes)
 
 

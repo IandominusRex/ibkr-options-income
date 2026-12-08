@@ -131,12 +131,21 @@ class YFinanceOptionChainProvider:
     (returned here as None). Research and the community scan only: the trading path reads IBKR.
     """
 
+    def __init__(self) -> None:
+        self._last: tuple[str, Any] | None = None
+
+    def _ticker(self, symbol: str) -> Any:
+        """One object per name, so its expiry list is not downloaded again for the puts."""
+        if self._last is None or self._last[0] != symbol:
+            self._last = (symbol, yf.Ticker(symbol))
+        return self._last[1]
+
     def expirations(self, symbol: str) -> list[date] | None:
         breaker = get_breaker("yfinance_options")
         if not breaker.allow():
             return None
         try:
-            raw = yf.Ticker(symbol).options or ()
+            raw = self._ticker(symbol).options or ()
         except Exception:
             breaker.record_failure()
             return None
@@ -154,7 +163,7 @@ class YFinanceOptionChainProvider:
         if not breaker.allow():
             return []
         try:
-            frame = yf.Ticker(symbol).option_chain(expiry.isoformat()).puts
+            frame = self._ticker(symbol).option_chain(expiry.isoformat()).puts
             rows = [
                 OptionRow(
                     strike=float(row["strike"]),
@@ -353,8 +362,22 @@ def closes(symbols: list[str], days: int = 3) -> dict[date, dict[str, float]]:
     return out
 
 
+def _download_bars(symbols: list[str], period: str) -> pd.DataFrame:
+    """Daily bars for the screen's few hundred names, **one request at a time**: the screen shares
+    an address with the trading services and must not burst at the source."""
+    return yf.download(
+        symbols,
+        period=period,
+        interval="1d",
+        auto_adjust=False,
+        progress=False,
+        group_by="column",
+        threads=False,
+    )
+
+
 class YFinanceDailyBarsProvider:
-    """``DailyBarsProvider`` backed by one batched yfinance download."""
+    """``DailyBarsProvider`` backed by one yfinance download, sequential."""
 
     def daily_bars(self, symbols: list[str], period: str) -> dict[str, pd.DataFrame]:
         if not symbols:
@@ -363,7 +386,7 @@ class YFinanceDailyBarsProvider:
         if not breaker.allow():
             return {}
         try:
-            frame = _download_closes(symbols, period)
+            frame = _download_bars(symbols, period)
             if frame is None or frame.empty:
                 breaker.record_failure()
                 return {}

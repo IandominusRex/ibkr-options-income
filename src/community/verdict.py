@@ -96,14 +96,20 @@ def _watch(f: TickerFacts, r: Rules) -> list[str]:
     out = []
     if f.price is None:
         out.append("no price data")
-    elif f.realized_vol_pct is None:
+    elif f.realized_vol_pct is None or f.max_daily_move_pct is None:
         out.append("too little price history to judge its swings")
     if f.has_options is not False and (f.spread_pct is None or f.iv_pct is None):
         out.append("option prices could not be read, so premium and liquidity are unchecked")
     if f.price is not None and f.collateral_pct is None:
         out.append("account size unknown, so the size of one put is unchecked")
+    if f.spread_pct is not None and f.open_interest is None:
+        out.append("open interest unknown")
+    if f.price is not None and f.dollar_volume is None:
+        out.append("trading volume unknown")
     if not f.is_etf and f.price is not None and f.market_cap is None:
         out.append("company size unknown")
+    if not f.is_etf and f.price is not None and f.next_earnings is None:
+        out.append("next earnings date unknown, so the earnings blackout is unchecked")
     if f.below_high_pct is not None and f.below_high_pct > r.checks.max_drawdown_pct:
         out.append(f"it has fallen: {f.below_high_pct:.0f}% below its 1-year high")
     if f.iv_rv is not None and f.iv_rv < r.min_iv_rv:
@@ -134,8 +140,6 @@ def baseline(facts: TickerFacts, rules: Rules, *, reserved: bool = False) -> Bas
         notes.append(f"one put needs a large-position slot ({pct:.0f}% of the account)")
     if "depositary" in facts.name.lower():
         notes.append("a foreign company's US listing, with extra delisting risk")
-    if not facts.is_etf and facts.price is not None and facts.next_earnings is None:
-        notes.append("next earnings date unknown")
     return Baseline(verdict=verdict, reasons=reasons, notes=notes)
 
 

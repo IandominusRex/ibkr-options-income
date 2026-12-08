@@ -3051,7 +3051,7 @@ Names reach it three ways:
 1. Add the `community:` block from `config/examples/settings.yaml` to your private
    `config/settings.yaml` and set `enabled: true`.
 2. No sign-in is needed. The ones below add forum talk.
-3. Try it while the US market is open: `python -m scripts.run_community --no-telegram`
+3. Try it from half an hour after the US open: `python -m scripts.run_community --no-telegram`
    (a full run takes a few minutes).
 4. `./ibkr restart`. It then runs every **Friday 12:30 ET, which is Saturday 01:30 in Singapore**
    (00:30 during US summer time). It runs then because free option prices exist only while the US
@@ -3116,7 +3116,7 @@ Check Reddit's own pages before relying on these dates; this was written from pr
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Community report has no screened names ("The market screen did not run") | It ran outside US market hours (by hand, or a catch-up after `max_wait_days`), or Yahoo's price download failed (the note says which) | Run `python -m scripts.run_community` while the market is open |
+| Community report has no screened names ("The market screen did not run") | It ran outside US market hours or in the first half hour (by hand, or a catch-up after `max_wait_days`), or Yahoo's price download failed (the note says which) | Run `python -m scripts.run_community` while the market is open |
 | Community report says "Options could not be read for N screened names" | Yahoo limited or refused some option requests | Nothing to do: those names get another turn next run. If it is most of them every week, lower `community.screen.max_checks` or raise `request_pause_seconds` |
 | `./ibkr paste` says no name being sold was found | The copied text names no ticker in a sentence about selling puts, covered calls or the wheel | Copy the part of the page with the trades, or type the names with `--symbols` |
 | Config load fails with `ibkr.client_ids.X and ibkr.client_ids.Y share clientId N` (every service refuses to start) | The load-time uniqueness check added with the hedge's clientId 32: two processes were given the same IBKR client id in the private `config/settings.yaml` (typically `hedge: 32` was added while another name already used 32) | Give every entry under `ibkr.client_ids` its own number (the example `config/examples/settings.yaml` lists a working set, `hedge: 32` included), then `./ibkr restart` |

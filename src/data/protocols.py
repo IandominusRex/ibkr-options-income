@@ -321,8 +321,8 @@ class OptionRow(BaseModel):
 
 @runtime_checkable
 class OptionChainProvider(Protocol):
-    """Listed option expiries and the puts of one expiry. Never raises. (Research and the
-    community scan only; the trading path reads IBKR.)
+    """Listed option expiries and the puts of one expiry. Never raises. (The community scan only;
+    the trading path reads IBKR.)
 
     ``expirations`` is ``[]`` for a name with no options and None when the list could not be read,
     so a rate limit is never mistaken for a name without options. ``puts`` is ``[]`` either way."""

@@ -93,6 +93,17 @@ def test_after_max_wait_days_it_runs_even_with_the_market_closed() -> None:
     assert start._community_due(_at(date(2026, 12, 15), 20, 0), FRI4, ON) == FRI11
 
 
+def test_it_does_not_start_near_the_close() -> None:
+    assert start._community_due(_at(FRI11, 15, 30), FRI4, ON) == FRI11
+    assert start._community_due(_at(FRI11, 15, 40), FRI4, ON) is None  # twenty minutes left
+
+
+def test_on_the_run_day_it_waits_for_that_days_own_slot() -> None:
+    """Otherwise switching it on one Friday morning ran last week's slot, then the new one."""
+    assert start._community_due(_at(FRI11, 10, 30), None, ON) is None
+    assert start._community_due(_at(FRI11, 12, 30), None, ON) == FRI11
+
+
 def test_the_tick_spawns_records_and_never_doubles(state_file) -> None:
     started: list[_Proc] = []
 

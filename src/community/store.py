@@ -60,18 +60,24 @@ def previous(base: Path, before: date) -> ScanReport | None:
     return next(_earlier(base, before), None)
 
 
+_HEALTHY_SHARE = 0.8
+
+
 def screen_history(base: Path, before: date) -> tuple[dict[str, date], list[str]]:
-    """``({symbol: day the screen last got its options}, the names that passed in the newest
-    earlier run that screened)``. A name whose options could not be read has had no turn."""
+    """``({symbol: day of the screen's last turn for it}, the names that passed in the newest
+    earlier run that screened)``. In a run that read most names, an unreadable one still had its
+    turn, so it cannot take a slot every week; in a run that mostly failed, only the names read
+    did."""
     last: dict[str, date] = {}
     passes: list[str] | None = None
     for run in _earlier(base, before):
         if run.screen is None:
             continue
         mine = [t for t in run.tickers if t.from_screen]
-        for t in mine:
-            if t.facts.spread_pct is not None or t.facts.has_options is False:
-                last.setdefault(t.facts.symbol, run.day)
+        read = [t for t in mine if t.facts.spread_pct is not None]
+        healthy = len(read) >= _HEALTHY_SHARE * len(mine)
+        for t in mine if healthy else read:
+            last.setdefault(t.facts.symbol, run.day)
         if passes is None:
             passes = [t.facts.symbol for t in mine if t.baseline.verdict is Verdict.ADD]
     return last, passes or []
