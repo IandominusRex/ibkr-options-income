@@ -29,8 +29,8 @@ from src.claude.eval.reconcile import reconcile
 from src.claude.eval.sizing_counterfactual import resolve_actions
 from src.claude.runner import write_journal_narrative
 from src.common.config import get_config
+from src.common.market_hours import is_trading_day, today_et
 from src.common.market_hours import next_session as next_trading_session
-from src.common.market_hours import today_et
 from src.common.schemas import (
     AccountSnapshot,
     EODDecision,
@@ -67,7 +67,7 @@ from src.storage.db import init_db, session_scope
 from src.storage.models import FillRow, JournalRow
 from src.storage.portfolio_snapshots import load_latest_portfolio_snapshot
 from src.storage.positions import load_latest_position_snapshot, save_position_snapshot
-from src.storage.system_settings import EOD_COMPLETED_KEY, set_setting
+from src.storage.system_settings import EOD_COMPLETED_KEY, get_setting, set_setting
 
 logger = logging.getLogger(__name__)
 
@@ -694,6 +694,32 @@ async def _send_eod_telegram(
         logger.exception("Failed to send EOD Telegram message")
 
 
+PUT_DAY_SENT_KEY = "put_day_sent"  # the ET day whose "why no puts" message went out
+
+
+async def _send_put_day(today: date, positions: list[PositionSnapshot], account: Any) -> None:
+    """The daily "why no puts" message to the puts thread, once a trading day. Never fatal."""
+    try:
+        from src.common import brief_view
+        from src.notify.formatters import format_put_day
+        from src.notify.notices import send_notice
+        from src.reporting.put_day import build_put_day
+
+        if not is_trading_day(today) or get_setting(PUT_DAY_SENT_KEY) == today.isoformat():
+            return
+        plan = brief_view.thesis(today)
+        report = build_put_day(
+            today,
+            positions=positions,
+            net_liq=account.net_liquidation,
+            thesis=brief_view.strip_brief_ids(plan[0]) if plan and plan[0] else None,
+        )
+        if await send_notice(format_put_day(report), thread="csp"):
+            set_setting(PUT_DAY_SENT_KEY, today.isoformat())
+    except Exception:
+        logger.exception("EOD: the put-day message failed — continuing")
+
+
 _OWN_COUNT_MIN_COVERAGE = 0.9  # share of the constituents that must have a close on both days
 
 
@@ -1094,6 +1120,8 @@ async def run() -> None:
 
     # 7. Send Telegram.
     await _send_eod_telegram(summary, narrative, gate_lines)
+    # ...and what opened or stopped the day's puts, in plain words.
+    await _send_put_day(today, positions, account)
 
     # 7a. Data-gated envelope switches: a PASSed replay/capture report in data/envelope_reports/
     #     turns its switch on (paper only) and the operator is told. Best-effort, never fatal.

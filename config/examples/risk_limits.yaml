@@ -425,6 +425,17 @@ claude_cut:
   breaker_min: 4             # circuit breaker: at least this many auto CSPs cut to 0 today...
   breaker_pct: 50            # ...and more than this % of the day's reviewed auto CSPs -> further cuts today are recorded, not applied
 
+# --- The premium trial (engine/premium_trial.py; operator ruling 2026-12-08; PAPER ONLY) ---
+# While on, a cash-secured put that fails ONLY the premium tests (premium_below_fair_value,
+# iv_rv_below_minimum) may open as a small trial lot. Every other gate still binds, and Claude's
+# review can still cut it. In live this block does nothing.
+premium_trial:
+  enabled: false
+  start_date: null               # an ET date (YYYY-MM-DD): no trial lot before it; null = at once
+  contracts: 1                   # contracts per trial lot
+  max_new_per_day: 1             # new trial lots per ET day
+  max_open_collateral_pct: 15.0  # all open trial puts' collateral, % of net liquidation
+
 # --- Covered-call timing (analytics/breakout.py; engine/regime_limits.py cc_timing_reasons) ---
 # After an UPSIDE BREAKOUT on a held name -- a close that rose `jump_atr` x ATR-14 on `volume_mult`
 # x its 20-day average volume and cleared the nearest resistance (or a `high_sessions` high) --

@@ -419,7 +419,15 @@ jobs** — keep them straight:
   A name-level bottoming signal lot is also scoped out of this floor (`regime_limits.vrp_waiver`: a
   CSP above its ladder zone while a bottom is forming, identified at send time by the tag frozen on
   the card, never when the regime limits are off), because it carries its own guards (the delta 0.25
-  cap and one lot per name per 3 sessions); no other lot is exempt and every other gate still applies.
+  cap and one lot per name per 3 sessions).
+  **The premium trial is the other exemption** (operator ruling 2026-12-08; `premium_trial:` in
+  `risk_limits.yaml`; **paper only**; `src/engine/premium_trial.py`): a put the sizer built as a trial
+  lot (`TradeCandidate.premium_trial`, `contracts`) whose **only** reasons are `premium_below_fair_value`
+  and/or `iv_rv_below_minimum` may pass, at most `max_new_per_day` new lots an ET day and
+  `max_open_collateral_pct` of net liquidation open, counted from the orders table and the broker's
+  positions, at decision time and again at send time; an unreadable record waives nothing, a leveraged
+  ETF is never one, and in live it is off. It never displaces an ordinary put on a name, and Claude's
+  cut still applies to it. No other lot is exempt and every other gate still applies.
 - **`zone_fit` only ranks, and still ships at `0.0`.** The separate `fair_value.zone_fit_score`
   hook blends into `technical_score` under the `zone_fit` weight in `scoring_weights.yaml`, which
   is `0.0` for both strategies — strike placement changes no ranking until a human raises it.
@@ -524,6 +532,8 @@ report behind `scripts/universe_report.py`: IV/RV, betas, correlation with the b
 flags; a human reads it and edits `universe.yaml` by hand) and `free_streams.py` (the read-only scoring of the
 spreads day plans and the news verdicts, behind `scripts/score_spreads_plans.py` and `scripts/score_news_verdicts.py`,
 pre-registered in `docs/runs/run-2/preregistration-free-streams.md`). Neither feeds a gate, a weight or a size.
+`put_day.py` (2026-12-08) counts the day's recorded put verdicts into the daily "why no puts" message the EOD run
+posts to the puts thread; it reads the Mastermind's text only as a string its caller passes in.
 
 The tier reads the whole book, including enrichment-side tables, which is why it stays on the
 read side of the tier line exactly as `src/api/` and `src/research/` do:

@@ -335,7 +335,8 @@ def record_scan_actions(
                     reason=f"guaranteed floor lot under {_describe(cand)}",
                     picture_version=picture_version,
                 )
-            if note.pre_regime_contracts > cand.contracts:
+            # A premium-trial lot is small by its own rule, not because the regime trimmed it.
+            if note.pre_regime_contracts > cand.contracts and not cand.premium_trial:
                 record_action(
                     cand=cand,
                     kind=note.ceiling_kind or "regime_budget",

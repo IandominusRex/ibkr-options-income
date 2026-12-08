@@ -3253,6 +3253,31 @@ class ClaudeCutCfg(_KeyedCfg):
     breaker_pct: float = Field(default=50, gt=0, le=100)
 
 
+class PremiumTrialCfg(_KeyedCfg):
+    """The premium trial (config/risk_limits.yaml -> premium_trial; operator ruling 2026-12-08).
+
+    While on, a cash-secured put that fails only the premium tests (``premium_below_fair_value``,
+    ``iv_rv_below_minimum``) may open as a lot of ``contracts``: at most ``max_new_per_day`` new
+    lots an ET day, and open trial puts at most ``max_open_collateral_pct`` of net liquidation.
+    Every other gate still binds. Paper only: in live it is off whatever this says. ``start_date``
+    (an ET date, or null) is the first session it may open one. A leveraged ETF is never included.
+    """
+
+    KEYS: ClassVar[tuple[str, ...]] = (
+        "enabled",
+        "start_date",
+        "contracts",
+        "max_new_per_day",
+        "max_open_collateral_pct",
+    )
+
+    enabled: bool = False
+    start_date: date | None = None
+    contracts: int = Field(default=1, ge=1)
+    max_new_per_day: int = Field(default=1, ge=0)
+    max_open_collateral_pct: float = Field(default=15.0, ge=0, le=100)
+
+
 class CcBreakoutCfg(_KeyedCfg):
     """The covered-call breakout rule (config/risk_limits.yaml -> cc_timing.breakout, spec 17).
 
@@ -3806,6 +3831,11 @@ def hedge_index_underlyings(hedge: HedgeCfg) -> tuple[str, ...]:
 def get_claude_cut_cfg() -> ClaudeCutCfg:
     """The typed ``claude_cut:`` block of ``config/risk_limits.yaml`` (shipped defaults when absent)."""
     return ClaudeCutCfg(**(get_config().risk.get("claude_cut") or {}))
+
+
+def get_premium_trial_cfg() -> PremiumTrialCfg:
+    """The typed ``premium_trial:`` block of ``config/risk_limits.yaml`` (off when absent)."""
+    return PremiumTrialCfg(**(get_config().risk.get("premium_trial") or {}))
 
 
 def get_leveraged_sizing_cfg() -> LeveragedSizingCfg:

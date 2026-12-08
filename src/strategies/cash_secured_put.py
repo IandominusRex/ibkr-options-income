@@ -12,8 +12,9 @@ from src.analytics.liquidity import (
     volume_gate_active,
 )
 from src.common.books import les_exposure, value_exposure
-from src.common.config import get_config, get_envelope_cfg
+from src.common.config import get_config, get_envelope_cfg, get_premium_trial_cfg
 from src.common.envelope_types import EnvelopeRoom, ShockInputs
+from src.common.market_hours import today_et
 from src.common.schemas import (
     AccountSnapshot,
     FundamentalStats,
@@ -30,6 +31,7 @@ from src.common.schemas import (
     TradeCandidate,
 )
 from src.common.universe import effective_universe
+from src.engine import premium_trial
 from src.engine.capital import Budgets, Caps, max_contracts, resolve_caps, scale_caps, seed_budgets
 from src.engine.envelope import candidate_line, max_contracts_under
 from src.engine.regime_limits import (
@@ -236,6 +238,12 @@ def screen_csp_candidates(
             envelope[0].measured and envelope[0].s10_gross <= envelope[0].s10_limit + 1e-9
         )
 
+    trial_on = (
+        premium_trial.active(today_et())
+        and leverage == 1
+        and symbol not in cfg.universe.get("leveraged_etfs", [])
+    )
+    min_iv_rv = risk.get("iv", {}).get("min_iv_rv_ratio")
     enforce_volume = volume_gate_active()  # N19: skip the volume gate before the morning cutoff
     rejected: list[tuple[TradeCandidate, list[str]]] = []
     # The ideal zone depends on (symbol, right, DTE) — not on the strike — so memoize per
@@ -458,6 +466,24 @@ def screen_csp_candidates(
         ):
             reasons.append(REASON_PHASE_DOWNTREND)
 
+        # The premium trial (paper only): a put whose only fault is a thin premium is built as a
+        # trial lot, tagged; the Rules Engine alone decides whether it may open. A leveraged ETF is
+        # never one.
+        ratio_thin = min_iv_rv is not None and (
+            iv_stats.iv_rv_ratio is not None and iv_stats.iv_rv_ratio < float(min_iv_rv)
+        )
+        trial_lot = (
+            (reasons == [REASON_BELOW_FAIR_VALUE] or (not reasons and ratio_thin))
+            and trial_on
+            and not sleeve
+            and not floor_lot  # the guaranteed floor is never spent on a thin premium
+        )
+        if trial_lot:
+            reasons = []
+            contracts = min(contracts, get_premium_trial_cfg().contracts)
+            collateral = quote.strike * contracts * 100
+            would_limits = []  # worked out from the untrimmed size: not what this lot would do
+
         scores = ScoreCard(
             symbol=symbol,
             iv_score=iv_stats.iv_rank if iv_stats.iv_rank is not None else missing_iv_rank_score,
@@ -503,6 +529,7 @@ def screen_csp_candidates(
             option_volume=quote.volume,
             rationale_tags=["iv_rank_unavailable"] if iv_stats.iv_rank is None else [],
             sizing=note,
+            premium_trial=trial_lot,
         )
 
         if envelope is not None and not reasons:
@@ -515,7 +542,7 @@ def screen_csp_candidates(
         else:
             for kind, what, would_n in would_limits:
                 _record_limit(candidate, kind, what, would_n)
-            if class_caps is not None:
+            if class_caps is not None and not trial_lot:
                 _record_index_1x(
                     candidate, class_caps, budgets, symbol, sector, leverage, hard_max, ceiling
                 )

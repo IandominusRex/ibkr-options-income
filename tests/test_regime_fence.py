@@ -110,6 +110,9 @@ DETERMINISTIC = sorted(
         SRC / "storage" / "mastermind_triggers.py",
         # Mastermind B2 Task 20: the paper put budget's state
         SRC / "storage" / "hp_state.py",
+        # The premium trial (2026-12-08): its rules and its read-only record
+        SRC / "engine" / "premium_trial.py",
+        SRC / "storage" / "premium_trial.py",
     }
 )
 
