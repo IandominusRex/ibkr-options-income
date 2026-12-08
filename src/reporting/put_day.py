@@ -18,10 +18,10 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
-from src.common.config import get_premium_trial_cfg
 from src.common.market_hours import next_session
 from src.common.schemas import PositionSnapshot
 from src.common.universe import effective_universe
+from src.engine import premium_trial
 from src.storage.db import session_scope
 from src.storage.models import (
     FillRow,
@@ -41,6 +41,8 @@ _NOT_TRADEABLE = ("delta_", "dte_out_of_range", "illiquid", "no_two_sided_market
 # Reasons that only say another contract or the trial's room came first.
 _BOOKKEEPING = {"dedupe_pre_gate", "premium_trial_limit"}
 _PREMIUM = {"premium_below_fair_value", "iv_rv_below_minimum"}
+# "Pays too little" in either measure: said to the operator as one thing.
+_PAYS_TOO_LITTLE = _PREMIUM | {"roc_below_minimum", "yield_below_minimum"}
 _LOWER_PRICE = ("scale_in", "loss_exit", "bottoming")
 
 # Names are put under the first of these any of their closest contracts falls in.
@@ -89,6 +91,7 @@ class PutDay:
     ease: EaseHint | None
     trial: TrialStatus | None
     thesis: str | None
+    unopened: list[str]  # passed every check yet nothing opened (and Claude did not stop it)
 
 
 def build_put_day(
@@ -129,11 +132,13 @@ def build_put_day(
     blocked: dict[str, list[str]] = {}
     for symbol in sorted(by_name):
         blocked.setdefault(by_name[symbol], []).append(symbol)
-    blocked.pop("passed", None)
+    traded = {symbol for symbol, _ in opened}
+    unopened = [s for s in blocked.pop("passed", []) if s not in traded and s not in stopped]
     wanted = effective_universe().get("would_own", [])
     return PutDay(
         day=day,
-        opened=opened,
+        opened=[label for _, label in opened],
+        unopened=unopened,
         checked=len(by_name),
         blocked={k: blocked[k] for k in CATEGORIES if k in blocked},
         not_checked=sorted(s for s in wanted if s not in by_name) if by_name else [],
@@ -167,14 +172,15 @@ def _closest(verdicts: Sequence[tuple[str | None, str, Any]]) -> dict[str, str]:
 
 
 def _category(verdict: str, reasons: list[str]) -> str:
-    if verdict == "pass":
+    # ``*_not_surfaced``: it passed every gate and only ranked below the scan's cut.
+    if verdict == "pass" or (reasons and all(r.endswith("_not_surfaced") for r in reasons)):
         return "passed"
     if any(r.startswith(_NOT_TRADEABLE) for r in reasons):
         return "no_contract"
     real = [r for r in reasons if r not in _BOOKKEEPING]
     if not real:
         return "premium" if _PREMIUM & set(reasons) else "account_limit"
-    if set(real) <= _PREMIUM:
+    if set(real) <= _PAYS_TOO_LITTLE:
         return "premium"
     if any(r == "earnings_blackout" for r in real):
         return "earnings"
@@ -187,8 +193,8 @@ def _category(verdict: str, reasons: list[str]) -> str:
     return "account_limit"
 
 
-def _opened(session: object, start: datetime, end: datetime) -> list[str]:
-    """The puts sold to open in the span, as the operator would write them."""
+def _opened(session: object, start: datetime, end: datetime) -> list[tuple[str, str]]:
+    """The puts sold to open in the span: (underlying, as the operator would write it)."""
     fills = session.execute(  # type: ignore[attr-defined]
         select(FillRow.order_id, FillRow.filled_qty).where(
             FillRow.filled_at >= start, FillRow.filled_at < end, FillRow.action == "SELL"
@@ -197,18 +203,28 @@ def _opened(session: object, start: datetime, end: datetime) -> list[str]:
     qty: dict[int, float] = {}
     for order_id, filled in fills:
         qty[order_id] = qty.get(order_id, 0.0) + filled
-    out: list[str] = []
+    out: list[tuple[str, str]] = []
     for order_id, filled in sorted(qty.items()):
         order = session.get(OrderRow, order_id)  # type: ignore[attr-defined]
         snap = (order.snapshot or {}) if order is not None else {}
         if snap.get("strategy") != "cash_secured_put" or order.close_reason is not None:
             continue
         mark = " (premium trial)" if snap.get("premium_trial") else ""
-        out.append(f"{snap['underlying']} {float(snap['strike']):g}P ×{filled:g}{mark}")
+        label = f"{snap['underlying']} {float(snap['strike']):g}P ×{filled:g}{mark}"
+        out.append((str(snap["underlying"]), label))
     return out
 
 
 def _ease(day: date) -> EaseHint | None:
+    """When the market's biggest recent day stops counting; None too when the prices are bad."""
+    try:
+        return _ease_hint(day)
+    except Exception:
+        log.warning("put day: no easing date — the market's prices are unusable", exc_info=True)
+        return None
+
+
+def _ease_hint(day: date) -> EaseHint | None:
     """When the market's biggest recent day stops counting, if it was an outsized one."""
     for symbol in _MARKET:
         with session_scope() as session:
@@ -234,8 +250,8 @@ def _ease(day: date) -> EaseHint | None:
 
 
 def _trial(day: date, positions: list[PositionSnapshot], net_liq: float) -> TrialStatus | None:
-    cfg = get_premium_trial_cfg()
-    if not cfg.enabled:
+    cfg = premium_trial.settings()
+    if cfg is None:
         return None
     book = trial_book(positions, day)
     if book is None:

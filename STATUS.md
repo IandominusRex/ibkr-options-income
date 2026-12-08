@@ -364,7 +364,15 @@ only the premium tests (`premium_below_fair_value`, `iv_rv_below_minimum`), and 
   puts thread what opened, what stopped each name, the names never looked at, when a recent outsized market day leaves
   the test's windows, the trial's use and the Mastermind's text, labelled as Claude's words. Once a trading day.
 
-**Limitations.** A trial put that is rolled or assigned stops counting towards the trial's 15%. The trial offers one
+**Branch review (Opus, 2026-12-08).** No critical finding. Fixed: a mistyped `premium_trial:` block now switches only
+the trial off (and says so at start-up) instead of stopping every scan; a trial lot never takes the regime's guaranteed
+floor; a trial lot writes no "would have trimmed" record; an expired put's order holds no trial room; the message keeps
+names that passed and never opened, shows no trial line in live and survives a bad price row.
+
+**Limitations.** A trial lot counts towards the regime's new-puts-a-day limit like any put. If the regime, leveraged
+sizing and covered-call breakout blocks are all disabled there is no send-time context, so every queued trial lot is
+cancelled at send and queued again by the next scan. A fill recovered after its order was marked cancelled can leave the
+day's slot looking free. A trial put that is rolled or assigned stops counting towards the trial's 15%. The trial offers one
 lot a scan, the best-scored; if Claude's review cuts it to zero nothing else is offered that scan. Outcomes are told apart only by `premium_trial` in the order's snapshot (no report of its own).
 The Mastermind is not told a lot is a trial. The intraday "no candidates" line still names only the last gate's reasons.
 

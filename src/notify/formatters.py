@@ -1787,6 +1787,10 @@ def format_put_day(report: PutDay) -> str:
             many, one = _PUT_DAY_WHY[key]
             count = len(symbols)
             lines.append(f"• {count} {one if count == 1 else many}: {_names(symbols)}")
+        if report.unopened:
+            count = len(report.unopened)
+            lines.append(f"• {count} had a put that passed but did not open: ")
+            lines[-1] += _names(report.unopened)
         if report.claude_stopped:
             lines.append(f"• Claude's review stopped: {_names(report.claude_stopped)}")
         if report.not_checked:

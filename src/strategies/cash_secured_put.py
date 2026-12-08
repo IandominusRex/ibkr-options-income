@@ -476,11 +476,13 @@ def screen_csp_candidates(
             (reasons == [REASON_BELOW_FAIR_VALUE] or (not reasons and ratio_thin))
             and trial_on
             and not sleeve
+            and not floor_lot  # the guaranteed floor is never spent on a thin premium
         )
         if trial_lot:
             reasons = []
             contracts = min(contracts, get_premium_trial_cfg().contracts)
             collateral = quote.strike * contracts * 100
+            would_limits = []  # worked out from the untrimmed size: not what this lot would do
 
         scores = ScoreCard(
             symbol=symbol,
@@ -540,7 +542,7 @@ def screen_csp_candidates(
         else:
             for kind, what, would_n in would_limits:
                 _record_limit(candidate, kind, what, would_n)
-            if class_caps is not None:
+            if class_caps is not None and not trial_lot:
                 _record_index_1x(
                     candidate, class_caps, budgets, symbol, sector, leverage, hard_max, ceiling
                 )

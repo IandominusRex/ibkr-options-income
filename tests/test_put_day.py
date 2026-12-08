@@ -283,3 +283,43 @@ def test_stored_reasons_may_be_a_json_string():
             )
         )
     assert build().blocked == {"premium": ["NVDA"]}
+
+
+def test_a_name_that_passed_but_never_opened_is_not_lost():
+    verdict("NVDA")  # passed, then not sent or not filled
+    verdict("QQQ", "top_n_not_surfaced", stage="top_n")  # passed, ranked below the day's cut
+    verdict("BAC")
+    opened("BAC", 46.0, 1)
+
+    report = build()
+
+    assert report.unopened == ["NVDA", "QQQ"]
+    assert report.blocked == {}
+    assert "2 had a put that passed but did not open: NVDA, QQQ" in format_put_day(report)
+
+
+def test_a_put_that_pays_too_little_is_a_premium_matter():
+    verdict("NVDA", "premium_below_fair_value", "roc_below_minimum", stage="generator")
+    assert build().blocked == {"premium": ["NVDA"]}
+
+
+def test_live_mode_shows_no_trial_line(monkeypatch):
+    from src.common.config import Config
+
+    cfg = get_config()
+    monkeypatch.setattr(cfg, "risk", {**cfg.risk, "premium_trial": {"enabled": True}})
+    monkeypatch.setattr(Config, "is_live", property(lambda self: True))
+    assert build().trial is None
+
+
+def test_a_broken_price_row_loses_only_the_easing_date():
+    market_bars("QQQ", jump_on=date(2026, 11, 23))
+    with session_scope() as s:
+        bad = s.query(PriceHistoryRow).filter_by(symbol="QQQ", obs_date=date(2026, 12, 1)).one()
+        bad.close = 0.0
+    verdict("NVDA", "premium_below_fair_value")
+
+    report = build()
+
+    assert report.ease is None
+    assert report.blocked == {"premium": ["NVDA"]}

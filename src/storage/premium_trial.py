@@ -60,6 +60,8 @@ def trial_book(
             working = state in _WORKING
             if not working and filled <= 0:
                 continue
+            if _date(snap["expiry"]) < day:
+                continue  # an expired put holds nothing, whatever state its order was left in
             if _et_day(created_at) == day:
                 used += 1
             strike = float(snap["strike"])

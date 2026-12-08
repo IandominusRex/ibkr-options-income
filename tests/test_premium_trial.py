@@ -328,7 +328,15 @@ def test_an_ordinary_put_on_the_name_goes_before_a_trial_lot(monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-def screen(*, iv: float = 20.0, hv: float = 60.0, iv_rv: float | None = None, delta=-0.25):
+def screen(
+    *,
+    iv: float = 20.0,
+    hv: float = 60.0,
+    iv_rv: float | None = None,
+    delta=-0.25,
+    positions=None,
+    sizing=None,
+):
     quote = OptionQuote(
         underlying="AAPL",
         right=OptionRight.PUT,
@@ -347,6 +355,8 @@ def screen(*, iv: float = 20.0, hv: float = 60.0, iv_rv: float | None = None, de
         IVStats(symbol="AAPL", iv_rank=50.0, current_iv=iv, hv_30=hv, iv_rv_ratio=iv_rv),
         TechnicalStats(symbol="AAPL", price=55.0),
         FundamentalStats(symbol="AAPL", quality_flag=True),
+        positions=positions,
+        sizing=sizing,
     )
 
 
@@ -402,3 +412,106 @@ def test_the_cards_say_a_trial_lot_is_one(monkeypatch):
     assert "Premium trial" not in format_auto_trade_notification(
         [cand.model_copy(update={"premium_trial": False})]
     )
+
+
+# --------------------------------------------------------------------------- #
+# the branch review's findings (Opus, 2026-12-08)
+# --------------------------------------------------------------------------- #
+
+
+def regime_ctx(regime: MarketRegime, *, tech: list[str] | None = None) -> SizingContext:
+    return SizingContext(
+        regimes={"SPY": regime, "QQQ": regime},
+        tech_linked=tech or [],
+        suspended=False,
+        leverage={},
+    )
+
+
+def held_book(collateral: float, underlying: str = "BOOK") -> list[PositionSnapshot]:
+    """Ten short puts on another name holding *collateral* dollars."""
+    return [short_put(underlying, collateral / 1000.0, qty=-10.0)]
+
+
+def test_a_mistyped_setting_switches_the_trial_off_and_nothing_else(monkeypatch):
+    from src.engine import premium_trial
+
+    set_trial(monkeypatch, max_per_day=1)  # the key is max_new_per_day
+    ordinary, thin = gate(
+        [short("o", premium_short=False, tagged=False), short("t", underlying="MSFT")]
+    )
+    assert ordinary.verdict == Verdict.PASS
+    assert thin.reasons == ["premium_below_fair_value"]
+    assert screen().passed == []
+    assert "max_per_day" in (premium_trial.config_error() or "")
+
+
+def test_the_startup_check_says_a_mistyped_trial_block_is_off(monkeypatch):
+    import asyncio
+
+    from src.execution.approval import check_sizing_config_at_startup
+
+    sent: list[str] = []
+
+    class _Bot:
+        async def send_message(self, *, chat_id: str, text: str) -> None:
+            sent.append(text)
+
+    assert asyncio.run(check_sizing_config_at_startup(_Bot(), "chat")) == []
+    assert sent == []
+    set_trial(monkeypatch, max_per_day=1)
+    # not a sizing hold: puts and calls go on as before, only the trial is off
+    assert asyncio.run(check_sizing_config_at_startup(_Bot(), "chat")) == []
+    assert len(sent) == 1
+    assert "premium_trial" in sent[0] and "trial is off" in sent[0]
+    assert "on hold" not in sent[0]
+
+
+def test_a_trial_lot_never_takes_the_regimes_guaranteed_floor(monkeypatch):
+    set_trial(monkeypatch)
+    sizing = regime_ctx(MarketRegime.CRISIS)
+    book = held_book(100_000.0)  # over the crisis budget, well inside the unscaled one
+    # an ordinary put there takes the floor lot...
+    (ordinary,) = gate([short(premium_short=False, tagged=False)], book, sizing=sizing)
+    assert ordinary.verdict == Verdict.PASS
+    # ...a trial lot does not
+    (trial,) = gate([short()], book, sizing=sizing)
+    assert trial.reasons == ["premium_below_fair_value", "regime_budget"]
+
+
+def test_sizer_builds_no_trial_lot_out_of_the_guaranteed_floor(monkeypatch):
+    set_trial(monkeypatch)
+    result = screen(sizing=regime_ctx(MarketRegime.CRISIS), positions=held_book(100_000.0))
+    assert result.passed == []
+    assert result.rejected[0][0].premium_trial is False
+
+
+def test_a_trial_lot_writes_no_would_have_trimmed_record(monkeypatch):
+    from sqlalchemy import func, select
+
+    from src.storage.models import SizingActionRow
+
+    def records() -> int:
+        with session_scope() as s:
+            return s.execute(select(func.count()).select_from(SizingActionRow)).scalar_one()
+
+    # tech-linked exposure already over the (switched-off) tech cap
+    sizing = regime_ctx(MarketRegime.NORMAL, tech=["AAPL", "MSFT"])
+    book = held_book(305_000.0, underlying="MSFT")
+    set_trial(monkeypatch)
+    assert screen(sizing=sizing, positions=book).passed[0].premium_trial is True
+    assert records() == 0
+    # an ordinary put in the same spot is still recorded
+    assert screen(iv=60.0, hv=20.0, sizing=sizing, positions=book).passed
+    assert records() == 1
+
+
+def test_a_stale_working_row_for_an_expired_put_holds_no_room(monkeypatch):
+    set_trial(monkeypatch)
+    seed_order(
+        state=OrderState.PARTIAL,
+        strike=900.0,  # $90k: over the 15% cap on its own
+        expiry=today_et() - timedelta(days=30),
+        days_ago=60,
+    )
+    assert gate([short()])[0].verdict == Verdict.PASS

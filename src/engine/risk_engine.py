@@ -816,7 +816,8 @@ def validate_candidates(
                 >= limit
             ):
                 reasons.append("regime_daily_limit")
-            if reasons == ["regime_budget"]:
+            # A premium-trial lot is not what the guaranteed floor is for: it takes none.
+            if reasons == ["regime_budget"] and cand.candidate_id not in waived:
                 batch_floor: dict[str, int] = {
                     idx: _others(accepted_floor, idx, cand.underlying) for idx in ("SPY", "QQQ")
                 }
