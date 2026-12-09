@@ -109,6 +109,14 @@ describe("TradesPage", () => {
     expect(await screen.findByRole("article", { name: "AAPL · Sell $180 put" })).toBeInTheDocument();
   });
 
+  it("offers Manual order as a secondary pill link beside Refresh", async () => {
+    mount();
+    const link = await screen.findByRole("link", { name: "Manual order" });
+    expect(link).toHaveAttribute("href", "/trades/manual");
+    expect(link).toHaveClass("bg-sunk", "rounded-full");
+    expect(link.className).not.toMatch(/bg-primary/);
+  });
+
   it("opens History when nothing waits on you", async () => {
     serve({ pending: [] });
     mount();

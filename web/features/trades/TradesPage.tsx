@@ -65,7 +65,7 @@ export function TradesPage() {
         <div className="flex items-center gap-1">
           <Link
             href="/trades/manual"
-            className="inline-flex min-h-11 items-center rounded-full px-3 text-[0.8125rem] font-semibold text-muted hover:bg-sunk hover:text-content"
+            className="inline-flex min-h-11 items-center justify-center rounded-full bg-sunk px-[18px] text-[1.0625rem] font-bold text-content hover:bg-sunk-deep"
           >
             Manual order
           </Link>

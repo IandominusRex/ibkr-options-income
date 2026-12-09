@@ -25,9 +25,22 @@ describe("matchPages", () => {
     expect(matchPages("a").length).toBe(5);
   });
 
+  it("finds Manual order, Proposals, Ledger trades and the risk envelope", () => {
+    expect(matchPages("manual").map((p) => p.href)).toContain("/trades/manual");
+    expect(matchPages("proposals").map((p) => p.href)).toContain("/trades?view=proposals");
+    expect(matchPages("ledger trades").map((p) => p.href)).toContain("/ledger/trades");
+    expect(matchPages("envelope").map((p) => p.href)).toContain("/portfolio#envelope-title");
+  });
+
+  it("calls the sizing record Sizing and scores, and Research's hint names the followed names", () => {
+    expect(PAGES.map((p) => p.label)).toContain("Activity, Sizing and scores");
+    expect(PAGES.map((p) => p.label)).not.toContain("Activity, System");
+    expect(PAGES.find((p) => p.href === "/research")?.hint).toBe("Top opportunities, names you follow, sectors");
+  });
+
   it("links only to routes the console has, and never to a write", () => {
-    const routes = ["/", "/trades", "/portfolio", "/activity", "/research", "/research/universe", "/news", "/more", "/more/claude", "/explain", "/ledger/import"];
-    for (const p of PAGES) expect(routes).toContain(p.href.split("?")[0]);
+    const routes = ["/", "/trades", "/portfolio", "/activity", "/research", "/research/universe", "/news", "/more", "/more/claude", "/explain", "/ledger/import", "/trades/manual", "/ledger/trades"];
+    for (const p of PAGES) expect(routes).toContain(p.href.split(/[?#]/)[0]);
     expect(new Set(PAGES.map((p) => p.href)).size).toBe(PAGES.length);
   });
 

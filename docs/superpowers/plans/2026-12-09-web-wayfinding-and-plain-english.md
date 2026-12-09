@@ -143,7 +143,7 @@ Progress log row; a "Section X entry" row rides in the next task's commit. A rev
 | **Task 1: nav ownership, the tab bar, the rail** | done | this commit | Red: 5 tests failed on exactly the new assertions (nav, Rail Main/wordmark, TabBar Main, count, 12px). Green: vitest **1730 in 163 files** (+5), `tsc --noEmit` and lint clean; da-vinci small-edit path (lint over changed files clean) | 2026-12-09 | Ruling: no `TabBar.test.tsx` exists (TabBar is tested in `components/shell/shell.test.tsx`), so the TabBar assertions went into that file's TabBar block, new tests added there; cost if wrong: none (test location). Ruling: the badge sits at the icon's top-right corner inside a `relative` wrapper span (`-top-1.5 left-3`, 11px bold, `tabular`), the same lime pill as the rail; cost if wrong: 1px placement, da-vinci/owner can nudge |
 | **Task 2: the skip link** | done | this commit | Red: module missing (no tests ran). Green: vitest **1732 in 164 files** (+2, +1 file), `tsc --noEmit` and lint clean, da-vinci lint clean | 2026-12-09 | Ruling: `titles.test.ts` needed no mock for `SkipLink` (a plain anchor, no imports), so it is unchanged; cost if wrong: none. Ruling: the focused pill adds a 1px `border-control` border (no shadow, per DESIGN.md) so it reads against the page; cost if wrong: one class |
 | **Task 3: refresh has one meaning** | done | this commit | Red: 15 tests failed on exactly the new or renamed assertions (RefreshButton, RefreshControl, PortfolioPage). Green: vitest **1735 in 164 files** (+3), `tsc --noEmit` and lint clean, da-vinci lint clean; G2 still the 20 lines, G1 empty | 2026-12-09 | Ruling: `BrokerRefresh` takes no `label` (it always reads "Update from IBKR", "Updating" while in flight), so the `label="Refresh the account"` and `label="Refresh this position"` props were removed at the four call sites (`AccountHero.tsx`, `PositionPage.tsx`); cost if wrong: none (they would have been ignored). Ruling: the page icon shows its label with `group-focus-visible:not-sr-only` and grows with `focus-visible:px-3` instead of an absolutely placed tooltip; cost if wrong: the icon widens by a label on focus, da-vinci's call. Ruling: `RefreshControl.test.tsx` and `PortfolioPage.test.tsx` queried `/refresh/i` and "Refresh"; they now query "Update from IBKR" (no test found the old "Refresh the account" names). Cost if wrong: none |
-| **Task 4: search pages and the Manual order button** | | | | | |
+| **Task 4: search pages and the Manual order button** | done | this commit | Red: 3 tests failed on exactly the new assertions. Green: vitest **1738 in 164 files** (+3), `tsc --noEmit` and lint clean, da-vinci lint clean | 2026-12-09 | Ruling: "Trades, Proposals" is inserted after "Trades, History" (not before), because `pages.test.ts` pins "trad" to rank Trades then Trades, History; cost if wrong: palette order only. Ruling: the Manual order pill copies `NewsTickerPage`'s LINK classes exactly (`bg-sunk`, 17px bold, `hover:bg-sunk-deep`); da-vinci may judge 17px too large beside Refresh at 390px; cost if wrong: one class |
 | **Task 5: two names, scope lines, one spelling, the All line** | | | | | |
 | **Task 6: More, the target link, the wrong sentence, docs** | | | | | |
 | **Section A exit** | | | | | |
@@ -494,13 +494,13 @@ test); every test that finds the broker refresh by its old name
 
 **Files:** Modify `web/features/search/pages.ts` (+ `pages.test.ts`), `web/features/trades/TradesPage.tsx` (+ test).
 
-- [ ] **Step 1: Failing tests.** `pages.test.ts`: `matchPages("manual")` includes `/trades/manual`; `matchPages("proposals")`
+- [x] **Step 1: Failing tests.** `pages.test.ts`: `matchPages("manual")` includes `/trades/manual`; `matchPages("proposals")`
   includes `/trades?view=proposals`; `matchPages("ledger trades")` includes `/ledger/trades`; `matchPages("envelope")`
   includes `/portfolio#envelope-title`; the route list (`:29`) gains `/trades/manual` and `/ledger/trades` and the check
   splits each href on `?` and `#` (`p.href.split(/[?#]/)[0]`); "Activity, System" is now "Activity, Sizing and scores".
   `TradesPage.test.tsx`: the Manual order control is a link to `/trades/manual` with the secondary pill classes.
-- [ ] **Step 2:** both fail on the new assertions.
-- [ ] **Step 3: Implement.** Add four `PAGES` entries: `{ label: "Manual order", href: "/trades/manual", hint: "Buy or
+- [x] **Step 2:** both fail on the new assertions.
+- [x] **Step 3: Implement.** Add four `PAGES` entries: `{ label: "Manual order", href: "/trades/manual", hint: "Buy or
   sell shares by hand", words: ["buy", "sell", "shares", "discretionary"] }`, `{ label: "Trades, Proposals", href:
   "/trades?view=proposals", hint: "What waits on you", words: ["approve", "waiting"] }`, `{ label: "Ledger trades",
   href: "/ledger/trades", hint: "Every trade IBKR reports", words: ["broker", "all trades"] }`, `{ label: "Risk
@@ -508,8 +508,8 @@ test); every test that finds the broker refresh by its old name
   "risk", "limits"] }` (the anchor is `EnvelopeCard.tsx:189`, and `:227` in its other state); rename "Activity, System" to "Activity, Sizing and
   scores"; Research's hint "Top opportunities, names you follow, sectors". `TradesPage.tsx:66-71`: the muted Link
   becomes a Link styled as the secondary pill (the `NewsTickerPage.tsx` LINK pill classes are the model), same href.
-- [ ] **Step 4: Gate.** `npx vitest run features/search features/trades components/search` green; full web gate.
-- [ ] **Step 5: Commit** `feat(web): search finds Manual order, Proposals, Ledger trades and the risk envelope`.
+- [x] **Step 4: Gate.** `npx vitest run features/search features/trades components/search` green; full web gate.
+- [x] **Step 5: Commit** `feat(web): search finds Manual order, Proposals, Ledger trades and the risk envelope`.
 
 ### Task 5: Two names, scope lines, one spelling, the All line
 
