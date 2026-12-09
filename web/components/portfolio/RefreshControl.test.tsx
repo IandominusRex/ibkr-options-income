@@ -56,6 +56,11 @@ function terminalCommand(
 }
 
 describe("RefreshControl", () => {
+  it("reads Update from IBKR, the same words as the account's refresh", () => {
+    renderWithQuery(<RefreshControl />, { "/options/controls": { drain_healthy: true } });
+    expect(screen.getByRole("button", { name: "Update from IBKR" })).toHaveTextContent("Update from IBKR");
+  });
+
   it("fires one POST /commands with kind refresh and renders CommandReceipt", async () => {
     renderWithQuery(<RefreshControl />, {
       "/commands": pendingCommand(101),
@@ -63,7 +68,7 @@ describe("RefreshControl", () => {
       "/options/controls": controlsResponse(),
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /refresh/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Update from IBKR" }));
 
     await waitFor(() => {
       const postCalls = apiFetchMock.mock.calls.filter((c) => c[0] === "/commands");
@@ -86,7 +91,7 @@ describe("RefreshControl", () => {
       "/options/controls": controlsResponse(),
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /refresh/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Update from IBKR" }));
 
     const receipt = await screen.findByTestId("command-receipt");
     await waitFor(() => expect(receipt.getAttribute("data-state")).toBe("answered"));
@@ -114,7 +119,7 @@ describe("RefreshControl", () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /refresh/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Update from IBKR" }));
 
     await waitFor(() => {
       expect(qc.getQueryState(["portfolio", "summary"])?.isInvalidated).toBe(true);
@@ -142,7 +147,7 @@ describe("RefreshControl", () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /refresh/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Update from IBKR" }));
 
     await waitFor(() => expect(getCalls).toBeGreaterThanOrEqual(1));
     await waitFor(() =>
@@ -171,7 +176,7 @@ describe("RefreshControl", () => {
       </QueryClientProvider>,
     );
 
-    const button = screen.getByRole("button", { name: /refresh/i }) as HTMLButtonElement;
+    const button = screen.getByRole("button", { name: "Update from IBKR" }) as HTMLButtonElement;
     fireEvent.click(button);
     await waitFor(() => expect(button.disabled).toBe(true));
     resolve(pendingCommand(105));
@@ -189,7 +194,7 @@ describe("RefreshControl", () => {
       "/options/controls": controlsResponse({ drain_healthy: false }),
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /refresh/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Update from IBKR" }));
 
     const receipt = await screen.findByTestId("command-receipt");
     await waitFor(() => expect(receipt.getAttribute("data-state")).toBe("stalled"));

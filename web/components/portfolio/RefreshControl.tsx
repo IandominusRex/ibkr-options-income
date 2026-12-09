@@ -51,7 +51,7 @@ export function RefreshControl() {
       {/* Secondary, not lime: a refresh reads the broker and writes one snapshot; it decides nothing. */}
       <Button variant="secondary" disabled={inFlight} onClick={refresh}>
         <RefreshCw size={16} strokeWidth={2.25} aria-hidden="true" className={clsx(inFlight && "motion-safe:animate-spin")} />
-        Refresh
+        Update from IBKR
       </Button>
 
       {error && (

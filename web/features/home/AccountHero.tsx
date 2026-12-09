@@ -44,7 +44,7 @@ export function AccountHero({ now }: { now?: Date } = {}) {
     return (
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm text-muted">Account value is unavailable right now. This page keeps retrying.</p>
-        <RefreshButton scope="broker" label="Refresh the account" />
+        <RefreshButton scope="broker" />
       </div>
     );
   }
@@ -83,7 +83,7 @@ export function AccountHero({ now }: { now?: Date } = {}) {
           </>
         )}
         {/* The icon is taller than the label row, so it hangs into the margins rather than grow the row. */}
-        <RefreshButton scope="broker" label="Refresh the account" className="-my-3 ml-auto" />
+        <RefreshButton scope="broker" className="-my-3 ml-auto" />
       </div>
       <div
         className={clsx(

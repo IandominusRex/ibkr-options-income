@@ -27,6 +27,23 @@ describe("RefreshButton", () => {
     expect(button.className).not.toMatch(/bg-primary/);
   });
 
+  it("on a page scope has no title, and shows its label beside the icon only while focused", () => {
+    mount(<RefreshButton label="Refresh trades" />);
+    const button = screen.getByRole("button", { name: "Refresh trades" });
+    expect(button).not.toHaveAttribute("title");
+    const label = screen.getByText("Refresh trades");
+    expect(label).toHaveClass("sr-only");
+    expect(label.className).toMatch(/group-focus-visible:not-sr-only/);
+  });
+
+  it("on a broker scope is a labelled secondary button, with no title", () => {
+    mount(<RefreshButton scope="broker" />);
+    const button = screen.getByRole("button", { name: "Update from IBKR" });
+    expect(button).toHaveTextContent("Update from IBKR");
+    expect(button).not.toHaveAttribute("title");
+    expect(button).toHaveAttribute("data-variant", "secondary");
+  });
+
   it("on a page scope sends nothing and asks for every query again", async () => {
     apiFetchMock.mockImplementation(async () => {
       throw new Error("a page refresh must not call the API by itself");
@@ -50,7 +67,7 @@ describe("RefreshButton", () => {
     const qc = mount(<RefreshButton scope="broker" />);
     qc.setQueryData(["position", "AAPL", "shares"], { placeholder: true });
     qc.setQueryData(["portfolio", "value", "1m"], { placeholder: true });
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update from IBKR" }));
     await waitFor(() => expect(qc.getQueryState(["position", "AAPL", "shares"])?.isInvalidated).toBe(true));
     expect(qc.getQueryState(["portfolio", "value", "1m"])?.isInvalidated).toBe(true);
     const posts = apiFetchMock.mock.calls.filter((c) => c[0] === "/commands");
@@ -69,7 +86,7 @@ describe("RefreshButton", () => {
       throw new Error(`unmocked ${path}`);
     });
     mount();
-    const button = screen.getByRole("button", { name: "Refresh" });
+    const button = screen.getByRole("button", { name: "Update from IBKR" });
     fireEvent.click(button);
     await waitFor(() => expect(button).toBeDisabled());
     expect(button).toHaveAttribute("aria-busy", "true");
@@ -83,9 +100,9 @@ describe("RefreshButton", () => {
       throw new Error(`unmocked ${path}`);
     });
     mount();
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update from IBKR" }));
     expect(await screen.findByText("The broker is not connected. These figures are the last reading.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Update from IBKR" })).toBeEnabled();
   });
 
   it("says the trading service is not draining commands when it is not", async () => {
@@ -96,7 +113,7 @@ describe("RefreshButton", () => {
       throw new Error(`unmocked ${path}`);
     });
     mount();
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update from IBKR" }));
     expect(await screen.findByText("The trading service is not draining commands.")).toBeInTheDocument();
   });
 
@@ -106,7 +123,7 @@ describe("RefreshButton", () => {
       throw new Error("down");
     });
     mount();
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update from IBKR" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The command could not be created. Nothing was sent.");
   });
 });

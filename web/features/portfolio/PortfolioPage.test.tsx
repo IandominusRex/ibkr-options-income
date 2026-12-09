@@ -76,7 +76,7 @@ describe("PortfolioPage", () => {
   it("opens on Positions with the three view chips, the Account card above them and Refresh in the header", async () => {
     mount();
     expect(screen.getByRole("heading", { level: 1, name: "Portfolio" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Update from IBKR" })).toBeInTheDocument();
     expect(await screen.findByText("No open positions.")).toBeInTheDocument();
     const views = screen.getByRole("group", { name: "View" });
     expect(within(views).getByRole("button", { name: "Positions" })).toHaveAttribute("aria-pressed", "true");

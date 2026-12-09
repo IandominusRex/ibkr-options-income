@@ -142,7 +142,7 @@ Progress log row; a "Section X entry" row rides in the next task's commit. A rev
 | **Section A entry** | done | (rides in Task 1) | A1 branch at `4ab1cca`, status clean; A2 web baseline vitest **1725 in 163 files**, `tsc --noEmit` clean, lint clean; A3 G1 empty, G2 the 20 listed lines, G3 exit 0, G7 one line (`web/app/layout.tsx:55`). Python baseline (A2): run in the background, result recorded by the orchestrator below | 2026-12-09 | none |
 | **Task 1: nav ownership, the tab bar, the rail** | done | this commit | Red: 5 tests failed on exactly the new assertions (nav, Rail Main/wordmark, TabBar Main, count, 12px). Green: vitest **1730 in 163 files** (+5), `tsc --noEmit` and lint clean; da-vinci small-edit path (lint over changed files clean) | 2026-12-09 | Ruling: no `TabBar.test.tsx` exists (TabBar is tested in `components/shell/shell.test.tsx`), so the TabBar assertions went into that file's TabBar block, new tests added there; cost if wrong: none (test location). Ruling: the badge sits at the icon's top-right corner inside a `relative` wrapper span (`-top-1.5 left-3`, 11px bold, `tabular`), the same lime pill as the rail; cost if wrong: 1px placement, da-vinci/owner can nudge |
 | **Task 2: the skip link** | done | this commit | Red: module missing (no tests ran). Green: vitest **1732 in 164 files** (+2, +1 file), `tsc --noEmit` and lint clean, da-vinci lint clean | 2026-12-09 | Ruling: `titles.test.ts` needed no mock for `SkipLink` (a plain anchor, no imports), so it is unchanged; cost if wrong: none. Ruling: the focused pill adds a 1px `border-control` border (no shadow, per DESIGN.md) so it reads against the page; cost if wrong: one class |
-| **Task 3: refresh has one meaning** | | | | | |
+| **Task 3: refresh has one meaning** | done | this commit | Red: 15 tests failed on exactly the new or renamed assertions (RefreshButton, RefreshControl, PortfolioPage). Green: vitest **1735 in 164 files** (+3), `tsc --noEmit` and lint clean, da-vinci lint clean; G2 still the 20 lines, G1 empty | 2026-12-09 | Ruling: `BrokerRefresh` takes no `label` (it always reads "Update from IBKR", "Updating" while in flight), so the `label="Refresh the account"` and `label="Refresh this position"` props were removed at the four call sites (`AccountHero.tsx`, `PositionPage.tsx`); cost if wrong: none (they would have been ignored). Ruling: the page icon shows its label with `group-focus-visible:not-sr-only` and grows with `focus-visible:px-3` instead of an absolutely placed tooltip; cost if wrong: the icon widens by a label on focus, da-vinci's call. Ruling: `RefreshControl.test.tsx` and `PortfolioPage.test.tsx` queried `/refresh/i` and "Refresh"; they now query "Update from IBKR" (no test found the old "Refresh the account" names). Cost if wrong: none |
 | **Task 4: search pages and the Manual order button** | | | | | |
 | **Task 5: two names, scope lines, one spelling, the All line** | | | | | |
 | **Task 6: More, the target link, the wrong sentence, docs** | | | | | |
@@ -476,19 +476,19 @@ web/features/home web/components/pnl web/app/more web/features/explain web/featu
 test); every test that finds the broker refresh by its old name
 (`grep -rn "Refresh the account\|Refresh this position\|name: \"Refresh\"" web --include=*.test.tsx`).
 
-- [ ] **Step 1: Failing tests.** `RefreshButton.test.tsx`: `scope="broker"` renders `getByRole("button", { name:
+- [x] **Step 1: Failing tests.** `RefreshButton.test.tsx`: `scope="broker"` renders `getByRole("button", { name:
   "Update from IBKR" })` (visible text, no `title`), still sends the `refresh` command through `useBrokerRefresh` and
   still shows its problem sentence; `scope="page"` renders a button whose accessible name is its `label`, with no
   `title` attribute, and a label element that is `sr-only` until focus (`group-focus-visible:not-sr-only` or
   equivalent). `RefreshControl`'s test: the button reads "Update from IBKR".
-- [ ] **Step 2:** the two test files fail on the new assertions.
-- [ ] **Step 3: Implement** (ruling R29). `BrokerRefresh` renders the secondary `Button` ("Update from IBKR",
+- [x] **Step 2:** the two test files fail on the new assertions.
+- [x] **Step 3: Implement** (ruling R29). `BrokerRefresh` renders the secondary `Button` ("Update from IBKR",
   "Updating" while in flight, `aria-busy`), keeping `problem(...)` beside it; `PageRefresh` keeps the icon, drops
   `title={label}` (`:63`) and shows the label while focused. `BrokerRefresh`'s `title` (`:47`) goes with the icon.
   `RefreshControl.tsx:52-55` reads "Update from IBKR". Update the tests that found the old names.
-- [ ] **Step 4: Gate.** `npx vitest run components/shell components/portfolio features/home features/position` green;
+- [x] **Step 4: Gate.** `npx vitest run components/shell components/portfolio features/home features/position` green;
   full web gate; G2 unchanged.
-- [ ] **Step 5: Commit** `feat(web): the icon reloads the page; asking IBKR is a labelled button`.
+- [x] **Step 5: Commit** `feat(web): the icon reloads the page; asking IBKR is a labelled button`.
 
 ### Task 4: Search pages and the Manual order button
 

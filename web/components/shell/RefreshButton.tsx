@@ -5,16 +5,20 @@ import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBrokerRefresh } from "@/components/portfolio/useBrokerRefresh";
+import { Button } from "@/components/ui/Button";
 
+// The quiet round icon of the page refresh. It carries no `title` (hover-only text is invisible on a phone and to
+// a keyboard): its label is read aloud always and shown beside the icon while the button has keyboard focus.
 const ICON =
-  "grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted transition-transform duration-[90ms] " +
-  "enabled:hover:bg-sunk enabled:hover:text-content motion-safe:enabled:active:scale-[0.98] disabled:cursor-default md:h-9 md:w-9";
+  "group inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full text-muted transition-transform duration-[90ms] " +
+  "enabled:hover:bg-sunk enabled:hover:text-content motion-safe:enabled:active:scale-[0.98] disabled:cursor-default " +
+  "focus-visible:px-3 md:h-9 md:min-w-9";
 
 function Icon({ busy, label }: { busy: boolean; label: string }) {
   return (
     <>
       <RefreshCw size={18} strokeWidth={2.25} aria-hidden="true" className={clsx(busy && "motion-safe:animate-spin")} />
-      <span className="sr-only">{label}</span>
+      <span className="sr-only text-xs font-semibold text-content group-focus-visible:not-sr-only">{label}</span>
     </>
   );
 }
@@ -34,7 +38,7 @@ function problem(
   return "The refresh did not go through. These figures are the last reading.";
 }
 
-function BrokerRefresh({ label, className }: { label: string; className?: string }) {
+function BrokerRefresh({ className }: { className?: string }) {
   const { refresh, inFlight, current, error, drainHealthy } = useBrokerRefresh("all");
   const said = problem(current, drainHealthy, error);
   return (
@@ -44,9 +48,11 @@ function BrokerRefresh({ label, className }: { label: string; className?: string
           {said}
         </span>
       )}
-      <button type="button" aria-busy={inFlight} disabled={inFlight} title={label} onClick={refresh} className={ICON}>
-        <Icon busy={inFlight} label={label} />
-      </button>
+      {/* Asking IBKR for fresh data is a labelled secondary button, never lime: it decides nothing. */}
+      <Button variant="secondary" aria-busy={inFlight} disabled={inFlight} onClick={refresh}>
+        <RefreshCw size={16} strokeWidth={2.25} aria-hidden="true" className={clsx(inFlight && "motion-safe:animate-spin")} />
+        {inFlight ? "Updating" : "Update from IBKR"}
+      </Button>
     </span>
   );
 }
@@ -60,24 +66,25 @@ function PageRefresh({ label, className }: { label: string; className?: string }
     void qc.invalidateQueries().finally(() => setBusy(false));
   }
   return (
-    <button type="button" aria-busy={busy} disabled={busy} title={label} onClick={refetch} className={clsx(ICON, className)}>
+    <button type="button" aria-busy={busy} disabled={busy} onClick={refetch} className={clsx(ICON, className)}>
       <Icon busy={busy} label={label} />
     </button>
   );
 }
 
 /**
- * The refresh icon (web/DESIGN.md Components → Refresh): a quiet round button with the circular
- * arrow, 44px on a phone, that spins while it works and asks for the freshest state of the page.
+ * Refresh has two meanings, and two looks (web/DESIGN.md Components → Refresh).
  *
- * - `scope="broker"` (Home, a position's page): sends the `refresh` command, which reads the live
+ * - `scope="page"` (Stock, News, Trades, Activity): the quiet round icon with the circular arrow, 44px on a
+ *   phone, that spins while it works. Nothing is sent; every query the page holds is asked for again. Its
+ *   `label` is its accessible name and shows beside the icon while it has focus.
+ * - `scope="broker"` (Home, a position's page): the secondary button "Update from IBKR" (it takes no `label`):
+ *   sends the `refresh` command, which reads the live
  *   positions and account from the broker and stores one snapshot, then asks for every query on the
  *   page again. If the broker is not connected or the trading service is down it says so beside the
- *   icon, and the page keeps the last reading.
- * - `scope="page"` (Stock, News, Trades, Activity): nothing is sent; every query the page holds is
- *   asked for again.
+ *   button, and the page keeps the last reading.
  *
- * Neither creates a candidate, an approval or an order. The icon is never lime: lime means act, and
+ * Neither creates a candidate, an approval or an order. Neither is ever lime: lime means act, and
  * a refresh decides nothing.
  */
 export function RefreshButton({
@@ -89,5 +96,5 @@ export function RefreshButton({
   label?: string;
   className?: string;
 }) {
-  return scope === "broker" ? <BrokerRefresh label={label} className={className} /> : <PageRefresh label={label} className={className} />;
+  return scope === "broker" ? <BrokerRefresh className={className} /> : <PageRefresh label={label} className={className} />;
 }
