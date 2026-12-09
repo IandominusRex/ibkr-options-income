@@ -52,6 +52,17 @@ describe("PositionsCard", () => {
     expect(screen.getByRole("button", { name: "CSPs 1" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "CCs 1" })).toBeInTheDocument();
   });
+  it("explains open P&L, assignment likely and the moneyness words in a line under the title, never inside a row link", async () => {
+    renderWithQuery(<PositionsCard strategy="all" />, { "/options/shorts": { as_of: "", shorts: [] }, "/portfolio/positions": positions, "/spreads/positions": spreadsOn });
+    await screen.findByText("AMD $150 put");
+    for (const name of ["Open P&L", "Assignment likely", "In, at or out of the money"]) {
+      const term = screen.getByRole("button", { name });
+      expect(term.closest("a")).toBeNull();
+      expect(term).toHaveAttribute("aria-expanded", "false");
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Open P&L" }));
+    expect(screen.getByText(/gain or loss on this position at the current price/i)).toBeVisible();
+  });
   it("follows the page's strategy switcher, and its own chips narrow further", async () => {
     renderWithQuery(<Harness />, { "/options/shorts": { as_of: "", shorts: [] }, "/portfolio/positions": positions, "/spreads/positions": spreadsOn });
     expect(await screen.findByText("KO $72 call")).toBeInTheDocument();

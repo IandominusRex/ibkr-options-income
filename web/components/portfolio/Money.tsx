@@ -1,4 +1,4 @@
-import { formatMoneyCell, freshnessText, type MoneyKind, type MoneyProps } from "@/lib/money";
+import { formatMoneyCell, type MoneyKind, type MoneyProps } from "@/lib/money";
 
 // Rule 3 (web CLAUDE.md / M3 task 3.1): kind is rendered, not implied. "value" is the
 // plain, unqualified case (an account total, a market value) and needs no tag; the
@@ -16,13 +16,12 @@ const KIND_LABEL: Partial<Record<MoneyKind, string>> = {
  * the only signal - a negative figure carries its minus sign in the text, and `kind`
  * renders as a word, not just a class.
  */
-export function Money({ value, kind, complete = true, signed = false, asOf }: MoneyProps) {
-  const title = asOf !== undefined ? freshnessText(asOf) : undefined;
+export function Money({ value, kind, complete = true, signed = false }: MoneyProps) {
   const isUnknown = value === null || value === undefined || Number.isNaN(value);
 
   if (isUnknown) {
     return (
-      <span className="tabular hatch text-unknown" data-kind={kind} title={title}>
+      <span className="tabular hatch text-unknown" data-kind={kind}>
         {formatMoneyCell(value)}
       </span>
     );
@@ -35,7 +34,7 @@ export function Money({ value, kind, complete = true, signed = false, asOf }: Mo
   const kindLabel = KIND_LABEL[kind];
 
   return (
-    <span className="tabular" data-kind={kind} title={title}>
+    <span className="tabular" data-kind={kind}>
       <span className={colorClass}>
         {prefix}
         {formatMoneyCell(value)}

@@ -22,6 +22,11 @@ describe("Money", () => {
     expect(el.className).toContain("text-unknown");
   });
 
+  it("carries no hover-only title", () => {
+    const { container } = render(<Money value={5} kind="value" asOf="2026-01-01T00:00:00Z" />);
+    expect(container.querySelector("[title]")).toBeNull();
+  });
+
   it("renders a real zero as a zero", () => {
     render(<Money value={0} kind="realized" />);
     expect(screen.getByText("$0")).toBeInTheDocument();

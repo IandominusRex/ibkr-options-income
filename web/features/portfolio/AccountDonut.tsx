@@ -1,4 +1,5 @@
 import clsx from "clsx";
+import { Term } from "@/components/ui/Term";
 import { UNKNOWN } from "@/lib/format";
 import { formatMoneyCell } from "@/lib/money";
 import { pctLabel, ringFraction } from "./donut";
@@ -64,17 +65,20 @@ function LegendRow({
   pct,
   title,
   sum,
+  term,
 }: {
   ring: "outer" | "inner";
   pct: number | null;
   title: string;
   sum: string | null;
+  /** A glossary slug whose label is `title`: the title then opens its sentence in place. */
+  term?: string;
 }) {
   const label = pctLabel(pct);
   return (
     <div className="grid grid-cols-[0.75rem_1fr] gap-x-3">
       <Swatch ring={ring} />
-      <dt className="text-sm font-semibold">{title}</dt>
+      <dt className="text-sm font-semibold">{term ? <Term slug={term} /> : title}</dt>
       <dd className="col-start-2 mt-0.5">
         <span
           className={clsx(
@@ -129,7 +133,7 @@ export function AccountDonut({
         </div>
       </div>
       <dl className="grid w-full max-w-sm gap-6 sm:w-auto sm:max-w-md">
-        <LegendRow ring="outer" pct={usedPct} title="Cash set aside for puts" sum={usedSum} />
+        <LegendRow ring="outer" pct={usedPct} title="Cash set aside for puts" sum={usedSum} term="put-cash" />
         <LegendRow ring="inner" pct={cashPct} title="Cash left" sum={cashSum} />
       </dl>
     </div>

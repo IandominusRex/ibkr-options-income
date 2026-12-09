@@ -65,10 +65,10 @@ describe("OpportunityCard", () => {
 
   it("shows the margin of safety and a hatched n/a when it is unknown", () => {
     render(<OpportunityCard item={item()} canSellPut={false} />);
-    expect(screen.getByText("Margin of safety").parentElement?.textContent).toContain("15.1%");
+    expect(screen.getByText("Margin of safety").closest("div")?.textContent).toContain("15.1%");
     cleanup();
     render(<OpportunityCard item={item({ mos: null })} canSellPut={false} />);
-    const dd = screen.getByText("Margin of safety").parentElement as HTMLElement;
+    const dd = screen.getByText("Margin of safety").closest("div") as HTMLElement;
     expect(within(dd).getByText("n/a").className).toContain("hatch");
   });
 
@@ -101,7 +101,8 @@ describe("OpportunityCard", () => {
     render(<OpportunityCard item={item()} canSellPut={false} />);
     const buy = screen.getByRole("link", { name: "See the value file" });
     expect(buy.getAttribute("href")).toBe("/stock/GOOGL#value-block-GOOGL");
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    // The one button is the margin-of-safety Term, which opens a sentence and sends nothing.
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-expanded"))).toEqual(["false"]);
     cleanup();
     render(<OpportunityCard item={item({ verdict: "WATCH" })} canSellPut={false} />);
     expect(screen.queryByRole("link", { name: "See the value file" })).toBeNull();

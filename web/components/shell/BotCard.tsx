@@ -37,7 +37,7 @@ export function BotCard() {
       <span className="block font-bold text-content">{state}</span>
       <span className="block text-muted">{data.autonomy.label}</span>
       {!data.drain_healthy && (
-        <span className="mt-1 block font-semibold text-on-flag">The trading service is not draining commands</span>
+        <span className="mt-1 block font-semibold text-on-flag">The trading service has not picked up your requests lately</span>
       )}
     </button>
   );

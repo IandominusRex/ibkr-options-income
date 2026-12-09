@@ -294,6 +294,7 @@ export function EnvelopeCard() {
       </div>
 
       <FigureLines label="Other scenarios, gross and net of long options" rows={scenarioRows(snap)} />
+      <Caption>Each line is the estimated loss in one market-fall scenario, as a share of the account</Caption>
       <FigureLines label="Cash and limits" rows={extra} />
 
       <div className="mt-3">

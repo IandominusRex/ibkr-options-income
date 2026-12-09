@@ -1,5 +1,6 @@
 "use client";
 
+import { Caption } from "@/components/ui/Caption";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -68,6 +69,17 @@ export function UniverseList({
         </span>
       </div>
       <p className="mt-1 text-[0.8125rem] text-muted">{listPurpose(list.name)}</p>
+      {list.name === "would_own" && (
+        <Caption>
+          Wheeling names are rescanned each cycle when they move by a set amount. Dip-watch names are looked at only when the
+          price falls by a set share.
+        </Caption>
+      )}
+      {list.entries.some((e) => strikeBands[e.symbol] != null) && (
+        <Caption>
+          Strike band: how far either side of the price the scan looks for strikes, as a fraction. 0.45 means 45% each way.
+        </Caption>
+      )}
       {!list.overridable && (
         <p className="mt-1 text-[0.8125rem] text-muted" data-testid={`readonly-note-${list.name}`}>
           Managed in config/universe.yaml. No add or remove control here.

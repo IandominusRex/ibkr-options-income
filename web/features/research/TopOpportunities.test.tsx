@@ -125,6 +125,18 @@ describe("TopOpportunities", () => {
     expect(screen.queryByRole("article", { name: /WAITER/ })).toBeNull();
   });
 
+  it("explains margin of safety as a Term, and the entry ceiling and half sale in one caption without a config number", async () => {
+    renderWithQuery(<TopOpportunities />, { "/value/top?list=deep_value": top("deep_value", [item("AAA")]) });
+    const card = await screen.findByRole("article", { name: /AAA/ });
+    const term = within(card).getByRole("button", { name: "Margin of safety" });
+    fireEvent.click(term);
+    expect(within(card).getByText(/fair value less the price, as a share of fair value/i)).toBeVisible();
+    const caption = screen.getByText(/The entry ceiling is the highest price the book will pay/);
+    expect(caption.textContent).toContain("fair value less the margin of safety it requires");
+    expect(caption.textContent).toContain("sells part of a held name at the first close at or above fair value");
+    expect(caption.textContent).not.toMatch(/\d+%/);
+  });
+
   it("says in one sentence that the book has written nothing when the API says unavailable", async () => {
     renderWithQuery(<TopOpportunities />, { "/value/top?list=deep_value": top("deep_value", [], false) });
     expect(await screen.findByText("The value book has not written anything yet.")).toBeTruthy();
@@ -184,12 +196,13 @@ describe("TopOpportunities", () => {
     expect(within(card).getByRole("link", { name: "See the value file" })).toBeTruthy();
   });
 
-  it("sends no command and shows no button but the two tabs", async () => {
+  it("sends no command and shows no button but the two tabs and a Term", async () => {
     renderWithQuery(<TopOpportunities />, {
       "/value/top?list=deep_value": top("deep_value", [item("GOOGL", { decided_by: "claude" })]),
     });
     await screen.findByRole("article", { name: /GOOGL/ });
-    expect(screen.getAllByRole("button")).toHaveLength(2);
+    // The two tabs and the card's margin-of-safety Term, which only opens a sentence.
+    expect(screen.getAllByRole("button")).toHaveLength(3);
     expect(apiFetchMock.mock.calls.every((c) => !String(c[0]).startsWith("/commands"))).toBe(true);
     expect(screen.getByText(/Claude's verdict decides this/)).toBeTruthy();
   });

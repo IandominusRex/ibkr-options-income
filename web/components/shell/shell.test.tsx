@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { ControlsResponse } from "@/components/options/types";
@@ -86,7 +86,7 @@ describe("BotCard", () => {
   });
   it("says so when the trading service is not draining commands", async () => {
     renderWithQuery(<BotCard />, { "/options/controls": controls({ drain_healthy: false }) });
-    expect(await screen.findByText("The trading service is not draining commands")).toBeInTheDocument();
+    expect(await screen.findByText("The trading service has not picked up your requests lately")).toBeInTheDocument();
   });
   it("asks the one bot sheet to open and renders no sheet of its own", async () => {
     const seen = vi.fn();
@@ -193,13 +193,27 @@ function renderSheet(initial: ControlsResponse) {
 }
 
 describe("BotSheet", () => {
-  it("warns beside the controls when the trading service is not draining commands", () => {
+  it("warns beside the controls when the trading service has not picked up requests", () => {
     renderSheet(controls({ drain_healthy: false, drain_last_seen: null }) as ControlsResponse);
     const sheet = screen.getByRole("dialog", { name: "Bot controls" });
     const warning = screen.getByTestId("drain-dead-warning");
     expect(sheet).toContainElement(warning);
-    expect(warning).toHaveTextContent("the trading service is not draining commands");
-    expect(warning).toHaveTextContent("it will not be applied until the drain is back");
+    expect(warning).toHaveTextContent("The trading service has not picked up your requests lately");
+    expect(warning).toHaveTextContent("will not be applied until the service is back");
+  });
+  it("explains paper and autonomy in place, around the controls and not inside them", () => {
+    renderSheet(controls() as ControlsResponse);
+    const sheet = screen.getByRole("dialog", { name: "Bot controls" });
+    const paper = within(sheet).getByRole("button", { name: "paper" });
+    expect(paper).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(paper);
+    expect(within(sheet).getByText(/Practice trading with pretend money/)).toBeVisible();
+    const autonomy = within(sheet).getByRole("button", { name: "What each autonomy level means" });
+    fireEvent.click(autonomy);
+    expect(within(sheet).getByText(/How much it may open without a tap/)).toBeVisible();
+    // The protected control's own radios and buttons hold no Term.
+    const control = within(sheet).getByTestId("autonomy-control");
+    expect(control).not.toContainElement(autonomy);
   });
   it("shows no drain warning while commands drain", () => {
     renderSheet(controls() as ControlsResponse);

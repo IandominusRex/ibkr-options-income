@@ -307,6 +307,25 @@ export const GLOSSARY: readonly GlossaryEntry[] = [
     short: "The trading service checks for your taps on a timer. When it has not lately, a tap waits in the queue until it is back.",
     source: "src/api/routers/options.py:1296-1304; web/components/shell/DrainWarning.tsx",
   },
+  // The value book's price words
+  {
+    slug: "margin-of-safety",
+    label: "Margin of safety",
+    short: "Fair value less the price, as a share of fair value. The bigger it is, the further the price sits below what the book thinks the company is worth.",
+    source: "src/value/scorecard.py:231-232; src/value/effective.py:88",
+  },
+  {
+    slug: "entry-ceiling",
+    label: "Entry ceiling",
+    short: "The highest price the book will pay: fair value less the margin of safety its rules require for that list.",
+    source: "src/value/scorecard.py:233; src/value/effective.py:87",
+  },
+  {
+    slug: "half-sale",
+    label: "Half sale",
+    short: "The book plans to sell a set share of a held name at the first close at or above fair value. The console draws it at fair value.",
+    source: "src/value/exits.py:322-329; src/api/routers/value.py:137",
+  },
 ];
 
 const BY_SLUG = new Map(GLOSSARY.map((e) => [e.slug, e]));

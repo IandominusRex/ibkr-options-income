@@ -177,6 +177,31 @@ describe("UniverseList — controls only render on overridable sections", () => 
   });
 });
 
+describe("UniverseList, the tags and the strike band are explained", () => {
+  const entries = [
+    { symbol: "NVDA", overridden: false, removed: false, created_by: null, created_at: null },
+    { symbol: "AAPL", overridden: false, removed: false, created_by: null, created_at: null },
+  ];
+  it("captions Wheeling and Dip-watch on Would own without a config number", () => {
+    withClient(
+      <UniverseList list={list({ name: "would_own", overridable: true, entries })} sectors={{}} strikeBands={{}} activelyWheeling={new Set(["NVDA"])} />,
+    );
+    const text = screen.getByTestId("universe-list-would_own").textContent ?? "";
+    expect(text).toContain("Wheeling names are rescanned each cycle when they move by a set amount");
+    expect(text).toContain("Dip-watch names are looked at only when the price falls by a set share");
+    expect(text).not.toMatch(/\d%/);
+  });
+  it("explains the strike band once, only when a band is shown", () => {
+    withClient(<UniverseList list={list({ name: "would_own", overridable: true, entries })} sectors={{}} strikeBands={{ NVDA: 0.45 }} />);
+    const text = screen.getByTestId("universe-list-would_own").textContent ?? "";
+    expect(text).toContain("Strike band 0.45");
+    expect(text).toContain("how far either side of the price the scan looks for strikes, as a fraction");
+    cleanup();
+    withClient(<UniverseList list={list({ name: "would_own", overridable: true, entries })} sectors={{}} strikeBands={{}} />);
+    expect(screen.getByTestId("universe-list-would_own").textContent).not.toContain("how far either side");
+  });
+});
+
 describe("UniverseList, what each list is for", () => {
   it("says the Watchlist and Indexes select no trade, and that only Would own allows a put", () => {
     withClient(<UniverseList list={list({ name: "watchlist" })} sectors={{}} strikeBands={{}} />);

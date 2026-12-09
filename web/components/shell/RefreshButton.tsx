@@ -31,7 +31,7 @@ function problem(
 ): string | null {
   if (error) return error;
   if (!current) return null;
-  if (current.status === "pending") return drainHealthy ? null : "The trading service is not draining commands.";
+  if (current.status === "pending") return drainHealthy ? null : "The trading service has not picked up your requests lately.";
   if (current.status === "applied") return null;
   const reason = current.result && typeof current.result.reason === "string" ? current.result.reason : null;
   if (reason === "broker_unavailable") return "The broker is not connected. These figures are the last reading.";

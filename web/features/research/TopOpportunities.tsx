@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { Caption } from "@/components/ui/Caption";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { apiFetch } from "@/lib/api";
 import { useUrlState } from "@/lib/useUrlState";
@@ -51,15 +52,21 @@ export function TopOpportunities() {
     );
   } else {
     body = (
-      <div className="grid gap-3 md:grid-cols-2">
-        {items.map((it) => (
-          <OpportunityCard
-            key={`${it.list_name}:${it.symbol}`}
-            item={it}
-            canSellPut={sellPutAvailable(it, assessed.data)}
-          />
-        ))}
-      </div>
+      <>
+        <Caption>
+          The entry ceiling is the highest price the book will pay: fair value less the margin of safety it requires. The half
+          sale is where the book sells part of a held name at the first close at or above fair value.
+        </Caption>
+        <div className="mt-2 grid gap-3 md:grid-cols-2">
+          {items.map((it) => (
+            <OpportunityCard
+              key={`${it.list_name}:${it.symbol}`}
+              item={it}
+              canSellPut={sellPutAvailable(it, assessed.data)}
+            />
+          ))}
+        </div>
+      </>
     );
   }
 

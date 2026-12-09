@@ -2,6 +2,7 @@ import Link from "next/link";
 import { TickerLink } from "@/components/nav/links";
 import { Card } from "@/components/ui/Card";
 import { StatusWord } from "@/components/ui/StatusWord";
+import { Term } from "@/components/ui/Term";
 import { price } from "@/components/value/format";
 import { ClaudeLabel, Hatched } from "@/features/stock-value/parts";
 import { PriceBar } from "./PriceBar";
@@ -51,7 +52,9 @@ export function OpportunityCard({ item, canSellPut }: { item: TopItem; canSellPu
 
       <dl className="mt-3">
         <div className="flex items-baseline justify-between gap-3 text-sm">
-          <dt className="text-muted">Margin of safety</dt>
+          <dt className="text-muted">
+            <Term slug="margin-of-safety" />
+          </dt>
           <dd className="tabular font-semibold">{item.mos == null ? <Hatched>n/a</Hatched> : fractionPct(item.mos)}</dd>
         </div>
       </dl>

@@ -1,5 +1,6 @@
 "use client";
 
+import { Term } from "@/components/ui/Term";
 import { useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
 import { useId, useState } from "react";
@@ -126,6 +127,11 @@ export function PositionsCard({ strategy }: { strategy: StrategyFilter }) {
           Positions
         </h2>
         <span className="text-[0.8125rem] text-muted">Sorted by expiry</span>
+      </div>
+      <div className="mt-1 flex flex-wrap items-start gap-x-5 gap-y-1 text-[0.8125rem] text-muted">
+        <Term slug="open-pnl" />
+        <Term slug="assignment-likely" />
+        <Term slug="moneyness" />
       </div>
       <form role="search" onSubmit={(e) => e.preventDefault()} className="relative mt-2">
         <label htmlFor={searchId} className="sr-only">

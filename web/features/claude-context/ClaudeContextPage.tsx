@@ -23,7 +23,7 @@ function Shell({ children }: { children: ReactNode }) {
       <PageHeader
         back={<PageTrail />}
         title="What Claude knows"
-        dek="The market picture Claude reads, the limits the system puts on new puts, and what each Claude call is given. Read-only: nothing here changes a limit, a size or an order."
+        dek="The market picture Claude reads, the limits the system puts on new puts, and what each Claude call is given. Read-only: this page sends no command."
       />
       <div className="mt-5 grid gap-4">{children}</div>
     </div>

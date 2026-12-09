@@ -131,6 +131,13 @@ const serve = (ctx: ClaudeContext) => renderWithQuery(<ClaudeContextPage />, { "
 const card = (name: string) => screen.getByRole("region", { name });
 
 describe("What Claude knows", () => {
+  it("captions each card with what it is, and the page dek claims nothing about what changes", async () => {
+    serve(base());
+    await screen.findByRole("region", { name: "Regime and limits" });
+    expect(card("Regime and limits")).toHaveTextContent("How much new cash-secured put risk the system takes");
+    expect(document.body.textContent).not.toMatch(/nothing here changes a limit/);
+    expect(screen.getByText(/Read-only: this page sends no command/)).toBeInTheDocument();
+  });
   it("shows both regimes and the CSP limits", async () => {
     serve(base());
     const spy = within(await screen.findByRole("group", { name: "SPY regime" }));

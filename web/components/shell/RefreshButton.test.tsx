@@ -105,7 +105,7 @@ describe("RefreshButton", () => {
     expect(screen.getByRole("button", { name: "Update from IBKR" })).toBeEnabled();
   });
 
-  it("says the trading service is not draining commands when it is not", async () => {
+  it("says the trading service has not picked up requests when it has not", async () => {
     apiFetchMock.mockImplementation(async (path: string) => {
       if (path === "/commands") return command(204, "pending");
       if (path === "/commands/204") return command(204, "pending");
@@ -114,7 +114,7 @@ describe("RefreshButton", () => {
     });
     mount();
     fireEvent.click(screen.getByRole("button", { name: "Update from IBKR" }));
-    expect(await screen.findByText("The trading service is not draining commands.")).toBeInTheDocument();
+    expect(await screen.findByText("The trading service has not picked up your requests lately.")).toBeInTheDocument();
   });
 
   it("says nothing was sent when the command could not be created", async () => {

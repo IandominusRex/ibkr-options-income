@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Sheet } from "@/components/ui/Sheet";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { formatStubValue } from "@/components/ui/Stub";
@@ -274,18 +274,22 @@ function CalendarBody({ now, onLeave }: { now?: Date; onLeave: () => void }) {
  */
 export function RealisedCalendarButton({ now }: { now?: Date }) {
   const [open, setOpen] = useState(false);
+  const noteId = useId();
   return (
     <>
       <button
         type="button"
         aria-haspopup="dialog"
         aria-label="Daily realised P&L calendar"
-        title="Daily premium booked (assignments book zero)"
+        aria-describedby={noteId}
         onClick={() => setOpen(true)}
         className="grid h-11 w-11 place-items-center rounded-full text-muted hover:bg-sunk hover:text-content md:h-9 md:w-9"
       >
         <CalendarDays size={20} aria-hidden="true" />
       </button>
+      <span id={noteId} className="sr-only">
+        Daily premium booked (assignments book zero)
+      </span>
       <Sheet open={open} onClose={() => setOpen(false)} title="Realised P&L">
         <CalendarBody now={now} onLeave={() => setOpen(false)} />
       </Sheet>

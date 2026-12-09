@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { renderWithQuery } from "@/lib/test-query";
 import { SummaryCard } from "./SummaryCard";
@@ -48,7 +48,10 @@ describe("SummaryCard", () => {
       "Net liquidation $125,000.00. Cash set aside for puts 22.5%. Cash 32.0% of the account.",
     );
     // Each ring's percent and the sum behind it are written out, not left to the arc.
-    expect(screen.getByText("Cash set aside for puts")).toBeInTheDocument();
+    const term = screen.getByRole("button", { name: "Cash set aside for puts" });
+    expect(term).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(term);
+    expect(screen.getByText(/It is not IBKR's own margin-used figure/)).toBeVisible();
     expect(screen.getByText("22.5%")).toBeInTheDocument();
     expect(screen.getByText("$18,000.00 secured against puts, of $80,000.00 buying power")).toBeInTheDocument();
     expect(screen.getByText("Cash left")).toBeInTheDocument();

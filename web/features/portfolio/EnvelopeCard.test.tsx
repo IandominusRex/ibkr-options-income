@@ -96,6 +96,10 @@ const empty = () =>
 const serve = (body: unknown) => renderWithQuery(<EnvelopeCard />, { "/envelope": body });
 
 describe("EnvelopeCard", () => {
+  it("says what each line of the scenario list is, as a caption under it", async () => {
+    serve(reading());
+    expect(await screen.findByText("Each line is the estimated loss in one market-fall scenario, as a share of the account")).toBeInTheDocument();
+  });
   it("puts S10 gross beside its limit and its target, and net beside gross", async () => {
     serve(reading());
     const block = await screen.findByRole("group", { name: "S10 gross" });
