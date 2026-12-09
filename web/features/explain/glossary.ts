@@ -172,7 +172,7 @@ export const GLOSSARY: readonly GlossaryEntry[] = [
   {
     slug: "glide",
     label: "Glide",
-    aka: "Glide week 3 of 13",
+    aka: "Glide week N of M",
     short: "The limits tighten a little each week until they reach the target.",
     source: "SETUP.md:2292-2295,2326-2329",
   },

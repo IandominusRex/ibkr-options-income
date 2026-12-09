@@ -2,6 +2,7 @@ import Link from "next/link";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PageTrail } from "@/components/nav/BackLink";
 import { Card } from "@/components/ui/Card";
+import { GlossaryCard } from "./GlossaryCard";
 
 type Where = { href: string; label: string };
 type Part = { id: string; title: string; body: string[]; where: Where[] };
@@ -73,6 +74,16 @@ export const PARTS: Part[] = [
     where: [{ href: "/more", label: "More" }, { href: "/activity?view=fills", label: "Activity, Fills and orders" }],
   },
   {
+    id: "limits",
+    title: "Risk limits and the market comparison",
+    body: [
+      "Against the market, on Home, compares the account with a half S&P 500, half Nasdaq-100 mix (SPY and QQQ) since the current run began. It checks two promises: the account should not swing more than the mix, and should not fall much further than it. A breach is an alert for you. It changes no order by itself, and a recent one keeps the extra-risk features from being turned on.",
+      "Risk limits are rules that can make a new put smaller or refuse it: a cap on what a sudden market fall would cost, a slow loss brake, a stacking limit and a tech cap. A limit is Active (stepping in), Recording only (measuring what it would do, changing nothing) or Off.",
+      "Extra-risk features add risk instead of limiting it: puts on leveraged funds (TQQQ and SOXL) and the leveraged entry signal. They stay off, or recording only, until you turn them on, and they work in the practice account only.",
+    ],
+    where: [{ href: "/", label: "Home" }, { href: "/portfolio", label: "Portfolio" }],
+  },
+  {
     id: "pages",
     title: "Where to look",
     body: [
@@ -122,6 +133,7 @@ export function ExplainPage() {
             </p>
           </Card>
         ))}
+        <GlossaryCard />
       </div>
     </div>
   );

@@ -34,6 +34,7 @@ export const PAGES: PageHit[] = [
   { label: "News", href: "/news", hint: "Feed and calendar", words: ["headlines", "earnings", "calendar"] },
   { label: "What Claude knows", href: "/more/claude", hint: "The market picture and what each call reads", words: ["regime", "picture", "limits"] },
   { label: "How it works", href: "/explain", hint: "The system in plain English", words: ["explain", "help"] },
+  { label: "Glossary", href: "/explain#glossary", hint: "What the console's words mean", words: ["glossary", "terms", "meaning", "define"] },
   { label: "Import a statement", href: "/ledger/import", hint: "Upload an IBKR activity CSV", words: ["csv", "upload"] },
   { label: "Bot controls", href: "#bot", action: "bot", hint: "Halt or resume the wheel, the autonomy rung", words: ["halt", "resume", "stop", "pause", "autonomy"] },
   { label: "More", href: "/more", hint: "Bot, theme, income target, system status", words: ["settings", "halt", "target", "theme"] },

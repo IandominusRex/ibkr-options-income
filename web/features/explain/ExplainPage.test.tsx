@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { PAGES } from "@/features/search/pages";
 const nav = vi.hoisted(() => ({ pathname: "/explain" }));
@@ -9,6 +9,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 import { ExplainPage, PARTS } from "./ExplainPage";
+import { GLOSSARY } from "./glossary";
 
 describe("ExplainPage", () => {
   it("leads back to More", () => {
@@ -16,7 +17,7 @@ describe("ExplainPage", () => {
     expect(screen.getByRole("link", { name: "Back to More" })).toHaveAttribute("href", "/more");
   });
 
-  it("is titled How it works, with seven sections in a fixed order", () => {
+  it("is titled How it works, with its sections in a fixed order, the Glossary last", () => {
     render(<ExplainPage />);
     expect(screen.getByRole("heading", { level: 1, name: "How it works" })).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
@@ -26,7 +27,9 @@ describe("ExplainPage", () => {
       "Sizing and the market",
       "Rolls, assignment and freeing cash",
       "What keeps it safe",
+      "Risk limits and the market comparison",
       "Where to look",
+      "Glossary",
     ]);
   });
 
@@ -83,6 +86,44 @@ describe("ExplainPage", () => {
     // vitest runs from web/, so this is web/components/explain.
     expect(existsSync("components/explain")).toBe(false);
     expect(PAGES.find((p) => p.href === "/explain")?.hint).toBe("The system in plain English");
+  });
+
+  it("has a Glossary card with one entry per term, each with its own anchor", () => {
+    const { container } = render(<ExplainPage />);
+    const card = container.querySelector("section#glossary") ?? container.querySelector("#glossary");
+    expect(card).not.toBeNull();
+    expect(within(card as HTMLElement).getByRole("heading", { level: 2, name: "Glossary" })).toBeInTheDocument();
+    const entries = (card as HTMLElement).querySelectorAll("[id^='term-']");
+    expect(entries).toHaveLength(GLOSSARY.length);
+    for (const e of GLOSSARY) {
+      const el = container.querySelector(`#term-${e.slug}`);
+      expect(el, e.slug).not.toBeNull();
+      expect(el).toHaveTextContent(e.label);
+      expect(el).toHaveTextContent(e.short);
+    }
+  });
+
+  it("says what the system calls a term when it has another name, and only then", () => {
+    const { container } = render(<ExplainPage />);
+    expect(container.querySelector("#term-mandate")).toHaveTextContent("The system calls this the mandate.");
+    expect(container.querySelector("#term-risk-limits")).toHaveTextContent("The system calls this envelope enforce.");
+    expect(container.querySelector("#term-regime")).toHaveTextContent("Shown as Normal, Cautious, Stressed, Crisis.");
+    expect(container.querySelector("#term-credit-spread")).not.toHaveTextContent("The system calls this");
+  });
+
+  it("has a Risk limits and the market comparison card that quotes no config threshold", () => {
+    const part = PARTS.find((p) => p.title === "Risk limits and the market comparison");
+    expect(part).toBeDefined();
+    const body = part!.body.join(" ");
+    expect(body).toContain("Against the market");
+    expect(body).toContain("Extra-risk features");
+    expect(body).not.toMatch(/\d+(\.\d+)?\s*(%|pts|sessions|weeks)/);
+  });
+
+  it("is reached from the palette as Glossary, at the card's anchor", () => {
+    const hit = PAGES.find((p) => p.label === "Glossary");
+    expect(hit?.href).toBe("/explain#glossary");
+    expect(hit?.hint).toBe("What the console's words mean");
   });
 
   it("makes each link a 44px row on a phone", () => {
