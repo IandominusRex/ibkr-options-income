@@ -4,6 +4,9 @@ import clsx from "clsx";
 import { Search } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import type { PositionsResponse } from "@/components/portfolio/types";
+import { tickerHref } from "@/components/nav/links";
 import { Button } from "@/components/ui/Button";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { matchPages } from "@/features/search/pages";
@@ -14,7 +17,7 @@ import { OPEN_SEARCH_EVENT } from "@/lib/search";
 type Hit = { symbol: string; name: string; exchange: string | null; is_etf: boolean };
 type SearchResponse = { as_of: string; query: string; results: Hit[] };
 
-/** One row of the list: a page of the console or a ticker's stock page. */
+/** One row of the list: a page of the console, or one of a ticker's pages (stock, news, ledger, positions). */
 type Option = { key: string; group: "Pages" | "Tickers"; href: string; title: string; sub: string; etf: boolean; action?: "bot" };
 
 /** What the ticker search last answered, for the term it answered (so a stale answer is never shown). */
@@ -22,7 +25,7 @@ type Answer = { term: string; hits: Hit[]; failed: boolean };
 
 /**
  * The console's search (web overhaul Part 6): one dialog, mounted once in the root layout, that finds
- * a ticker (`GET /research/search`, a pick opens `/stock/SYM`) or one of the console's own pages
+ * a ticker (`GET /research/search`; a hit offers its stock page, its news, its ledger page and, unless the cached positions say it is not held, its positions) or one of the console's own pages
  * (`features/search/pages.ts`, no request). ⌘K or Ctrl+K toggles it anywhere; the rail, More and
  * Research open it through `openSearch()` (`lib/search.ts`). Pages are listed above tickers.
  *
@@ -57,6 +60,13 @@ export function CommandPalette({
   const titleId = useId();
   const inputId = useId();
   const listId = useId();
+  // Only what Portfolio already read: never fetched here (enabled: false), so a read that has not
+  // answered (or says "none") leaves the positions row in, because unknown is never none.
+  const positions = useQuery<PositionsResponse>({
+    queryKey: ["portfolio", "positions"],
+    queryFn: () => apiFetch<PositionsResponse>("/portfolio/positions"),
+    enabled: false,
+  });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -140,14 +150,26 @@ export function CommandPalette({
   const current = answer !== null && answer.term === q ? answer : null;
   const options: Option[] = [
     ...matchPages(q).map((p): Option => ({ key: `page:${p.href}`, group: "Pages", href: p.href, title: p.label, sub: p.hint, etf: false, action: p.action })),
-    ...(current?.hits ?? []).map((h): Option => ({
-      key: `ticker:${h.symbol}`,
-      group: "Tickers",
-      href: `/stock/${h.symbol}`,
-      title: h.symbol,
-      sub: h.name,
-      etf: h.is_etf,
-    })),
+    ...(current?.hits ?? []).flatMap((h): Option[] => {
+      const row = (key: string, href: string, title: string, sub: string, etf = false): Option => ({
+        key: `ticker:${h.symbol}:${key}`,
+        group: "Tickers",
+        href,
+        title,
+        sub,
+        etf,
+      });
+      const held =
+        !positions.data ||
+        positions.data.source === "none" ||
+        positions.data.groups.some((g) => g.underlying.toUpperCase() === h.symbol.toUpperCase());
+      return [
+        row("stock", tickerHref(h.symbol), h.symbol, h.name, h.is_etf),
+        row("news", tickerHref(h.symbol, "news"), `${h.symbol} news`, "Headlines and notes"),
+        row("ledger", tickerHref(h.symbol, "ledger"), `${h.symbol} in the ledger`, "Trades and cost basis"),
+        ...(held ? [row("positions", `/portfolio?q=${encodeURIComponent(h.symbol)}`, `Your ${h.symbol} positions`, "Open options and shares")] : []),
+      ];
+    }),
   ];
   const activeIndex = options.length === 0 ? -1 : Math.min(active, options.length - 1);
   const optionId = (i: number) => `${listId}-${i}`;
