@@ -35,7 +35,13 @@ export function OpportunityCard({ item, canSellPut }: { item: TopItem; canSellPu
           <h3 id={titleId} className="text-[1.0625rem] font-bold">
             <TickerLink symbol={item.symbol} to="value" className="font-bold" />
           </h3>
-          <p className="text-xs text-muted">{listWords(item.list_name)}</p>
+          <p className="text-xs text-muted">
+            {item.list_name === "deep_value" || item.list_name === "quality_growth" ? (
+              <Term slug={item.list_name === "deep_value" ? "deep-value" : "quality-growth"}>{listWords(item.list_name)}</Term>
+            ) : (
+              listWords(item.list_name)
+            )}
+          </p>
         </div>
         <StatusWord>{verdictWords(item.verdict)}</StatusWord>
       </div>

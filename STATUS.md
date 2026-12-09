@@ -414,6 +414,20 @@ behaviour, API, command or config changed. **Not done:** walks W3 (Home, a propo
 contract, Back four times) and W4 (Activity, Ledger, a ticker, Stock, Your positions, Back) need a browser against a
 served build and are Task 39's; no browser inspection or fresh design reviewer ran.
 
+## Built (web wayfinding, Section F — 2026-12-09: plain English)
+
+Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 27-32; no Python
+changed). One glossary of the console's own words (`web/features/explain/glossary.ts`, each entry naming the code it
+was read from), a `Term` that opens its sentence in place, a `Caption`, Home's "Against the market", "Risk limits"
+and "Extra-risk features" in plain words, captions and Terms across Portfolio, the Bot sheet, Universe, Research,
+What Claude knows, the ledger, News, spreads, the score report and the pay stub, and the Glossary card on How it
+works. Hover-only titles were retired. **Known limitations (operator to-dos):** the calendar's "Premium booked
+(assignments book zero)" is not traced: the calendar sums each leg's net, and an assigned put books its premium
+kept, so "zero" describes the Telegram EOD figure (fill-based) and not the calendar; it has no explanation and its
+wording is for the operator to decide. The news card header says "Actual (15m)" while the window is the config's
+`reaction.window_min`. `last_fired` for a gate-reason switch is the newest day a gate reason appeared, so "Last
+acted" can name a refusal day for an Off switch. No browser walk or design review ran (Task 39's).
+
 ---
 
 ## Built (2026-12-08 — the weekly community ticker scan, report only)

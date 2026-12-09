@@ -1,4 +1,4 @@
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderWithQuery } from "@/lib/test-query";
 import { ValueBlock } from "./ValueBlock";
@@ -177,6 +177,15 @@ describe("ValueBlock", () => {
     const tranche = within(size).getByText(/^1 of 3 tranches bought \(the last on Oct 20, 2026\)\. Tranche 2 waits for a higher low/);
     expect(tranche).toHaveClass("tabular");
     expect(within(size).queryByText(/Size if bought/)).toBeNull(); // the No list carries no size line
+  });
+
+  it("explains kill triggers and re-evaluations in place", async () => {
+    show();
+    const biz = await screen.findByRole("region", { name: "Is the business still doing its job?" });
+    fireEvent.click(within(biz).getByRole("button", { name: "What a kill trigger is" }));
+    expect(within(biz).getByText(/would break its case for a name/)).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "Re-evaluations" }));
+    expect(screen.getByText(/A fresh look at a held or shadow name/)).toBeVisible();
   });
 
   it("lists a held name's re-evaluations as a short dated list", async () => {

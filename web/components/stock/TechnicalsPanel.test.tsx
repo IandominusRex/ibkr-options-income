@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { TechnicalsPanel } from "./TechnicalsPanel";
 
@@ -25,7 +25,18 @@ describe("TechnicalsPanel", () => {
     expect(screen.getByText("SMA 200")).toBeInTheDocument();
     expect(screen.getByText("ATR 14")).toBeInTheDocument();
     expect(screen.getByText(/Stage 2/)).toBeInTheDocument();
-    expect(screen.getByText(/bull/)).toBeInTheDocument();
+    expect(screen.getByText("Regime: bull")).toBeInTheDocument();
+  });
+
+  it("explains Phase and Regime in a line of their own, outside the badges", () => {
+    render(<TechnicalsPanel data={full} />);
+    const phase = screen.getByRole("button", { name: "What Phase means" });
+    const regime = screen.getByRole("button", { name: "What Regime means" });
+    expect(phase.closest("span.inline-block")).toBeNull();
+    fireEvent.click(phase);
+    expect(screen.getByText(/four-step cycle/)).toBeVisible();
+    fireEvent.click(regime);
+    expect(screen.getByText(/stock's recent behaviour/)).toBeVisible();
   });
 
   it("renders n/a for null metrics, never 0", () => {

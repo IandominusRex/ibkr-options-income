@@ -1,5 +1,6 @@
 "use client";
 
+import { Term } from "@/components/ui/Term";
 import type { ReactNode } from "react";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { FIELD_LABEL } from "@/components/ui/field";
@@ -79,7 +80,7 @@ export function SystemPanel({
 
       {report.n_closed > 0 && (
         <>
-          <ScoreBucketTable buckets={report.blended_score_buckets ?? []} label="Blended score" />
+          <ScoreBucketTable buckets={report.blended_score_buckets ?? []} label="Blended score" term="blended-score" />
           <ScoreBucketTable buckets={report.component_buckets ?? []} label="Score components" />
           <CorrelationTable correlations={report.signal_correlations ?? []} />
         </>
@@ -91,13 +92,13 @@ export function SystemPanel({
 function AgreementBlock({ agreement }: { agreement: VerdictAgreementData }) {
   return (
     <div className="grid grid-cols-2 gap-4 sm:grid-cols-4" data-testid="agreement-block">
-      <Headline label="Verdicts agreed">
+      <Headline label="Verdicts agreed" term="verdicts-agreed">
         <Rate value={agreement.agreement_rate} />
       </Headline>
       <Headline label="Claude win rate">
         <Rate value={agreement.claude_win_rate} />
       </Headline>
-      <Headline label="Baseline win rate">
+      <Headline label="Baseline win rate" term="baseline-win-rate">
         <Rate value={agreement.baseline_win_rate} />
       </Headline>
       <Headline label="Closed trades compared">
@@ -114,10 +115,10 @@ function Rate({ value }: { value: number | null | undefined }) {
   return <span className="tabular font-mono text-content">{Math.round(value * 100)}%</span>;
 }
 
-function Headline({ label, children }: { label: string; children: ReactNode }) {
+function Headline({ label, term, children }: { label: string; term?: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-[0.8125rem] text-muted">{label}</span>
+      <span className="text-[0.8125rem] text-muted">{term ? <Term slug={term}>{label}</Term> : label}</span>
       {children}
     </div>
   );

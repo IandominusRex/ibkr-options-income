@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { Card } from "@/components/ui/Card";
 import { Disclosure } from "@/components/ui/Disclosure";
+import { glossaryEntry } from "@/features/explain/glossary";
 import { Meter } from "@/components/ui/Meter";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { useValueOut } from "@/components/value/useValueBook";
@@ -39,7 +40,13 @@ function valueStubLines(pay: MonthPay, unknown: boolean): StubLineData[] {
       explain: "Shares sold from the value book this month: the proceeds less the average cost of what was sold.",
     },
     fees,
-    { label: "Net so far", value: unknown ? null : pay.net, format: "signed-money", total: true },
+    {
+      label: "Net so far",
+      value: unknown ? null : pay.net,
+      format: "signed-money",
+      total: true,
+      explain: "Shares sold from the value book this month, less the commissions recorded for them.",
+    },
   ];
 }
 
@@ -71,7 +78,13 @@ export function payStubLines(pay: MonthPay, unknown = false): StubLineData[] {
         ? "IBKR commissions on every fill that touched this month."
         : "Some fills have no commission recorded yet, so this is a lower bound.",
     },
-    { label: "Net so far", value: unknown ? null : pay.net, format: "signed-money", total: true },
+    {
+      label: "Net so far",
+      value: unknown ? null : pay.net,
+      format: "signed-money",
+      total: true,
+      explain: glossaryEntry("net-so-far")?.short,
+    },
   ];
   return lines;
 }

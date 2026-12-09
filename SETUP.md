@@ -2718,7 +2718,7 @@ run 1 first, since runs and instants must increase together.
   state** (`in`, `breach` naming the leg, or `unmeasured`): the beta leg breaches above 1.0 (60-session beta, else 20),
   the drawdown leg above 1.1 times the benchmark's drawdown plus 1 point. The mandate state is an alert and a P7 gate
   input; it gates and sizes nothing. A protection-status block follows (each protection, its value and when it last
-  fired), and `/account` carries the same lines. Home shows them as the Mandate card and the Protections strip;
+  fired), and `/account` carries the same lines. Home shows them as the Against the market card and the Risk limits and Extra-risk features cards;
   `GET /scoreboard` serves them. The tunables are the new `scoreboard:` block in `config/examples/settings.yaml`.
   The old realised headline is relabelled "premium booked (assignments book zero)". Benchmark closes (SPY, QQQ, JEPI,
   JEPQ, XYLD, QYLD) come from a nightly research-worker job (`research.benchmarks`, `research.benchmark_hour_et`).

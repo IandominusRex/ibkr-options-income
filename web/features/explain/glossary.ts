@@ -326,6 +326,104 @@ export const GLOSSARY: readonly GlossaryEntry[] = [
     short: "The book plans to sell a set share of a held name at the first close at or above fair value. The console draws it at fair value.",
     source: "src/value/exits.py:322-329; src/api/routers/value.py:137",
   },
+  {
+    slug: "deep-value",
+    label: "Deep value",
+    short: "A list of names judged on price against fair value alone, with no growth test, and a larger margin of safety required than Quality growth.",
+    source: "src/value/scorecard.py:408-431; config/examples/value.yaml:157-158",
+  },
+  {
+    slug: "quality-growth",
+    label: "Quality growth",
+    short:
+      "A list of names that must also pass a growth and quality test (sales and cash-flow growth, return on capital, steady margins), with a smaller margin of safety required.",
+    source: "src/value/scorecard.py:254-262,424-431; config/examples/value.yaml:150-158",
+  },
+  {
+    slug: "kill-triggers",
+    label: "Kill triggers",
+    short: "A few conditions Claude picks from a fixed list that would break its case for a name. Python checks each one nightly: fired, near, far or unknown.",
+    source: "src/value/kill_triggers.py:1-35; src/value/claude_verdicts.py:101-110,242",
+  },
+  {
+    slug: "re-evaluation",
+    label: "Re-evaluation",
+    short: "A fresh look at a held or shadow name, opened by Python when a trigger fires: a big move, earnings, a filing, news or a kill trigger near.",
+    source: "src/value/reevaluate.py:1-25",
+  },
+  // The ledger, the news card, spreads, scores and the pay stub
+  {
+    slug: "contributed-capital",
+    label: "Contributed capital",
+    short: "Deposits less withdrawals, from the cash events you imported. It reads n/a until a deposit or withdrawal is imported.",
+    source: "src/reporting/trade_ledger.py:858-860,908",
+  },
+  {
+    slug: "capital-utilised",
+    label: "Capital utilised",
+    short: "Cash tied up now: the strike of each open short put and the width of each open credit spread, plus open shares at what they cost.",
+    source: "src/reporting/trade_ledger.py:861-876,909",
+  },
+  {
+    slug: "available-capital",
+    label: "Available capital",
+    short: "Contributed capital plus total profit, less capital utilised. It reads n/a when no deposit is recorded.",
+    source: "src/reporting/trade_ledger.py:910",
+  },
+  {
+    slug: "news-textbook",
+    label: "Textbook",
+    short: "The usual first reaction of each asset to this kind of surprise (hot, cold or in line), from a fixed playbook. A reference, not a forecast.",
+    source: "src/news/playbook.py:1-30,105-110; src/news/alerts.py:89",
+  },
+  {
+    slug: "news-actual",
+    label: "Actual",
+    short: "How the asset really moved, from just before the release to a set time after it. It reads pending until that price exists.",
+    source: "src/news/reaction.py:1-5,76-103; src/news/followup.py:126",
+  },
+  {
+    slug: "gamma-regime",
+    label: "Gamma regime",
+    short: "Whether dealers' estimated net gamma is positive or negative, from the prior close's open interest. A filter for strikes, not a price forecast.",
+    source: "src/spreads/gex.py:1-9,37-40",
+  },
+  {
+    slug: "blended-score",
+    label: "Blended score",
+    short: "A 0 to 100 score mixing a candidate's IV, technicals, fundamentals, liquidity and assignment safety under weights you set. It ranks; it never approves.",
+    source: "src/engine/scoring.py:1-30; src/claude/eval/score_metrics.py:26-33",
+  },
+  {
+    slug: "verdicts-agreed",
+    label: "Verdicts agreed",
+    short: "On closed trades, how often Claude and the rules-only baseline made the same call: sell, or not. Decided when the scan ran.",
+    source: "src/orchestrator/scan.py:680-686; src/api/routers/pnl.py:407-426",
+  },
+  {
+    slug: "baseline-win-rate",
+    label: "Baseline win rate",
+    short: "Of the closed trades the rules-only baseline would have sold, the share that ended in profit. The baseline is what the system does without Claude.",
+    source: "src/claude/eval/baseline.py:1-14; src/api/routers/pnl.py:399-426",
+  },
+  {
+    slug: "net-so-far",
+    label: "Net so far",
+    short: "This month's premium collected, less what it cost to buy positions back, less commissions. A sale's premium counts in the month it was sold.",
+    source: "src/reporting/pay.py:100-150",
+  },
+  {
+    slug: "technical-phase",
+    label: "Phase",
+    short: "Where the stock sits in a four-step cycle (base, uptrend, distribution, downtrend), from its price against the 50-day and 200-day averages and their slopes.",
+    source: "src/analytics/technicals.py:263-297",
+  },
+  {
+    slug: "technical-regime",
+    label: "Regime (stock)",
+    short: "A label for the stock's recent behaviour: high volatility, bullish, bearish, low volatility or sideways, from its daily range, its averages and RSI.",
+    source: "src/analytics/technicals.py:300-325",
+  },
 ];
 
 const BY_SLUG = new Map(GLOSSARY.map((e) => [e.slug, e]));

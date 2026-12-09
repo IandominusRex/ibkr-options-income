@@ -362,7 +362,18 @@ frozen scan quote, which the card never presents as a live price.
 
 **Stub**: the perforation, then two to four `figure` lines, then a total line with a hairline above.
 Each line is a button (at least 24px tall) that toggles a one-sentence explanation beneath it. Unknown inputs render
-"n/a" with hatch; a total built on an unknown says so in words instead of summing.
+"n/a" with hatch; a total built on an unknown says so in words instead of summing. An explained line's label
+carries the same dotted underline as a Term, and nothing else changes (the line stays a button).
+
+**Term** (`components/ui/Term.tsx`, web wayfinding Section F): a word the system coined, shown as its label with a
+dotted underline in the muted ink (`decoration-muted`), a native `button` with `aria-expanded` and `aria-controls`.
+It opens one sentence in place beneath its line (13px muted, no float, no shadow, no popover) that ends with a link,
+"More on How it works", to the term's anchor in the Glossary. Escape closes it and returns focus to the label. It
+reads `features/explain/glossary.ts` by slug; an unknown slug throws outside production. A Term is placed in a label
+column or on its own line, never inside a row that is itself a link (`PositionRowItem`), never inside the figure
+column and never inside a protected control; the explanation of a word on a link row sits in one line of Terms above
+the rows. **Caption** (`components/ui/Caption.tsx`): a muted 13px line under a card title that says what the card
+is, always visible. A caption never states a number that lives in config ("a set share", "a set band").
 
 **October pay card** (Home): collapsible. Closed, it shows the title (never wrapped; on a narrow
 phone the whole figure drops below the title, and "of $target" never splits from its amount), net so far against target, the lime
@@ -928,7 +939,15 @@ Operate. Dials as the project default.
   stale card reads "This card is out of date; refresh it." Unavailable reads "The value book has not written
   anything yet."; off reads "The value book is off." No new token, colour, font, radius or elevation.
 
-- **Mandate card and Protections (2026-11-19, Run 2 foundations Task 15):** two white cards between the hero and
+- **Against the market, Risk limits and Extra-risk features (2026-12-09, web wayfinding Task 29; replace the
+  Mandate card and the Protections strip below, which keep their places and test ids):** "Against the market" has a
+  Caption (two promises against a half S&P 500, half Nasdaq-100 mix: do not swing more than it, do not fall much
+  further), then the rows "Return since <date>", "Ahead or behind", the drawdown, "Within the promises" (the mandate
+  state), "How closely it follows the mix" (beta, with its window and value from the payload) and the excess by
+  market. "Risk limits" and "Extra-risk features" are two cards in the strip's place, each with a Caption, each
+  protection a Term label, its state in a word (Active, Recording only, Off, the slow brake with its share from the
+  payload) and "Last acted <day>" or "Has not acted yet". Gain and loss colour is not used. Terms never sit in a figure column. No new token, colour, font, radius or elevation.
+- **Mandate card and Protections (2026-11-19, Run 2 foundations Task 15; wording replaced 2026-12-09):** two white cards between the hero and
   the pay card, under All only (the mandate is the whole account's). "Mandate" reads, in order, the NLV return
   against the 50/50 SPY and QQQ with the excess beneath it, the drawdown against the benchmark's, the mandate
   state as a status word (neutral "In", flag "Breach: beta" or "Breach: drawdown" with the two drawdowns in a
@@ -1345,7 +1364,11 @@ overhaul Part 5) on the Position page's frame.
   title, two to four short paragraphs at most 65 characters wide, and a "See it on" line of underlined links (44px
   rows on a phone) to the pages that show it. Static copy (`features/explain/ExplainPage.tsx`), no request; every
   sentence traceable to root `CLAUDE.md` or the code. Claude's limits and its two written exceptions are stated as
-  limits. It replaced the eight-tab System Explanation pages (2026-11-07).
+  limits. It replaced the eight-tab System Explanation pages (2026-11-07). From 2026-12-09 an eighth card, "Glossary", lists
+  every term the console explains in place (`GlossaryCard`, data in `features/explain/glossary.ts`): the label, then
+  "The system calls this <aka>." when the console's own words differ, then the sentence, with an anchor per term
+  (`#term-<slug>`) that a Term's "More on How it works" opens. A term whose meaning was not traced to the code has no
+  entry.
 
 ### More
 Read and Operate. Six groups, each under a small muted heading: Look things up (Search, Research, Universe, News), Records (Ledger, statement import), Learn (How it works, What Claude knows), Bot (the bot card), Settings (Theme, the monthly income target) and System (system status, Credits). The Value book has no row: it has no page of its own (its candidates lead Research, and each name's file is on its stock page).
@@ -1470,6 +1493,15 @@ sibling keys; re-run the check after edits.
 
 ## Decision Log
 
+- 2026-12-09: **Web wayfinding, Section F: plain English** (plan Tasks 27-32). Extends the ratified system, so no
+  workshop and no new token, colour, radius or shadow. New primitives `Term` and `Caption`, the dotted-underline cue
+  on an explained stub line, one glossary (`features/explain/glossary.ts`, every entry naming its `source`), Home's
+  "Against the market" with "Risk limits" and "Extra-risk features" in place of the Mandate and Protections wording,
+  captions and Terms across the console, and hover-only titles retired (the calendar button's note is now its
+  description, the freshness title on `Money` is gone). Rule: a plain-English sentence is written only after the code
+  that computes the thing was read; an item that could not be traced has no explanation. One item was not traced:
+  "Premium booked (assignments book zero)" (see the plan's Task 32 row). Not inspected in a browser and not sent to
+  the finish reviewer; both are Task 39's.
 - 2026-12-09: **Web wayfinding, Section E** (plan 2026-12-09-web-wayfinding-and-plain-english Tasks 22-26). Extends
   existing surfaces, so no structure workshop and no new route. News' group and symbol and Fills and orders' list and
   window live in the address; the news ticker page, the ledger ticker page, a ledger trade's sheet, orders, fills,

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { SystemPanel, WindowControls } from "./SystemPanel";
 import type {
@@ -103,9 +103,23 @@ describe("SystemPanel", () => {
     aReport().report.notes!.forEach((n) => expect(screen.getByText(n)).toBeInTheDocument());
   });
 
+  it("explains Blended score, Verdicts agreed and Baseline win rate in place", () => {
+    render(<SystemPanel data={aReport()} />);
+    for (const [name, words] of [
+      ["Blended score", /mixing/],
+      ["Verdicts agreed", /same call/],
+      ["Baseline win rate", /rules-only baseline/],
+    ] as const) {
+      const term = screen.getByRole("button", { name });
+      fireEvent.click(term);
+      expect(screen.getAllByText(words)[0]).toBeVisible();
+    }
+  });
+
   it("offers no way to change a weight", () => {
     const { container } = render(<SystemPanel data={aReport()} />);
-    const controls = container.querySelectorAll("button, input, select");
+    // A Term is a button that only opens a sentence (it carries aria-controls); it changes nothing.
+    const controls = [...container.querySelectorAll("button, input, select")].filter((el) => !el.hasAttribute("aria-controls"));
     const windowControls = container.querySelectorAll('[data-role="window-control"]');
     expect(controls.length).toBe(windowControls.length);
     expect(windowControls.length).toBe(2); // since + until, nothing else

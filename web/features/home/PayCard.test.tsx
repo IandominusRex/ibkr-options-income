@@ -251,6 +251,13 @@ describe("PayCard", () => {
       const beside = screen.getByRole("group", { name: "October value book, realised" });
       expect(within(beside).getByText("Value book, realised").nextSibling).toHaveTextContent("+$640.00");
     });
+    it("explains Net so far on the stub, in place", async () => {
+      renderWithQuery(<PayCard strategy="all" />, { "/pnl/month": { ...pay({}), value_available: true } });
+      fireEvent.click(await screen.findByRole("button", { name: /October pay/ }));
+      const stub = screen.getByRole("group", { name: "October pay stub" });
+      fireEvent.click(within(stub).getByRole("button", { name: /Net so far/ }));
+      expect(within(stub).getByText(/less what it cost to buy positions back, less commissions/)).toBeVisible();
+    });
     it("adds no value line under All when nothing was sold", async () => {
       renderWithQuery(<PayCard strategy="all" />, { "/pnl/month": { ...pay({ value_realised: null }), value_available: true } });
       fireEvent.click(await screen.findByRole("button", { name: /October pay/ }));

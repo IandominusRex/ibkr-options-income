@@ -32,7 +32,8 @@ describe("SystemView", () => {
   it("keeps the read-only sentence and offers no control but the two dates", async () => {
     const { container } = renderWithQuery(<SystemView />, world());
     expect(await screen.findByText(READONLY_NOTE)).toBeInTheDocument();
-    const controls = container.querySelectorAll("button, input, select, textarea");
+    // A Term is a button with aria-controls that only opens a sentence; it is not a control.
+    const controls = [...container.querySelectorAll("button, input, select, textarea")].filter((c) => !c.hasAttribute("aria-controls"));
     expect(controls).toHaveLength(2);
     controls.forEach((c) => expect(c).toHaveAttribute("data-role", "window-control"));
   });

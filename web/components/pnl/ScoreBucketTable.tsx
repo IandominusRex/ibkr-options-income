@@ -1,5 +1,6 @@
 "use client";
 
+import { Term } from "@/components/ui/Term";
 import { Money } from "@/components/portfolio/Money";
 import type { ScoreBucketData } from "./types";
 
@@ -10,14 +11,14 @@ const SMALL_SAMPLE_THRESHOLD = 5;
  * A bucket with n below SMALL_SAMPLE_THRESHOLD is labelled in words - a win rate from a
  * handful of trades is not evidence and must not read as one.
  */
-export function ScoreBucketTable({ buckets, label }: { buckets: ScoreBucketData[]; label: string }) {
+export function ScoreBucketTable({ buckets, label, term }: { buckets: ScoreBucketData[]; label: string; term?: string }) {
   if (buckets.length === 0) {
     return null;
   }
   const head = "py-1.5 pr-3 text-right font-semibold";
   return (
     <div className="space-y-2">
-      <h3 className="text-xs font-semibold tracking-[0.04em] text-muted">{label}</h3>
+      <h3 className="text-xs font-semibold tracking-[0.04em] text-muted">{term ? <Term slug={term}>{label}</Term> : label}</h3>
       <p className="text-xs text-muted md:hidden">Scroll sideways to see every column.</p>
       <div className="overflow-x-auto">
         <table className="w-full text-[0.8125rem]">

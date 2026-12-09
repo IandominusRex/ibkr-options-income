@@ -1,5 +1,6 @@
 "use client";
 
+import { Term } from "@/components/ui/Term";
 import clsx from "clsx";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
@@ -240,7 +241,7 @@ function MenuDisclosure({ pick, withSentence = true }: { pick: SpreadPick; withS
         <UnreadableMenu className="mt-3" />
       )}
       <p className="mt-1 text-xs text-muted">
-        Asked {pick.model} · gamma {pick.regime}
+        Asked {pick.model} · gamma <Term slug="gamma-regime">{pick.regime}</Term>
         {pick.event_flag ? " · event day" : ""}
       </p>
     </Disclosure>

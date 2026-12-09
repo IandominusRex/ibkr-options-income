@@ -29,6 +29,17 @@ function aTicker(over: Partial<LedgerTicker> = {}): LedgerTicker {
 }
 
 describe("LedgerOverview", () => {
+  it("explains the three capital tiles in place", async () => {
+    renderWithQuery(<LedgerOverview />, {
+      "/ledger/summary": { as_of: ISO, summary: aSummary() },
+      "/ledger/tickers": { as_of: ISO, tickers: [aTicker()] },
+    });
+    const tiles = await screen.findByTestId("ledger-tiles");
+    for (const name of ["Contributed capital", "Capital utilised", "Available capital"]) {
+      expect(within(tiles).getByRole("button", { name })).toHaveAttribute("aria-expanded", "false");
+    }
+  });
+
   it("renders the headline tiles and says n/a for unknowns, never $0", async () => {
     renderWithQuery(<LedgerOverview />, {
       "/ledger/summary": { as_of: ISO, summary: aSummary() },

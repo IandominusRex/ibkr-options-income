@@ -1,3 +1,4 @@
+import { Term } from "@/components/ui/Term";
 import { UNKNOWN } from "@/lib/format";
 
 type Technicals = {
@@ -56,6 +57,10 @@ export function TechnicalsPanel({ data }: { data: Technicals }) {
         <Word label="Phase" value={data.phase} />
         <Word label="Regime" value={data.regime} />
       </p>
+      <div className="mt-2 flex flex-wrap items-start gap-x-5 gap-y-1 text-[0.8125rem] text-muted">
+        <Term slug="technical-phase">What Phase means</Term>
+        <Term slug="technical-regime">What Regime means</Term>
+      </div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { NewsCard } from "./NewsCard";
 import type { NewsPost } from "./types";
@@ -24,6 +24,16 @@ describe("NewsCard", () => {
     expect(screen.getByTestId("verdict")).toHaveTextContent("Further downside likely");
     expect(screen.getByText(/NVDA 165P 3.1% OTM/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "BLS (opens in a new tab)" })).toHaveAttribute("href", "https://www.bls.gov/x");
+  });
+
+  it("explains the Textbook and Actual columns in place, with no number from the config", () => {
+    render(<NewsCard post={POST} />);
+    fireEvent.click(screen.getByRole("button", { name: "Textbook" }));
+    expect(screen.getByText(/usual first reaction of each asset/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Actual (15m)" }));
+    const sentence = screen.getByText(/How the asset really moved/);
+    expect(sentence).toBeVisible();
+    expect(sentence.textContent).not.toMatch(/\d+ minutes/);
   });
 
   it("renders two identical update lines without a duplicate-key warning", () => {

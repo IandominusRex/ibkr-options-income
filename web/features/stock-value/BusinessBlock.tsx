@@ -1,3 +1,4 @@
+import { Term } from "@/components/ui/Term";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { capitalised, gateReading, gateStateWord, humanize, killStateWord, killWords, plainNumber } from "./format";
 import { ClaudeLabel, Hatched } from "./parts";
@@ -55,6 +56,9 @@ export function BusinessBlock({ file, claude }: { file: ValueFile; claude: Value
       {triggers.length > 0 && (
         <div className="mt-4">
           <ClaudeLabel label="Kill triggers Claude set, checked by Python" />
+          <p className="mt-0.5 text-[0.8125rem]">
+            <Term slug="kill-triggers">What a kill trigger is</Term>
+          </p>
           <ul className="mt-1">
             {triggers.map((t) => (
               <li

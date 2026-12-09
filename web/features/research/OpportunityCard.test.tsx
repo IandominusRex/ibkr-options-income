@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { OpportunityCard } from "./OpportunityCard";
@@ -72,6 +72,17 @@ describe("OpportunityCard", () => {
     expect(within(dd).getByText("n/a").className).toContain("hatch");
   });
 
+  it("explains the list the name is on in place", () => {
+    render(<OpportunityCard item={item()} canSellPut={false} />);
+    const term = screen.getByRole("button", { name: "Deep value" });
+    fireEvent.click(term);
+    expect(screen.getByText(/judged on price against fair value alone/)).toBeVisible();
+    cleanup();
+    render(<OpportunityCard item={item({ list_name: "quality_growth" })} canSellPut={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Quality growth" }));
+    expect(screen.getByText(/growth and quality test/)).toBeVisible();
+  });
+
   it("lists the reasons as Python's, in plain sentences", () => {
     render(
       <OpportunityCard
@@ -101,8 +112,8 @@ describe("OpportunityCard", () => {
     render(<OpportunityCard item={item()} canSellPut={false} />);
     const buy = screen.getByRole("link", { name: "See the value file" });
     expect(buy.getAttribute("href")).toBe("/stock/GOOGL#value-block-GOOGL");
-    // The one button is the margin-of-safety Term, which opens a sentence and sends nothing.
-    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-expanded"))).toEqual(["false"]);
+    // The only buttons are the list and margin-of-safety Terms, which open a sentence and send nothing.
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
     cleanup();
     render(<OpportunityCard item={item({ verdict: "WATCH" })} canSellPut={false} />);
     expect(screen.queryByRole("link", { name: "See the value file" })).toBeNull();

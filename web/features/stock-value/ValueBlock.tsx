@@ -6,6 +6,7 @@ import { useState } from "react";
 import { TEXT_LINK } from "@/components/nav/links";
 import { Card } from "@/components/ui/Card";
 import { StatusWord } from "@/components/ui/StatusWord";
+import { Term } from "@/components/ui/Term";
 import { apiFetch } from "@/lib/api";
 import { BusinessBlock } from "./BusinessBlock";
 import { ClaudeBlock } from "./ClaudeBlock";
@@ -56,7 +57,7 @@ function Reevaluations({ items }: { items: ValueReevaluation[] }) {
   return (
     <section aria-labelledby="vb-reeval" className="mt-4 border-t border-border pt-3">
       <h3 id="vb-reeval" className="text-sm font-bold">
-        Re-evaluations
+        <Term slug="re-evaluation">Re-evaluations</Term>
       </h3>
       <ul aria-label="Re-evaluations" className="mt-1">
         {items.map((r) => {

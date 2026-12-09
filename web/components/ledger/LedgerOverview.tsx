@@ -19,9 +19,9 @@ function Tiles({ s }: { s: LedgerSummary }) {
   return (
     <TileList testId="ledger-tiles">
       <Tile id="total" label="Total profit" value={money(s.total_realized_usd)} tone={signClass(s.total_realized_usd)} />
-      <Tile id="contributed" label="Contributed capital" value={money(s.contributed_usd)} />
-      <Tile id="utilised" label="Capital utilised" value={money(s.capital_utilised_usd)} />
-      <Tile id="available" label="Available capital" value={money(s.available_usd)} />
+      <Tile id="contributed" label="Contributed capital" value={money(s.contributed_usd)} term="contributed-capital" />
+      <Tile id="utilised" label="Capital utilised" value={money(s.capital_utilised_usd)} term="capital-utilised" />
+      <Tile id="available" label="Available capital" value={money(s.available_usd)} term="available-capital" />
       <Tile id="unrealized" label="Unrealised" value={money(s.unrealized_usd)} tone={signClass(s.unrealized_usd)} />
       <Tile id="win-rate" label="Win rate" value={rate(s.win_rate)} />
       <Tile id="month" label="Premium this month" value={money(s.premium_this_month_usd)} />

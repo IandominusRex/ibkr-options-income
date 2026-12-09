@@ -104,6 +104,15 @@ describe("SpreadsView", () => {
     expect(within(rows[1]).getByText("Baseline")).toBeInTheDocument();
   });
 
+  it("explains the gamma regime word in place", async () => {
+    renderWithQuery(<SpreadsView />, { "/spreads/picks": day() });
+    const paper = await screen.findByRole("region", { name: "Paper book" });
+    fireEvent.click(within(paper).getByRole("button", { name: /The menu Claude saw/ }));
+    const term = within(paper).getByRole("button", { name: "negative" });
+    fireEvent.click(term);
+    expect(within(paper).getByText(/estimated net gamma is positive or negative/)).toBeVisible();
+  });
+
   it("labels a pick that was refused before it traded as chosen, not sent, with the reason", async () => {
     renderWithQuery(<SpreadsView />, {
       "/spreads/picks": day({

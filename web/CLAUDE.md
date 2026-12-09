@@ -13,6 +13,10 @@ is the source of truth for every colour.
   `NameLinks` under a page's title; a row that is itself a link (`PositionRowItem`, History's working-order and
   Not-traded rows, a proposal row in "Your SYM") holds no other link, pinned by `expectNoNestedInteractive`
   (`lib/test-nesting.ts`). A page about a name keeps `NameLinks` and its Back link in its not-found state.
+- **A term the system coined is explained once, in `features/explain/glossary.ts`, with its `source`.** A `Term`
+  reads it by slug (`glossary.test.ts` holds the rules: one sentence of at most 30 words, a real source, no em dash,
+  no config number) and the Glossary card on How it works lists it. A word whose meaning was not read in the code
+  has no entry. A `Term` is a button: never inside a row that is a link, never inside a protected control.
 - **Semantic tokens only.** Never a raw palette class (`bg-white`, `bg-gray-800`) or a hex
   literal in a component. Consume colours through `bg-background`, `bg-surface`,
   `bg-elevated`, `text-content`, `text-muted`, `border-border`, `text-gain`, `text-loss`,
@@ -226,7 +230,8 @@ app/                App Router pages and the root layout
                     running). A missing news.db (`available: false`) reads "The news service has not
                     written anything yet", never an error. Read-only otherwise.
   explain/          How it works (web overhaul Part 7): `page.tsx` only mounts features/explain/ExplainPage,
-                    seven static cards of plain English. No request.
+                    seven static cards of plain English and, since web wayfinding Section F, the Glossary card
+                    (`GlossaryCard`, from `glossary.ts`). No request.
 components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `features/`. `components/`
                     keeps `ui`, `shell`, the protected `options` controls, `value` and the survivors
                     below; the earlier idea of folding the domain folders into `features/` was cut.

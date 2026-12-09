@@ -201,8 +201,8 @@ describe("TopOpportunities", () => {
       "/value/top?list=deep_value": top("deep_value", [item("GOOGL", { decided_by: "claude" })]),
     });
     await screen.findByRole("article", { name: /GOOGL/ });
-    // The two tabs and the card's margin-of-safety Term, which only opens a sentence.
-    expect(screen.getAllByRole("button")).toHaveLength(3);
+    // The two tabs and the card's list and margin-of-safety Terms, which only open a sentence.
+    expect(screen.getAllByRole("button")).toHaveLength(4);
     expect(apiFetchMock.mock.calls.every((c) => !String(c[0]).startsWith("/commands"))).toBe(true);
     expect(screen.getByText(/Claude's verdict decides this/)).toBeTruthy();
   });

@@ -1,3 +1,4 @@
+import { Term } from "@/components/ui/Term";
 import { Card } from "@/components/ui/Card";
 import { StatusWord } from "@/components/ui/StatusWord";
 import type { NewsPost } from "./types";
@@ -48,7 +49,7 @@ export function NewsCard({ post, chartUri }: { post: NewsPost; chartUri?: string
       {p.facts_line && <p className="tabular text-[0.8125rem] text-muted">{p.facts_line}</p>}
       {p.grid.length > 0 && (
         <table className="w-full text-[0.8125rem]">
-          <thead className="text-left text-xs font-semibold tracking-[0.04em] text-muted"><tr><th className="pb-1 pr-4 font-semibold">Asset</th><th className="pb-1 pr-4 font-semibold">Textbook</th><th className="pb-1 font-semibold">Actual (15m)</th></tr></thead>
+          <thead className="text-left text-xs font-semibold tracking-[0.04em] text-muted"><tr><th className="pb-1 pr-4 font-semibold">Asset</th><th className="pb-1 pr-4 font-semibold"><Term slug="news-textbook">Textbook</Term></th><th className="pb-1 font-semibold"><Term slug="news-actual">Actual (15m)</Term></th></tr></thead>
           <tbody>
             {p.grid.map((g) => (
               <tr key={g.asset} data-testid={`grid-${g.asset}`} className="border-t border-border">
