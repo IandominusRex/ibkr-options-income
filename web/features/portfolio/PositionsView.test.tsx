@@ -1,6 +1,18 @@
 import { fireEvent, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
+
+const nav = vi.hoisted(() => ({ replace: vi.fn(), params: new URLSearchParams() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: nav.replace }),
+  useSearchParams: () => nav.params,
+  usePathname: () => "/portfolio",
+}));
+beforeEach(() => {
+  nav.replace.mockReset();
+  nav.params = new URLSearchParams();
+});
+
 import { PositionsView } from "./PositionsView";
 
 const now = () => new Date().toISOString();
@@ -110,6 +122,28 @@ describe("PositionsView", () => {
     fireEvent.change(screen.getByLabelText("Search positions"), { target: { value: "ko" } });
     expect(screen.queryByRole("heading", { name: "AAPL" })).toBeNull();
     expect(screen.getByRole("button", { name: "All 1" })).toBeInTheDocument();
+  });
+
+  it("is seeded from ?q= and narrows to that name", async () => {
+    nav.params = new URLSearchParams("q=bac");
+    const bac = group("BAC", [leg({ symbol: "b", strike: 40 })]);
+    renderWithQuery(<PositionsView />, { ...base, "/portfolio/positions": positions([aapl, bac]) });
+    expect(await screen.findByRole("heading", { name: "BAC" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Search positions")).toHaveValue("BAC");
+    expect(screen.queryByRole("heading", { name: "AAPL" })).toBeNull();
+  });
+
+  it("writes a plausible symbol to the address, and a longer search only narrows locally", async () => {
+    nav.params = new URLSearchParams("view=positions&q=AAPL");
+    renderWithQuery(<PositionsView />, { ...base, "/portfolio/positions": positions([aapl, ko]) });
+    await screen.findByRole("heading", { name: "AAPL" });
+    const field = screen.getByLabelText("Search positions");
+    fireEvent.change(field, { target: { value: "ko" } });
+    expect(nav.replace).toHaveBeenLastCalledWith("/portfolio?view=positions&q=KO", { scroll: false });
+    fireEvent.change(field, { target: { value: "nvda put" } });
+    expect(nav.replace).toHaveBeenLastCalledWith("/portfolio?view=positions", { scroll: false });
+    expect(field).toHaveValue("nvda put");
+    expect(screen.getByText('No positions match "nvda put".')).toBeInTheDocument();
   });
 
   it("says nothing matches a search, in words", async () => {

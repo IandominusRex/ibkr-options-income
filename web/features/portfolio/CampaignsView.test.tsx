@@ -1,6 +1,18 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
+
+const nav = vi.hoisted(() => ({ replace: vi.fn(), params: new URLSearchParams() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: nav.replace }),
+  useSearchParams: () => nav.params,
+  usePathname: () => "/portfolio",
+}));
+beforeEach(() => {
+  nav.replace.mockReset();
+  nav.params = new URLSearchParams();
+});
+
 import { CampaignsView } from "./CampaignsView";
 
 const leg = (id: string, over: Record<string, unknown> = {}) => ({
@@ -66,14 +78,26 @@ describe("CampaignsView", () => {
     expect(screen.getByText("b")).toBeInTheDocument();
   });
 
-  it("asks the API for the chosen status and symbol, not a client-side filter", async () => {
+  it("asks the API for the status and symbol the address holds, not a client-side filter", async () => {
+    nav.params = new URLSearchParams("view=campaigns&symbol=BAC&status=open");
+    serve([campaign({ symbol: "BAC" })]);
+    await screen.findByRole("heading", { name: "BAC" });
+    expect(campaignCalls()).toContain("/portfolio/campaigns?status=open&symbol=BAC");
+    expect(screen.getByLabelText("Symbol")).toHaveValue("BAC");
+    expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("writes a chosen status and a typed symbol to the address with replace", async () => {
+    nav.params = new URLSearchParams("view=campaigns");
     serve([campaign()]);
     await screen.findByRole("heading", { name: "NVDA" });
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
-    await waitFor(() => expect(campaignCalls()).toContain("/portfolio/campaigns?status=open"));
+    expect(nav.replace).toHaveBeenLastCalledWith("/portfolio?view=campaigns&status=open", { scroll: false });
     fireEvent.change(screen.getByLabelText("Symbol"), { target: { value: "nvda" } });
-    await waitFor(() => expect(campaignCalls()).toContain("/portfolio/campaigns?status=open&symbol=NVDA"));
-    expect(campaignCalls()).toContain("/portfolio/campaigns");
+    expect(nav.replace).toHaveBeenLastCalledWith("/portfolio?view=campaigns&symbol=NVDA", { scroll: false });
+    await waitFor(() => expect(campaignCalls()).toContain("/portfolio/campaigns?symbol=NVDA"));
+    fireEvent.change(screen.getByLabelText("Symbol"), { target: { value: "" } });
+    expect(nav.replace).toHaveBeenLastCalledWith("/portfolio?view=campaigns", { scroll: false });
   });
 
   it("says nothing matches the filters, in words", async () => {

@@ -1,6 +1,12 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { renderWithQuery } from "@/lib/test-query";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => "/research",
+}));
 import { OPEN_SEARCH_EVENT } from "@/lib/search";
 import { ResearchPage } from "./ResearchPage";
 

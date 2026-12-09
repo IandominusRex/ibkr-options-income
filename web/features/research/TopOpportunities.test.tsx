@@ -1,12 +1,22 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
+
+const nav = vi.hoisted(() => ({ replace: vi.fn(), params: new URLSearchParams() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: nav.replace }),
+  useSearchParams: () => nav.params,
+  usePathname: () => "/research",
+}));
+
 import { TopOpportunities } from "./TopOpportunities";
 import type { AssessedResponse, TopItem, TopResponse } from "./types";
 
 afterEach(cleanup);
 beforeEach(() => {
   (apiFetchMock as unknown as { mockClear: () => void }).mockClear();
+  nav.replace.mockReset();
+  nav.params = new URLSearchParams();
 });
 
 function item(symbol: string, over: Partial<TopItem> = {}): TopItem {
@@ -72,9 +82,32 @@ describe("TopOpportunities", () => {
     expect(await screen.findByRole("article", { name: /GOOGL/ })).toBeTruthy();
     expect(paths().some((p) => p.includes("quality_growth"))).toBe(false);
 
+    // The chosen list lives in the address (the mocked router does not re-render), so the click is a replace.
     fireEvent.click(buttons[1]!);
+    expect(nav.replace).toHaveBeenCalledWith("/research?list=quality_growth", { scroll: false });
+  });
+
+  it("opens on the list the address names, and asks for that list alone", async () => {
+    nav.params = new URLSearchParams("list=quality_growth");
+    renderWithQuery(<TopOpportunities />, {
+      "/value/top?list=quality_growth": top("quality_growth", [item("MSFT", { list_name: "quality_growth" })]),
+    });
+    const buttons = within(screen.getByRole("group", { name: "Opportunity list" })).getAllByRole("button");
+    expect(buttons[1]!.getAttribute("aria-pressed")).toBe("true");
     expect(await screen.findByRole("article", { name: /MSFT/ })).toBeTruthy();
-    expect(screen.queryByRole("article", { name: /GOOGL/ })).toBeNull();
+    expect(paths()).toContain("/value/top?list=quality_growth");
+    expect(paths().some((p) => p.includes("deep_value"))).toBe(false);
+  });
+
+  it("writes the chosen list to the address with replace, and the default list removes it", async () => {
+    renderWithQuery(<TopOpportunities />, {
+      "/value/top?list=deep_value": top("deep_value", [item("GOOGL")]),
+      "/value/top?list=quality_growth": top("quality_growth", []),
+    });
+    await screen.findByRole("article", { name: /GOOGL/ });
+    const buttons = within(screen.getByRole("group", { name: "Opportunity list" })).getAllByRole("button");
+    fireEvent.click(buttons[1]!);
+    expect(nav.replace).toHaveBeenCalledWith("/research?list=quality_growth", { scroll: false });
   });
 
   it("shows at most ten cards, READY first", async () => {

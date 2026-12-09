@@ -1,13 +1,14 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { apiFetch } from "@/lib/api";
+import { useUrlState } from "@/lib/useUrlState";
 import { OpportunityCard } from "./OpportunityCard";
 import { listWords, readyFirst, sellPutAvailable } from "./format";
 import type { AssessedResponse, TopList, TopResponse } from "./types";
 
+const LISTS: readonly TopList[] = ["deep_value", "quality_growth"];
 const TABS: { value: TopList; label: string }[] = [
   { value: "deep_value", label: "Deep value" },
   { value: "quality_growth", label: "Quality growth" },
@@ -22,7 +23,7 @@ const PASSED = "/options/assessed?run=latest&stage=passed&limit=1000";
  * nothing. Only the list on view is fetched.
  */
 export function TopOpportunities() {
-  const [list, setList] = useState<TopList>("deep_value");
+  const [list, setList] = useUrlState<TopList>("list", LISTS, "deep_value");
   const top = useQuery({
     queryKey: ["value", "top", list],
     queryFn: () => apiFetch<TopResponse>(`/value/top?list=${list}`),

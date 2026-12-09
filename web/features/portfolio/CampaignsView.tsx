@@ -14,10 +14,12 @@ import { FigureLines } from "@/features/claude-context/FigureLines";
 import { apiFetch } from "@/lib/api";
 import { UNKNOWN } from "@/lib/format";
 import { formatMoneyCell } from "@/lib/money";
+import { SYMBOL, useUrlState } from "@/lib/useUrlState";
 import { legTitle, threadSub } from "./campaigns";
 import { shortDate } from "./format";
 
 type StatusFilter = "all" | "open" | "closed";
+const STATUSES: readonly StatusFilter[] = ["all", "open", "closed"];
 const STATUS: { value: StatusFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "open", label: "Open" },
@@ -105,8 +107,15 @@ function Thread({ c }: { c: CampaignSummary }) {
  * campaign figures, which are before commissions, and the card says so.
  */
 export function CampaignsView() {
-  const [status, setStatus] = useState<StatusFilter>("all");
-  const [symbol, setSymbol] = useState("");
+  const [status, setStatus] = useUrlState<StatusFilter>("status", STATUSES, "all");
+  // The typed text stays local; the address holds it while it is a plausible symbol (or empty).
+  const [urlSymbol, setUrlSymbol] = useUrlState<string>("symbol", SYMBOL, "");
+  const [symbol, setSymbolText] = useState(urlSymbol);
+  const setSymbol = (text: string) => {
+    setSymbolText(text);
+    const t = text.trim().toUpperCase();
+    setUrlSymbol(t === "" || SYMBOL.test(t) ? t : "");
+  };
   const symbolId = useId();
   const sym = symbol.trim().toUpperCase();
 
