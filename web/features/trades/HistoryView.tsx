@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useId, type ReactNode } from "react";
+import { TickerLink } from "@/components/nav/links";
 import { DecideControls } from "@/components/options/DecideControls";
 import type { ApprovalListResponse, ApprovalSummary, OrderListResponse, OrderSummary } from "@/components/options/types";
 import { useControls } from "@/components/shell/BotCard";
@@ -91,13 +92,16 @@ function SentCard({
         {/* The unchanged decide flow: with a command in flight it shows the receipt, not live buttons. */}
         <DecideControls approval={approval} drainHealthy={drainHealthy} initialCommand={command} onApprovalSettled={onSettled} />
       </div>
-      <Link
-        href={detailHref(approval.id, detailQuery)}
-        aria-describedby={titleId}
-        className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-full bg-sunk px-[18px] text-[1.0625rem] font-bold text-content transition-transform duration-[90ms] hover:bg-sunk-deep motion-safe:active:scale-[0.98]"
-      >
-        Details
-      </Link>
+      <div className="mt-3 flex gap-2">
+        <Link
+          href={detailHref(approval.id, detailQuery)}
+          aria-describedby={titleId}
+          className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-sunk px-[18px] text-[1.0625rem] font-bold text-content transition-transform duration-[90ms] hover:bg-sunk-deep motion-safe:active:scale-[0.98]"
+        >
+          Details
+        </Link>
+        <TickerLink symbol={approval.underlying} className="shrink-0 px-1.5" />
+      </div>
     </Card>
   );
 }

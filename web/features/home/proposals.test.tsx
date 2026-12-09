@@ -145,6 +145,7 @@ describe("NeedsYou", () => {
     const sheet = screen.getByRole("dialog", { name: "Review trade" });
     expect(within(sheet).getByRole("button", { name: /Approve/ })).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Details" })).toHaveAttribute("href", "/trades/1");
+    expect(within(card).getByRole("link", { name: "AAPL" })).toHaveAttribute("href", "/stock/AAPL");
   });
   it("Review tells assistive tech that it opens a dialog", async () => {
     renderWithQuery(<NeedsYou strategy="all" />, {

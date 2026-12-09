@@ -173,7 +173,8 @@ describe("PositionPage", () => {
     expect(screen.getByText("Opened · Cash-secured put")).toBeInTheDocument();
     expect(screen.getByText("Sat, Oct 3")).toBeInTheDocument(); // a date, not a clock time
     expect(screen.getByRole("button", { name: /Why this trade/ })).toHaveTextContent("Claude's review");
-    expect(screen.getByRole("link", { name: "Details" })).toHaveAttribute("href", "/trades/7");
+    expect(screen.getByRole("link", { name: "Proposal" })).toHaveAttribute("href", "/trades/7");
+    expect(screen.queryByRole("link", { name: "Position" })).toBeNull();
   });
 
   it("says where it stands now, from the snapshot and the chart's last close", async () => {

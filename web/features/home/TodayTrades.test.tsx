@@ -175,7 +175,7 @@ describe("TodayTrades", () => {
     const spread = trade({ key: "s:opened", kind: "spread", source: "spreads", underlying: "SPY", strike: 580, long_strike: 575, approval_id: null, capital: 832 });
     renderWithQuery(<TodayTrades strategy="all" />, { "/pnl/day": day([opened, spread]) });
     await screen.findByRole("heading", { name: /SPY/ });
-    const links = screen.getAllByRole("link", { name: "Details" });
+    const links = screen.getAllByRole("link", { name: "Proposal" });
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute("href", "/trades/7");
   });
@@ -269,10 +269,10 @@ describe("TodayTrades", () => {
       expect(within(stub).getByText("Realised P&L")).toBeInTheDocument();
       expect(within(stub).getByText("+$47.50")).toBeInTheDocument();
     });
-    it("has no Details link, since a value fill has no approval", async () => {
+    it("has no Proposal link, since a value fill has no approval", async () => {
       renderWithQuery(<TodayTrades strategy="value" />, { "/pnl/day": day([valueBuy], { strategy: "value" }) });
       await screen.findByRole("heading", { name: "Bought 10 GOOGL" });
-      expect(screen.queryByRole("link", { name: "Details" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "Proposal" })).toBeNull();
     });
     it("asks for the value strategy", async () => {
       renderWithQuery(<TodayTrades strategy="value" />, { "/pnl/day": day([], { strategy: "value", value_available: true }) });

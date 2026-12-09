@@ -156,7 +156,7 @@ Progress log row; a "Section X entry" row rides in the next task's commit. A rev
 | **Section B exit** | done | this commit | Five task commits after Section A (`git log --oneline main..HEAD` eleven in all); web gate green, vitest **1840 in 172 files** (Section A 1745 in 164), `tsc --noEmit` and lint clean; G1 empty; G2 the 20 lines; G3 exit 0; G4 green, 21 route rows (scratch build removed); G5 over the Section B folders prints only test-file em dash assertions, all pre-existing on `main` (`components/options/{AssessedRow,AutonomyControl,CommandReceipt,DecideControls,HaltControl}.test.tsx`, which Section A's folder list did not cover, and `features/explain/ExplainPage.test.tsx:73`); G7 one line (`web/app/layout.tsx:62`); G8 one line (`web/components/shell/BotSheetHost.tsx:26`); `git status --short` clean after this commit | 2026-12-09 | Ruling: no da-vinci browser inspection or fresh finish reviewer ran for the new TopBar (no browser or dev server may run in `web/`, no subagent); deferred to Task 39 as in Section A; cost if wrong: a visual issue found later. Disk was 5.5 GiB free (99%) during the scratch build |
 | **Section C entry** | done | (rides in Task 12) | C1 Sections A and B on the branch (eleven commits, `f809cfb7`..`feb6bc11`); status clean apart from this plan's own Progress log edit; web gate re-run by the orchestrator **1840 in 172 files**, tsc and lint clean; G1 empty, G2 the 20 lines, G3 exit 0, G7 `web/app/layout.tsx:62`, G8 `web/components/shell/BotSheetHost.tsx:26`; C2 `git apply --check` of P4 clean. Section B's G4 build: 21 route rows | 2026-12-09 | Ruling: the section-exit walks (W1 here, W2 in D, W3 and W4 in E) need a browser against a served build, which a section subagent does not drive; they are recorded in Task 39's walk table and the Section C/D/E exit rows say "walk deferred to Task 39". The trail, `useUrlState` and link logic are pinned by unit tests in each section. Cost if wrong: a navigation defect found at the end instead of at the section exit |
 | **Task 12: the link pieces and NameLinks (P4)** | done | this commit | P4 `git apply --check` clean, applied; red: `links.tsx`, `NameLinks.tsx` and `test-nesting.ts` moved aside gave `2 failed (2)` test files, no tests; green: the two files 13 passed, full vitest **1853 in 174 files** (+13 tests, +2 files), `tsc --noEmit` and lint clean | 2026-12-09 | none |
-| **Task 13: the Traded, sent and proposal cards** | | | | | |
+| **Task 13: the Traded, sent and proposal cards** | done | this commit | Red (the four edited components restored to `HEAD`, `tradeLinks.ts` moved aside): 8 failed on exactly the new or renamed assertions (`tradeLinks` file could not load, 4 `TradeCard` links, `TodayTrades` Proposal, `NeedsYou` symbol link, Position page Proposal, History sent card and rows). Green: vitest **1864 in 176 files** (+11 tests, +2 files), `tsc --noEmit` and lint clean, G1 empty, da-vinci lint no non-test line over `features/home features/trades features/position` | 2026-12-09 | Ruling: no `TradeCard.test.tsx` existed (TradeCard was tested through `TodayTrades.test.tsx`), so a new one was created; the old `Details` assertions in `TodayTrades.test`, `PositionPage.test` now say `Proposal`; cost if wrong: none. Ruling: `TARGET` in `links.tsx` is now exported (the Position link, a plain `next/link` with `TEXT_LINK`, needs the same 44px target; it is not a `ContractLink` because a spread or value trade has other addresses); cost if wrong: one `export`. Ruling: the Traded card's link row is `Proposal · Position · SYM` with aria-hidden dots, no `Details` pill and no query (the card never carried `tradesReturnQuery`); the sent card (History) and `ProposalCard` keep their `Details` pill and gain the symbol link as a shrink-0 text link at the end of the same button row; cost if wrong: 390px width of the three-item row, da-vinci's call |
 | **Task 14: the Proposal page** | | | | | |
 | **Task 15: the Position page** | | | | | |
 | **Task 16: the Stock page and the "Your SYM" card** | | | | | |
@@ -759,20 +759,20 @@ position: string | null }` in `features/home/tradeLinks.ts` (+ test): the positi
 `key` (`spread:<id>:<action>`, `src/reporting/day.py:711,744`); `tickerHref(sym, "value")` for a `value` trade; null
 otherwise.
 
-- [ ] **Step 1: Failing tests.** `tradeLinks.test.ts`: the four cases and a `spread` key that does not parse (null).
+- [x] **Step 1: Failing tests.** `tradeLinks.test.ts`: the four cases and a `spread` key that does not parse (null).
   `TradeCard.test.tsx`: links "Proposal" (`/trades/<id>`), "Position" and the symbol (`/stock/SYM`); no "Proposal"
   when `approval_id` is null; no "Position" when `here="position"`; "Details" is gone; `expectNoNestedInteractive`
   passes. `HistoryView.test.tsx`: a sent card shows the symbol link beside "Details"; a working-order row and a
   Not-traded row (whole-row links, `HistoryView.tsx:131,227`) contain no other link (`expectNoNestedInteractive`).
   `ProposalCard.test.tsx`: the symbol link beside "Details"; `DecideControls` renders unchanged.
-- [ ] **Step 2:** those fail.
-- [ ] **Step 3: Implement.** `TradeCard.tsx:95-105`: the "Details" link becomes a link row (ProposalLink with the
+- [x] **Step 2:** those fail.
+- [x] **Step 3: Implement.** `TradeCard.tsx:95-105`: the "Details" link becomes a link row (ProposalLink with the
   existing `detailHref` query, the Position link, TickerLink) under the stub. `HistoryView.tsx:94-100` and
   `ProposalCard.tsx:75-81` add a `TickerLink` beside their Details link, outside `DecideControls`. `PositionPage` passes
   `here="position"`.
-- [ ] **Step 4: Gate.** `npx vitest run features/home features/trades features/position components/options` green;
+- [x] **Step 4: Gate.** `npx vitest run features/home features/trades features/position components/options` green;
   full web gate; G1.
-- [ ] **Step 5: Commit** `feat(web): a traded card leads to its proposal, its position and its stock`.
+- [x] **Step 5: Commit** `feat(web): a traded card leads to its proposal, its position and its stock`.
 
 ### Task 14: The Proposal page
 

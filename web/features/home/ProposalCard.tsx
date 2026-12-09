@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useId } from "react";
+import { TickerLink } from "@/components/nav/links";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Stub } from "@/components/ui/Stub";
@@ -79,6 +80,7 @@ export function ProposalCard({
         >
           Details
         </Link>
+        <TickerLink symbol={approval.underlying} className="shrink-0 px-1.5" />
       </div>
     </Card>
   );

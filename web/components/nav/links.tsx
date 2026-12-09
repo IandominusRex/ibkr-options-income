@@ -13,7 +13,7 @@ import { dayWords } from "@/lib/where";
 /** An inline text link: always underlined, so it never looks like text until hover (6.5 item 5). */
 export const TEXT_LINK = "font-semibold text-content underline decoration-1 underline-offset-2";
 /** A 44px target on a phone, the text's own height from 768px. */
-const TARGET = "inline-flex min-h-11 items-center md:min-h-0";
+export const TARGET = "inline-flex min-h-11 items-center md:min-h-0";
 
 export type TickerTarget = "stock" | "news" | "ledger" | "value";
 

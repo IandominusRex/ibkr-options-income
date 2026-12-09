@@ -1,11 +1,14 @@
 "use client";
 
+import clsx from "clsx";
 import Link from "next/link";
 import { useId } from "react";
+import { ProposalLink, TARGET, TEXT_LINK, TickerLink } from "@/components/nav/links";
 import { Card } from "@/components/ui/Card";
 import { Disclosure } from "@/components/ui/Disclosure";
 import { Stub } from "@/components/ui/Stub";
 import { decisionWords } from "./proposal";
+import { tradeLinks } from "./tradeLinks";
 import { WhyDisclosure } from "./WhyDisclosure";
 import { dateLabel, timeLabel, tradeEyebrow, tradeSentence, tradeStub, tradeTitle } from "./trades";
 import type { DayFact, DayTrade } from "./types";
@@ -48,6 +51,14 @@ function FactsDisclosure({ trade, facts }: { trade: DayTrade; facts: DayFact[] }
   );
 }
 
+function Dot() {
+  return (
+    <span aria-hidden="true" className="text-muted">
+      ·
+    </span>
+  );
+}
+
 /**
  * An executed trade, in the proposal card's anatomy (DESIGN.md): the action and the kind of trade
  * in words, a title, one sentence, the reasoning collapsed above the stub, then the stub that sums
@@ -57,14 +68,19 @@ export function TradeCard({
   trade,
   when = "time",
   heading = "title",
+  here,
 }: {
   trade: DayTrade;
   /** "time" for Done today (the fill's clock time); "date" where the card is not about today. */
   when?: "time" | "date";
   /** "title" gives the card its own title line; "none" is for a page that already names the contract. */
   heading?: "title" | "none";
+  /** The page the card sits on, whose link the row leaves out ("position" is the contract's own page). */
+  here?: "position";
 }) {
   const titleId = useId();
+  const links = tradeLinks(trade);
+  const position = here === "position" ? null : links.position;
   return (
     <Card as="article" aria-labelledby={titleId}>
       <div className="flex items-baseline justify-between gap-2">
@@ -92,17 +108,17 @@ export function TradeCard({
         <FactsDisclosure trade={trade} facts={trade.facts} />
       )}
       <Stub label={`${trade.underlying} ${trade.action} math`} lines={tradeStub(trade)} />
-      {trade.approval_id !== null && (
-        <div className="mt-3.5">
-          <Link
-            href={`/trades/${trade.approval_id}`}
-            aria-describedby={titleId}
-            className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-sunk px-[18px] text-[1.0625rem] font-bold text-content transition-transform duration-[90ms] hover:bg-sunk-deep motion-safe:active:scale-[0.98]"
-          >
-            Details
+      <div className="mt-3 flex flex-wrap items-center gap-x-2 text-[0.8125rem]">
+        {links.proposal !== null && <ProposalLink approvalId={links.proposal} />}
+        {links.proposal !== null && position !== null && <Dot />}
+        {position !== null && (
+          <Link href={position} className={clsx(TEXT_LINK, TARGET)}>
+            Position
           </Link>
-        </div>
-      )}
+        )}
+        {(links.proposal !== null || position !== null) && <Dot />}
+        <TickerLink symbol={trade.underlying} />
+      </div>
     </Card>
   );
 }

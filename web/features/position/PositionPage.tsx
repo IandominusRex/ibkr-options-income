@@ -187,7 +187,7 @@ export function PositionPage({ underlying, slug }: { underlying: string; slug: s
           {data.kind === "shares" ? (
             <SharesCard d={data} />
           ) : data.opened ? (
-            <TradeCard trade={data.opened} when="date" heading="none" />
+            <TradeCard trade={data.opened} when="date" heading="none" here="position" />
           ) : (
             <Card as="section" aria-labelledby="no-record-title">
               <h2 id="no-record-title" className="text-[1.0625rem] font-bold">
@@ -198,7 +198,7 @@ export function PositionPage({ underlying, slug }: { underlying: string; slug: s
               </p>
             </Card>
           )}
-          {data.held ? <NowCard d={data} lastClose={lastClose} /> : data.closed && <TradeCard trade={data.closed} when="date" heading="none" />}
+          {data.held ? <NowCard d={data} lastClose={lastClose} /> : data.closed && <TradeCard trade={data.closed} when="date" heading="none" here="position" />}
           {/* Only a held short option with a known contract can be rolled. */}
           {data.held && data.option?.short && typeof data.option.strike === "number" && data.option.right && (
             <RollCard

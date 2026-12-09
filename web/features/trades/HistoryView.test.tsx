@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommandStatus } from "@/lib/commands";
 import { apiFetchMock } from "@/lib/test-query";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import type { DayTrade } from "@/features/home/types";
 import type { StrategyFilter } from "@/lib/strategy";
 import { HistoryView, useInFlightCount } from "./HistoryView";
@@ -147,6 +148,26 @@ describe("HistoryView", () => {
     const traded = await screen.findByRole("region", { name: "Traded" });
     const card = await within(traded).findByRole("article", { name: "NVDA · Sold $165 put" });
     expect(within(card).getByText("Approved by the system")).toBeInTheDocument();
+  });
+
+  it("a sent card shows its symbol as a link beside Details, a working-order row and a Not-traded row hold no other link", async () => {
+    serve({
+      sent: [approval()],
+      orders: [order(4, "MSFT", "covered_call", { approval_id: 8 })],
+      range: [approval({ id: 3, status: "expired", underlying: "KO", strike: 60 })],
+    });
+    mount({ submitted: new Map([[1, pending]]) });
+    const flight = await screen.findByRole("region", { name: "In flight" });
+    const card = await within(flight).findByRole("article", { name: "AAPL · Sell $180 put" });
+    expect(within(card).getByRole("link", { name: "AAPL" })).toHaveAttribute("href", "/stock/AAPL");
+    expect(within(card).getByRole("link", { name: "Details" })).toBeInTheDocument();
+    const row = (await within(flight).findByText("MSFT")).closest("li") as HTMLElement;
+    expect(within(row).getAllByRole("link")).toHaveLength(1);
+    expectNoNestedInteractive(row);
+    const not = await screen.findByRole("region", { name: "Not traded" });
+    const ko = (await within(not).findByText(/KO/)).closest("li") as HTMLElement;
+    expect(within(ko).getAllByRole("link")).toHaveLength(1);
+    expectNoNestedInteractive(ko);
   });
 
   it("leaves credit spreads to the Credit spreads switcher", async () => {
