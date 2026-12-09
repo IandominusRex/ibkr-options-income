@@ -1880,18 +1880,23 @@ The weekly community scan's newest readable report (web wayfinding Section G, 20
 `data/community_scheduler_state.json` as plain JSON through `src/api/community_files.py` and never imports
 `src.community`. It answers **200 for every readable or unreadable case**, with a `state`; unknown is `null`, never `0`.
 
-**Response — `CandidatesResponse`:** `as_of`; `enabled` (`community.enabled`); `schedule` (the slot, `next_due_et`);
-`state` (`ok`, `never_run`, `unreadable`: files exist but none opens as a report); `stale` (the newest readable report is
-older than a week plus `community.max_wait_days`); `run_missed` (a slot was spawned after the newest report and wrote none,
-past `run_timeout_minutes`); `age_days`; `unreadable_newer` (days of newer files that did not read); `run`
+**Response — `CandidatesResponse`:** `as_of`; `enabled` (`community.enabled`); `schedule` (`run_day`, `run_time_et`,
+`next_due_et`); `state` (`ok`, `never_run`, `unreadable`: files exist but none opens as a report); `stale` (the newest
+readable report is older than a week plus `community.max_wait_days`); `run_missed` (a slot was spawned after the newest run
+file of any kind and wrote none, past `run_timeout_minutes`; a slot whose file exists but does not open is `unreadable`,
+never also missed); `age_days`; `unreadable_newer` (the dates of newer run files that did not read); `run`
 (`null` unless `ok`: `day`, `generated_at`, `since`, `market_open`, `account_known`, `claude_status`, `notes`,
 `sources` with a read status each, `screen` (`null` when it did not run), `below_bar`, and `tickers`).
 
-**Each ticker:** `symbol`, `group` (`consider`, `differ`, `watch`, `skip`, `too_risky`, `mine` or `null` for a file written
-before the field), `new`, the people and source counts, Python's `baseline` verdict and reasons, Claude's view (`verdict`,
-`reason`, `status`), the figures (`facts`: price, put strike and delta, implied and realised volatility, spread, open
-interest, cash set aside, earnings), and, computed here and not on the page, `known_to_research`, `lists_now`,
-`sector_tag_now` and `addable` (per list, with the reason when not). Nothing here reaches an order or a gate.
+**Each ticker:** `symbol`, `name`, `is_etf`, `group` (`consider`, `differ`, `watch`, `skip`, `too_risky`, `mine` or `null`
+for a file written before the field), `why` (`from_screen`, `put_people`, `call_people`, `wheel_people`, `selling_people`,
+`people`, `pasted_pages`, `pasted_kinds`, `added_by_you`, `sources`, `new_this_week`), `python` (Python's verdict:
+`verdict`, `reasons`, `notes`), `claude` (`null`, or Claude's view: `verdict` and `reason`, the reason `""` when its text
+could not be grounded in the figures shown), `facts` (price, put strike and delta, implied and realised volatility, spread,
+open interest, cash set aside, earnings, and `notes` for what could not be measured), `lists_at_run`, `suggested_lists`,
+`suggested_sector`, `reserved`, `leveraged`, `option_income_fund` and, computed here and not on the page,
+`known_to_research`, `lists_now`, `sector_tag_now` and `addable` (`watchlist`, `would_own`, and `reason_not` when neither).
+Nothing here reaches an order or a gate.
 
 ### `GET /envelope`
 

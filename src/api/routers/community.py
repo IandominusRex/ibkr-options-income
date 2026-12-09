@@ -170,7 +170,10 @@ def candidates(_: OwnerUser, research: ResearchDb) -> CandidatesResponse:
     run: CommunityRunOut | None = None
     unreadable_newer: list[date] = []
     saw_any = False
+    newest_file: date | None = None  # the newest run file of any kind, readable or not
     for day, raw in community_files.runs():
+        if newest_file is None:
+            newest_file = day
         saw_any = True
         if raw is not None:
             try:
@@ -183,7 +186,9 @@ def candidates(_: OwnerUser, research: ResearchDb) -> CandidatesResponse:
     age_days = (now.date() - run.day).days if run is not None else None
     slot = community_files.last_slot()
     missed = False
-    if slot is not None and (run is None or slot > run.day):
+    # A slot that wrote a file, even one that does not open, is not "wrote no report": that state is the
+    # unreadable one, and the two are never both shown.
+    if slot is not None and (newest_file is None or slot > newest_file):
         due_by = datetime.combine(slot, _slot_time(cfg), tzinfo=_ET)
         missed = now > due_by + timedelta(minutes=cfg.run_timeout_minutes)
 

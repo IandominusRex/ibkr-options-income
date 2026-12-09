@@ -236,6 +236,27 @@ def test_a_missed_run_is_flagged_after_the_timeout(client, monkeypatch) -> None:
     assert _get(client)["run_missed"] is False
 
 
+def test_an_unreadable_file_for_the_slot_is_unreadable_not_a_missed_run(client) -> None:
+    """The slot did write a file (it just does not open): it is never both unreadable and "wrote no report"."""
+    _write(RUN_DAY - timedelta(days=7), _run(day=RUN_DAY - timedelta(days=7)))
+    _write(RUN_DAY, "{ this is not json")
+    Path(community_files.SCHEDULER_STATE_FILE).write_text(
+        json.dumps({"last_slot": "2026-12-11"}), encoding="utf-8"
+    )
+    body = _get(client)
+    assert body["unreadable_newer"] == ["2026-12-11"]
+    assert body["run_missed"] is False
+
+
+def test_an_unreadable_older_file_does_not_hide_a_missed_slot(client) -> None:
+    _write(RUN_DAY - timedelta(days=7), "")
+    Path(community_files.SCHEDULER_STATE_FILE).write_text(
+        json.dumps({"last_slot": "2026-12-11"}), encoding="utf-8"
+    )
+    body = _get(client)
+    assert body["state"] == "unreadable" and body["run_missed"] is True
+
+
 def test_a_missed_first_run_with_no_report_at_all(client) -> None:
     Path(community_files.SCHEDULER_STATE_FILE).write_text(
         json.dumps({"last_slot": "2026-12-11"}), encoding="utf-8"
