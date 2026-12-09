@@ -2174,18 +2174,22 @@ def format_scoreboard_lines(sb: Scoreboard) -> list[str]:
         second = f"Drawdown {sb.drawdown_pct:.1f}% (benchmark {sb.bench_drawdown_pct:.1f}%)"
     m = sb.mandate
     if m.state == "unmeasured":
-        third = "Mandate: not measured"
+        third = "Against the market: not measured yet"
     elif m.state == "breach" and m.leg == "beta":
-        third = f"Mandate: BREACH (beta {m.beta:.2f} over {m.beta_window} sessions, above {cfg.beta_max:.1f})"
+        third = (
+            "Against the market: OVER THE LIMIT, swings more than the market "
+            f"(beta {m.beta:.2f} over {m.beta_window} sessions, above {cfg.beta_max:.1f})"
+        )
     elif m.state == "breach":
         third = (
-            f"Mandate: BREACH (drawdown {m.dd_account:.1f}% vs {cfg.dd_multiple:.1f} x "
+            "Against the market: OVER THE LIMIT, has fallen further than the market "
+            f"(drawdown {m.dd_account:.1f}% vs {cfg.dd_multiple:.1f} x "
             f"{m.dd_benchmark:.1f}% + {cfg.dd_abs_tolerance_pts:.1f})"
         )
     elif m.beta is not None:
-        third = f"Mandate: in (beta {m.beta:.2f} over {m.beta_window} sessions)"
+        third = f"Against the market: within limits (beta {m.beta:.2f} over {m.beta_window} sessions)"
     else:
-        third = "Mandate: in (beta not measured)"
+        third = "Against the market: within limits (beta not measured)"
     lines = [first, second, third]
     if sb.legs:
         lines.append(

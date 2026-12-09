@@ -37,7 +37,7 @@ def test_the_headline_leads_with_return_drawdown_mandate() -> None:
     assert lines[:3] == [
         "NLV +1.2% vs 50/50 +0.8% (excess +0.4 pts)",
         "Drawdown 0.6% (benchmark 0.4%)",
-        "Mandate: in (beta 0.62 over 20 sessions)",
+        "Against the market: within limits (beta 0.62 over 20 sessions)",
     ]
     breach = _board(
         drawdown_pct=5.0,
@@ -45,23 +45,25 @@ def test_the_headline_leads_with_return_drawdown_mandate() -> None:
         mandate=MandateState("breach", "drawdown", None, None, 5.0, 3.0),
     )
     assert fm.format_scoreboard_lines(breach)[2] == (
-        "Mandate: BREACH (drawdown 5.0% vs 1.1 x 3.0% + 1.0)"
+        "Against the market: OVER THE LIMIT, has fallen further than the market "
+        "(drawdown 5.0% vs 1.1 x 3.0% + 1.0)"
     )
     beta = _board(mandate=MandateState("breach", "beta", 1.3, 20, 0.6, 0.4))
     assert fm.format_scoreboard_lines(beta)[2] == (
-        "Mandate: BREACH (beta 1.30 over 20 sessions, above 1.0)"
+        "Against the market: OVER THE LIMIT, swings more than the market "
+        "(beta 1.30 over 20 sessions, above 1.0)"
     )
 
 
 def test_an_unmeasured_run_says_so_and_a_negative_return_carries_a_minus() -> None:
     lines = fm.format_scoreboard_lines(Scoreboard(None, None, TODAY))
-    assert lines[0].startswith("NLV not measured") and lines[2] == "Mandate: not measured"
+    assert lines[0].startswith("NLV not measured") and lines[2] == "Against the market: not measured yet"
     down = fm.format_scoreboard_lines(_board(return_pct=-2.0, excess_pct=-2.8))
     assert down[0] == "NLV −2.0% vs 50/50 +0.8% (excess −2.8 pts)"
     no_beta = fm.format_scoreboard_lines(
         _board(mandate=MandateState("in", None, None, None, 0.6, 0.4))
     )
-    assert no_beta[2] == "Mandate: in (beta not measured)"
+    assert no_beta[2] == "Against the market: within limits (beta not measured)"
 
 
 def test_premium_is_secondary_and_labelled() -> None:
