@@ -22,6 +22,7 @@ import { todayInNewYork } from "@/features/trades/time";
 import { apiFetch } from "@/lib/api";
 import { UNKNOWN } from "@/lib/format";
 import { SYMBOL, useUrlState } from "@/lib/useUrlState";
+import { useSyncedSymbolText } from "@/lib/useSyncedSymbolText";
 import { formatMoneyCell, isStale } from "@/lib/money";
 import { shortDate } from "./format";
 import {
@@ -152,12 +153,7 @@ export function PositionsView() {
   // The typed text stays local (a multi-word search is still possible); the address holds it only while it
   // is a plausible symbol, so a reload or Back returns to the same name.
   const [urlSymbol, setUrlSymbol] = useUrlState<string>("q", SYMBOL, "");
-  const [query, setQueryText] = useState(urlSymbol);
-  const setQuery = (text: string) => {
-    setQueryText(text);
-    const sym = text.trim().toUpperCase();
-    setUrlSymbol(sym === "" || SYMBOL.test(sym) ? sym : "");
-  };
+  const [query, setQuery] = useSyncedSymbolText(urlSymbol, setUrlSymbol);
   const searchId = useId();
 
   const positions = useQuery({

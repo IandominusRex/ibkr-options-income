@@ -1,14 +1,26 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
 
-const nav = vi.hoisted(() => ({ replace: vi.fn(), params: new URLSearchParams() }));
-vi.mock("next/navigation", () => ({
+const nav = vi.hoisted(() => ({ replace: vi.fn(), params: new URLSearchParams(), listeners: new Set<() => void>() }));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
   useRouter: () => ({ replace: nav.replace }),
-  useSearchParams: () => nav.params,
+  // Reactive, so a test can change the address from outside the view (the palette's row).
+  useSearchParams: () =>
+    useSyncExternalStore(
+      (l) => {
+        nav.listeners.add(l);
+        return () => nav.listeners.delete(l);
+      },
+      () => nav.params,
+      () => nav.params,
+    ),
   usePathname: () => "/portfolio",
-}));
+  };
+});
 beforeEach(() => {
   nav.replace.mockReset();
   nav.params = new URLSearchParams();
@@ -130,5 +142,31 @@ describe("CampaignsView", () => {
     renderWithQuery(<CampaignsView />, {});
     expect(await screen.findByText("Could not load campaigns.")).toBeInTheDocument();
     expect(screen.getByText("It tries again every 30 seconds.")).toBeInTheDocument();
+  });
+});
+
+const setAddress = (q: string) =>
+  act(() => {
+    nav.params = new URLSearchParams(q);
+    nav.listeners.forEach((l) => l());
+  });
+
+describe("CampaignsView follows the address", () => {
+  it("asks for a symbol the address gains while the page is showing", async () => {
+    nav.params = new URLSearchParams("view=campaigns");
+    serve([campaign()]);
+    await screen.findByRole("heading", { name: "NVDA" });
+    setAddress("view=campaigns&symbol=BAC");
+    expect(screen.getByLabelText("Symbol")).toHaveValue("BAC");
+    await waitFor(() => expect(campaignCalls()).toContain("/portfolio/campaigns?symbol=BAC"));
+  });
+
+  it("keeps a multi-word entry that the view itself wrote as an empty address", async () => {
+    nav.params = new URLSearchParams("view=campaigns&symbol=BAC");
+    serve([campaign()]);
+    await screen.findByLabelText("Symbol");
+    fireEvent.change(screen.getByLabelText("Symbol"), { target: { value: "bac inc" } });
+    setAddress("view=campaigns");
+    expect(screen.getByLabelText("Symbol")).toHaveValue("bac inc");
   });
 });

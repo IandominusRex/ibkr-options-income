@@ -1,14 +1,26 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
 
-const nav = vi.hoisted(() => ({ replace: vi.fn(), params: new URLSearchParams() }));
-vi.mock("next/navigation", () => ({
+const nav = vi.hoisted(() => ({ replace: vi.fn(), params: new URLSearchParams(), listeners: new Set<() => void>() }));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
   useRouter: () => ({ replace: nav.replace }),
-  useSearchParams: () => nav.params,
+  // Reactive, so a test can change the address from outside the view (the palette's row).
+  useSearchParams: () =>
+    useSyncExternalStore(
+      (l) => {
+        nav.listeners.add(l);
+        return () => nav.listeners.delete(l);
+      },
+      () => nav.params,
+      () => nav.params,
+    ),
   usePathname: () => "/portfolio",
-}));
+  };
+});
 beforeEach(() => {
   nav.replace.mockReset();
   nav.params = new URLSearchParams();
@@ -302,5 +314,32 @@ describe("PositionsView", () => {
       expect(screen.getByText("MSFT · 10 shares")).toBeInTheDocument();
       expect(screen.queryByText("AAPL · 10 shares")).toBeNull();
     });
+  });
+});
+
+const setAddress = (q: string) =>
+  act(() => {
+    nav.params = new URLSearchParams(q);
+    nav.listeners.forEach((l) => l());
+  });
+
+describe("PositionsView follows the address (the palette's Your SYM positions row)", () => {
+  it("narrows to a symbol the address gains while the page is showing", async () => {
+    const bac = group("BAC", [leg({ symbol: "b", strike: 40 })]);
+    renderWithQuery(<PositionsView />, { ...base, "/portfolio/positions": positions([aapl, bac]) });
+    await screen.findByRole("heading", { name: "AAPL" });
+    setAddress("q=BAC");
+    expect(screen.getByLabelText("Search positions")).toHaveValue("BAC");
+    expect(screen.queryByRole("heading", { name: "AAPL" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "BAC" })).toBeInTheDocument();
+  });
+
+  it("keeps a multi-word search that the view itself wrote as an empty address", async () => {
+    nav.params = new URLSearchParams("q=AAPL");
+    renderWithQuery(<PositionsView />, { ...base, "/portfolio/positions": positions([aapl, ko]) });
+    await screen.findByRole("heading", { name: "AAPL" });
+    fireEvent.change(screen.getByLabelText("Search positions"), { target: { value: "nvda put" } });
+    setAddress(""); // what the replace the view just asked for does to the address
+    expect(screen.getByLabelText("Search positions")).toHaveValue("nvda put");
   });
 });

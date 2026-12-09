@@ -1,14 +1,26 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
 
-const nav = vi.hoisted(() => ({ replace: vi.fn(), params: new URLSearchParams() }));
-vi.mock("next/navigation", () => ({
+const nav = vi.hoisted(() => ({ replace: vi.fn(), params: new URLSearchParams(), listeners: new Set<() => void>() }));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
   useRouter: () => ({ replace: nav.replace }),
-  useSearchParams: () => nav.params,
+  // Reactive, so a test can change the address from outside the view (the palette's row).
+  useSearchParams: () =>
+    useSyncExternalStore(
+      (l) => {
+        nav.listeners.add(l);
+        return () => nav.listeners.delete(l);
+      },
+      () => nav.params,
+      () => nav.params,
+    ),
   usePathname: () => "/news",
-}));
+  };
+});
 beforeEach(() => {
   nav.replace.mockReset();
   nav.params = new URLSearchParams();
@@ -134,5 +146,37 @@ describe("NewsFeed", () => {
     expect(nav.replace).toHaveBeenLastCalledWith("/news", { scroll: false });
     fireEvent.change(box, { target: { value: "" } });
     expect(nav.replace).toHaveBeenLastCalledWith("/news", { scroll: false });
+  });
+});
+
+const setAddress = (q: string) =>
+  act(() => {
+    nav.params = new URLSearchParams(q);
+    nav.listeners.forEach((l) => l());
+  });
+
+describe("NewsFeed follows the address", () => {
+  it("asks for a symbol the address gains while the page is showing", async () => {
+    renderWithQuery(<NewsFeed />, {
+      "/news/feed?limit=30": { as_of: ISO, available: true, posts: [post(1, "macro_print", "CPI")] },
+      "/news/feed?symbol=NVDA&limit=30": { as_of: ISO, available: true, posts: [post(3, "ticker_move", "NVDA move")] },
+      "/news/calendar?days=7": { as_of: ISO, available: true, econ: [], earnings: [] },
+    });
+    expect(await screen.findByText("CPI")).toBeInTheDocument();
+    setAddress("symbol=NVDA");
+    expect(screen.getByLabelText("Filter by symbol")).toHaveValue("NVDA");
+    expect(await screen.findByText("NVDA move")).toBeInTheDocument();
+  });
+
+  it("keeps a multi-word entry that the view itself wrote as an empty address", async () => {
+    nav.params = new URLSearchParams("symbol=NVDA");
+    renderWithQuery(<NewsFeed />, {
+      "/news/feed": { as_of: ISO, available: true, posts: [post(1, "macro_print", "CPI")] },
+      "/news/calendar?days=7": { as_of: ISO, available: true, econ: [], earnings: [] },
+    });
+    await screen.findByText("CPI");
+    fireEvent.change(screen.getByLabelText("Filter by symbol"), { target: { value: "nvda earnings" } });
+    setAddress("");
+    expect(screen.getByLabelText("Filter by symbol")).toHaveValue("nvda earnings");
   });
 });

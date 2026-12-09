@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useId } from "react";
 import { ContractLink, TickerLink } from "@/components/nav/links";
 import type { CampaignLeg, CampaignSummary, CampaignsResponse } from "@/components/portfolio/types";
 import { Card } from "@/components/ui/Card";
@@ -16,6 +16,7 @@ import { apiFetch } from "@/lib/api";
 import { UNKNOWN } from "@/lib/format";
 import { formatMoneyCell } from "@/lib/money";
 import { SYMBOL, useUrlState } from "@/lib/useUrlState";
+import { useSyncedSymbolText } from "@/lib/useSyncedSymbolText";
 import { legTitle, threadSub } from "./campaigns";
 import { shortDate } from "./format";
 
@@ -120,12 +121,7 @@ export function CampaignsView() {
   const [status, setStatus] = useUrlState<StatusFilter>("status", STATUSES, "all");
   // The typed text stays local; the address holds it while it is a plausible symbol (or empty).
   const [urlSymbol, setUrlSymbol] = useUrlState<string>("symbol", SYMBOL, "");
-  const [symbol, setSymbolText] = useState(urlSymbol);
-  const setSymbol = (text: string) => {
-    setSymbolText(text);
-    const t = text.trim().toUpperCase();
-    setUrlSymbol(t === "" || SYMBOL.test(t) ? t : "");
-  };
+  const [symbol, setSymbol] = useSyncedSymbolText(urlSymbol, setUrlSymbol);
   const symbolId = useId();
   const sym = symbol.trim().toUpperCase();
 
