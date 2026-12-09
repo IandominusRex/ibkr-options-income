@@ -430,6 +430,20 @@ acted" can name a refusal day for an Off switch. No browser walk or design revie
 
 ---
 
+## Built (web wayfinding, Section G — 2026-12-09: the Weekly candidates page)
+
+`GET /community/candidates` (`src/api/community_files.py`, `routers/community.py`, `models/community.py`: read-only,
+owner-only, plain JSON, imports no `src.community`), each name's `group` stored in the run file by the scan, the page
+`/research/candidates` (`web/features/community/`), a summary card on Research, a row on More, a palette entry, a link
+from the stock page's not-found state, and Universe's `?add=SYM&list=` which only prefills the add field (nothing is
+picked or sent). Plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 33-37. **Known
+limitations:** the page is built against synthetic fixtures only: **the first real report is still to be checked** against
+`reports/community-<day>.md` (Task 37 Step 4, after the merge, when a populated report exists; the 11 December run may
+find no names). No browser walk or design review ran (Task 39's). The "Too few people" list is plain text, since the scan
+does not say whether research knows those names.
+
+---
+
 ## Built (2026-12-08 — the weekly community ticker scan, report only)
 
 `src/community/` + `scripts/run_community.py` (`SETUP.md` §24, `ARCHITECTURE.md` `src/community/`).

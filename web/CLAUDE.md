@@ -171,6 +171,8 @@ app/                App Router pages and the root layout
                     features/research/ResearchPage (the title with Search, which calls
                     lib/search.ts `openSearch` to open the shell's one palette, and a Universe
                     link; Top opportunities; then Your watchlist and the Sectors card).
+  research/candidates/  Web wayfinding Section G: the Weekly candidates page (`/research/candidates`); page.tsx wraps
+                    features/community/CandidatesPage in a Suspense (the chips live in `?show=`), layout.tsx holds the title.
   research/universe/  (moved from universe/; `/universe` redirects here) Universe page; since web overhaul
                     Part 6 page.tsx only mounts features/universe/UniversePage (a back link to Research,
                     one card per list, two columns from 1024px, loading and failure in words). What
@@ -778,7 +780,11 @@ features/
                     frame around components/news/ (see app/news above).
   explain/          Web overhaul Part 7: ExplainPage and PARTS, How it works as seven static cards, each
                     with "See it on" links that must be in features/search/pages.ts (a test holds it).
-  universe/         Web overhaul Part 6: UniversePage (see app/research/universe above).
+  universe/         Web overhaul Part 6: UniversePage (see app/research/universe above). Since Section G it reads
+                    `?add=` and `?list=` and only prefills the matching list's add field.
+  community/        Web wayfinding Section G: CandidatesPage (read-only, over GET /community/candidates through
+                    useCandidates, key ["community","candidates"]), CandidatesCard (Research's summary), candidates.ts
+                    (pure wording and grouping), fixtures.ts (synthetic, labelled). It submits no command.
   stock-value/      The value book's view of one name on the stock page (value book Part 6, Section G).
                     ValueBlock (react-query on GET /value/{symbol}, key ["value","ticker",SYMBOL]:
                     the verdict per list first, then BusinessBlock, WorthBlock and SizeBlock for the spec's

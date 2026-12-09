@@ -1873,6 +1873,26 @@ The manual order form's two reads (Run 2 foundations Task 23). Read-only and own
 `s10_target2_pct`, and `used_points`, `left_points`, `measured_at`, `intent_id` read from the newest buy intent that
 carries a stored measurement (the API cannot measure the book itself). All four are `null` before the first check.
 
+### `GET /community/candidates`
+
+The weekly community scan's newest readable report (web wayfinding Section G, 2026-12-09). Read-only and owner-only
+(`src/api/routers/community.py`); it reads `data/community/runs/community-<day>.json` and
+`data/community_scheduler_state.json` as plain JSON through `src/api/community_files.py` and never imports
+`src.community`. It answers **200 for every readable or unreadable case**, with a `state`; unknown is `null`, never `0`.
+
+**Response — `CandidatesResponse`:** `as_of`; `enabled` (`community.enabled`); `schedule` (the slot, `next_due_et`);
+`state` (`ok`, `never_run`, `unreadable`: files exist but none opens as a report); `stale` (the newest readable report is
+older than a week plus `community.max_wait_days`); `run_missed` (a slot was spawned after the newest report and wrote none,
+past `run_timeout_minutes`); `age_days`; `unreadable_newer` (days of newer files that did not read); `run`
+(`null` unless `ok`: `day`, `generated_at`, `since`, `market_open`, `account_known`, `claude_status`, `notes`,
+`sources` with a read status each, `screen` (`null` when it did not run), `below_bar`, and `tickers`).
+
+**Each ticker:** `symbol`, `group` (`consider`, `differ`, `watch`, `skip`, `too_risky`, `mine` or `null` for a file written
+before the field), `new`, the people and source counts, Python's `baseline` verdict and reasons, Claude's view (`verdict`,
+`reason`, `status`), the figures (`facts`: price, put strike and delta, implied and realised volatility, spread, open
+interest, cash set aside, earnings), and, computed here and not on the page, `known_to_research`, `lists_now`,
+`sector_tag_now` and `addable` (per list, with the reason when not). Nothing here reaches an order or a gate.
+
 ### `GET /envelope`
 
 The risk envelope as the trading process last measured it. Read-only and owner-only

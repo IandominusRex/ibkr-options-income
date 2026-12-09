@@ -1259,6 +1259,23 @@ overhaul Part 6) on the Stock page's frame.
   a higher low, at least 10 sessions after the last, and passes the value gate again first."). No new
   token, colour, font, radius or elevation.
 
+### Weekly candidates
+Read. `/research/candidates`, added 2026-12-09 (web wayfinding Section G) on the Research and Universe frames; an extension of the
+ratified system, so no workshop and no new token, colour, font, radius or elevation. THESIS: names the weekly community scan
+found worth a look, and which of them the operator might add, with nothing here able to add one.
+- **FIRST VIEWPORT:** a trail back to Research, the title "Weekly candidates", one muted line ("Names worth a look, checked once a
+  week from the market and options forums. This page changes nothing: you decide, on Universe."), one status line ("Ran Fri 11
+  Dec, 3 days ago. 2 of 3 sources read. Market screen checked 60 of 412."), then notes and the chips.
+- **FORM:** chips in the address (`?show=`): Worth considering (default), Differs from Claude, Watch, Not a fit, Already on a list,
+  Too few people, each with its count. A card per name, two columns from 1024px: the ticker (a link to its stock page only when
+  research knows it), "New this week" and "Leveraged fund" words, why it surfaced, Python's verdict as a status word (the flag
+  tone only for Too risky), Claude's view labelled and hatched n/a when it gave none, mono figure lines, a closed "Every check",
+  and two secondary pills, "Stock page" and "Add on Universe". The Universe link is never lime and never reads as an approval;
+  a sector warning sits directly above it, and a name that cannot be added shows a sentence in its place.
+- **STATES, in words:** never run, off, out of date and did not finish (flag words), nothing readable, nothing passed this week.
+- **Reached from:** a summary card on Research, a row in More, the search palette, the stock page's not-found state, and a line
+  under Universe's title. No browser inspection has run (Task 39's).
+
 ### Universe
 Read and Operate. The names the scan covers, recomposed 2026-11-06 (web overhaul Part 6) on the Stock page's frame.
 - **FIRST VIEWPORT:** a back link to Research, the title "Universe" (24px, 800) and one muted line ("The names
@@ -1273,6 +1290,9 @@ Read and Operate. The names the scan covers, recomposed 2026-11-06 (web overhaul
   "Dip-watch" as neutral status words on Would own, "Strike band 0.85", and a quiet Remove. An override keeps its
   badge (who and when, and Revert) under the row, and a removed base name stays listed, struck through. A
   failed command is a sentence, never red.
+- **`?add=` and `?list=` (2026-12-09, Section G):** coming from Weekly candidates, the name is typed into that list's add field, the field is
+  focused and scrolled to, and the search runs; nothing is picked, no dialog opens and no command is sent until the operator acts.
+  A `list` other than Watchlist or Would own reads as the Watchlist.
 - **Safety, unchanged:** adding to Would own opens the existing confirmation, which names the cash-secured put
   and the assignment; Watchlist adds at once; every change is a command with its receipt. `sectors` stays
   file-only, so nothing here reaches the concentration limits.
@@ -1371,7 +1391,7 @@ overhaul Part 5) on the Position page's frame.
   entry.
 
 ### More
-Read and Operate. Six groups, each under a small muted heading: Look things up (Search, Research, Universe, News), Records (Ledger, statement import), Learn (How it works, What Claude knows), Bot (the bot card), Settings (Theme, the monthly income target) and System (system status, Credits). The Value book has no row: it has no page of its own (its candidates lead Research, and each name's file is on its stock page).
+Read and Operate. Six groups, each under a small muted heading: Look things up (Search, Research, Universe, Weekly candidates, News), Records (Ledger, statement import), Learn (How it works, What Claude knows), Bot (the bot card), Settings (Theme, the monthly income target) and System (system status, Credits). The Value book has no row: it has no page of its own (its candidates lead Research, and each name's file is on its stock page).
 
 ### What Claude knows
 Read. Dials as the project default; the only thing that moves is a disclosure. Added 2026-10-22 for
@@ -1493,6 +1513,10 @@ sibling keys; re-run the check after edits.
 
 ## Decision Log
 
+- 2026-12-09: **Web wayfinding, Section G: Weekly candidates** (plan Tasks 33-37). Extends the ratified system, so no workshop
+  and no new token, colour, radius or shadow. A read-only page over the weekly community scan; the add is a link to Universe's
+  prefilled add field and never lime; `addable` is computed by the API, not the page; a summary card on Research, a row on More,
+  a palette entry. Skip and Too risky share the "Not a fit" chip. Browser inspection and the finish review are Task 39's.
 - 2026-12-09: **Web wayfinding, Section F: plain English** (plan Tasks 27-32). Extends the ratified system, so no
   workshop and no new token, colour, radius or shadow. New primitives `Term` and `Caption`, the dotted-underline cue
   on an explained stub line, one glossary (`features/explain/glossary.ts`, every entry naming its `source`), Home's

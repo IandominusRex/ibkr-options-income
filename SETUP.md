@@ -3100,6 +3100,24 @@ Check Reddit's own pages before relying on these dates; this was written from pr
   prices, not about the company.
 * Ticker reading is rule-based: lower-case names are missed, and some posts will be misread.
 
+### The Weekly candidates page
+
+The console shows the newest report at **Research, Weekly candidates** (also in More and in search). It is read-only:
+it changes nothing, and "Add on Universe" is a link to the Universe page with the name typed into the add field, where
+you still pick and confirm. Names are grouped Worth considering, Differs from Claude, Watch, Not a fit (skip and too
+risky), Already on a list, and Too few people. Each card shows why it surfaced, Python's verdict, Claude's view
+(a reason, or "n/a" with the status when Claude gave none) and the figures; "Every check" lists the rules.
+
+What the top line says:
+
+| State | Meaning | What to do |
+|---|---|---|
+| Names listed, "Ran Fri 11 Dec" | The newest report was read | Nothing |
+| "Out of date" | The newest report is older than a week plus `community.max_wait_days` | Check `./ibkr logs community` |
+| "Did not finish" | A run was started after the newest report and wrote none | Read the log; run by hand if wanted |
+| "Never run" | No report file yet (or the check is off) | Set `community.enabled: true`, or run once by hand |
+| "No weekly report could be read" | Report files exist but none opens as a report | Delete or re-run the damaged file |
+
 ### Commands
 
 | Command | What it does |
@@ -3116,6 +3134,7 @@ Check Reddit's own pages before relying on these dates; this was written from pr
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
+| Weekly candidates page says "Out of date" or "Did not finish" | The Friday run did not start or stopped before it wrote its report | `./ibkr logs community`; run `python -m scripts.run_community` by hand |
 | Community report has no screened names ("The market screen did not run") | It ran outside US market hours or in the first half hour (by hand, or a catch-up after `max_wait_days`), or Yahoo's price download failed (the note says which) | Run `python -m scripts.run_community` while the market is open |
 | Community report says "Options could not be read for N screened names" | Yahoo limited or refused some option requests | Nothing to do: those names get another turn next run. If it is most of them every week, lower `community.screen.max_checks` or raise `request_pause_seconds` |
 | `./ibkr paste` says no name being sold was found | The copied text names no ticker in a sentence about selling puts, covered calls or the wheel | Copy the part of the page with the trades, or type the names with `--symbols` |
