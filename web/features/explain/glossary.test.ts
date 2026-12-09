@@ -30,6 +30,12 @@ describe("the glossary's own rules (spec 2026-12-09 section 8.3)", () => {
     expect(new Set(slugs).size).toBe(slugs.length);
   });
 
+  it("the stacking limit quotes no config number (same_day_fills is the operator's to change)", () => {
+    const short = glossaryEntry("stacking-limit")?.short ?? "";
+    expect(short).toContain("a set number sent today");
+    expect(short).not.toMatch(/\b(two|three|four|five|\d+)\b/i);
+  });
+
   it("finds an entry and its anchor", () => {
     expect(glossaryEntry("drawdown")?.label).toBe("Fall from its high");
     expect(glossaryEntry("nothing")).toBeUndefined();

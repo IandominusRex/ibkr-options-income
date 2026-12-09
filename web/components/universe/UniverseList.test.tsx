@@ -195,7 +195,8 @@ describe("UniverseList, the tags and the strike band are explained", () => {
     withClient(<UniverseList list={list({ name: "would_own", overridable: true, entries })} sectors={{}} strikeBands={{ NVDA: 0.45 }} />);
     const text = screen.getByTestId("universe-list-would_own").textContent ?? "";
     expect(text).toContain("Strike band 0.45");
-    expect(text).toContain("how far either side of the price the scan looks for strikes, as a fraction");
+    expect(text).toContain("how far either side of the price the scan looks for strikes, as a decimal share of the price");
+    expect(text).not.toContain("means 45%"); // no example that repeats a value held in universe.yaml
     cleanup();
     withClient(<UniverseList list={list({ name: "would_own", overridable: true, entries })} sectors={{}} strikeBands={{}} />);
     expect(screen.getByTestId("universe-list-would_own").textContent).not.toContain("how far either side");

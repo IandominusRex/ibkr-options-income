@@ -42,7 +42,12 @@ export function ProposalCard({
 }: {
   approval: ApprovalSummary;
   onReview: (a: ApprovalSummary) => void;
-  /** The Trades view this card sits in, as a `tradesReturnQuery`, so Back from Details returns to it. Home passes none. */
+  /**
+   * The Trades view this card sits in, as a `tradesReturnQuery`. Nothing reads the `?view=history&day=` it
+   * carries now (the trail returns to the day); it stays only until the operator's walk W1 confirms Back
+   * restores the day, then Task 17 Step 2 removes `tradesReturnQuery`, `viewReturnQuery` and `detailHref`'s
+   * query. Home passes none.
+   */
   detailQuery?: string;
 }) {
   const titleId = useId();

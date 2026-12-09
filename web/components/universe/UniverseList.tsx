@@ -80,7 +80,7 @@ export function UniverseList({
       )}
       {list.entries.some((e) => strikeBands[e.symbol] != null) && (
         <Caption>
-          Strike band: how far either side of the price the scan looks for strikes, as a fraction. 0.45 means 45% each way.
+          Strike band: how far either side of the price the scan looks for strikes, as a decimal share of the price, not a percent.
         </Caption>
       )}
       {!list.overridable && (

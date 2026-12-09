@@ -95,7 +95,7 @@ export const GLOSSARY: readonly GlossaryEntry[] = [
     label: "Stacking limit",
     aka: "stacking rule",
     short:
-      "Stops puts piling up: halves or blocks a new put when the name has a put expiring soon, an in-the-money put, two puts sent today or a deep loss.",
+      "Stops puts piling up: halves or blocks a put when the name has a put expiring soon, one in the money, a set number sent today or a deep loss.",
     source: "SETUP.md:2411-2418",
   },
   {
