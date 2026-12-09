@@ -85,6 +85,7 @@ _STR_RESOLVERS = {
 }
 # ... or a Path
 _PATH_RESOLVERS = {
+    "src.api.community_files._resolve_dir": "community",
     "src.common.benchmark_view._path": "research.db",
     "src.common.brief_view._path": "mastermind.db",
     "src.community.store._resolve_dir": "community",
@@ -95,6 +96,7 @@ _PATH_RESOLVERS = {
 }
 # files and report folders held in a module attribute
 _FILE_ATTRIBUTES = {
+    "src.api.community_files.SCHEDULER_STATE_FILE": "community_scheduler_state.json",
     "src.analytics.sentiment._HISTORY_FILE": "sentiment_history.json",
     "src.api.routers.claude_context._EPISODE_REPORT_DIR": "episode_reports",
     # the news chart folder is a relative setting resolved under each module's ROOT

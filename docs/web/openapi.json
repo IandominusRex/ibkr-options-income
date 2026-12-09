@@ -4316,6 +4316,33 @@
         ]
       }
     },
+    "/community/candidates": {
+      "get": {
+        "tags": [
+          "community"
+        ],
+        "summary": "Candidates",
+        "description": "The newest readable weekly report, and how the weekly check stands.",
+        "operationId": "candidates_community_candidates_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidatesResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/commands": {
       "post": {
         "tags": [
@@ -6446,6 +6473,83 @@
         ],
         "title": "CampaignsResponse"
       },
+      "CandidatesResponse": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/CommunityScheduleOut"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "never_run",
+              "unreadable"
+            ],
+            "title": "State"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          },
+          "run_missed": {
+            "type": "boolean",
+            "title": "Run Missed",
+            "default": false
+          },
+          "age_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Days"
+          },
+          "unreadable_newer": {
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "type": "array",
+            "title": "Unreadable Newer"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommunityRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "enabled",
+          "schedule",
+          "state",
+          "stale",
+          "run_missed",
+          "age_days",
+          "unreadable_newer",
+          "run"
+        ],
+        "title": "CandidatesResponse"
+      },
       "CategoryPayload": {
         "properties": {
           "category": {
@@ -7076,6 +7180,855 @@
         ],
         "title": "CommandStatus",
         "description": "The status of a command, returned by ``GET /commands/{id}`` and ``POST /commands``.\n\n``confirm_token`` is present only while a live-mode order-reaching intent is\nawaiting its second confirmation (\u00a74.6). It is returned so the owner \u2014 the\nonly role that can reach these routes \u2014 can supply it back via\n``POST /commands/{id}/confirm``; it is cleared the moment the command is\nconfirmed or expired, and is absent in paper mode entirely."
+      },
+      "CommunityAddableOut": {
+        "properties": {
+          "watchlist": {
+            "type": "boolean",
+            "title": "Watchlist"
+          },
+          "would_own": {
+            "type": "boolean",
+            "title": "Would Own"
+          },
+          "reason_not": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "not_in_research",
+                  "reserved",
+                  "index"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Not"
+          }
+        },
+        "type": "object",
+        "required": [
+          "watchlist",
+          "would_own",
+          "reason_not"
+        ],
+        "title": "CommunityAddableOut",
+        "description": "Whether the console's Universe page can add the name to a list, worked out here."
+      },
+      "CommunityBelowBarOut": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "people": {
+            "type": "integer",
+            "title": "People",
+            "default": 0
+          },
+          "mentions": {
+            "type": "integer",
+            "title": "Mentions",
+            "default": 0
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "people",
+          "mentions",
+          "sources"
+        ],
+        "title": "CommunityBelowBarOut"
+      },
+      "CommunityClaudeOut": {
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "ADD",
+              "WATCH",
+              "SKIP",
+              "TOO_RISKY"
+            ],
+            "title": "Verdict"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "verdict",
+          "reason"
+        ],
+        "title": "CommunityClaudeOut"
+      },
+      "CommunityFactsOut": {
+        "properties": {
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "market_cap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Cap"
+          },
+          "dollar_volume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dollar Volume"
+          },
+          "realized_vol_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Vol Pct"
+          },
+          "max_daily_move_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Daily Move Pct"
+          },
+          "below_high_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Below High Pct"
+          },
+          "next_earnings": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Earnings"
+          },
+          "days_to_earnings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days To Earnings"
+          },
+          "has_options": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Options"
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "dte": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dte"
+          },
+          "put_strike": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Put Strike"
+          },
+          "put_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Put Delta"
+          },
+          "iv_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iv Pct"
+          },
+          "iv_rv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iv Rv"
+          },
+          "spread_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread Pct"
+          },
+          "open_interest": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Interest"
+          },
+          "option_volume": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Option Volume"
+          },
+          "collateral_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collateral Usd"
+          },
+          "collateral_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collateral Pct"
+          },
+          "risk_units_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Units Pct"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sector",
+          "industry",
+          "category",
+          "price",
+          "market_cap",
+          "dollar_volume",
+          "realized_vol_pct",
+          "max_daily_move_pct",
+          "below_high_pct",
+          "next_earnings",
+          "days_to_earnings",
+          "has_options",
+          "expiry",
+          "dte",
+          "put_strike",
+          "put_delta",
+          "iv_pct",
+          "iv_rv",
+          "spread_pct",
+          "open_interest",
+          "option_volume",
+          "collateral_usd",
+          "collateral_pct",
+          "risk_units_pct",
+          "notes"
+        ],
+        "title": "CommunityFactsOut",
+        "description": "Every measurement the scan took of one name; each is ``None`` when it could not be."
+      },
+      "CommunityRunOut": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Since"
+          },
+          "market_open": {
+            "type": "boolean",
+            "title": "Market Open",
+            "default": false
+          },
+          "account_known": {
+            "type": "boolean",
+            "title": "Account Known",
+            "default": false
+          },
+          "claude_status": {
+            "type": "string",
+            "title": "Claude Status",
+            "default": ""
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/CommunitySourceOut"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "screen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommunityScreenOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "below_bar": {
+            "items": {
+              "$ref": "#/components/schemas/CommunityBelowBarOut"
+            },
+            "type": "array",
+            "title": "Below Bar"
+          },
+          "tickers": {
+            "items": {
+              "$ref": "#/components/schemas/CommunityTickerOut"
+            },
+            "type": "array",
+            "title": "Tickers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "generated_at",
+          "since",
+          "market_open",
+          "account_known",
+          "claude_status",
+          "notes",
+          "sources",
+          "screen",
+          "below_bar",
+          "tickers"
+        ],
+        "title": "CommunityRunOut"
+      },
+      "CommunityScheduleOut": {
+        "properties": {
+          "run_day": {
+            "type": "string",
+            "title": "Run Day"
+          },
+          "run_time_et": {
+            "type": "string",
+            "title": "Run Time Et"
+          },
+          "next_due_et": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due Et"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_day",
+          "run_time_et",
+          "next_due_et"
+        ],
+        "title": "CommunityScheduleOut"
+      },
+      "CommunityScreenOut": {
+        "properties": {
+          "pool": {
+            "type": "integer",
+            "title": "Pool"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "checked": {
+            "type": "integer",
+            "title": "Checked"
+          },
+          "dropped": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Dropped"
+          },
+          "unread": {
+            "type": "integer",
+            "title": "Unread",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "pool",
+          "passed",
+          "checked",
+          "dropped",
+          "unread"
+        ],
+        "title": "CommunityScreenOut"
+      },
+      "CommunitySourceOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "partial",
+              "skipped",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          },
+          "posts": {
+            "type": "integer",
+            "title": "Posts",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "status",
+          "note",
+          "posts"
+        ],
+        "title": "CommunitySourceOut"
+      },
+      "CommunityTickerOut": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": ""
+          },
+          "is_etf": {
+            "type": "boolean",
+            "title": "Is Etf",
+            "default": false
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "consider",
+                  "differ",
+                  "watch",
+                  "skip",
+                  "too_risky",
+                  "mine"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "why": {
+            "$ref": "#/components/schemas/CommunityWhyOut"
+          },
+          "python": {
+            "$ref": "#/components/schemas/CommunityVerdictOut"
+          },
+          "claude": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommunityClaudeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "facts": {
+            "$ref": "#/components/schemas/CommunityFactsOut"
+          },
+          "lists_at_run": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lists At Run"
+          },
+          "lists_now": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lists Now"
+          },
+          "suggested_lists": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggested Lists"
+          },
+          "suggested_sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Sector"
+          },
+          "sector_tag_now": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector Tag Now"
+          },
+          "addable": {
+            "$ref": "#/components/schemas/CommunityAddableOut"
+          },
+          "reserved": {
+            "type": "boolean",
+            "title": "Reserved",
+            "default": false
+          },
+          "leveraged": {
+            "type": "boolean",
+            "title": "Leveraged",
+            "default": false
+          },
+          "option_income_fund": {
+            "type": "boolean",
+            "title": "Option Income Fund",
+            "default": false
+          },
+          "known_to_research": {
+            "type": "boolean",
+            "title": "Known To Research",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "is_etf",
+          "group",
+          "why",
+          "python",
+          "claude",
+          "facts",
+          "lists_at_run",
+          "lists_now",
+          "suggested_lists",
+          "suggested_sector",
+          "sector_tag_now",
+          "addable",
+          "reserved",
+          "leveraged",
+          "option_income_fund",
+          "known_to_research"
+        ],
+        "title": "CommunityTickerOut"
+      },
+      "CommunityVerdictOut": {
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "ADD",
+              "WATCH",
+              "SKIP",
+              "TOO_RISKY"
+            ],
+            "title": "Verdict"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verdict",
+          "reasons",
+          "notes"
+        ],
+        "title": "CommunityVerdictOut"
+      },
+      "CommunityWhyOut": {
+        "properties": {
+          "from_screen": {
+            "type": "boolean",
+            "title": "From Screen",
+            "default": false
+          },
+          "put_people": {
+            "type": "integer",
+            "title": "Put People",
+            "default": 0
+          },
+          "call_people": {
+            "type": "integer",
+            "title": "Call People",
+            "default": 0
+          },
+          "wheel_people": {
+            "type": "integer",
+            "title": "Wheel People",
+            "default": 0
+          },
+          "selling_people": {
+            "type": "integer",
+            "title": "Selling People",
+            "default": 0
+          },
+          "people": {
+            "type": "integer",
+            "title": "People",
+            "default": 0
+          },
+          "pasted_pages": {
+            "type": "integer",
+            "title": "Pasted Pages",
+            "default": 0
+          },
+          "pasted_kinds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pasted Kinds"
+          },
+          "added_by_you": {
+            "type": "boolean",
+            "title": "Added By You",
+            "default": false
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "new_this_week": {
+            "type": "boolean",
+            "title": "New This Week",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_screen",
+          "put_people",
+          "call_people",
+          "wheel_people",
+          "selling_people",
+          "people",
+          "pasted_pages",
+          "pasted_kinds",
+          "added_by_you",
+          "sources",
+          "new_this_week"
+        ],
+        "title": "CommunityWhyOut"
       },
       "ConfirmRequest": {
         "properties": {

@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from src.api.routers import (
     claude_context,
     commands,
+    community,
     discretionary,
     envelope,
     ledger,
@@ -74,5 +75,6 @@ def create_app() -> FastAPI:
     app.include_router(envelope.router)
     app.include_router(discretionary.router)
     app.include_router(scoreboard.router)
+    app.include_router(community.router)
     app.include_router(commands.router)
     return app

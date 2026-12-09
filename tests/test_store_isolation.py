@@ -116,6 +116,10 @@ RESOLVERS: dict[str, Callable[[], object]] = {
     "episode reports (writer)": _episode_reports_writer,
     "claim audit samples": _claim_audit_samples,
     "community scan folder": _attr("src.community.store", "_resolve_dir"),
+    "community scan folder (api)": _attr("src.api.community_files", "_resolve_dir"),
+    "community scheduler state (api)": _attr(
+        "src.api.community_files", "SCHEDULER_STATE_FILE", call=False
+    ),
 }
 
 
@@ -201,6 +205,7 @@ KNOWN_DATA_SETTINGS = {
 }
 KNOWN_DATA_MODULES = {
     "src/analytics/sentiment.py",
+    "src/api/community_files.py",
     "src/api/routers/claude_context.py",
     "src/claude/eval/episode_report.py",
     "src/common/config.py",  # the settings' defaults, listed above

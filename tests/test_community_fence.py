@@ -133,3 +133,30 @@ def test_only_the_analyst_reaches_claude_and_there_is_no_local_model() -> None:
     assert users == ["analyst.py"]
     for path in _modules():
         assert "run_ollama" not in path.read_text(encoding="utf-8"), path.name
+
+
+def test_the_api_reader_imports_only_config_and_the_standard_library() -> None:
+    """The console's window on the run files (``src/api/community_files.py``) may not import the
+    scan: it reads the files as plain JSON. Its imports are ``__future__``, the standard library and
+    ``src.common.config``, and nothing else, so importing it loads none of the scan or the trading
+    path."""
+    reader = ROOT / "src" / "api" / "community_files.py"
+    offenders = sorted(
+        module
+        for module in _imports(reader)
+        if module != "src.common.config"
+        and not module.startswith("src.common.config.")
+        and module.split(".")[0] not in sys.stdlib_module_names
+        and module != "__future__"
+    )
+    assert not offenders, offenders
+    assert "src.common.config" in _imports(reader)
+
+
+def test_the_api_reader_writes_nothing() -> None:
+    text = (ROOT / "src" / "api" / "community_files.py").read_text(encoding="utf-8")
+    assert not [
+        ln
+        for ln in text.splitlines()
+        if "write_text(" in ln or "write_bytes(" in ln or re.search(r"\bopen\(", ln)
+    ]

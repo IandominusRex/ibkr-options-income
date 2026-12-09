@@ -1529,6 +1529,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/community/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Candidates
+         * @description The newest readable weekly report, and how the weekly check stands.
+         */
+        get: operations["candidates_community_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/commands": {
         parameters: {
             query?: never;
@@ -2331,6 +2351,37 @@ export interface components {
             /** Campaigns */
             campaigns: components["schemas"]["CampaignSummary"][];
         };
+        /** CandidatesResponse */
+        CandidatesResponse: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Enabled */
+            enabled: boolean;
+            schedule: components["schemas"]["CommunityScheduleOut"];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ok" | "never_run" | "unreadable";
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /**
+             * Run Missed
+             * @default false
+             */
+            run_missed: boolean;
+            /** Age Days */
+            age_days: number | null;
+            /** Unreadable Newer */
+            unreadable_newer: string[];
+            run: components["schemas"]["CommunityRunOut"] | null;
+        };
         /** CategoryPayload */
         CategoryPayload: {
             /** Category */
@@ -2626,6 +2677,309 @@ export interface components {
             created_at: string;
             /** Applied At */
             applied_at?: string | null;
+        };
+        /**
+         * CommunityAddableOut
+         * @description Whether the console's Universe page can add the name to a list, worked out here.
+         */
+        CommunityAddableOut: {
+            /** Watchlist */
+            watchlist: boolean;
+            /** Would Own */
+            would_own: boolean;
+            /** Reason Not */
+            reason_not: ("not_in_research" | "reserved" | "index") | null;
+        };
+        /** CommunityBelowBarOut */
+        CommunityBelowBarOut: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * People
+             * @default 0
+             */
+            people: number;
+            /**
+             * Mentions
+             * @default 0
+             */
+            mentions: number;
+            /** Sources */
+            sources: string[];
+        };
+        /** CommunityClaudeOut */
+        CommunityClaudeOut: {
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "ADD" | "WATCH" | "SKIP" | "TOO_RISKY";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /**
+         * CommunityFactsOut
+         * @description Every measurement the scan took of one name; each is ``None`` when it could not be.
+         */
+        CommunityFactsOut: {
+            /** Sector */
+            sector: string | null;
+            /** Industry */
+            industry: string | null;
+            /** Category */
+            category: string | null;
+            /** Price */
+            price: number | null;
+            /** Market Cap */
+            market_cap: number | null;
+            /** Dollar Volume */
+            dollar_volume: number | null;
+            /** Realized Vol Pct */
+            realized_vol_pct: number | null;
+            /** Max Daily Move Pct */
+            max_daily_move_pct: number | null;
+            /** Below High Pct */
+            below_high_pct: number | null;
+            /** Next Earnings */
+            next_earnings: string | null;
+            /** Days To Earnings */
+            days_to_earnings: number | null;
+            /** Has Options */
+            has_options: boolean | null;
+            /** Expiry */
+            expiry: string | null;
+            /** Dte */
+            dte: number | null;
+            /** Put Strike */
+            put_strike: number | null;
+            /** Put Delta */
+            put_delta: number | null;
+            /** Iv Pct */
+            iv_pct: number | null;
+            /** Iv Rv */
+            iv_rv: number | null;
+            /** Spread Pct */
+            spread_pct: number | null;
+            /** Open Interest */
+            open_interest: number | null;
+            /** Option Volume */
+            option_volume: number | null;
+            /** Collateral Usd */
+            collateral_usd: number | null;
+            /** Collateral Pct */
+            collateral_pct: number | null;
+            /** Risk Units Pct */
+            risk_units_pct: number | null;
+            /** Notes */
+            notes: string[];
+        };
+        /** CommunityRunOut */
+        CommunityRunOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Market Open
+             * @default false
+             */
+            market_open: boolean;
+            /**
+             * Account Known
+             * @default false
+             */
+            account_known: boolean;
+            /**
+             * Claude Status
+             * @default
+             */
+            claude_status: string;
+            /** Notes */
+            notes: string[];
+            /** Sources */
+            sources: components["schemas"]["CommunitySourceOut"][];
+            screen: components["schemas"]["CommunityScreenOut"] | null;
+            /** Below Bar */
+            below_bar: components["schemas"]["CommunityBelowBarOut"][];
+            /** Tickers */
+            tickers: components["schemas"]["CommunityTickerOut"][];
+        };
+        /** CommunityScheduleOut */
+        CommunityScheduleOut: {
+            /** Run Day */
+            run_day: string;
+            /** Run Time Et */
+            run_time_et: string;
+            /** Next Due Et */
+            next_due_et: string | null;
+        };
+        /** CommunityScreenOut */
+        CommunityScreenOut: {
+            /** Pool */
+            pool: number;
+            /** Passed */
+            passed: number;
+            /** Checked */
+            checked: number;
+            /** Dropped */
+            dropped: {
+                [key: string]: number;
+            };
+            /**
+             * Unread
+             * @default 0
+             */
+            unread: number;
+        };
+        /** CommunitySourceOut */
+        CommunitySourceOut: {
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "partial" | "skipped" | "failed";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Posts
+             * @default 0
+             */
+            posts: number;
+        };
+        /** CommunityTickerOut */
+        CommunityTickerOut: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Is Etf
+             * @default false
+             */
+            is_etf: boolean;
+            /** Group */
+            group: ("consider" | "differ" | "watch" | "skip" | "too_risky" | "mine") | null;
+            why: components["schemas"]["CommunityWhyOut"];
+            python: components["schemas"]["CommunityVerdictOut"];
+            claude: components["schemas"]["CommunityClaudeOut"] | null;
+            facts: components["schemas"]["CommunityFactsOut"];
+            /** Lists At Run */
+            lists_at_run: string[];
+            /** Lists Now */
+            lists_now: string[];
+            /** Suggested Lists */
+            suggested_lists: string[];
+            /** Suggested Sector */
+            suggested_sector: string | null;
+            /** Sector Tag Now */
+            sector_tag_now: string | null;
+            addable: components["schemas"]["CommunityAddableOut"];
+            /**
+             * Reserved
+             * @default false
+             */
+            reserved: boolean;
+            /**
+             * Leveraged
+             * @default false
+             */
+            leveraged: boolean;
+            /**
+             * Option Income Fund
+             * @default false
+             */
+            option_income_fund: boolean;
+            /**
+             * Known To Research
+             * @default false
+             */
+            known_to_research: boolean;
+        };
+        /** CommunityVerdictOut */
+        CommunityVerdictOut: {
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "ADD" | "WATCH" | "SKIP" | "TOO_RISKY";
+            /** Reasons */
+            reasons: string[];
+            /** Notes */
+            notes: string[];
+        };
+        /** CommunityWhyOut */
+        CommunityWhyOut: {
+            /**
+             * From Screen
+             * @default false
+             */
+            from_screen: boolean;
+            /**
+             * Put People
+             * @default 0
+             */
+            put_people: number;
+            /**
+             * Call People
+             * @default 0
+             */
+            call_people: number;
+            /**
+             * Wheel People
+             * @default 0
+             */
+            wheel_people: number;
+            /**
+             * Selling People
+             * @default 0
+             */
+            selling_people: number;
+            /**
+             * People
+             * @default 0
+             */
+            people: number;
+            /**
+             * Pasted Pages
+             * @default 0
+             */
+            pasted_pages: number;
+            /** Pasted Kinds */
+            pasted_kinds: string[];
+            /**
+             * Added By You
+             * @default false
+             */
+            added_by_you: boolean;
+            /** Sources */
+            sources: string[];
+            /**
+             * New This Week
+             * @default false
+             */
+            new_this_week: boolean;
         };
         /** ConfirmRequest */
         ConfirmRequest: {
@@ -9339,6 +9693,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScoreboardOut"];
+                };
+            };
+        };
+    };
+    candidates_community_candidates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidatesResponse"];
                 };
             };
         };
