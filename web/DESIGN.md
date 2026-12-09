@@ -637,6 +637,30 @@ because colour alone must not say "link"; a link that is a whole row ends in a c
 button is a pill: secondary (sage) for a place to go, lime only for the primary act on the page. Ticker, contract,
 proposal and day links in Sections C to E of the wayfinding plan follow this rule.
 
+**Link pieces** (`TickerLink`, `ContractLink`, `ProposalLink`, `DayLink` in `components/nav/links.tsx`; 2026-12-09, Section C):
+a name, a contract, a proposal or a day that has a page is one of these, underlined ink (`TEXT_LINK`, 44px tall on a
+phone and the text's own height from 768px). `TickerLink` goes to the stock page unless it says otherwise (`to="news"`,
+`"ledger"`, `"value"`, named in its accessible name: "BAC news"); `ContractLink` to the contract's position page;
+`ProposalLink` is worded "Proposal" (it was "Details"); `DayLink` to Trades, History for that day and stays plain text
+when the text is not a calendar day. None sets state: the trail watches the route.
+
+**NameLinks** (`components/nav/NameLinks.tsx`): one row of secondary pills under a page's title, to every other page
+about a name: Stock, Your positions, The wheel, Value file, Ledger, News. It wraps on a phone (44px pills; 32px from
+768px). The page you are on is plain muted text marked `aria-current="page"`, not a link. A pill the name has no use for
+is left out; one whose read has not answered, or failed, is shown (unknown is never none). A page's own pills
+(a proposal's Position) come first. It reads Home's, Portfolio's and the stock page's own queries under their own keys.
+
+**Traded card links** (`TradeCard`): one row under the stub, `Proposal · Position · SYM` at 13px, wrapping, with the
+dots hidden from a screen reader. A trade with no approval has no Proposal link; on the position's own page the Position
+link is left out; a value trade's Position link is its stock page's value block. The sent card and the proposal card
+keep their "Details" pill and gain the symbol as a text link beside it.
+
+**Your SYM card** (`features/stock/YourName.tsx`, on the stock page): one card titled "Your SYM" holding the name's
+position rows exactly as Home draws them (the wheel's, then the value book's), then "Recent proposals" with one muted
+line "The last two weeks or so" and each proposal as a row link to its page. Empty: "You hold no SYM and nothing is
+proposed." (with a Value file link when the value book has one). A read that failed is a sentence ("Your SYM positions
+could not be loaded right now."), never "none".
+
 **Skip link** (2026-12-09): the first element of every page, "Skip to content", hidden until it has keyboard focus,
 then a pill at the top-left above everything (white, one hairline border, no shadow) that jumps to `<main id="main">`.
 
@@ -769,6 +793,15 @@ section parent:
 **State in the address.** A page's view, filter, day or symbol that Back should return to lives in the URL
 (`useUrlState`, `useViewParam`), never in component state alone, and changing it replaces the history entry rather
 than adding one. The trail names a view in words ("Trades, Tue 8 Dec", "Portfolio, Campaigns").
+
+**Four rules for links** (Section C). **R1:** a card may hold several links; a row that is itself a link holds none
+(a working order, a not-traded proposal, a position row, a proposal row in "Your SYM"): the row stays whole and its
+destination carries the other links through `NameLinks`. **R2:** no dead ends; every page about a name, one of its
+contracts or one of its proposals carries `NameLinks`, and its not-found or failed state keeps the Back link and says
+where to go next. **R3:** a link names its destination when the words alone do not ("Proposal", "BAC news"); a bare
+symbol always means the stock page. **R4:** plain text only where a link cannot go: inside a row link, inside a
+protected component (`DecideControls` prints the ticker and contract itself, so its page puts `NameLinks` beside it),
+a page's own title and a chart label.
 
 ## Do's and Don'ts
 
@@ -921,6 +954,10 @@ news directly under it), so da-vinci's structure workshop was skipped: pinned be
 - **FORM:** one grid placed by CSS so the DOM order is the phone order: chart, trade, headlines.
   Mirrors Home's two columns (content left, a 340px column right).
 - **FINISH:** unreviewed and undocumented is unfinished.
+- **Name links (2026-12-09, Section C):** `NameLinks` sit under the title block (no current page: a position is none
+  of the pills), the headlines card has no "Ticker news" link of its own (the News pill replaces it), a shares
+  position's wheel card carries "All of SYM's wheel", and a position that is not found keeps the Back link and the
+  pills for the route's underlying. The initial and closing trade cards leave out their own Position link.
 - **Name notes (2026-10-23):** under the headlines, a card with the name's notes exactly as What Claude knows
   lists them (Python's health and numbers, Claude's story and summary labelled as Claude's). The stock page
   and a news ticker page carry the same card.
@@ -1196,6 +1233,10 @@ Read and Operate. The names the scan covers, recomposed 2026-11-06 (web overhaul
 - **Safety, unchanged:** adding to Would own opens the existing confirmation, which names the cash-secured put
   and the assignment; Watchlist adds at once; every change is a command with its receipt. `sectors` stays
   file-only, so nothing here reaches the concentration limits.
+- **The proposal page (2026-12-09, Section C):** `NameLinks` sit under the title, beside and never inside the decision
+  card, with a "Position" pill first once the proposal has an order and a known expiry. A proposal that is not found,
+  or not loaded, keeps the Back link and links to Trades, History and Home. A traded card's link row and a sent or
+  proposal card's symbol link are described under Components.
 - No new token, colour, font, radius or elevation.
 
 ### Stock
@@ -1231,6 +1272,10 @@ overhaul Part 5) on the Position page's frame.
 - **Model summary:** labelled by the model that wrote it ("Written by <model>, a language model that decides
   nothing"), because the summary backend can be Claude or another model; Claude's own words on this page are in
   the value block, each labelled as Claude's. "Generate summary" is a secondary button.
+- **Name links and Your SYM (2026-12-09, Section C):** `NameLinks` (Stock current) sit under the name and price; the
+  page is one placed grid of four items in the phone's order (the chart, Your SYM, the rest of the left column, the
+  rest of the right), and from 1024px Your SYM is the top of the right column. Each list's name in the value block links
+  to that list on Research. The not-found state adds links to Universe and Research.
 - **Errors:** a name the research service does not know reads "The research service does not know ZZZZ. Check
   the ticker, or add it to the watchlist on Research."; any other failure reads "This page could not be loaded.
   It tries again when you reopen it."
@@ -1395,6 +1440,14 @@ sibling keys; re-run the check after edits.
 
 ## Decision Log
 
+- 2026-12-09: **Web wayfinding, Section C** (plan 2026-12-09-web-wayfinding-and-plain-english Tasks 12-17). Extends
+  existing surfaces, so no structure workshop and no new route. New link pieces (`TickerLink`, `ContractLink`,
+  `ProposalLink`, `DayLink`) and the `NameLinks` pill row; a Traded card's "Details" button becomes a link row
+  (Proposal, Position, the symbol); the Proposal and Position pages carry `NameLinks` (and keep them when not found);
+  the stock page gains `NameLinks` and the "Your SYM" card, laid out as one placed grid. Four link rules (R1 to R4) are
+  in Navigation. Walk W1 was not run (no browser or served build may run here): it is Task 39's, and Trades' hand-carried
+  return query is kept until it has been walked. Not inspected in a browser and not sent to the finish reviewer; both
+  are Task 39's. No new token, colour, font, radius or elevation.
 - 2026-12-09: **Web wayfinding, Section B** (plan 2026-12-09-web-wayfinding-and-plain-english Tasks 7-11). Extends
   existing surfaces, no structure workshop and no new route. A trail of the pages this tab visited, with a Back link
   and a breadcrumb on the seven nested pages; a 48px phone top bar (wordmark, Search, the bot's state) that replaces

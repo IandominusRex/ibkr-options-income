@@ -8,6 +8,11 @@ is the source of truth for every colour.
 - **Light by default, dark by choice.** `data-theme` on `<html>` is set before paint by
   `THEME_INIT_SCRIPT` (`lib/theme.ts`); the preference (light / dark / system) lives in
   `localStorage` key `ibkr-theme`. `web/DESIGN.md` is the visual authority.
+- **A name, contract, proposal or day that has a page is a link; a row that is a link holds none** (web wayfinding
+  Section C). Use `TickerLink`, `ContractLink`, `ProposalLink` and `DayLink` from `components/nav/links.tsx`, and
+  `NameLinks` under a page's title; a row that is itself a link (`PositionRowItem`, History's working-order and
+  Not-traded rows, a proposal row in "Your SYM") holds no other link, pinned by `expectNoNestedInteractive`
+  (`lib/test-nesting.ts`). A page about a name keeps `NameLinks` and its Back link in its not-found state.
 - **Semantic tokens only.** Never a raw palette class (`bg-white`, `bg-gray-800`) or a hex
   literal in a component. Consume colours through `bg-background`, `bg-surface`,
   `bg-elevated`, `text-content`, `text-muted`, `border-border`, `text-gain`, `text-loss`,
@@ -258,7 +263,10 @@ components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `fea
                     lib/where.ts; a plain click on the page just before this one goes back through
                     history), Breadcrumb (from 768px, at most four entries and an ellipsis), PageTrail
                     (the pair, on the seven nested pages and the ledger pages) and click.ts
-                    (`isPlainClick`). Never a link inside a row that is itself interactive.
+                    (`isPlainClick`). Never a link inside a row that is itself interactive. Section C adds
+                    links.tsx (`TickerLink`, `ContractLink`, `ProposalLink`, `DayLink`, `TEXT_LINK`, the
+                    hrefs) and NameLinks (the pill row under a name's title: Stock, Your positions, The wheel,
+                    Value file, Ledger, News, from the queries Home, Portfolio and the stock page already make).
   shell/            Web overhaul Part 1: Rail (desktop, from 768px: since Part 6 a Search row under the
                     wordmark that calls `openSearch()`, then the lib/nav.ts destinations, the lime pending-count badge on Trades, BotCard at its
                     foot), TabBar (phones: five tabs; Research and News mark More
@@ -744,7 +752,11 @@ components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `fea
                     the discretionary order form) and features/trades/SubmittedWatcher. A trim has no web button (plan ruling 10): the card
                     says it is offered in Telegram. Claude's words never sit on a button.
 features/
-  stock/            The stock page (web overhaul Part 5). StockPage (react-query on GET /research/{symbol},
+  stock/            The stock page (web overhaul Part 5; Section C of the wayfinding plan added `NameLinks`
+                    under the title and `YourName.tsx`, the "Your SYM" card: the name's position rows as
+                    Home draws them from GET /portfolio/positions and /value/positions?status=open, then its
+                    last five proposals from GET /options/approvals?symbol=SYM&status=all&limit=5, a failed
+                    read said in a sentence, never "none"). StockPage (react-query on GET /research/{symbol},
                     key ["analysis",SYMBOL], polling every 5 s while a section is pending, no retry on a
                     404; it also reads GET /value/{symbol} under ValueBlock's own key ["value","ticker",
                     SYMBOL], so no second fetch, to place the value block and draw its levels), StockSection

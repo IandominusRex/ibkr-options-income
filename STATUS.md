@@ -377,6 +377,19 @@ dev server may run in `web/`); the phone top bar's spacing and chip placement, t
 button and the new headers are checked in Task 39. Position, Stock, Proposal and the ledger ticker page keep their own
 headers (status words beside the title), recorded as skipped.
 
+## Built (web wayfinding, Section C — 2026-12-09: links to names, contracts, proposals and days)
+
+Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 12-17; sections D onward are
+not built yet). The link pieces and the `NameLinks` bar exist; a Traded card leads to its proposal, its position and its
+stock (the sent and proposal cards gain the symbol link beside "Details"); the Proposal page, the Position page (also
+when not found) and the stock page carry `NameLinks`; the stock page shows a "Your SYM" card (the name's positions and
+last five proposals) and each value list's name links to Research. No trading behaviour, API, command or config
+changed. **Not done:** walk W1 (Trades, History, a card, Position, Stock, Back twice) needs a browser against a served
+build and is Task 39's, so Trades' hand-carried return query (`tradesReturnQuery`, `viewReturnQuery`, `detailHref`'s
+`query`) stays until it has been walked; no browser inspection or fresh design reviewer ran. `/research?list=` links
+open Research on its default list until Section D's Task 18 makes Research read the parameter. A SPY spread is not
+listed on SPY's "Your SPY" card (spreads are not read there).
+
 ---
 
 ## Built (2026-12-08 — the weekly community ticker scan, report only)

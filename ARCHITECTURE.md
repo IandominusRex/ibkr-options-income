@@ -1982,6 +1982,15 @@ reskinned without an edit. The structure it added:
   palette (a "Bot controls" palette entry carries `action: "bot"`); **`components/ui/PageHeader`** is the shared
   back slot, h1, dek and actions on Trades, Portfolio, Activity, Research, News, Universe, How it works, What
   Claude knows, the news ticker page, Manual order and two ledger pages. `web/DESIGN.md` has the Navigation section.
+- **Web wayfinding, Section C (2026-12-09, same plan, Tasks 12-17) — links to names, contracts, proposals and days.**
+  Web only; no API, command or trading behaviour changed. **`components/nav/links.tsx`** holds `TickerLink`,
+  `ContractLink`, `ProposalLink` ("Proposal", it was "Details") and `DayLink`; **`components/nav/NameLinks.tsx`** is the
+  row of pills under a name's title (Stock, Your positions, The wheel, Value file, Ledger, News), built from queries the
+  console already makes; **`lib/test-nesting.ts`** (`expectNoNestedInteractive`) pins that a row that is a link holds
+  none. A Traded card (`features/home/TradeCard.tsx`, with `tradeLinks.ts`) leads to its proposal, its position and its
+  stock; the Proposal page, the Position page (and its not-found state) and the stock page carry `NameLinks`;
+  **`features/stock/YourName.tsx`** is the stock page's "Your SYM" card (the name's positions and its last five
+  proposals). Walk W1 and the finish are Task 39's; Trades' hand-carried return query is kept until then.
 - **`features/home/`** — the Home page (`HomePage`): the strategy switcher (`?strategy=`, through
   `lib/strategy.ts` + `lib/useStrategyFilter.ts`), `AccountHero` + `HeroChart` (account value over
   `GET /portfolio/value`, a scrubbable and keyboard-operable lightweight-charts line with range
