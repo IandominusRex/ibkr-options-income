@@ -1,7 +1,13 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
+const nav = vi.hoisted(() => ({ pathname: "/more/claude" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => nav.pathname,
+  useSearchParams: () => new URLSearchParams(),
+}));
 import { ClaudeContextPage } from "./ClaudeContextPage";
 import type { ClaudeContext, Dossier, Dropped, IndexRegime } from "./types";
 
@@ -641,7 +647,7 @@ describe("What Claude knows", () => {
 
   it("links back to More", async () => {
     serve(base());
-    expect(await screen.findByRole("link", { name: "More" })).toHaveAttribute("href", "/more");
+    expect(await screen.findByRole("link", { name: "Back to More" })).toHaveAttribute("href", "/more");
     expect(screen.getByRole("heading", { level: 1, name: "What Claude knows" })).toBeInTheDocument();
   });
 });

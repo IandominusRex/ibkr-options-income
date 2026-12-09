@@ -1,6 +1,12 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
+const nav = vi.hoisted(() => ({ pathname: "/news/TSM" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => nav.pathname,
+  useSearchParams: () => new URLSearchParams(),
+}));
 import { NewsTickerPage } from "./NewsTickerPage";
 
 const ISO = new Date().toISOString();
@@ -10,7 +16,7 @@ describe("NewsTickerPage", () => {
   it("is titled by the ticker, with a back link to News and a link to the stock page", () => {
     renderWithQuery(<NewsTickerPage symbol="tsm" />, { "/news/ticker/TSM": empty, "/options/controls": { drain_healthy: true } });
     expect(screen.getByRole("heading", { level: 1, name: "TSM" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "News" })).toHaveAttribute("href", "/news");
+    expect(screen.getByRole("link", { name: "Back to News" })).toHaveAttribute("href", "/news");
     expect(screen.getByRole("link", { name: "Stock page" })).toHaveAttribute("href", "/stock/TSM");
     expect(screen.getByRole("button", { name: "Refresh TSM news" })).toBeInTheDocument();
   });

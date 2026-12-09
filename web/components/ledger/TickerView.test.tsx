@@ -5,7 +5,10 @@ import { ApiError } from "@/lib/api";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
 import { TickerView } from "./TickerView";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/ledger/ticker/AMZN" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/ledger/ticker/AMZN",
+}));
 
 const ISO = new Date().toISOString();
 const DETAIL = {

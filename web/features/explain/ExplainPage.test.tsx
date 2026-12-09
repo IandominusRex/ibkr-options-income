@@ -1,10 +1,21 @@
 import { existsSync } from "node:fs";
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PAGES } from "@/features/search/pages";
+const nav = vi.hoisted(() => ({ pathname: "/explain" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => nav.pathname,
+  useSearchParams: () => new URLSearchParams(),
+}));
 import { ExplainPage, PARTS } from "./ExplainPage";
 
 describe("ExplainPage", () => {
+  it("leads back to More", () => {
+    render(<ExplainPage />);
+    expect(screen.getByRole("link", { name: "Back to More" })).toHaveAttribute("href", "/more");
+  });
+
   it("is titled How it works, with seven sections in a fixed order", () => {
     render(<ExplainPage />);
     expect(screen.getByRole("heading", { level: 1, name: "How it works" })).toBeInTheDocument();
@@ -76,6 +87,7 @@ describe("ExplainPage", () => {
 
   it("makes each link a 44px row on a phone", () => {
     render(<ExplainPage />);
-    for (const link of screen.getAllByRole("link")) expect(link).toHaveClass("min-h-11", "md:min-h-0");
+    // The page's Back link is its own row (44px on a phone, 32px from 768px); the rest are the "Where to look" links.
+    for (const link of screen.getAllByRole("link", { name: /^(?!Back to)/ })) expect(link).toHaveClass("min-h-11", "md:min-h-0");
   });
 });

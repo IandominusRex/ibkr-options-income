@@ -1,8 +1,14 @@
 import { screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
+const nav = vi.hoisted(() => ({ pathname: "/research/universe" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => nav.pathname,
+  useSearchParams: () => new URLSearchParams(),
+}));
 import { UniversePage } from "./UniversePage";
 
 const entry = (symbol: string) => ({ symbol, overridden: false, removed: false, created_by: null, created_at: null });
@@ -28,7 +34,7 @@ const controls = {
 describe("UniversePage", () => {
   it("leads back to Research, then the title and what can be changed here", async () => {
     renderWithQuery(<UniversePage />, { "/universe": universe, "/options/controls": controls });
-    expect(screen.getByRole("link", { name: "Research" })).toHaveAttribute("href", "/research");
+    expect(screen.getByRole("link", { name: "Back to Research" })).toHaveAttribute("href", "/research");
     expect(screen.getByRole("heading", { level: 1, name: "Universe" })).toBeInTheDocument();
     expect(screen.getByText(/Would own and Watchlist take add and remove here/)).toBeInTheDocument();
   });

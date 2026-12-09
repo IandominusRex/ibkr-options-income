@@ -3,11 +3,11 @@
 import clsx from "clsx";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { PageTrail } from "@/components/nav/BackLink";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { apiFetch } from "@/lib/api";
 import { submitCommand, useCommandStatus } from "@/lib/commands";
-import { BackToLedger } from "./BackToLedger";
 import type { LedgerFeedStatus, LedgerImportsResponse } from "./types";
 
 // Client-side UX hint only; the server enforces ledger.upload_max_bytes (ruling F6).
@@ -107,7 +107,7 @@ export function ImportView() {
   return (
     <div className="grid grid-cols-1 gap-4" data-testid="import-view">
       <div className="grid gap-1">
-        <BackToLedger />
+        <PageTrail />
         <h1 className="text-2xl font-extrabold tracking-[-0.015em]">Import a statement</h1>
       </div>
       <Card as="section" aria-labelledby="upload-title">

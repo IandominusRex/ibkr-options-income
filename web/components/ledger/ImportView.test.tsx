@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
 import { ImportView } from "./ImportView";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/ledger/import" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/ledger/import",
+}));
 
 const ISO = new Date().toISOString();
 const IMPORTS = {

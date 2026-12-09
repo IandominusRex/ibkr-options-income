@@ -1,10 +1,10 @@
 "use client";
 
 import clsx from "clsx";
-import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { PageTrail } from "@/components/nav/BackLink";
+import { useCrumb } from "@/components/nav/NavTrail";
 import { RefreshButton } from "@/components/shell/RefreshButton";
 import { Card } from "@/components/ui/Card";
 import { StatusWord } from "@/components/ui/StatusWord";
@@ -21,15 +21,6 @@ import { chartLines, nowLines, openedOn, positionTitle, subline } from "./positi
 import type { PositionDetail } from "./types";
 
 const todayNewYork = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
-
-function BackLink() {
-  return (
-    <Link href="/" className="inline-flex min-h-11 items-center gap-1 text-[0.8125rem] font-semibold text-muted hover:text-content md:min-h-8">
-      <ChevronLeft size={16} aria-hidden="true" />
-      Home
-    </Link>
-  );
-}
 
 function Shell({ children }: { children: ReactNode }) {
   return <div className="mx-auto max-w-[1200px] px-4 py-3 md:px-7 md:py-4">{children}</div>;
@@ -131,11 +122,13 @@ export function PositionPage({ underlying, slug }: { underlying: string; slug: s
     retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 2,
   });
 
+  useCrumb(data ? positionTitle(data) : null);
+
   if (isError && !data) {
     const missing = error instanceof ApiError && error.status === 404;
     return (
       <Shell>
-        <BackLink />
+        <PageTrail />
         <div className="mt-2 flex items-start justify-between gap-3">
           <h1 className="text-2xl font-extrabold tracking-[-0.015em]">{underlying.toUpperCase()}</h1>
           <RefreshButton scope="broker" className="-mr-2 -mt-1" />
@@ -151,7 +144,7 @@ export function PositionPage({ underlying, slug }: { underlying: string; slug: s
   if (!data) {
     return (
       <Shell>
-        <BackLink />
+        <PageTrail />
         <div role="status" aria-busy="true" aria-label="Loading the position">
           <div className="mt-2 h-8 w-56 rounded-xl bg-sunk" />
           <div className="mt-2 h-4 w-72 rounded bg-sunk" />
@@ -168,7 +161,7 @@ export function PositionPage({ underlying, slug }: { underlying: string; slug: s
 
   return (
     <Shell>
-      <BackLink />
+      <PageTrail />
       <header className="mt-1 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-extrabold tracking-[-0.015em]">{positionTitle(data)}</h1>

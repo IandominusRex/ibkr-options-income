@@ -1,8 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft } from "lucide-react";
+import { PageTrail } from "@/components/nav/BackLink";
 import type { ControlsResponse } from "@/components/options/types";
 import { UniverseList } from "@/components/universe/UniverseList";
 import type { UniverseResponse } from "@/components/universe/types";
@@ -62,13 +61,7 @@ export function UniversePage() {
 
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-3 md:px-7 md:py-4">
-      <Link
-        href="/research"
-        className="inline-flex min-h-11 items-center gap-1 text-[0.8125rem] font-semibold text-muted hover:text-content md:min-h-8"
-      >
-        <ChevronLeft size={16} aria-hidden="true" />
-        Research
-      </Link>
+      <PageTrail />
       <header className="mt-1">
         <h1 className="text-2xl font-extrabold tracking-[-0.015em]">Universe</h1>
         <p className="mt-1 max-w-[65ch] text-sm text-muted">

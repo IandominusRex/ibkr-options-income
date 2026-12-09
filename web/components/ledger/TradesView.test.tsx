@@ -5,7 +5,10 @@ import { chooseOption } from "@/lib/test-pick";
 import { TradesView } from "./TradesView";
 import type { LedgerTrade } from "./types";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/ledger/trades" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/ledger/trades",
+}));
 
 const ISO = new Date().toISOString();
 

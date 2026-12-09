@@ -1,9 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft } from "lucide-react";
 import type { ComponentProps, JSXElementConstructor, ReactNode } from "react";
+import { PageTrail } from "@/components/nav/BackLink";
 import { ChecksSection } from "@/components/checks/ChecksSection";
 import { RefreshButton } from "@/components/shell/RefreshButton";
 import { NewsPanel } from "@/components/stock/NewsPanel";
@@ -31,18 +30,6 @@ const PENDING_SECTIONS = ["fundamentals", "technicals", "sentiment", "news", "ch
 
 function Shell({ children }: { children: ReactNode }) {
   return <div className="mx-auto max-w-[1200px] px-4 py-3 md:px-7 md:py-4">{children}</div>;
-}
-
-function BackLink() {
-  return (
-    <Link
-      href="/research"
-      className="inline-flex min-h-11 items-center gap-1 text-[0.8125rem] font-semibold text-muted hover:text-content md:min-h-8"
-    >
-      <ChevronLeft size={16} aria-hidden="true" />
-      Research
-    </Link>
-  );
 }
 
 /** The last quote under the name: the price, "Delayed" in words when it is stale, and its age. */
@@ -104,7 +91,7 @@ export function StockPage({ symbol }: { symbol: string }) {
     const missing = error instanceof ApiError && error.status === 404;
     return (
       <Shell>
-        <BackLink />
+        <PageTrail />
         {header}
         <p className="mt-3 text-sm">
           {missing
@@ -126,7 +113,7 @@ export function StockPage({ symbol }: { symbol: string }) {
 
   return (
     <Shell>
-      <BackLink />
+      <PageTrail />
       {header}
       <div className="mt-4 grid items-start gap-x-6 gap-y-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="grid min-w-0 grid-cols-1 gap-4">

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PageTrail } from "@/components/nav/BackLink";
 import { Card } from "@/components/ui/Card";
 
 type Where = { href: string; label: string };
@@ -90,6 +91,7 @@ export const PARTS: Part[] = [
 export function ExplainPage() {
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-3 md:px-7 md:py-4">
+      <PageTrail />
       <header className="mt-1">
         <h1 className="text-2xl font-extrabold tracking-[-0.015em]">How it works</h1>
         <p className="mt-1 max-w-[65ch] text-sm text-muted">

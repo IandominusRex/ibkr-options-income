@@ -1,15 +1,13 @@
 "use client";
 
-import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
-import { Suspense, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { PageTrail } from "@/components/nav/BackLink";
+import { useCrumb } from "@/components/nav/NavTrail";
 import { Card } from "@/components/ui/Card";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { Stub, formatStubValue } from "@/components/ui/Stub";
 import { proposalTitle } from "@/features/home/ProposalCard";
-import { tradesReturnQuery } from "@/features/trades/useTradesView";
 import { decisionWords, proposalSentence, proposalStub, rollSentence, rollStub } from "@/features/home/proposal";
 import { apiFetch } from "@/lib/api";
 import { UNKNOWN, formatDateTime, relativeAge } from "@/lib/format";
@@ -27,33 +25,6 @@ const STATUS_WORD: Record<string, string> = {
   rejected: "Rejected",
   expired: "Expired",
 };
-
-const BACK_CLASS =
-  "inline-flex min-h-11 items-center gap-1 text-[0.8125rem] font-semibold text-muted hover:text-content md:min-h-8";
-
-function BackLink({ href }: { href: string }) {
-  return (
-    <Link href={href} aria-label="Back to Trades" className={BACK_CLASS}>
-      <ChevronLeft size={16} aria-hidden="true" />
-      Trades
-    </Link>
-  );
-}
-
-function BackFromParams() {
-  // The Trades view, day and strategy this page was opened from; none (a bare URL, or Home) is plain Trades.
-  const q = tradesReturnQuery(useSearchParams());
-  return <BackLink href={q ? `/trades?${q}` : "/trades"} />;
-}
-
-/** Back to the Trades view you left. The Suspense keeps a prerender from waiting on the query string. */
-export function BackToTrades() {
-  return (
-    <Suspense fallback={<BackLink href="/trades" />}>
-      <BackFromParams />
-    </Suspense>
-  );
-}
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -92,10 +63,11 @@ export function ApprovalDetailCard({ detail }: { detail: ApprovalDetail }) {
   const eyebrow = isRoll ? "Roll" : kind ? STRATEGY_EYEBROW[kind] : detail.strategy;
   const decision = decisionWords(detail.status, detail.decided_by ?? null);
   const roll = isRoll ? rollStub(detail) : [];
+  useCrumb(`${detail.underlying} proposal`);
 
   return (
     <div className="space-y-4">
-      <BackToTrades />
+      <PageTrail />
       <header>
         <p className="text-xs font-bold uppercase tracking-[0.04em] text-muted">
           {eyebrow} · raised {formatDateTime(detail.created_at)}

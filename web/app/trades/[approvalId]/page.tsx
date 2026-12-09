@@ -2,7 +2,8 @@
 
 import { use } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ApprovalDetailCard, BackToTrades } from "@/components/options/ApprovalDetail";
+import { PageTrail } from "@/components/nav/BackLink";
+import { ApprovalDetailCard } from "@/components/options/ApprovalDetail";
 import type { ApprovalDetail } from "@/components/options/types";
 import { ApiError, apiFetch } from "@/lib/api";
 
@@ -20,7 +21,7 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ appro
   if (isLoading) {
     return (
       <div className={SHELL}>
-        <BackToTrades />
+        <PageTrail />
         <div role="status" aria-busy="true" aria-label="Loading the proposal">
           <div className="mt-2 h-8 w-64 rounded-xl bg-sunk" />
           <div className="mt-4 h-64 rounded-[18px] bg-surface" />
@@ -32,7 +33,7 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ appro
     const missing = error instanceof ApiError && error.status === 404;
     return (
       <div className={SHELL}>
-        <BackToTrades />
+        <PageTrail />
         <h1 className="mt-2 text-2xl font-extrabold tracking-[-0.015em]">{missing ? "Not found" : "Not loaded"}</h1>
         <p className="mt-3 text-sm">
           {missing

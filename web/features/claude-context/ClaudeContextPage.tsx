@@ -1,8 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { ChevronLeft } from "lucide-react";
 import type { ReactNode } from "react";
+import { PageTrail } from "@/components/nav/BackLink";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { AuditCard } from "./AuditCard";
@@ -20,13 +19,7 @@ import { useClaudeContext } from "./useClaudeContext";
 function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="mx-auto max-w-[720px] px-4 py-3 md:px-7 md:py-4">
-      <Link
-        href="/more"
-        className="inline-flex min-h-11 items-center gap-1 text-[0.8125rem] font-semibold text-muted hover:text-content md:min-h-8"
-      >
-        <ChevronLeft size={16} aria-hidden="true" />
-        More
-      </Link>
+      <PageTrail />
       <h1 className="mt-2 text-2xl font-extrabold tracking-[-0.015em]">What Claude knows</h1>
       <p className="mt-1 text-sm text-muted">
         The market picture Claude reads, the limits the system puts on new puts, and what each Claude call is given.

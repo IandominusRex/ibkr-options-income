@@ -26,6 +26,12 @@ vi.mock("@/features/stock-value/ValueBlock", async () => {
 vi.mock("@/features/market/NameNotes", () => ({ NameNotes: () => <section data-testid="notes" /> }));
 vi.mock("@/components/stock/SummaryPanel", () => ({ SummaryPanel: () => <p>summary stand-in</p> }));
 
+const nav = vi.hoisted(() => ({ pathname: "/stock/GOOGL" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => nav.pathname,
+  useSearchParams: () => new URLSearchParams(),
+}));
 import { StockPage } from "./StockPage";
 
 afterEach(cleanup);
@@ -82,7 +88,7 @@ describe("StockPage", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("GOOGL");
     expect(screen.getByText("$182.40")).toBeInTheDocument();
     expect(screen.getByText("Delayed")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Research" })).toHaveAttribute("href", "/research");
+    expect(screen.getByRole("link", { name: "Back to Research" })).toHaveAttribute("href", "/research");
     expect(screen.getByRole("button", { name: "Refresh GOOGL" })).toBeInTheDocument();
   });
 

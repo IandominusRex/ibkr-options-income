@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NavTrailProvider } from "@/components/nav/NavTrail";
+import { TRAIL_KEY } from "@/lib/trail";
 import { ApprovalDetailCard } from "./ApprovalDetail";
 import type { ApprovalDetail } from "./types";
 
@@ -9,8 +11,12 @@ function withClient(ui: React.ReactElement) {
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
-const nav = vi.hoisted(() => ({ params: new URLSearchParams() }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => nav.params }));
+const nav = vi.hoisted(() => ({ params: new URLSearchParams(), pathname: "/trades/1" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => nav.pathname,
+  useSearchParams: () => nav.params,
+}));
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual("@/lib/api");
@@ -130,23 +136,20 @@ describe("ApprovalDetailCard", () => {
     expect(screen.getByRole("link", { name: "Back to Trades" })).toHaveAttribute("href", "/trades");
   });
 
-  it("goes back to the Trades view, day and strategy it was opened from, and nothing else", () => {
-    nav.params = new URLSearchParams("view=history&day=2026-11-03&strategy=csp&x=1");
-    withClient(<ApprovalDetailCard detail={base} />);
-    expect(screen.getByRole("link", { name: "Back to Trades" })).toHaveAttribute(
-      "href",
-      "/trades?view=history&day=2026-11-03&strategy=csp",
+  it("goes back to the page it was opened from, by the trail, and names itself in it", async () => {
+    sessionStorage.clear();
+    sessionStorage.setItem(TRAIL_KEY, JSON.stringify([{ href: "/", label: "Home" }]));
+    withClient(
+      <NavTrailProvider>
+        <ApprovalDetailCard detail={base} />
+      </NavTrailProvider>,
     );
-  });
-
-  it("goes to plain Trades for an unreadable day, or with nothing to return to", () => {
-    nav.params = new URLSearchParams("day=junk");
-    const { unmount } = withClient(<ApprovalDetailCard detail={base} />);
-    expect(screen.getByRole("link", { name: "Back to Trades" })).toHaveAttribute("href", "/trades");
-    unmount();
-    nav.params = new URLSearchParams();
-    withClient(<ApprovalDetailCard detail={base} />);
-    expect(screen.getByRole("link", { name: "Back to Trades" })).toHaveAttribute("href", "/trades");
+    expect(await screen.findByRole("link", { name: "Back to Home" })).toHaveAttribute("href", "/");
+    await waitFor(() => {
+      const trail = JSON.parse(sessionStorage.getItem(TRAIL_KEY) ?? "[]");
+      expect(trail[trail.length - 1]).toEqual({ href: "/trades/1", label: "NVDA proposal" });
+    });
+    sessionStorage.clear();
   });
 
   it("titles the page with the contract and its status in words", () => {

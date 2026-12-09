@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
@@ -35,6 +35,14 @@ vi.mock("lightweight-charts", () => ({
   },
 }));
 
+const nav = vi.hoisted(() => ({ pathname: "/positions/AAPL/2099-01-15_P180" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => nav.pathname,
+  useSearchParams: () => new URLSearchParams(),
+}));
+import { NavTrailProvider } from "@/components/nav/NavTrail";
+import { TRAIL_KEY } from "@/lib/trail";
 import { PositionPage } from "./PositionPage";
 import type { PositionDetail } from "./types";
 
@@ -117,12 +125,32 @@ const serve = (d: PositionDetail = detail(), extra: Record<string, unknown> = {}
 });
 
 describe("PositionPage", () => {
+  it("leads back to Portfolio on a cold open, and to the page before it by the trail", async () => {
+    sessionStorage.clear();
+    const { unmount } = renderWithQuery(<PositionPage underlying="AAPL" slug={SLUG} />, serve());
+    expect(screen.getByRole("link", { name: "Back to Portfolio" })).toHaveAttribute("href", "/portfolio");
+    unmount();
+    sessionStorage.setItem(TRAIL_KEY, JSON.stringify([{ href: "/", label: "Home" }]));
+    renderWithQuery(
+      <NavTrailProvider>
+        <PositionPage underlying="AAPL" slug={SLUG} />
+      </NavTrailProvider>,
+      serve(),
+    );
+    expect(await screen.findByRole("link", { name: "Back to Home" })).toHaveAttribute("href", "/");
+    await waitFor(() => {
+      const trail = JSON.parse(sessionStorage.getItem(TRAIL_KEY) ?? "[]");
+      expect(trail[trail.length - 1]).toEqual({ href: `/positions/AAPL/${SLUG}`, label: "AAPL $180 put" });
+    });
+    sessionStorage.clear();
+  });
+
   it("names the contract, its status, and when it was sold", async () => {
     renderWithQuery(<PositionPage underlying="AAPL" slug={SLUG} />, serve());
     expect(await screen.findByRole("heading", { level: 1, name: "AAPL $180 put" })).toBeInTheDocument();
     expect(screen.getByText("Out of the money")).toBeInTheDocument();
     expect(screen.getByText("Expires Thu, Jan 15 · sold Sat, Oct 3")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Home/ })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Back to Portfolio" })).toHaveAttribute("href", "/portfolio");
   });
 
   it("puts the chart first, then the trade, then the headlines, which is the phone's order", async () => {

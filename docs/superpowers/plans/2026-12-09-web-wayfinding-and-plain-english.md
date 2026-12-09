@@ -150,7 +150,7 @@ Progress log row; a "Section X entry" row rides in the next task's commit. A rev
 | **Section B entry** | done | (rides in Task 7) | B1 six Section A commits on the branch (`f809cfb7`..`215e949e`), status clean, web gate **1745 in 164 files**, tsc and lint clean, G1 empty, G2 the 20 lines, G7 one line (`web/app/layout.tsx:57`); B2 `git apply --check` of P1, P3, P2 each clean; B3 `where.ts` and `components/nav` absent. Orchestrator re-ran the gate itself. G5 over Section A's folders: only test-file em-dash assertions (`ExplainPage.test.tsx:62` known; `components/pnl/SystemPanel.test.tsx:20,82` unchanged from `main`, not in the plan's known list because the prototype's G5 folders did not include `web/components/pnl`) | 2026-12-09 | none |
 | **Task 7: the trail's words, the trail, useUrlState (P1, P3)** | done | this commit | P1 and P3 each `git apply --check` clean, applied; red: the three files moved aside gave `3 failed (3)` test files, no tests; green: the three files 70 passed (where 55, trail 10, useUrlState 5), full vitest **1815 in 167 files** (+70, +3 files), `tsc --noEmit` and lint clean | 2026-12-09 | none |
 | **Task 8: the trail provider, BackLink, Breadcrumb (P2)** | done | this commit | P2 `git apply --check` clean, applied; red: the four source files moved aside gave `1 failed (1)`, no tests; green: BackLink 10 passed, `components/nav app` 107 passed, full vitest **1825 in 168 files** (+10, +1 file), `tsc --noEmit` and lint clean; G7 one line (`web/app/layout.tsx:59`) | 2026-12-09 | Ruling: `NavTrailProvider` wraps the skip link's sibling `div` and the palette inside `Providers` (the skip link stays outside it, it needs no trail); the wrapped lines were re-indented; cost if wrong: none. `titles.test.ts` needed no `NavTrail` mock (it passes unchanged), so none was added; cost if wrong: none |
-| **Task 9: the seven back links become PageTrail** | | | | | |
+| **Task 9: the seven back links become PageTrail** | done | this commit | Red: 7 tests failed on exactly the new assertions (ApprovalDetail trail test, Position cold open and trail, Stock, Universe, News ticker, What Claude knows, Explain "Back to More"). Green: vitest **1826 in 168 files** (net +1 test: +1 Position, +1 Explain, +1 Manual order page file, ApprovalDetail 3 back tests became 1 trail test, `BackToLedger.test.tsx` deleted), `tsc --noEmit` and lint clean; G1 empty; no `BackToLedger` or `BackToTrades` left; `BackToLedger.tsx` deleted | 2026-12-09 | Ruling: the Proposal page's cold open ("Back to Trades") is pinned by the existing ApprovalDetail card test and the Manual order page by a new `app/trades/manual/page.test.tsx` (ManualOrder stubbed); `app/trades/[approvalId]/page.tsx` itself (`use(params)`) has no test of its own, its loading and not-found states render the same `PageTrail`; cost if wrong: an untested page shell. Ruling: the ledger pages' three tests already named "Back to Activity, Ledger" so they only gained `useRouter` in their `next/navigation` mock; the Position test that said "Home" now says "Back to Portfolio"; `ExplainPage`'s 44px-links test skips the Back link (it is `md:min-h-8`, its own row); cost if wrong: test wording. Ruling: `tradesReturnQuery`, `viewReturnQuery` and `detailHref` left in place for Task 17, as the task says (`tradesReturnQuery` is no longer imported by `ApprovalDetail.tsx`); `PositionPage` calls `useCrumb` before its early returns (hooks order), with null while loading |
 | **Task 10: the phone top bar, one bot sheet, the halted banner** | | | | | |
 | **Task 11: PageHeader, and Section B's docs** | | | | | |
 | **Section B exit** | | | | | |
@@ -642,7 +642,7 @@ their tests.
 
 **Interfaces:** Consumes `PageTrail`, `useCrumb` (P2), `fallbackFor` (P1).
 
-- [ ] **Step 1: Failing tests** (one per page, in each page's own test file; mock `next/navigation` as
+- [x] **Step 1: Failing tests** (one per page, in each page's own test file; mock `next/navigation` as
   `web/lib/useViewParam.test.tsx:4-9` does and wrap in `NavTrailProvider`): with an empty trail each page's back link reads the
   6.1 fallback: Proposal and Manual order "Back to Trades", Position "Back to Portfolio" (it said "Home"), Stock and
   Universe "Back to Research", News ticker "Back to News", What Claude knows and How it works "Back to More" (How it
@@ -650,16 +650,16 @@ their tests.
   `[{ href: "/", label: "Home" }]` and the pathname `/trades/7`, the Proposal page's link reads "Back to Home"
   (decision 4). The Proposal page names its entry: after its data loads, `sessionStorage.trail`'s top label is
   `"<UNDERLYING> proposal"`; the Position page's is `positionTitle(d)`.
-- [ ] **Step 2:** the page tests fail on the new names.
-- [ ] **Step 3: Implement.** Replace each bespoke link with `<PageTrail />` at the same place. `ApprovalDetail.tsx`:
+- [x] **Step 2:** the page tests fail on the new names.
+- [x] **Step 3: Implement.** Replace each bespoke link with `<PageTrail />` at the same place. `ApprovalDetail.tsx`:
   remove `BackLink`, `BackFromParams` and `BackToTrades` (`:34-56`) and their uses (`:98`, the two app pages); call
   `useCrumb(\`${a.underlying} proposal\`)` in `ApprovalDetailCard`. `PositionPage.tsx`: remove `BackLink` (`:25-32`);
   `useCrumb(d ? positionTitle(d) : null)`. `ExplainPage.tsx`: `<PageTrail />` above the header (`:93-100`). Leave
   `tradesReturnQuery`, `viewReturnQuery` and `detailHref` (`features/trades/useTradesView.ts:76-105`) in place: Task 17
   decides their removal after walk W1.
-- [ ] **Step 4: Gate.** `npx vitest run components features app` green; full web gate; G1 (ApprovalDetail is not
+- [x] **Step 4: Gate.** `npx vitest run components features app` green; full web gate; G1 (ApprovalDetail is not
   protected; `DecideControls.tsx` untouched).
-- [ ] **Step 5: Commit** `feat(web): every nested page's Back retraces the path`.
+- [x] **Step 5: Commit** `feat(web): every nested page's Back retraces the path`.
 
 ### Task 10: The phone top bar, one bot sheet, the halted banner
 

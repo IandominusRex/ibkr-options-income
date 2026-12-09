@@ -2,9 +2,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { PageTrail } from "@/components/nav/BackLink";
 import { Card } from "@/components/ui/Card";
 import { ApiError, apiFetch } from "@/lib/api";
-import { BackToLedger } from "./BackToLedger";
 import { money, pct, rate, signClass } from "./format";
 import { Tile, TileList } from "./Tile";
 import { TradesView } from "./TradesView";
@@ -24,7 +24,7 @@ export function TickerView({ symbol }: { symbol: string }) {
   if (error instanceof ApiError && error.status === 404) {
     return (
       <div className="grid gap-3">
-        <BackToLedger />
+        <PageTrail />
         <p className="text-sm text-muted">No ledger history for {upper}.</p>
       </div>
     );
@@ -32,7 +32,7 @@ export function TickerView({ symbol }: { symbol: string }) {
   if (error) {
     return (
       <div className="grid gap-3">
-        <BackToLedger />
+        <PageTrail />
         <p className="text-sm text-muted">Could not load {upper}.</p>
       </div>
     );
@@ -44,7 +44,7 @@ export function TickerView({ symbol }: { symbol: string }) {
   return (
     <div className="grid grid-cols-1 gap-4" data-testid="ticker-view">
       <div className="grid gap-1">
-        <BackToLedger />
+        <PageTrail />
         <h1 className="font-mono text-2xl font-extrabold tracking-[-0.015em]">{t.symbol}</h1>
       </div>
       <Card as="section" aria-label={`${t.symbol} figures`}>

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronLeft } from "lucide-react";
+import { PageTrail } from "@/components/nav/BackLink";
 import { RefreshButton } from "@/components/shell/RefreshButton";
 import { BriefRequest } from "@/components/news/BriefRequest";
 import { NewsTicker } from "@/components/news/NewsTicker";
@@ -20,13 +20,7 @@ export function NewsTickerPage({ symbol }: { symbol: string }) {
   const sym = symbol.toUpperCase();
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-3 md:px-7 md:py-4">
-      <Link
-        href="/news"
-        className="inline-flex min-h-11 items-center gap-1 text-[0.8125rem] font-semibold text-muted hover:text-content md:min-h-8"
-      >
-        <ChevronLeft size={16} aria-hidden="true" />
-        News
-      </Link>
+      <PageTrail />
       <header className="mt-1 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-extrabold tracking-[-0.015em]">{sym}</h1>
