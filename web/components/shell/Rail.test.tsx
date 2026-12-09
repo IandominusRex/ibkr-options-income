@@ -45,6 +45,11 @@ describe("Rail", () => {
     renderWithQuery(<Rail />, { "/options/controls": controls, "/options/approvals": approvals(0) });
     expect(await screen.findByRole("link", { name: "Trades" })).toBeInTheDocument();
   });
+  it("is the Main navigation, and its wordmark goes home", () => {
+    renderWithQuery(<Rail />, { "/options/controls": controls, "/options/approvals": approvals(0) });
+    expect(screen.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "IBKR Income" })).toHaveAttribute("href", "/");
+  });
   it("offers Search under the wordmark, which opens the console's one palette", async () => {
     renderWithQuery(<Rail />, { "/options/controls": controls, "/options/approvals": approvals(0) });
     const seen = vi.fn();

@@ -27,8 +27,10 @@ export function Rail() {
   const pending = usePendingCount();
 
   return (
-    <nav aria-label="Sections" className="hidden w-[200px] shrink-0 flex-col bg-surface px-3 py-[18px] md:flex">
-      <div className="px-2.5 pb-4 text-[0.9375rem] font-extrabold">IBKR Income</div>
+    <nav aria-label="Main" className="hidden w-[200px] shrink-0 flex-col bg-surface px-3 py-[18px] md:flex">
+      <Link href="/" className="px-2.5 pb-4 text-[0.9375rem] font-extrabold">
+        IBKR Income
+      </Link>
       {/* Opens the one palette the root layout mounts; ⌘K does the same from anywhere. Outlined like a field, so it
           never looks like the current row, which is the only pressed-sage row in the rail (web overhaul Part 7). */}
       <button

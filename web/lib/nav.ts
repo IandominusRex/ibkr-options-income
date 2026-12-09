@@ -15,7 +15,7 @@ export type NavItem = {
 export const NAV: NavItem[] = [
   { key: "home", label: "Home", href: "/", match: ["/"], icon: Home, phone: true },
   { key: "trades", label: "Trades", href: "/trades", match: ["/trades"], icon: ArrowLeftRight, phone: true },
-  { key: "portfolio", label: "Portfolio", href: "/portfolio", match: ["/portfolio"], icon: PieChart, phone: true },
+  { key: "portfolio", label: "Portfolio", href: "/portfolio", match: ["/portfolio", "/positions"], icon: PieChart, phone: true },
   { key: "activity", label: "Activity", href: "/activity", match: ["/activity", "/ledger"], icon: Receipt, phone: true },
   { key: "research", label: "Research", href: "/research", match: ["/research", "/stock"], icon: Telescope, phone: false },
   { key: "news", label: "News", href: "/news", match: ["/news"], icon: Newspaper, phone: false },

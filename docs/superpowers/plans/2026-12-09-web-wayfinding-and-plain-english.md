@@ -138,9 +138,9 @@ Progress log row; a "Section X entry" row rides in the next task's commit. A rev
 | Section / task | Status | Commits | Gate | Date | Rulings |
 |---|---|---|---|---|---|
 | **Plan written** | done | (plan file only) | Written 2026-12-09 against `main` `3b9e93f`. Every file:line in this plan was re-read in the planning session (the spec's were re-checked, not copied; differences are in Rulings and deviations). **Prototype** (detached worktree `<scratchpad>/wt` of `3b9e93f`, `.venv` and `web/node_modules` symlinked, `init_db()` run; removed after): baseline vitest **1725 in 163 files**, `tsc --noEmit` and `npm run lint` clean. Five task commits, then each patch re-applied in order to a clean checkout of `3b9e93f`: **P1** vitest 1790 in 165 files; **P2** 1800 in 166; **P3** 1805 in 167; **P4** 1818 in 169; **P5** 1861 in 170; `tsc --noEmit` clean after each; lint clean at the end; the applied tree equal to the prototype (`git diff --cached` empty). P2 and P4 apply on `main` alone too (new files) but import P1. **Red checks** (each task's source files moved aside, tests kept): P1 2 test files failed, no tests ran; P2 1 / none; P3 1 / none; P4 2 / none; P5 1 / none. G3 exit 0; G5 over `web/components/nav web/lib web/features/explain` one pre-existing line, `web/features/explain/ExplainPage.test.tsx:62` (a test file's em dash assertion); G2 and G7 as defined below. **P1 re-checked after one comment fix** (its `dayWords` doc comment said "Mon 8 Dec"; now "Tue 8 Dec", R1): all five re-applied to a fresh detached worktree of `3b9e93f`, vitest 1861 in 170 files, tsc and lint clean, G5 the one known line; worktree removed. **Not run:** pytest (Python is instructions only; disk 8.7 GiB free at 98%), any browser, `next build`, the da-vinci critique. |
-| **A0 setup** | | | | | |
-| **Section A entry** | | | | | |
-| **Task 1: nav ownership, the tab bar, the rail** | | | | | |
+| **A0 setup** | done | `4ab1cca` (plan and spec on `main`, over `3b9e93f`) | Worktree `/Users/ianlim/Desktop/IBKR Investments/.claude/worktrees/web-wayfinding` on `feat/web-wayfinding`; `.venv` and `web/node_modules` symlinked; `init_db()` run; patch helper written; P1-P5 SHA-256 all match the table; disk 8.7 GiB free at 98% | 2026-12-09 | Ruling: the operator told the orchestrator to run "everything ... without stopping", so the plan's "stop and ask the operator before the next section" is not followed; each section still gates on its entry checks and a red gate that cannot be attributed to the section's own change stops the run. Cost if wrong: the operator sees all nine sections at once instead of one at a time (the branch is local and unmerged, so nothing is hard to undo). Ruling: red checks that need `git stash` use `git stash push -u -m "<unique-tag>"`, capture the SHA, `git stash apply <sha>` and drop it by tag (the stash stack is shared with other worktrees), never a bare `pop`. Cost if wrong: none |
+| **Section A entry** | done | (rides in Task 1) | A1 branch at `4ab1cca`, status clean; A2 web baseline vitest **1725 in 163 files**, `tsc --noEmit` clean, lint clean; A3 G1 empty, G2 the 20 listed lines, G3 exit 0, G7 one line (`web/app/layout.tsx:55`). Python baseline (A2): run in the background, result recorded by the orchestrator below | 2026-12-09 | none |
+| **Task 1: nav ownership, the tab bar, the rail** | done | this commit | Red: 5 tests failed on exactly the new assertions (nav, Rail Main/wordmark, TabBar Main, count, 12px). Green: vitest **1730 in 163 files** (+5), `tsc --noEmit` and lint clean; da-vinci small-edit path (lint over changed files clean) | 2026-12-09 | Ruling: no `TabBar.test.tsx` exists (TabBar is tested in `components/shell/shell.test.tsx`), so the TabBar assertions went into that file's TabBar block, new tests added there; cost if wrong: none (test location). Ruling: the badge sits at the icon's top-right corner inside a `relative` wrapper span (`-top-1.5 left-3`, 11px bold, `tabular`), the same lime pill as the rail; cost if wrong: 1px placement, da-vinci/owner can nudge |
 | **Task 2: the skip link** | | | | | |
 | **Task 3: refresh has one meaning** | | | | | |
 | **Task 4: search pages and the Manual order button** | | | | | |
@@ -441,20 +441,20 @@ web/features/home web/components/pnl web/app/more web/features/explain web/featu
 `Rail.test.tsx`); any test that queries the navigation by the name "Sections" or "Primary"
 (`grep -rn "Sections\"\|\"Primary\"\|name: \"Sections\|name: \"Primary" web --include=*.test.tsx`).
 
-- [ ] **Step 1: Failing tests.** `nav.test.ts`: `activeKey("/positions/BAC/2026-12-18_P42") === "portfolio"` and
+- [x] **Step 1: Failing tests.** `nav.test.ts`: `activeKey("/positions/BAC/2026-12-18_P42") === "portfolio"` and
   `phoneActiveKey` for the same path is `"portfolio"`; the "five phone tabs" test unchanged. `TabBar.test.tsx`: with the
   pending query answering 2 approvals, `getByRole("link", { name: "Trades, 2 waiting" })`; with 0, the name is
   "Trades"; each tab label has class `text-xs`; `getByRole("navigation", { name: "Main" })`. `Rail.test.tsx`:
   `getByRole("link", { name: "IBKR Income" })` has `href="/"`; `getByRole("navigation", { name: "Main" })`.
-- [ ] **Step 2: Run them:** `cd <W>/web && npx vitest run lib/nav.test.ts components/shell` fails on exactly the new
+- [x] **Step 2: Run them:** `cd <W>/web && npx vitest run lib/nav.test.ts components/shell` fails on exactly the new
   assertions.
-- [ ] **Step 3: Implement.** `NAV`'s portfolio entry `match: ["/portfolio", "/positions"]` (`lib/nav.ts`). `TabBar`
+- [x] **Step 3: Implement.** `NAV`'s portfolio entry `match: ["/portfolio", "/positions"]` (`lib/nav.ts`). `TabBar`
   imports `usePendingCount()` from `Rail.tsx` (exported there) and renders the rail's badge on Trades with
   `aria-label={\`${item.label}, ${badge} waiting\`}` (the rail's pattern: the label at `Rail.tsx:56`, the badge at `:64-68`); `text-[11px]` (`:24`)
   becomes `text-xs`; `aria-label="Primary"` (`:12`) becomes `"Main"`. `Rail.tsx`: `aria-label="Sections"` (`:30`)
   becomes `"Main"`; the wordmark `div` (`:31`) becomes a `next/link` `Link href="/"` with the same classes.
-- [ ] **Step 4: Gate.** `npx vitest run lib components/shell` green; full web gate green.
-- [ ] **Step 5: Commit** `feat(web): positions belong to Portfolio; the Trades tab counts what waits; the wordmark goes home`
+- [x] **Step 4: Gate.** `npx vitest run lib components/shell` green; full web gate green.
+- [x] **Step 5: Commit** `feat(web): positions belong to Portfolio; the Trades tab counts what waits; the wordmark goes home`
   with the Progress log row (and the A0 and Section A entry rows).
 
 ### Task 2: The skip link

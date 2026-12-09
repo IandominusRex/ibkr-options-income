@@ -28,13 +28,35 @@ function controls(over: Record<string, unknown> = {}) {
   };
 }
 
+function approvals(n: number) {
+  return {
+    as_of: new Date().toISOString(),
+    approvals: Array.from({ length: n }, (_, i) => ({ id: i + 1, status: "pending" })),
+  };
+}
+
 describe("TabBar", () => {
   it("has the five phone destinations with Home current", () => {
     renderWithQuery(<TabBar />, {});
-    const nav = screen.getByRole("navigation", { name: "Primary" });
+    const nav = screen.getByRole("navigation", { name: "Main" });
     expect(nav).toBeInTheDocument();
     expect(screen.getAllByRole("link")).toHaveLength(5);
     expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+  });
+  it("counts what waits on the Trades tab, in words for screen readers", async () => {
+    renderWithQuery(<TabBar />, { "/options/approvals": approvals(2) });
+    const link = await screen.findByRole("link", { name: "Trades, 2 waiting" });
+    expect(link).toHaveAttribute("href", "/trades");
+    expect(link).toHaveTextContent("2");
+  });
+  it("shows no count when nothing waits", async () => {
+    renderWithQuery(<TabBar />, { "/options/approvals": approvals(0) });
+    expect(await screen.findByRole("link", { name: "Trades" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /waiting/ })).toBeNull();
+  });
+  it("sets every tab label at 12px", () => {
+    renderWithQuery(<TabBar />, {});
+    for (const link of screen.getAllByRole("link")) expect(link).toHaveClass("text-xs");
   });
   it.each(["/research", "/research/universe", "/stock/AAPL", "/news", "/news/AAPL"])(
     "marks More current on %s, which lives under More on a phone",
