@@ -1,7 +1,9 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { useState } from "react";
+import { TEXT_LINK } from "@/components/nav/links";
 import { Card } from "@/components/ui/Card";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { apiFetch } from "@/lib/api";
@@ -36,7 +38,9 @@ function Verdict({ l, file }: { l: ValueList; file: ValueFile }) {
   return (
     <div role="group" aria-label={listWords(l.list_name)} className="border-t border-border py-2.5 first:border-t-0">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-        <span className="text-sm font-bold">{listWords(l.list_name)}</span>
+        <Link href={`/research?list=${encodeURIComponent(l.list_name)}`} className={`${TEXT_LINK} text-sm font-bold`}>
+          {listWords(l.list_name)}
+        </Link>
         <StatusWord>{verdictWords(l.verdict)}</StatusWord>
         <span className="text-[0.8125rem] text-muted">{decidedByWords(l)}</span>
       </div>

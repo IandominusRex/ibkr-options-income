@@ -99,6 +99,14 @@ describe("ValueBlock", () => {
     expect(screen.getByText("stop $140.00 · sell half at $215.00 · then trail")).toBeInTheDocument();
   });
 
+  it("links each list's name to that list on Research", async () => {
+    show();
+    const deep = await screen.findByRole("group", { name: "Deep value" });
+    expect(within(deep).getByRole("link", { name: "Deep value" })).toHaveAttribute("href", "/research?list=deep_value");
+    const quality = screen.getByRole("group", { name: "Quality growth" });
+    expect(within(quality).getByRole("link", { name: "Quality growth" })).toHaveAttribute("href", "/research?list=quality_growth");
+  });
+
   it("says the value book has not written anything, in one sentence, when it is unavailable", async () => {
     show(ticker({ available: false, file: null, claude: null, plan: null, reevaluations: [] }));
     expect(await screen.findByText("The value book has not written anything yet.")).toBeInTheDocument();

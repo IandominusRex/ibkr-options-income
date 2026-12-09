@@ -2,7 +2,10 @@
 
 import { useQuery } from "@tanstack/react-query";
 import type { ComponentProps, JSXElementConstructor, ReactNode } from "react";
+import Link from "next/link";
 import { PageTrail } from "@/components/nav/BackLink";
+import { TEXT_LINK } from "@/components/nav/links";
+import { NameLinks } from "@/components/nav/NameLinks";
 import { ChecksSection } from "@/components/checks/ChecksSection";
 import { RefreshButton } from "@/components/shell/RefreshButton";
 import { NewsPanel } from "@/components/stock/NewsPanel";
@@ -20,6 +23,7 @@ import { ApiError, apiFetch } from "@/lib/api";
 import { relativeAge } from "@/lib/format";
 import { formatMoneyCell } from "@/lib/money";
 import { StockSection } from "./StockSection";
+import { YourName } from "./YourName";
 import { nameLine, valueLeads, valueLines, type Analysis } from "./stock";
 
 // The generated types mark a nullable field optional; the panels' own types read it as a value or
@@ -82,6 +86,9 @@ export function StockPage({ symbol }: { symbol: string }) {
         <h1 className="text-2xl font-extrabold tracking-[-0.015em]">{upper}</h1>
         <p className="mt-1 text-sm text-muted">{data ? nameLine(data) : isError ? "" : "Loading"}</p>
         {data && <QuoteLine quote={data.quote} />}
+        <div className="mt-2">
+          <NameLinks symbol={upper} current="stock" />
+        </div>
       </div>
       <RefreshButton label={`Refresh ${upper}`} className="-mr-2 -mt-1" />
     </header>
@@ -97,6 +104,14 @@ export function StockPage({ symbol }: { symbol: string }) {
           {missing
             ? `The research service does not know ${upper}. Check the ticker, or add it to the watchlist on Research.`
             : "This page could not be loaded. It tries again when you reopen it."}
+        </p>
+        <p className="mt-3 flex flex-wrap items-center gap-x-4 text-sm">
+          <Link href="/universe" className={`${TEXT_LINK} inline-flex min-h-11 items-center md:min-h-0`}>
+            Universe
+          </Link>
+          <Link href="/research" className={`${TEXT_LINK} inline-flex min-h-11 items-center md:min-h-0`}>
+            Research
+          </Link>
         </p>
       </Shell>
     );
@@ -115,14 +130,19 @@ export function StockPage({ symbol }: { symbol: string }) {
     <Shell>
       <PageTrail />
       {header}
+      {/* One placed grid of four items, in the phone's order: the chart, Your SYM, the rest of the left
+          column, the rest of the right. From 1024px Your SYM is the top of the right column. */}
       <div className="mt-4 grid items-start gap-x-6 gap-y-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="grid min-w-0 grid-cols-1 gap-4">
-          <section aria-labelledby="stock-chart-title">
-            <h2 id="stock-chart-title" className="sr-only">
-              {`${upper} price chart`}
-            </h2>
-            <PriceChart symbol={upper} lines={valueLines(value)} />
-          </section>
+        <section aria-labelledby="stock-chart-title" className="min-w-0 lg:col-start-1 lg:row-start-1">
+          <h2 id="stock-chart-title" className="sr-only">
+            {`${upper} price chart`}
+          </h2>
+          <PriceChart symbol={upper} lines={valueLines(value)} />
+        </section>
+        <div className="min-w-0 lg:col-start-2 lg:row-start-1">
+          <YourName symbol={upper} />
+        </div>
+        <div className="grid min-w-0 grid-cols-1 gap-4 lg:col-start-1 lg:row-start-2">
           {leads && valueBlock}
           <StockSection id="checks" title="Checks" {...section("checks")}>
             {data?.checks?.data && <ChecksSection data={data.checks.data as Props<typeof ChecksSection>["data"]} />}
@@ -139,7 +159,7 @@ export function StockPage({ symbol }: { symbol: string }) {
           </StockSection>
           {!leads && valueBlock}
         </div>
-        <div className="grid min-w-0 grid-cols-1 gap-4">
+        <div className="grid min-w-0 grid-cols-1 gap-4 lg:col-start-2 lg:row-start-2">
           <NameNotes symbol={upper} />
           <StockSection id="news" title="News" {...section("news")}>
             {data?.news?.data && <NewsPanel items={data.news.data as Props<typeof NewsPanel>["items"]} />}

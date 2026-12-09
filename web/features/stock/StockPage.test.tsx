@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
@@ -23,6 +23,7 @@ vi.mock("@/features/stock-value/ValueBlock", async () => {
     },
   };
 });
+vi.mock("./YourName", () => ({ YourName: ({ symbol }: { symbol: string }) => <section aria-label={`Your ${symbol}`}><h2>{`Your ${symbol}`}</h2></section> }));
 vi.mock("@/features/market/NameNotes", () => ({ NameNotes: () => <section data-testid="notes" /> }));
 vi.mock("@/components/stock/SummaryPanel", () => ({ SummaryPanel: () => <p>summary stand-in</p> }));
 
@@ -92,10 +93,21 @@ describe("StockPage", () => {
     expect(screen.getByRole("button", { name: "Refresh GOOGL" })).toBeInTheDocument();
   });
 
+  it("leads to the name's other pages with this page marked current, and puts Your name second, top right from 1024px", async () => {
+    renderWithQuery(<StockPage symbol="googl" />, { "/research/GOOGL": ANALYSIS, "/value/GOOGL": VALUE_READY });
+    const nav = await screen.findByRole("navigation", { name: "GOOGL pages" });
+    expect(within(nav).getByText("Stock")).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "News" })).toHaveAttribute("href", "/news/GOOGL");
+    const o = order();
+    expect(o.slice(0, 2)).toEqual(["GOOGL price chart", "Your GOOGL"]);
+    const yours = screen.getByRole("region", { name: "Your GOOGL" }).parentElement;
+    expect(yours).toHaveClass("lg:col-start-2", "lg:row-start-1");
+  });
+
   it("puts the value block first, under the chart, when the book would buy the name at a price, and draws its levels", async () => {
     renderWithQuery(<StockPage symbol="GOOGL" />, { "/research/GOOGL": ANALYSIS, "/value/GOOGL": VALUE_READY });
     expect(await screen.findByText("GOOGL chart: Fair value $215.00; Entry ceiling $190.00")).toBeInTheDocument();
-    expect(order().slice(0, 3)).toEqual(["GOOGL price chart", "VALUE", "Checks"]);
+    expect(order().slice(0, 4)).toEqual(["GOOGL price chart", "Your GOOGL", "VALUE", "Checks"]);
   });
 
   it("holds the value block until the value book answers, then mounts it once in the slot the answer picks", async () => {
@@ -115,7 +127,7 @@ describe("StockPage", () => {
     await screen.findByText("Alphabet Inc. · NASDAQ");
     expect(screen.queryByTestId("value")).toBeNull();
     release(VALUE_READY);
-    await waitFor(() => expect(order().slice(0, 2)).toEqual(["GOOGL price chart", "VALUE"]));
+    await waitFor(() => expect(order().slice(0, 3)).toEqual(["GOOGL price chart", "Your GOOGL", "VALUE"]));
     expect(valueMounts.n).toBe(1);
   });
 
@@ -161,7 +173,7 @@ describe("StockPage", () => {
     // table's min-content width and the whole page scrolled sideways at 320 and 390 px.
     renderWithQuery(<StockPage symbol="GOOGL" />, { "/research/GOOGL": ANALYSIS, "/value/GOOGL": VALUE_READY });
     await screen.findByText("Alphabet Inc. · NASDAQ");
-    const left = screen.getByTestId("chart").closest("section")?.parentElement;
+    const left = screen.getByRole("heading", { level: 2, name: "Checks" }).closest("section")?.parentElement;
     const right = screen.getByRole("heading", { level: 2, name: "News" }).closest("section")?.parentElement;
     expect(left).toHaveClass("grid-cols-1");
     expect(right).toHaveClass("grid-cols-1");
@@ -181,5 +193,9 @@ describe("StockPage", () => {
       await screen.findByText("The research service does not know ZZZZ. Check the ticker, or add it to the watchlist on Research."),
     ).toBeInTheDocument();
     expect(screen.queryByText("Checks")).toBeNull();
+    expect(screen.getByRole("link", { name: "Back to Research" })).toHaveAttribute("href", "/research");
+    expect(screen.getByRole("navigation", { name: "ZZZZ pages" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Universe" })).toHaveAttribute("href", "/universe");
+    expect(screen.getByRole("link", { name: "Research" })).toHaveAttribute("href", "/research");
   });
 });
