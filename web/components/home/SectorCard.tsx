@@ -1,3 +1,4 @@
+import { TickerLink } from "@/components/nav/links";
 import { Hatched } from "@/features/stock-value/parts";
 
 type SectorMover = { symbol: string; change_pct: number | null };
@@ -62,7 +63,7 @@ function Mover({ m }: { m: SectorMover }) {
   if (m.symbol === "-") return <Hatched />;
   return (
     <>
-      <span className="font-semibold text-content">{m.symbol}</span>{" "}
+      <TickerLink symbol={m.symbol} />{" "}
       {m.change_pct == null ? <Hatched /> : <span className="tabular">{signedPct(m.change_pct)}</span>}
     </>
   );

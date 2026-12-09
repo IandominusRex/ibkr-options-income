@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { SectorCard } from "./SectorCard";
 
 describe("SectorCard", () => {
@@ -143,5 +144,38 @@ describe("SectorCard, narrow screens (web overhaul Part 7, Task 11)", () => {
     const name = screen.getByRole("heading", { name: "Communication Services" });
     expect(name.className).not.toContain("truncate");
     expect(name.parentElement).toHaveClass("flex-wrap");
+  });
+
+  it("links the best and worst movers to their stock pages, and a sector with no priced name has no link", () => {
+    const { container, rerender } = render(
+      <ul>
+        <SectorCard
+          sector="tech"
+          count={3}
+          changePct={1.5}
+          best={{ symbol: "MSFT", change_pct: 2.0 }}
+          worst={{ symbol: "AAPL", change_pct: -1.0 }}
+          avgIvRank={42.0}
+          ivRankCount={3}
+        />
+      </ul>,
+    );
+    expect(screen.getByRole("link", { name: "MSFT" })).toHaveAttribute("href", "/stock/MSFT");
+    expect(screen.getByRole("link", { name: "AAPL" })).toHaveAttribute("href", "/stock/AAPL");
+    expectNoNestedInteractive(container);
+    rerender(
+      <ul>
+        <SectorCard
+          sector="bonds"
+          count={1}
+          changePct={null}
+          best={{ symbol: "-", change_pct: null }}
+          worst={{ symbol: "-", change_pct: null }}
+          avgIvRank={null}
+          ivRankCount={0}
+        />
+      </ul>,
+    );
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
   });
 });

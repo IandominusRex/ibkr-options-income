@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { renderWithQuery } from "@/lib/test-query";
 import { ValueCard } from "./ValueCard";
 import type { ValueBook, ValueProposal } from "./types";
@@ -136,7 +137,19 @@ describe("ValueCard", () => {
         funding: [{ id: 1, proposal_id: 5, symbol: "AAPL", needed_usd: 1200, created_at: null, expires_at: null }],
       }),
     );
-    expect(await screen.findByText(/AAPL is waiting for \$1,200\.00 of cash/)).toBeInTheDocument();
+    expect(await screen.findByText(/is waiting for \$1,200\.00 of cash/)).toBeInTheDocument();
+  });
+  it("links a held name and a name waiting for cash to its value block, and nests no link", async () => {
+    const { container } = show(
+      book({
+        funding: [{ id: 1, proposal_id: 5, symbol: "AAPL", needed_usd: 1200, created_at: null, expires_at: null }],
+      }),
+    );
+    expect(await screen.findByRole("link", { name: "MSFT" })).toHaveAttribute("href", "/stock/MSFT#value-block-MSFT");
+    const waiting = screen.getByText(/is waiting for \$1,200\.00 of cash/).closest("li") as HTMLElement;
+    expect(within(waiting).getByRole("link", { name: "AAPL" })).toHaveAttribute("href", "/stock/AAPL#value-block-AAPL");
+    expect(waiting).toHaveTextContent("AAPL is waiting for $1,200.00 of cash.");
+    expectNoNestedInteractive(container);
   });
   it("shows the card under All and nothing under a wheel filter", async () => {
     const { container } = show(book(), "csp");

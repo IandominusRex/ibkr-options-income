@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { TickerLink } from "@/components/nav/links";
 import { Card } from "@/components/ui/Card";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { Stub } from "@/components/ui/Stub";
@@ -76,7 +77,7 @@ function PositionRow({ p }: { p: ValuePosition }) {
     <li className="border-t border-border first:border-t-0">
       <div className="grid grid-cols-[1fr_auto] gap-x-2.5 py-[11px] text-sm">
         <div className="min-w-0">
-          <span className="font-bold">{p.symbol}</span>
+          <TickerLink symbol={p.symbol} to="value" className="font-bold" />
           <div className="text-[0.8125rem] text-muted">
             {listWords(p.list_name)} · {sharesWord(p.shares)}
             {p.avg_cost != null && ` · average cost ${formatMoneyCell(p.avg_cost)}`}
@@ -125,7 +126,7 @@ function Body({ book }: { book: ValueBook }) {
         <ul className="mt-2 grid gap-1">
           {funding.map((f) => (
             <li key={f.id} className="text-sm">
-              {f.symbol} is waiting for {formatMoneyCell(f.needed_usd)} of cash.
+              <TickerLink symbol={f.symbol} to="value" /> is waiting for {formatMoneyCell(f.needed_usd)} of cash.
             </li>
           ))}
         </ul>
