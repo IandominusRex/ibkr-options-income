@@ -5,7 +5,7 @@ import { pctLabel, ringFraction } from "./donut";
 
 const SIZE = 200;
 const C = SIZE / 2;
-// Two concentric rings: buying power used on the outside, cash on the inside.
+// Two concentric rings: cash set aside for puts on the outside, cash on the inside.
 const OUTER = { r: 91, stroke: 13 };
 const INNER = { r: 73, stroke: 10 };
 
@@ -115,7 +115,7 @@ export function AccountDonut({
 }) {
   const used = pctLabel(usedPct);
   const cash = pctLabel(cashPct);
-  const summary = `Net liquidation ${netLiq === null ? "unknown" : formatMoneyCell(netLiq)}. Buying power used ${used ?? "unknown"}. Cash ${cash ?? "unknown"} of the account.`;
+  const summary = `Net liquidation ${netLiq === null ? "unknown" : formatMoneyCell(netLiq)}. Cash set aside for puts ${used ?? "unknown"}. Cash ${cash ?? "unknown"} of the account.`;
   return (
     <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-center sm:justify-center sm:gap-14">
       <div className="relative size-48 shrink-0 sm:size-56" data-testid="account-donut">
@@ -129,7 +129,7 @@ export function AccountDonut({
         </div>
       </div>
       <dl className="grid w-full max-w-sm gap-6 sm:w-auto sm:max-w-md">
-        <LegendRow ring="outer" pct={usedPct} title="Buying power used" sum={usedSum} />
+        <LegendRow ring="outer" pct={usedPct} title="Cash set aside for puts" sum={usedSum} />
         <LegendRow ring="inner" pct={cashPct} title="Cash left" sum={cashSum} />
       </dl>
     </div>

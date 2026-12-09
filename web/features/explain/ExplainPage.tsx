@@ -27,7 +27,7 @@ export const PARTS: Part[] = [
     body: [
       "The Rules Engine is plain Python with no model in it, and it is the only path to an order.",
       "Claude reviews and ranks. It never places, prices or gates an order, and a malformed reply falls back to Python's list.",
-      "Two written exceptions: Claude may lower, never raise, the contract count of a cash-secured put the system opens on its own; and in the value book, on a name that already passed every Python gate, Claude's verdict decides Ready, Watch, Wait or No, with its fair value worked out by Python from Claude's inputs and capped at one and a half times Python's own. Both apply in paper and are only recorded in live until you have reviewed them.",
+      "Two written exceptions: Claude may lower, never raise, the contract count of a cash-secured put the system opens on its own; and in the value book, on a name that already passed every Python gate, Claude's verdict decides Ready, Watch, Wait or No, and it picks one of five fair-value scenarios Python built from the company's filings, or none of them. Both apply in paper and are only recorded in live until you have reviewed them.",
       "You decide approvals, the autonomy setting, a halt, and which names are on the would-own list and the watchlist.",
     ],
     where: [{ href: "/more/claude", label: "What Claude knows" }, { href: "/research/universe", label: "Universe" }],

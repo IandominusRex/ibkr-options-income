@@ -221,7 +221,7 @@ components:
     backgroundColor: "{colors.ink}"
     textColor: "{colors.ground}"
 ---
-<!-- da-vinci schema=1 status=ratified updated=2026-11-07 -->
+<!-- da-vinci schema=1 status=ratified updated=2026-12-09 -->
 # Design System: IBKR Income
 
 ## Overview
@@ -304,8 +304,9 @@ the build.
 Desktop: a 200px rail on the left with Home, Trades, Portfolio, Activity, Research, News, More, and
 the bot card pinned at its foot. From 1024px up, Home adds a 340px right column for "needs you" with "Done today" under it; below 1024px the first becomes a one-line proposals banner under the hero and the second moves to the foot of the page. Content max width is
 1200px. Below 768px the rail disappears, and a bottom tab bar (Home, Trades, Portfolio, Activity,
-More) takes its place. Everything is one column, in this order on Home: strategy switcher, hero,
-proposals banner, October pay, positions, Done today.
+More) takes its place, with the pending count on Trades at its icon corner and 12px labels. Everything is one column, in this order on Home: strategy switcher, hero, (under All only) the mandate
+card, which holds the account against the market, and the protections strip, then the proposals banner, October pay, the market card, positions, the value card (under All and Value) and Done today. Under any
+strategy but All a muted line, "Account-wide cards are under All.", stands where the mandate and the protections would be.
 
 Spacing runs on a 4px base (2, 4, 8, 12, 16, 24, 32, 48). Cards pad 16 to 18px; card stacks gap
 16px; sections inside a page gap 24px. Touch targets are at least 44px on phones: compact pills
@@ -456,11 +457,13 @@ halted"), since credit spreads have their own halt.
 **Rail and tab bar**: the 200px white rail opens with the wordmark, then an outlined **Search** field
 (the magnifier, "Search" and a muted "⌘K") that opens the search palette, then the seven destinations
 with an ink-on-sage current row and the lime pending count on Trades (Research's icon is a telescope, so
-the magnifier means search alone); the phone tab bar (64px, white, hairline above)
-holds Home, Trades, Portfolio, Activity and More, and marks More current on Research, Universe,
-stock and News pages, which a phone reaches through More.
+the magnifier means search alone); the wordmark is a link home. Both the rail and the tab bar are the one
+"Main" navigation (the rail from 768px, the tab bar below it). The phone tab bar (64px, white, hairline above)
+holds Home, Trades, Portfolio, Activity and More with 12px labels and the same lime pending count at the Trades
+icon's corner (the link's name reads "Trades, 2 waiting"), and marks More current on Research, Universe,
+stock and News pages, which a phone reaches through More. A position's page belongs to Portfolio.
 
-**More**: the bot card, the theme toggle (Light, Dark, Follow OS, on the strategy-switch track), the income target card, a Search row first in the links card (a phone has no rail and no shortcut), links to Research, Universe, the Value book (to Research, since the book has no page of its own), News, Ledger, How it works, What Claude knows and statement import, system status, and Credits (the chart library's licence link).
+**More**: six groups, each under a small muted heading (13px/600): Look things up (a Search row first, since a phone has no rail and no shortcut, then Research, Universe and News), Records (Ledger, Import a statement), Learn (How it works, What Claude knows), Bot (the bot card), Settings (the theme toggle, the income target card) and System (system status, Credits: the chart library's licence link). There is no Value book row: the book has no page of its own, and its candidates lead Research.
 
 **Regime and limits card** (What Claude knows): "Regime and limits", with when it was recorded at the right of the title. Per index (SPY, QQQ) a heading, the regime as a status word (flag amber above normal, neutral at normal), one plain line (the daily base, what raised it today, a bottoming-signal ease, or "Matches the daily base") and the CSP limits as figure lines under a perforation: Budget and Per trade as a percent of the normal limit, New puts a day ("No limit" or the count), Guaranteed lots a day. Up to three flag lines come first when they apply, each a flag word with one sentence beside it, in this order: "Off in config", "Suspended today" (`/regime off`, the limits shown are not applied) and "Cuts paused today" (today's circuit breaker has tripped: "The circuit breaker tripped, so Claude's size cuts are recorded but not applied until tomorrow"). Below the indices, the leveraged-ETF ceilings grouped by multiple ("3x (TQQQ, SOXL): 60% of the regime's size when calm, 30% when the name or its market is under stress") and Claude's size cuts as a sentence ("applied (paper)", "recorded only (live)"). When today's circuit breaker has tripped (Claude zeroed most of the day's auto puts) the cut sentence says so itself ("applied (paper), paused today.") so it is true when read alone, and the flag line above carries the state. The breaker is a flag word, not a plain sentence: it is the one state on the card besides `/regime off` that changes what happens today, so it joins that stack, in the first screen at phone width, instead of sitting below both indices. What the limits mean sits in a closed plain Disclosure. No regime yet: "No regime recorded yet" with a hatched n/a.
 
@@ -584,14 +587,23 @@ and cannot be chosen, and a blank is a blank, not a greyed day from the next mon
 and Clear as quiet text buttons. Arrows move a day or a week, Page Up and Down a month (with Shift a year),
 Home and End the week's ends, Escape closes.
 
-**Refresh button** (Home's hero, a position's page, Stock, News, a news ticker, Trades, Activity): a quiet
-round icon button (the circular arrows, muted ink, pressed sage on hover, 44px on a phone) that spins while
-it works and is named for what it refreshes ("Refresh the account", "Refresh this position"). On Home and on a
-position's page it sends the `refresh` command, which reads the live positions and account from the broker, and
-then asks for every query on the page again; elsewhere it only asks again. It says nothing when it worked; when
-it did not, a muted sentence sits beside it ("The broker is not connected. These figures are the last
-reading."). Never lime: a refresh decides nothing. Portfolio keeps its labelled Refresh button, now with the
-same glyph.
+**Refresh has two meanings, and two looks** (2026-12-09). **The page refresh** (Stock, News, a news ticker, Trades,
+Activity): a quiet round icon button (the circular arrows, muted ink, pressed sage on hover, 44px on a phone) that
+spins while it works and asks every query on the page again; nothing is sent. It carries no `title`: its name
+(for example "Refresh trades") is read aloud always and shows beside the icon while the button has keyboard focus.
+**Asking IBKR** (Home's hero, a position's page, Portfolio): a labelled secondary button, "Update from IBKR"
+("Updating" while it works), never an icon alone. It sends the `refresh` command, which reads the live positions and
+account from the broker, and then asks for every query on the page again. It says nothing when it worked; when it
+did not, a muted sentence sits beside it ("The broker is not connected. These figures are the last reading.").
+Never lime: a refresh decides nothing.
+
+**Links** (2026-12-09): an inline text link in prose or beside a figure is always underlined (offset 2px, ink),
+because colour alone must not say "link"; a link that is a whole row ends in a chevron instead. A link drawn as a
+button is a pill: secondary (sage) for a place to go, lime only for the primary act on the page. Ticker, contract,
+proposal and day links in Sections C to E of the wayfinding plan follow this rule.
+
+**Skip link** (2026-12-09): the first element of every page, "Skip to content", hidden until it has keyboard focus,
+then a pill at the top-left above everything (white, one hairline border, no shadow) that jumps to `<main id="main">`.
 
 **Income target card** (More): "Monthly income target": none, a fixed amount, a percent of the
 account, or a percent of an amount you name (chips); the fields of the chosen mode with a
@@ -1203,7 +1215,7 @@ overhaul Part 5) on the Position page's frame.
   limits. It replaced the eight-tab System Explanation pages (2026-11-07).
 
 ### More
-Read and Operate. The bot card, Theme, the monthly income target, then one card of rows: Search, Research, Universe, the Value book (to Research: its candidates lead there, and each name's file is on its stock page; no page of its own), News, Ledger, How it works (the seven plain-English cards), What Claude knows, statement import; then system status and Credits.
+Read and Operate. Six groups, each under a small muted heading: Look things up (Search, Research, Universe, News), Records (Ledger, statement import), Learn (How it works, What Claude knows), Bot (the bot card), Settings (Theme, the monthly income target) and System (system status, Credits). The Value book has no row: it has no page of its own (its candidates lead Research, and each name's file is on its stock page).
 
 ### What Claude knows
 Read. Dials as the project default; the only thing that moves is a disclosure. Added 2026-10-22 for
@@ -1322,6 +1334,13 @@ sibling keys; re-run the check after edits.
 
 ## Decision Log
 
+- 2026-12-09: **Web wayfinding, Section A** (plan 2026-12-09-web-wayfinding-and-plain-english Tasks 1-6). Extends
+  existing surfaces, so no structure workshop and no new route. The phone tab bar counts what waits on Trades and its
+  labels are 12px; the rail and the tab bar are both the "Main" navigation and the wordmark links home; a skip link;
+  Refresh splits into the page icon (label on focus, no `title`) and the labelled "Update from IBKR" button; inline
+  links are underlined (a new Links rule); More opens as six headed groups; Home's phone order is corrected to
+  include the mandate card and protections strip. Copy: "Sizing and scores", "Names you follow", "Cash set aside
+  for puts", one spelling of "realised". No new token, colour, font, radius or elevation.
 - 2026-12-07: **Today's plan says what the plan can reach.** Removed the card's "Record only" word and the sentence
   "it changes no size, no gate and no order": the candidate review is shown the plan and its cut applies in paper. Copy
   only; no new token, colour, font, radius or elevation.

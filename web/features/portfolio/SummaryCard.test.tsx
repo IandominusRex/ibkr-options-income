@@ -38,17 +38,17 @@ const reading = (over: Record<string, unknown> = {}) => ({
 const serve = (body: unknown) => renderWithQuery(<SummaryCard />, { "/portfolio/summary": body });
 
 describe("SummaryCard", () => {
-  it("puts net liquidation at the centre of a donut whose rings are buying power used and cash left", async () => {
+  it("puts net liquidation at the centre of a donut whose rings are cash set aside for puts and cash left", async () => {
     serve(reading());
     const donut = await screen.findByTestId("account-donut");
     expect(within(donut).getByText("Net liquidation")).toBeInTheDocument();
     expect(within(donut).getByText("$125,000")).toBeInTheDocument();
     expect(within(donut).getByText(".00")).toBeInTheDocument();
     expect(within(donut).getByRole("img")).toHaveAccessibleName(
-      "Net liquidation $125,000.00. Buying power used 22.5%. Cash 32.0% of the account.",
+      "Net liquidation $125,000.00. Cash set aside for puts 22.5%. Cash 32.0% of the account.",
     );
     // Each ring's percent and the sum behind it are written out, not left to the arc.
-    expect(screen.getByText("Buying power used")).toBeInTheDocument();
+    expect(screen.getByText("Cash set aside for puts")).toBeInTheDocument();
     expect(screen.getByText("22.5%")).toBeInTheDocument();
     expect(screen.getByText("$18,000.00 secured against puts, of $80,000.00 buying power")).toBeInTheDocument();
     expect(screen.getByText("Cash left")).toBeInTheDocument();

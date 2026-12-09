@@ -144,7 +144,7 @@ export function TargetCard() {
   if (target.isError && !target.data) {
     return (
       <Card className="mt-4">
-        <h2 className="text-[1.0625rem] font-bold">Monthly income target</h2>
+        <h3 className="text-[1.0625rem] font-bold">Monthly income target</h3>
         <p className="mt-1 text-sm text-muted">The current target could not be loaded. Try again in a moment.</p>
       </Card>
     );
@@ -189,9 +189,9 @@ export function TargetCard() {
 
   return (
     <Card as="section" className="mt-4" aria-labelledby="target-title">
-      <h2 id="target-title" className="text-[1.0625rem] font-bold">
+      <h3 id="target-title" className="text-[1.0625rem] font-bold">
         Monthly income target
-      </h2>
+      </h3>
       <p className="mt-1 text-sm text-muted">
         The goal the pay card on Home measures each month against. It changes nothing about trading.
       </p>

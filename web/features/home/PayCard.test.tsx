@@ -61,7 +61,7 @@ describe("PayCard", () => {
     const { unmount } = renderWithQuery(<PayCard strategy="all" />, {
       "/pnl/month": pay({ target: null, target_pct: null, target_mode: "off", progress_pct: null }),
     });
-    expect(await screen.findByRole("link", { name: "Set a target in More" })).toHaveAttribute("href", "/more");
+    expect(await screen.findByRole("link", { name: "Set a target in More" })).toHaveAttribute("href", "/more#target-title");
     unmount();
     renderWithQuery(<PayCard strategy="all" />, { "/pnl/month": pay() });
     await screen.findByRole("button", { name: /October pay/ });

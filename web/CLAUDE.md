@@ -143,15 +143,16 @@ app/                App Router pages and the root layout
                     fills, IBKR's executions); System is the sizing record above the score against
                     outcome. Nothing on the page sends a command: the CSV links are downloads and
                     the refresh icon beside the title only asks for the page's queries again.
-  more/             More: the bot card (opens Bot controls), the theme toggle (Light /
-                    Dark / Follow OS), <TargetCard/> (features/more/: the monthly income
-                    target as none, a fixed amount, a percent of the account or a percent
-                    of an amount, saved through the `set_income_target` command), links to
-                    Research, Universe, News, Ledger, How it works, What Claude knows and
-                    statement import,
-                    <SystemStatusCard/> (system health lives here now, not in the rail)
-                    and Credits (the chart library's licence link to tradingview.com, which
-                    left the chart's corner).
+  more/             More: six headed groups. Look things up (Search, Research, Universe,
+                    News), Records (Ledger, statement import), Learn (How it works, What
+                    Claude knows), Bot (the bot card, opens Bot controls), Settings (the
+                    theme toggle, Light / Dark / Follow OS, and <TargetCard/> in
+                    features/more/: the monthly income target as none, a fixed amount, a
+                    percent of the account or a percent of an amount, saved through the
+                    `set_income_target` command) and System (<SystemStatusCard/>, system
+                    health lives here now, not in the rail, and Credits, the chart
+                    library's licence link to tradingview.com, which left the chart's
+                    corner). No Value book row: the book has no page of its own.
   more/claude/      What Claude knows (market picture build, 2026-10-22): `page.tsx` mounts
                     <ClaudeContextPage/> (features/claude-context/), reached from a row on More.
                     Read-only: one request, `GET /claude/context`, and five cards (Regime and

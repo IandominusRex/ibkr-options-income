@@ -352,6 +352,20 @@ Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_
 
 ---
 
+## Built (web wayfinding, Section A — 2026-12-09: quick wins)
+
+Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the
+plan are not built yet). A position's page belongs to Portfolio; the phone tab bar counts what waits on Trades and
+both navigations are named "Main"; the rail's wordmark links home; a skip link; Refresh is split into the page icon
+(label on focus) and the labelled "Update from IBKR" button; search finds Manual order, Proposals, Ledger trades and the
+risk envelope; "Sizing and scores", "Names you follow" and "realised" are one name or spelling each, with scope lines on
+History and Fills and orders and an "Account-wide cards are under All." line on Home; More opens as six headed groups
+with no Value book row; How it works no longer states the removed one-and-a-half-times cap on the value book's fair
+value; the donut reads "Cash set aside for puts". No trading behaviour, API, command or config changed. Known and left
+alone: `WorthBlock.tsx:78` still mentions the 1.5x cap (out of this section's scope; for the operator).
+
+---
+
 ## Built (2026-12-08 — the weekly community ticker scan, report only)
 
 `src/community/` + `scripts/run_community.py` (`SETUP.md` §24, `ARCHITECTURE.md` `src/community/`).

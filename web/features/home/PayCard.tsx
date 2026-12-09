@@ -190,7 +190,7 @@ export function PayCard({ strategy }: { strategy: StrategyFilter }) {
       {noTarget && (
         <p className="mt-1.5 text-[0.8125rem]">
           <Link
-            href="/more"
+            href="/more#target-title"
             className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2 md:min-h-6"
           >
             Set a target in More
