@@ -1,19 +1,15 @@
 "use client";
 
-import Link from "next/link";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PageTrail } from "@/components/nav/BackLink";
+import { NameLinks } from "@/components/nav/NameLinks";
 import { RefreshButton } from "@/components/shell/RefreshButton";
 import { BriefRequest } from "@/components/news/BriefRequest";
 import { NewsTicker } from "@/components/news/NewsTicker";
 
-// A link to another page, drawn like the secondary button (Research's LINK). Never lime.
-const LINK =
-  "inline-flex min-h-11 items-center justify-center rounded-full bg-sunk px-[18px] text-[1.0625rem] font-bold text-content hover:bg-sunk-deep";
-
 /**
  * One name's news (web overhaul Part 7): the Stock and Research frame with a back link to News, the
- * ticker as the title, then the brief request, a link to the name's stock page and Refresh. The body
+ * ticker as the title, then the name's other pages (NameLinks, News current), the brief request and Refresh. The body
  * (`components/news/NewsTicker`) reads; the brief request is the page's one write, a `news_brief`
  * command the news process drains (unchanged).
  */
@@ -25,15 +21,11 @@ export function NewsTickerPage({ symbol }: { symbol: string }) {
         back={<PageTrail />}
         title={sym}
         dek="The latest brief on this name, its notes and the stories the news service grouped."
-        actions={
-          <>
-            <Link href={`/stock/${encodeURIComponent(sym)}`} className={LINK}>
-              Stock page
-            </Link>
-            <RefreshButton label={`Refresh ${sym} news`} />
-          </>
-        }
+        actions={<RefreshButton label={`Refresh ${sym} news`} />}
       />
+      <div className="mt-3">
+        <NameLinks symbol={sym} current="news" />
+      </div>
       <div className="mt-4">
         <BriefRequest symbol={sym} />
       </div>

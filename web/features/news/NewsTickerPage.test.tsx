@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
 const nav = vi.hoisted(() => ({ pathname: "/news/TSM" }));
@@ -17,8 +17,17 @@ describe("NewsTickerPage", () => {
     renderWithQuery(<NewsTickerPage symbol="tsm" />, { "/news/ticker/TSM": empty, "/options/controls": { drain_healthy: true } });
     expect(screen.getByRole("heading", { level: 1, name: "TSM" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to News" })).toHaveAttribute("href", "/news");
-    expect(screen.getByRole("link", { name: "Stock page" })).toHaveAttribute("href", "/stock/TSM");
     expect(screen.getByRole("button", { name: "Refresh TSM news" })).toBeInTheDocument();
+  });
+
+  it("leads to the name's other pages with NameLinks, News marked current, and no separate Stock page pill", () => {
+    renderWithQuery(<NewsTickerPage symbol="tsm" />, { "/news/ticker/TSM": empty, "/options/controls": { drain_healthy: true } });
+    const nav = screen.getByRole("navigation", { name: "TSM pages" });
+    expect(within(nav).getByRole("link", { name: "Stock" })).toHaveAttribute("href", "/stock/TSM");
+    expect(within(nav).getByRole("link", { name: "Ledger" })).toHaveAttribute("href", "/ledger/ticker/TSM");
+    expect(within(nav).queryByRole("link", { name: "News" })).toBeNull();
+    expect(within(nav).getByText("News")).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("link", { name: "Stock page" })).toBeNull();
   });
 
   it("asks for a fresh brief with the secondary button, which submits a news_brief command for the symbol", async () => {

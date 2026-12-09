@@ -54,8 +54,9 @@ describe("LedgerOverview", () => {
       "/ledger/summary": { as_of: ISO, summary: aSummary() },
       "/ledger/tickers": { as_of: ISO, tickers: [aTicker()] },
     });
-    const link = await screen.findByRole("link", { name: "AMZN" });
+    const link = await screen.findByRole("link", { name: "AMZN in the ledger" });
     expect(link).toHaveAttribute("href", "/ledger/ticker/AMZN");
+    expect(link).toHaveClass("underline");
   });
 
   it("breaks results down by strategy and by book", async () => {
@@ -109,8 +110,9 @@ describe("LedgerOverview", () => {
       "/ledger/summary": { as_of: ISO, summary: aSummary({ upcoming: [upcoming as never] }) },
       "/ledger/tickers": { as_of: ISO, tickers: [] },
     });
-    const link = await screen.findByRole("link", { name: "NVDA" });
+    const link = await screen.findByRole("link", { name: "NVDA in the ledger" });
     expect(link).toHaveAttribute("href", "/ledger/ticker/NVDA");
+    expect(link).toHaveClass("underline");
     const row = link.closest("li") as HTMLElement;
     expect(row).toHaveTextContent("Sell 1 x 138P");
     expect(row).toHaveTextContent("Open");

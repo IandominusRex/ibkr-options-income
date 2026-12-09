@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
+import { TickerLink } from "@/components/nav/links";
 import { Card } from "@/components/ui/Card";
 import { apiFetch } from "@/lib/api";
 import { MonthlyBars, PnlCurve } from "./Charts";
@@ -159,9 +160,7 @@ export function LedgerOverview() {
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border py-2.5 text-sm first:border-t-0"
               >
                 <span className="tabular font-mono text-muted">{t.expiry}</span>
-                <Link href={`/ledger/ticker/${t.underlying}`} className="font-mono font-semibold hover:underline">
-                  {t.underlying}
-                </Link>
+                <TickerLink symbol={t.underlying} to="ledger" className="font-mono" />
                 <span className="tabular font-mono">
                   {t.side} {t.lots} x {t.strike}
                   {t.right}

@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { PageTrail } from "@/components/nav/BackLink";
+import { NameLinks } from "@/components/nav/NameLinks";
 import { Card } from "@/components/ui/Card";
 import { ApiError, apiFetch } from "@/lib/api";
 import { money, pct, rate, signClass } from "./format";
@@ -46,6 +47,7 @@ export function TickerView({ symbol }: { symbol: string }) {
       <div className="grid gap-1">
         <PageTrail />
         <h1 className="font-mono text-2xl font-extrabold tracking-[-0.015em]">{t.symbol}</h1>
+        <NameLinks symbol={t.symbol} current="ledger" />
       </div>
       <Card as="section" aria-label={`${t.symbol} figures`}>
         <TileList>

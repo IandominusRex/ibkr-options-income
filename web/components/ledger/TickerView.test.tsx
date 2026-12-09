@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
@@ -36,6 +36,18 @@ describe("TickerView", () => {
     expect(screen.getByTestId("tile-wheel-basis")).toHaveTextContent("$209.24");
     expect(screen.getByText("assigned")).toBeInTheDocument();
     expect(screen.getAllByText(/Sell 235C Open/).length).toBeGreaterThan(0);
+  });
+
+  it("leads to the name's other pages with NameLinks, Ledger marked current", async () => {
+    renderWithQuery(<TickerView symbol="amzn" />, {
+      "/ledger/tickers/AMZN": { as_of: ISO, detail: DETAIL },
+      "/ledger/trades": { as_of: ISO, n: 0, trades: [], filters: {} },
+    });
+    const nav = await screen.findByRole("navigation", { name: "AMZN pages" });
+    expect(within(nav).getByRole("link", { name: "Stock" })).toHaveAttribute("href", "/stock/AMZN");
+    expect(within(nav).getByRole("link", { name: "News" })).toHaveAttribute("href", "/news/AMZN");
+    expect(within(nav).queryByRole("link", { name: "Ledger" })).toBeNull();
+    expect(within(nav).getByText("Ledger")).toHaveAttribute("aria-current", "page");
   });
 
   it("says so when the ticker has no history", async () => {

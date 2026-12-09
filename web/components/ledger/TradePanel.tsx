@@ -3,6 +3,7 @@
 import clsx from "clsx";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ContractLink, TickerLink } from "@/components/nav/links";
 import { Button } from "@/components/ui/Button";
 import { FIELD, FIELD_LABEL } from "@/components/ui/field";
 import { Sheet } from "@/components/ui/Sheet";
@@ -77,6 +78,10 @@ export function TradePanel({ orderKey, onClose }: { orderKey: string; onClose: (
             </p>
             <p>
               <OutcomePill outcome={t.outcome} overridden={t.outcome_overridden} />
+            </p>
+            <p className="flex flex-wrap items-center gap-x-4 text-sm">
+              <TickerLink symbol={t.underlying} to="ledger" />
+              <ContractLink underlying={t.underlying} expiry={t.expiry} right={t.right} strike={t.strike} />
             </p>
             <dl className="tabular border-t-2 border-dashed border-perforation pt-2 font-mono text-[0.84375rem] font-medium">
               {[

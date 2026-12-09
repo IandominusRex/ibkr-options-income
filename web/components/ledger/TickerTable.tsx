@@ -1,8 +1,8 @@
 "use client";
 
 import clsx from "clsx";
-import Link from "next/link";
 import { useState } from "react";
+import { TickerLink } from "@/components/nav/links";
 import { money, pct, rate, signClass } from "./format";
 import type { LedgerTicker } from "./types";
 
@@ -63,9 +63,7 @@ export function TickerTable({ tickers }: { tickers: LedgerTicker[] }) {
             {rows.map((t) => (
               <tr key={t.symbol} className="border-t border-border">
                 <td className="py-2 pr-4 font-mono font-semibold">
-                  <Link href={`/ledger/ticker/${t.symbol}`} className="text-content underline-offset-2 hover:underline">
-                    {t.symbol}
-                  </Link>
+                  <TickerLink symbol={t.symbol} to="ledger" className="font-mono" />
                 </td>
                 <td className={clsx(NUM, signClass(t.total_realized))}>{money(t.total_realized, t.currency)}</td>
                 <td className={NUM}>{money(t.option_net_pnl, t.currency)}</td>

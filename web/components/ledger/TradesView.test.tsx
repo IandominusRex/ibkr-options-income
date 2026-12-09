@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
 import { chooseOption } from "@/lib/test-pick";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { TradesView } from "./TradesView";
 import type { LedgerTrade } from "./types";
 
@@ -129,6 +130,25 @@ describe("TradesView", () => {
     expect(await within(dialog).findByLabelText("Notes")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("holds no link in a trades row, because the row itself opens the trade (rule R1)", async () => {
+    renderWithQuery(<TradesView />, { "/ledger/trades": { as_of: ISO, n: 1, trades: [aTrade()], filters: {} } });
+    const row = (await screen.findByText("NVDA")).closest("tr") as HTMLElement;
+    expect(within(row).queryByRole("link")).toBeNull();
+    expectNoNestedInteractive(row);
+  });
+
+  it("links the trade's stock in the ledger and its contract from the panel, the row's destination", async () => {
+    renderWithQuery(<TradesView />, {
+      "/ledger/trades/0123456789abcdef": { as_of: ISO, trade: aTrade(), executions: [] },
+      "/ledger/trades": { as_of: ISO, n: 1, trades: [aTrade()], filters: {} },
+    });
+    fireEvent.click(await screen.findByText("NVDA"));
+    const dialog = await screen.findByRole("dialog", { name: "Trade" });
+    expect(await within(dialog).findByRole("link", { name: "NVDA in the ledger" })).toHaveAttribute("href", "/ledger/ticker/NVDA");
+    expect(within(dialog).getByRole("link", { name: "NVDA $138 put" })).toHaveAttribute("href", "/positions/NVDA/2025-06-27_P138");
+    expectNoNestedInteractive(dialog);
   });
 
   it("keeps the page in one column that cannot outgrow the phone, so the sheet scrolls inside its card", async () => {
