@@ -101,6 +101,11 @@ class ClaudeView(BaseModel):
     sentences_removed: int = 0
 
 
+# The report's section a name sits in, written by ``report.assign_groups``: the markdown report and the
+# console's Weekly candidates page both read it. None = a run file written before this field existed.
+Group = Literal["consider", "differ", "watch", "skip", "too_risky", "mine"]
+
+
 class TickerReport(BaseModel):
     tally: TickerTally
     facts: TickerFacts
@@ -115,6 +120,7 @@ class TickerReport(BaseModel):
     from_screen: bool = False  # picked by the market screen
     pasted_pages: int = 0  # saved pages that named it as being sold
     pasted_kinds: list[str] = Field(default_factory=list)  # "put" | "call" | "wheel"
+    group: Group | None = None  # the report section it sits in; None = an older run file
 
 
 class ScreenSummary(BaseModel):

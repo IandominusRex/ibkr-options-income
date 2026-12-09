@@ -107,6 +107,24 @@ class Groups:
         self.risky = [r for r in rest if r.baseline.verdict is Verdict.TOO_RISKY]
 
 
+def assign_groups(scan: ScanReport) -> ScanReport:
+    """A copy of ``scan`` whose names each carry the group :class:`Groups` puts them in, so the
+    markdown report and the console read one grouping, not two."""
+    g = Groups(scan.tickers)
+    by_id: dict[int, str] = {}
+    for group, rows in (
+        ("consider", g.consider),
+        ("differ", g.differ),
+        ("watch", g.watch),
+        ("skip", g.skip),
+        ("too_risky", g.risky),
+        ("mine", g.mine),
+    ):
+        by_id.update({id(row): group for row in rows})
+    tickers = [row.model_copy(update={"group": by_id.get(id(row))}) for row in scan.tickers]
+    return scan.model_copy(update={"tickers": tickers})
+
+
 def _money(value: float) -> str:
     if value >= 1e9:
         return f"${value / 1e9:,.1f} billion"
@@ -193,7 +211,8 @@ def render_markdown(report: ScanReport) -> str:
         "Names from a screen of large US stocks and funds, from pages you saved and from what "
         "options-selling places said they were selling, checked by code, with Claude's view. "
         f"Posts from {report.since:%d %b} to {report.generated_at:%d %b}.",
-        "**Nothing was changed.** To add a name, edit `config/universe.yaml` yourself.",
+        "**Nothing was changed.** To add a name, edit `config/universe.yaml` yourself, or add it on "
+        "the console's Universe page.",
         "",
         f"- Claude: {report.claude_status}.",
     ]

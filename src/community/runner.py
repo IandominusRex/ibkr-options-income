@@ -382,6 +382,7 @@ def run(
         notes=notes,
         screen=summary,
     )
+    result = report.assign_groups(result)
     path = store.save(base, result, report.render_markdown(result))
     log.info("community: report written to %s (%d names checked)", path, len(tickers))
     if send and c.telegram:
