@@ -1,16 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
 import { FillsTable } from "@/components/options/FillsTable";
 import { OrdersTable } from "@/components/options/OrdersTable";
 import { Card } from "@/components/ui/Card";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { useUrlState } from "@/lib/useUrlState";
 import { ExecutionsList } from "./ExecutionsList";
 import { DEFAULT_WINDOW, WINDOWS, windowLabel } from "./fills";
 import { SpreadFills } from "./SpreadFills";
 
 type List = "orders" | "fills" | "ibkr";
+const LIST_VALUES: readonly List[] = ["orders", "fills", "ibkr"];
+const WINDOW_VALUES: readonly string[] = WINDOWS.map(String);
 const LISTS: { value: List; label: string }[] = [
   { value: "orders", label: "Orders" },
   { value: "fills", label: "Fills" },
@@ -26,8 +28,10 @@ const SOURCE = "mt-1 text-[0.8125rem] text-muted";
  * (7 days to a year) applies to all of them.
  */
 export function FillsView() {
-  const [list, setList] = useState<List>("orders");
-  const [days, setDays] = useState<number>(DEFAULT_WINDOW);
+  // Both live in the address (`list`, `days`), so Back and a reload return to them.
+  const [list, setList] = useUrlState<List>("list", LIST_VALUES, "orders");
+  const [windowText, setWindowText] = useUrlState<string>("days", WINDOW_VALUES, String(DEFAULT_WINDOW));
+  const days = Number(windowText);
   return (
     <div className="grid gap-4">
       <p className="text-[0.8125rem] text-muted">
@@ -39,8 +43,8 @@ export function FillsView() {
           label="Window"
           appearance="chips"
           options={WINDOWS.map((w) => ({ value: String(w), label: windowLabel(w) }))}
-          value={String(days)}
-          onChange={(v) => setDays(Number(v))}
+          value={windowText}
+          onChange={setWindowText}
         />
       </div>
       {list === "orders" && (

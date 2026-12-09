@@ -1,7 +1,19 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
+
+const nav = vi.hoisted(() => ({ replace: vi.fn(), params: new URLSearchParams() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: nav.replace }),
+  useSearchParams: () => nav.params,
+  usePathname: () => "/news",
+}));
+beforeEach(() => {
+  nav.replace.mockReset();
+  nav.params = new URLSearchParams();
+});
+
 import { NewsFeed } from "./NewsFeed";
 
 const ISO = new Date().toISOString();
@@ -11,14 +23,12 @@ const post = (id: number, kind: string, title: string) => ({
 });
 
 describe("NewsFeed", () => {
-  it("lists posts and switches group with the chips", async () => {
+  it("lists posts and asks for the group the chips name", async () => {
+    nav.params = new URLSearchParams("group=earnings");
     renderWithQuery(<NewsFeed />, {
-      "/news/feed?limit=30": { as_of: ISO, available: true, posts: [post(2, "earnings", "AAPL earnings"), post(1, "macro_print", "CPI")] },
       "/news/feed?group=earnings&limit=30": { as_of: ISO, available: true, posts: [post(2, "earnings", "AAPL earnings")] },
       "/news/calendar?days=7": { as_of: ISO, available: true, econ: [], earnings: [] },
     });
-    expect(await screen.findByText("CPI")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Earnings" }));
     expect(await screen.findByText("AAPL earnings")).toBeInTheDocument();
     expect(apiFetchMock.mock.calls.some((c) => String(c[0]).includes("group=earnings"))).toBe(true);
   });
@@ -77,5 +87,52 @@ describe("NewsFeed", () => {
     expect(await screen.findByText("CPI")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Filter by symbol"), { target: { value: "zzz" } });
     expect(await screen.findByText("No posts match ZZZ in this group.")).toBeInTheDocument();
+  });
+  it("opens on the group and symbol in the address, with the field showing the symbol", async () => {
+    nav.params = new URLSearchParams("group=earnings&symbol=nvda");
+    renderWithQuery(<NewsFeed />, {
+      "/news/feed?group=earnings&symbol=NVDA&limit=30": { as_of: ISO, available: true, posts: [post(5, "earnings", "NVDA earnings")] },
+    });
+    expect(await screen.findByText("NVDA earnings")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Earnings" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Filter by symbol")).toHaveValue("NVDA");
+  });
+
+  it("a junk group or symbol in the address reads as All and no symbol", async () => {
+    nav.params = new URLSearchParams("group=nope&symbol=%24%24");
+    renderWithQuery(<NewsFeed />, {
+      "/news/feed?limit=30": { as_of: ISO, available: true, posts: [post(1, "macro_print", "CPI")] },
+    });
+    expect(await screen.findByText("CPI")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Filter by symbol")).toHaveValue("");
+  });
+
+  it("writes the group to the address, and the bare address for All", async () => {
+    renderWithQuery(<NewsFeed />, {
+      "/news/feed?limit=30": { as_of: ISO, available: true, posts: [post(1, "macro_print", "CPI")] },
+      "/news/feed?group=macro&limit=30": { as_of: ISO, available: true, posts: [] },
+    });
+    expect(await screen.findByText("CPI")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Macro" }));
+    expect(nav.replace).toHaveBeenLastCalledWith("/news?group=macro", { scroll: false });
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(nav.replace).toHaveBeenLastCalledWith("/news", { scroll: false });
+  });
+
+  it("keeps what is typed and writes the address only while it is a plausible symbol", async () => {
+    renderWithQuery(<NewsFeed />, {
+      "/news/feed?limit=30": { as_of: ISO, available: true, posts: [post(1, "macro_print", "CPI")] },
+    });
+    expect(await screen.findByText("CPI")).toBeInTheDocument();
+    const box = screen.getByLabelText("Filter by symbol");
+    fireEvent.change(box, { target: { value: "nvda" } });
+    expect(box).toHaveValue("nvda");
+    expect(nav.replace).toHaveBeenLastCalledWith("/news?symbol=NVDA", { scroll: false });
+    fireEvent.change(box, { target: { value: "nv da" } });
+    expect(box).toHaveValue("nv da");
+    expect(nav.replace).toHaveBeenLastCalledWith("/news", { scroll: false });
+    fireEvent.change(box, { target: { value: "" } });
+    expect(nav.replace).toHaveBeenLastCalledWith("/news", { scroll: false });
   });
 });

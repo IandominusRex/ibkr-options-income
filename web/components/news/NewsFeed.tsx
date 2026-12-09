@@ -5,11 +5,13 @@ import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { FIELD, FIELD_LABEL } from "@/components/ui/field";
+import { SYMBOL, useUrlState } from "@/lib/useUrlState";
 import { NewsCard } from "./NewsCard";
 import type { NewsFeedResponse } from "./types";
 
 type Group = "all" | "macro" | "market" | "tickers" | "earnings" | "briefs";
 
+const GROUP_VALUES: readonly Group[] = ["all", "macro", "market", "tickers", "earnings", "briefs"];
 const GROUPS: { value: Group; label: string }[] = [
   { value: "all", label: "All" }, { value: "macro", label: "Macro" }, { value: "market", label: "Market" },
   { value: "tickers", label: "Tickers" }, { value: "earnings", label: "Earnings" }, { value: "briefs", label: "Briefs" },
@@ -21,11 +23,19 @@ const GROUPS: { value: Group; label: string }[] = [
  * are each a sentence, so an empty list never reads as "no news".
  */
 export function NewsFeed() {
-  const [group, setGroup] = useState<Group>("all");
-  const [symbol, setSymbol] = useState("");
+  // The group and the symbol live in the address, so Back (and a reload) returns to them.
+  const [group, setGroup] = useUrlState<Group>("group", GROUP_VALUES, "all");
+  // The typed text stays local; the address holds it while it is a plausible symbol (or empty).
+  const [urlSymbol, setUrlSymbol] = useUrlState<string>("symbol", SYMBOL, "");
+  const [symbol, setSymbolText] = useState(urlSymbol);
+  const setSymbol = (text: string) => {
+    setSymbolText(text);
+    const t = text.trim().toUpperCase();
+    setUrlSymbol(t === "" || SYMBOL.test(t) ? t : "");
+  };
   const fieldId = useId();
   // The query follows the box 300ms after the last keystroke, not on every one.
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState(urlSymbol);
   useEffect(() => {
     const id = setTimeout(() => setFilter(symbol.trim().toUpperCase()), 300);
     return () => clearTimeout(id);
