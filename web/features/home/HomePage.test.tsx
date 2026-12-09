@@ -56,8 +56,8 @@ describe("HomePage", () => {
     nav.params = new URLSearchParams();
     renderWithQuery(<HomePage />, responses);
     const hero = await screen.findByRole("region", { name: "Account value" });
-    const mandate = await screen.findByRole("region", { name: "Mandate" });
-    const protections = await screen.findByRole("region", { name: "Protections" });
+    const mandate = await screen.findByRole("region", { name: "Against the market" });
+    const protections = await screen.findByRole("region", { name: "Risk limits" });
     const pay = await screen.findByRole("button", { name: /October pay/ });
     for (const [a, b] of [[hero, mandate], [mandate, protections], [protections, pay]]) {
       expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -66,7 +66,7 @@ describe("HomePage", () => {
     nav.params = new URLSearchParams("strategy=csp");
     renderWithQuery(<HomePage />, responses);
     await screen.findByRole("region", { name: "Account value" });
-    expect(screen.queryByRole("region", { name: "Mandate" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Against the market" })).toBeNull();
     nav.params = new URLSearchParams();
   });
   it("says the account-wide cards are under All when another strategy is chosen, and only then", async () => {

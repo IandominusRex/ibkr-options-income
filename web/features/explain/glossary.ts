@@ -46,6 +46,13 @@ export const GLOSSARY: readonly GlossaryEntry[] = [
     source: "src/api/routers/portfolio.py:214-217",
   },
   {
+    slug: "return",
+    label: "Return since the run began",
+    aka: "NLV return",
+    short: "How much the account has grown or fallen since the run began, with deposits and withdrawals taken out so only the trading counts.",
+    source: "src/reporting/scoreboard.py:8-11,590-600",
+  },
+  {
     slug: "drawdown",
     label: "Fall from its high",
     aka: "drawdown",
