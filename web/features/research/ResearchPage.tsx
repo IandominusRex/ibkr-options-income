@@ -7,6 +7,7 @@ import { SectorGrid } from "@/components/home/SectorGrid";
 import { WatchlistTable } from "@/components/home/WatchlistTable";
 import { Button } from "@/components/ui/Button";
 import { openSearch } from "@/lib/search";
+import { CandidatesCard } from "@/features/community/CandidatesCard";
 import { TopOpportunities } from "./TopOpportunities";
 
 // A link to another page, drawn like the secondary button (OpportunityCard's LINK). Never lime.
@@ -48,6 +49,10 @@ export function ResearchPage() {
           <TopOpportunities />
         </div>
       </section>
+
+      <div className="mt-6">
+        <CandidatesCard />
+      </div>
 
       <div className="mt-6 grid items-start gap-x-6 gap-y-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="grid min-w-0 grid-cols-1">

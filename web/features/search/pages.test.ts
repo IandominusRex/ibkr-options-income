@@ -38,6 +38,16 @@ describe("matchPages", () => {
     expect(PAGES.find((p) => p.href === "/research")?.hint).toBe("Top opportunities, names you follow, sectors");
   });
 
+  it("finds the Weekly candidates page by what someone would type for it", () => {
+    for (const word of ["candidates", "scan", "community", "forum", "screen", "new names", "weekly"]) {
+      expect(matchPages(word).map((p) => p.href)).toContain("/research/candidates");
+    }
+    expect(PAGES.find((p) => p.href === "/research/candidates")).toMatchObject({
+      label: "Weekly candidates",
+      hint: "Names worth a look this week",
+    });
+  });
+
   it("finds Bot controls by halt, and marks it as an action rather than a route", () => {
     const hit = matchPages("halt").find((p) => p.label === "Bot controls");
     expect(hit?.action).toBe("bot");
@@ -45,7 +55,7 @@ describe("matchPages", () => {
   });
 
   it("links only to routes the console has, and never to a write", () => {
-    const routes = ["/", "/trades", "/portfolio", "/activity", "/research", "/research/universe", "/news", "/more", "/more/claude", "/explain", "/ledger/import", "/trades/manual", "/ledger/trades"];
+    const routes = ["/", "/trades", "/portfolio", "/activity", "/research", "/research/universe", "/research/candidates", "/news", "/more", "/more/claude", "/explain", "/ledger/import", "/trades/manual", "/ledger/trades"];
     for (const p of PAGES.filter((x) => !x.action)) expect(routes).toContain(p.href.split(/[?#]/)[0]);
     expect(new Set(PAGES.map((p) => p.href)).size).toBe(PAGES.length);
   });

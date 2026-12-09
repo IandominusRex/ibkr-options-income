@@ -14,6 +14,10 @@ const served = {
   "/value/top": { as_of: "x", available: true, list_name: "deep_value", items: [] },
   "/watchlist": { as_of: "x", items: [] },
   "/research/sectors": { as_of: "x", sectors: [] },
+  "/community/candidates": {
+    as_of: "x", enabled: true, state: "never_run", stale: false, run_missed: false, age_days: null,
+    unreadable_newer: [], run: null, schedule: { run_day: "friday", run_time_et: "12:30", next_due_et: null },
+  },
 };
 
 describe("ResearchPage", () => {
@@ -49,6 +53,17 @@ describe("ResearchPage", () => {
     expect(follows(top, watch)).toBe(true);
     expect(follows(watch, sectors)).toBe(true);
     expect(screen.getByRole("group", { name: "Opportunity list" })).toBeInTheDocument();
+  });
+
+  it("puts the Weekly candidates summary between Top opportunities and Names you follow", async () => {
+    renderWithQuery(<ResearchPage />, served);
+    const top = screen.getByRole("heading", { level: 2, name: "Top opportunities" });
+    const weekly = screen.getByRole("heading", { level: 2, name: "Weekly candidates" });
+    const watch = await screen.findByRole("heading", { level: 2, name: "Names you follow" });
+    const follows = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(top, weekly)).toBe(true);
+    expect(follows(weekly, watch)).toBe(true);
+    expect(screen.getByRole("link", { name: "Open Weekly candidates" })).toHaveAttribute("href", "/research/candidates");
   });
 
   it("sizes both columns to one minmax(0,1fr) track, so a wide row never widens the page on a phone", async () => {

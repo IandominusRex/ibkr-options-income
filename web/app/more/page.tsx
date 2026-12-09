@@ -15,6 +15,7 @@ type Row = { href: string; label: string; sub: string };
 const LOOK_UP: Row[] = [
   { href: "/research", label: "Research", sub: "Value book candidates, names you follow and sectors" },
   { href: "/research/universe", label: "Universe", sub: "The names the scan covers; edit would-own and watchlist" },
+  { href: "/research/candidates", label: "Weekly candidates", sub: "Names worth a look this week, from the weekly scan" },
   { href: "/news", label: "News", sub: "Feed, calendar and ticker briefs" },
 ];
 

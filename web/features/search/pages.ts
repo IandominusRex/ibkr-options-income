@@ -31,6 +31,7 @@ export const PAGES: PageHit[] = [
   { label: "Activity, Sizing and scores", href: "/activity?view=system", hint: "Sizing record and score against outcome", words: ["sizing", "score"] },
   { label: "Research", href: "/research", hint: "Top opportunities, names you follow, sectors", words: ["value", "watchlist", "sectors"] },
   { label: "Universe", href: "/research/universe", hint: "The names the scan covers", words: ["would own", "watchlist", "scan"] },
+  { label: "Weekly candidates", href: "/research/candidates", hint: "Names worth a look this week", words: ["candidates", "scan", "community", "forum", "screen", "new names", "weekly"] },
   { label: "News", href: "/news", hint: "Feed and calendar", words: ["headlines", "earnings", "calendar"] },
   { label: "What Claude knows", href: "/more/claude", hint: "The market picture and what each call reads", words: ["regime", "picture", "limits"] },
   { label: "How it works", href: "/explain", hint: "The system in plain English", words: ["explain", "help"] },

@@ -51,7 +51,7 @@ describe("More page", () => {
     const group = (name: string) => screen.getByRole("region", { name });
     const look = group("Look things up");
     expect(within(look).getByRole("button", { name: /^Search/ })).toBeInTheDocument();
-    for (const n of ["Research", "Universe", "News"]) expect(within(look).getByRole("link", { name: new RegExp(`^${n}`) })).toBeInTheDocument();
+    for (const n of ["Research", "Universe", "Weekly candidates", "News"]) expect(within(look).getByRole("link", { name: new RegExp(`^${n}`) })).toBeInTheDocument();
     const records = group("Records");
     for (const n of ["Ledger", "Import a statement"]) expect(within(records).getByRole("link", { name: new RegExp(`^${n}`) })).toBeInTheDocument();
     const learn = group("Learn");

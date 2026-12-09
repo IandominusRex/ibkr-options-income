@@ -525,3 +525,30 @@ describe("No em dashes anywhere in the rendered copy", () => {
     expect(dialog.textContent).not.toContain("—");
   });
 });
+
+describe("AddSymbol with a name from the address (Weekly candidates, plan ruling R21)", () => {
+  it("fills the field, focuses it and looks the name up, but never picks it or sends anything", async () => {
+    const fetchMock = stubFetch([{ symbol: "NVDA", name: "NVIDIA", exchange: "NASDAQ", is_etf: false }]);
+    withClient(<AddSymbol listName="watchlist" initialTerm="NVDA" />);
+    const field = screen.getByRole("textbox");
+    expect(field).toHaveValue("NVDA");
+    expect(field).toHaveFocus();
+    expect(await screen.findByRole("button", { name: /NVDA/ })).toBeInTheDocument();
+    expect(submitUniverseCommand).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it("leaves the field empty and unfocused without one", () => {
+    stubFetch([]);
+    withClient(<AddSymbol listName="would_own" />);
+    expect(screen.getByRole("textbox")).toHaveValue("");
+    expect(screen.getByRole("textbox")).not.toHaveFocus();
+  });
+
+  it("a list passes it to its own add field only when told to", () => {
+    stubFetch([]);
+    withClient(<UniverseList list={list({ name: "would_own" })} sectors={{}} strikeBands={{}} initialTerm="KO" />);
+    expect(screen.getByRole("textbox")).toHaveValue("KO");
+  });
+});

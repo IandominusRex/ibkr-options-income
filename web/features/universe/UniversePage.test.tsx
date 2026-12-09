@@ -1,13 +1,13 @@
-import { screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
-const nav = vi.hoisted(() => ({ pathname: "/research/universe" }));
+const nav = vi.hoisted(() => ({ pathname: "/research/universe", query: "" }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }),
   usePathname: () => nav.pathname,
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(nav.query),
 }));
 import { UniversePage } from "./UniversePage";
 
@@ -73,5 +73,43 @@ describe("UniversePage", () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByText("The universe could not be loaded right now.")).toBeInTheDocument();
+  });
+});
+
+describe("UniversePage, from the Weekly candidates page", () => {
+  const open = (query: string) => {
+    nav.query = query;
+    return renderWithQuery(<UniversePage />, { "/universe": universe, "/options/controls": controls, "/research/search": { as_of: "x", query: "x", results: [] } });
+  };
+
+  it("says where new names come from, under the title, as a link", async () => {
+    open("");
+    expect(screen.getByText(/New names to consider:/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Weekly candidates" })).toHaveAttribute("href", "/research/candidates");
+    nav.query = "";
+  });
+
+  it("opens with the name from ?add= in the field of the list ?list= names, and sends nothing", async () => {
+    const view = open("add=nvda&list=would_own");
+    const field = await screen.findByLabelText("Add a name to Would own");
+    expect(field).toHaveValue("NVDA");
+    expect(field).toHaveFocus();
+    expect(screen.getByLabelText("Add a name to Watchlist")).toHaveValue("");
+    expect(view.container.querySelector('[role="dialog"]')).toBeNull();
+    expect(apiFetchMock.mock.calls.every(([path]) => !String(path).includes("/commands"))).toBe(true);
+    nav.query = "";
+  });
+
+  it("defaults to the watchlist, and ignores a name it does not accept, and reads a list it does not accept as the watchlist", async () => {
+    open("add=AMD");
+    expect(await screen.findByLabelText("Add a name to Watchlist")).toHaveValue("AMD");
+    cleanup();
+    open("add=<b>&list=watchlist");
+    expect(await screen.findByLabelText("Add a name to Watchlist")).toHaveValue("");
+    cleanup();
+    open("add=AMD&list=indexes"); // a list the web cannot change reads as the default, the watchlist
+    expect(await screen.findByLabelText("Add a name to Watchlist")).toHaveValue("AMD");
+    expect(screen.getByLabelText("Add a name to Would own")).toHaveValue("");
+    nav.query = "";
   });
 });

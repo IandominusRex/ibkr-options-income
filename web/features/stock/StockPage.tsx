@@ -112,6 +112,9 @@ export function StockPage({ symbol }: { symbol: string }) {
           <Link href="/research" className={`${TEXT_LINK} inline-flex min-h-11 items-center md:min-h-0`}>
             Research
           </Link>
+          <Link href="/research/candidates" className={`${TEXT_LINK} inline-flex min-h-11 items-center md:min-h-0`}>
+            Weekly candidates
+          </Link>
         </p>
       </Shell>
     );

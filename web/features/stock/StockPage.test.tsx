@@ -197,5 +197,6 @@ describe("StockPage", () => {
     expect(screen.getByRole("navigation", { name: "ZZZZ pages" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Universe" })).toHaveAttribute("href", "/universe");
     expect(screen.getByRole("link", { name: "Research" })).toHaveAttribute("href", "/research");
+    expect(screen.getByRole("link", { name: "Weekly candidates" })).toHaveAttribute("href", "/research/candidates");
   });
 });

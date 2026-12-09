@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, apiFetch } from "@/lib/api";
 import {
@@ -45,11 +45,17 @@ type SearchResponse = { as_of: string; query: string; results: Hit[] };
 export function AddSymbol({
   listName,
   drainHealthy = true,
+  initialTerm,
 }: {
   listName: "would_own" | "watchlist";
   drainHealthy?: boolean;
+  /**
+   * A name arriving from the address (`?add=`, from the Weekly candidates page): it fills the field, which
+   * takes focus and scrolls into view. It never picks a hit and sends nothing; the operator still chooses.
+   */
+  initialTerm?: string;
 }) {
-  const [term, setTerm] = useState("");
+  const [term, setTerm] = useState(initialTerm ?? "");
   const [hits, setHits] = useState<Hit[]>([]);
   const [failed, setFailed] = useState(false);
   const [pendingHit, setPendingHit] = useState<Hit | null>(null);
@@ -59,6 +65,13 @@ export function AddSymbol({
 
   const qc = useQueryClient();
   const inputId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!initialTerm) return;
+    inputRef.current?.focus();
+    inputRef.current?.scrollIntoView?.({ block: "center" });
+  }, [initialTerm]);
 
   // Poll every 2s while pending; stop once terminal (lib/commands.ts).
   const commandQuery = useCommandStatus(command?.id ?? null);
@@ -133,6 +146,7 @@ export function AddSymbol({
       </label>
       <input
         id={inputId}
+        ref={inputRef}
         value={term}
         disabled={inFlight}
         onChange={(e) => setTerm(e.target.value)}

@@ -43,6 +43,7 @@ export function UniverseList({
   strikeBands,
   drainHealthy = true,
   activelyWheeling,
+  initialTerm,
 }: {
   list: UniverseListOut;
   sectors: Record<string, string>;
@@ -56,6 +57,8 @@ export function UniverseList({
    * other list.
    */
   activelyWheeling?: Set<string>;
+  /** A name to put in this list's add field (from `?add=`); see AddSymbol. */
+  initialTerm?: string;
 }) {
   const titleId = `universe-${list.name}-title`;
   return (
@@ -87,7 +90,11 @@ export function UniverseList({
       )}
       {list.overridable && (
         <div className="mt-3">
-          <AddSymbol listName={list.name as "would_own" | "watchlist"} drainHealthy={drainHealthy} />
+          <AddSymbol
+            listName={list.name as "would_own" | "watchlist"}
+            drainHealthy={drainHealthy}
+            initialTerm={initialTerm}
+          />
         </div>
       )}
       {list.entries.length === 0 ? (
