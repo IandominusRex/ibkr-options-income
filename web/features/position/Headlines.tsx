@@ -1,7 +1,6 @@
 "use client";
 
 import clsx from "clsx";
-import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/Card";
 import { sentimentLabel, sentimentTint } from "@/components/stock/NewsPanel";
@@ -25,14 +24,9 @@ export function Headlines({ symbol }: { symbol: string }) {
 
   return (
     <Card as="section" aria-labelledby="headlines-title">
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 id="headlines-title" className="text-[1.0625rem] font-bold">
-          {symbol} headlines
-        </h2>
-        <Link href={`/news/${symbol}`} className="inline-flex min-h-6 items-center text-[0.8125rem] text-muted underline-offset-2 hover:underline">
-          Ticker news
-        </Link>
-      </div>
+      <h2 id="headlines-title" className="text-[1.0625rem] font-bold">
+        {symbol} headlines
+      </h2>
       {isError && !data ? (
         <p className="mt-2 text-sm text-muted">Headlines are unavailable right now.</p>
       ) : !data ? (

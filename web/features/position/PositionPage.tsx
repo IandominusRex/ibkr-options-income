@@ -2,8 +2,11 @@
 
 import clsx from "clsx";
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { PageTrail } from "@/components/nav/BackLink";
+import { TEXT_LINK } from "@/components/nav/links";
+import { NameLinks } from "@/components/nav/NameLinks";
 import { useCrumb } from "@/components/nav/NavTrail";
 import { RefreshButton } from "@/components/shell/RefreshButton";
 import { Card } from "@/components/ui/Card";
@@ -98,6 +101,11 @@ function SharesCard({ d }: { d: PositionDetail }) {
           <p className="mt-1 text-sm text-muted">
             {c.assigned ? "These shares came from an assigned put." : "An open wheel thread."} Figures are before commissions.
           </p>
+          <p className="mt-1 text-sm">
+            <Link href={`/portfolio?view=campaigns&symbol=${encodeURIComponent(d.underlying)}`} className={`${TEXT_LINK} inline-flex min-h-11 items-center md:min-h-0`}>
+              All of {d.underlying}&apos;s wheel
+            </Link>
+          </p>
           <Stub
             label={`${d.underlying} wheel premium`}
             lines={[
@@ -132,6 +140,9 @@ export function PositionPage({ underlying, slug }: { underlying: string; slug: s
         <div className="mt-2 flex items-start justify-between gap-3">
           <h1 className="text-2xl font-extrabold tracking-[-0.015em]">{underlying.toUpperCase()}</h1>
           <RefreshButton scope="broker" className="-mr-2 -mt-1" />
+        </div>
+        <div className="mt-2">
+          <NameLinks symbol={underlying} />
         </div>
         <p className="mt-3 text-sm">
           {missing
@@ -170,6 +181,9 @@ export function PositionPage({ underlying, slug }: { underlying: string; slug: s
             {!data.held && <StatusWord tone="neutral">No longer held</StatusWord>}
             {sub && <span>{sub}</span>}
           </p>
+          <div className="mt-2">
+            <NameLinks symbol={symbol} />
+          </div>
         </div>
         <RefreshButton scope="broker" className="-mr-2 -mt-1" />
       </header>

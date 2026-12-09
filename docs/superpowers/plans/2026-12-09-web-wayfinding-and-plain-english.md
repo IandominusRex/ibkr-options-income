@@ -158,7 +158,7 @@ Progress log row; a "Section X entry" row rides in the next task's commit. A rev
 | **Task 12: the link pieces and NameLinks (P4)** | done | this commit | P4 `git apply --check` clean, applied; red: `links.tsx`, `NameLinks.tsx` and `test-nesting.ts` moved aside gave `2 failed (2)` test files, no tests; green: the two files 13 passed, full vitest **1853 in 174 files** (+13 tests, +2 files), `tsc --noEmit` and lint clean | 2026-12-09 | none |
 | **Task 13: the Traded, sent and proposal cards** | done | this commit | Red (the four edited components restored to `HEAD`, `tradeLinks.ts` moved aside): 8 failed on exactly the new or renamed assertions (`tradeLinks` file could not load, 4 `TradeCard` links, `TodayTrades` Proposal, `NeedsYou` symbol link, Position page Proposal, History sent card and rows). Green: vitest **1864 in 176 files** (+11 tests, +2 files), `tsc --noEmit` and lint clean, G1 empty, da-vinci lint no non-test line over `features/home features/trades features/position` | 2026-12-09 | Ruling: no `TradeCard.test.tsx` existed (TradeCard was tested through `TodayTrades.test.tsx`), so a new one was created; the old `Details` assertions in `TodayTrades.test`, `PositionPage.test` now say `Proposal`; cost if wrong: none. Ruling: `TARGET` in `links.tsx` is now exported (the Position link, a plain `next/link` with `TEXT_LINK`, needs the same 44px target; it is not a `ContractLink` because a spread or value trade has other addresses); cost if wrong: one `export`. Ruling: the Traded card's link row is `Proposal · Position · SYM` with aria-hidden dots, no `Details` pill and no query (the card never carried `tradesReturnQuery`); the sent card (History) and `ProposalCard` keep their `Details` pill and gain the symbol link as a shrink-0 text link at the end of the same button row; cost if wrong: 390px width of the three-item row, da-vinci's call |
 | **Task 14: the Proposal page** | done | this commit | Red (`ApprovalDetail.tsx` and the page restored to `HEAD`): 4 failed on exactly the new assertions (the pills with and without Position, the not-found and failed-load ways out). Green: vitest **1869 in 177 files** (+5 tests, +1 file), `tsc --noEmit` and lint clean, G1 empty | 2026-12-09 | Ruling: the page had no test, so `app/trades/[approvalId]/page.test.tsx` is new (React 19 `use(params)` needs a `Suspense` and `await act(render)`); it also pins the failed-load state (a 500, not a 404), which gets the same two links, because "Not loaded" is as lost as "Not found"; cost if wrong: none. Ruling: `NameLinks` sits in the header under the status line (inside the title block, outside the decision card); the Position pill needs `order_id`, a known expiry and a right of C or P (the type says `string`, so it is narrowed); cost if wrong: none |
-| **Task 15: the Position page** | | | | | |
+| **Task 15: the Position page** | done | this commit | Red (`PositionPage.tsx` and `Headlines.tsx` still old): 3 failed on exactly the new assertions (`NameLinks` under the title and no Ticker news link, the shares card's wheel link, the not-found state's links). Green: vitest **1871 in 177 files** (+3 tests), `tsc --noEmit` and lint clean, G1 empty, da-vinci lint no non-test line over `features/position` | 2026-12-09 | Ruling: `NameLinks` on a position page has no `current` page (a single position is none of the six pills; "Your positions" leads to the list); cost if wrong: one pill reads as a link to the same name's list. Ruling: `Headlines` has no test file; its "Ticker news" absence is pinned in `PositionPage.test.tsx`; with the link gone its title row lost its flex wrapper; cost if wrong: none. Ruling: the wheel link is its own line under the card's sentence ("All of AAPL's wheel"); cost if wrong: placement |
 | **Task 16: the Stock page and the "Your SYM" card** | | | | | |
 | **Task 17: walk W1, Trades' query, Section C's docs** | | | | | |
 | **Section C exit** | | | | | |
@@ -794,14 +794,14 @@ otherwise.
 
 **Files:** Modify `web/features/position/PositionPage.tsx` (+ test), `Headlines.tsx` (+ test).
 
-- [ ] **Step 1: Failing tests.** Under the title, `NameLinks` for the underlying; `Headlines` has no "Ticker news"
+- [x] **Step 1: Failing tests.** Under the title, `NameLinks` for the underlying; `Headlines` has no "Ticker news"
   link (its News pill replaces it, `Headlines.tsx:32`); the wheel card (`:102-119`) has a link "All of <SYM>'s wheel"
   to `/portfolio?view=campaigns&symbol=<SYM>`; the not-found state (`:134-149`) shows `PageTrail` and `NameLinks` for the
   route's underlying; `expectNoNestedInteractive` passes on the page.
-- [ ] **Step 2:** those fail.
-- [ ] **Step 3: Implement.** The underlying comes from the route (`decodeSegment`) so the not-found state has it.
-- [ ] **Step 4: Gate.** `npx vitest run features/position app/positions` green; full web gate.
-- [ ] **Step 5: Commit** `feat(web): a position leads to every page about its name, even when it is not found`.
+- [x] **Step 2:** those fail.
+- [x] **Step 3: Implement.** The underlying comes from the route (`decodeSegment`) so the not-found state has it.
+- [x] **Step 4: Gate.** `npx vitest run features/position app/positions` green; full web gate.
+- [x] **Step 5: Commit** `feat(web): a position leads to every page about its name, even when it is not found`.
 
 ### Task 16: The Stock page and the "Your SYM" card
 

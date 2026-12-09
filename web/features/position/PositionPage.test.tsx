@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 
 const chart = vi.hoisted(() => ({
   data: [] as Array<Array<{ time: number; value: number }>>,
@@ -145,6 +146,17 @@ describe("PositionPage", () => {
     sessionStorage.clear();
   });
 
+  it("leads to every page about its name under the title, and Headlines has no News link of its own", async () => {
+    const { container } = renderWithQuery(<PositionPage underlying="AAPL" slug={SLUG} />, serve());
+    const nav = await screen.findByRole("navigation", { name: "AAPL pages" });
+    expect(within(nav).getByRole("link", { name: "Stock" })).toHaveAttribute("href", "/stock/AAPL");
+    expect(within(nav).getByRole("link", { name: "News" })).toHaveAttribute("href", "/news/AAPL");
+    expect(screen.getByRole("heading", { level: 1 }).compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await screen.findByRole("heading", { name: "AAPL headlines" });
+    expect(screen.queryByRole("link", { name: "Ticker news" })).toBeNull();
+    expectNoNestedInteractive(container);
+  });
+
   it("names the contract, its status, and when it was sold", async () => {
     renderWithQuery(<PositionPage underlying="AAPL" slug={SLUG} />, serve());
     expect(await screen.findByRole("heading", { level: 1, name: "AAPL $180 put" })).toBeInTheDocument();
@@ -275,6 +287,7 @@ describe("PositionPage", () => {
     });
     renderWithQuery(<PositionPage underlying="AAPL" slug="shares" />, serve(shares));
     expect(await screen.findByRole("heading", { level: 1, name: "AAPL · 100 shares" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "All of AAPL's wheel" })).toHaveAttribute("href", "/portfolio?view=campaigns&symbol=AAPL");
     expect(screen.getByText("Held since Sun, Sep 20")).toBeInTheDocument();
     expect(screen.getByText("Adjusted cost (premium counted)")).toBeInTheDocument();
     const wheel = screen.getByRole("group", { name: "AAPL wheel premium" });
@@ -302,6 +315,23 @@ describe("PositionPage", () => {
     unmount();
     renderFailing(new ApiError(502, "boom"));
     expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument();
+  });
+
+  it("a position that is not found still leads back and to every page about its name", async () => {
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.includes("2099-01-15_P999")) throw new ApiError(404, "No such position");
+      throw new Error("down");
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <PositionPage underlying="AAPL" slug="2099-01-15_P999" />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/There is no record of this position/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to Portfolio" })).toHaveAttribute("href", "/portfolio");
+    const nav = screen.getByRole("navigation", { name: "AAPL pages" });
+    expect(within(nav).getByRole("link", { name: "Stock" })).toHaveAttribute("href", "/stock/AAPL");
   });
 
   it("holds its place while loading", async () => {
