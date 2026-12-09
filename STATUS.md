@@ -390,6 +390,17 @@ build and is Task 39's, so Trades' hand-carried return query (`tradesReturnQuery
 open Research on its default list until Section D's Task 18 makes Research read the parameter. A SPY spread is not
 listed on SPY's "Your SPY" card (spreads are not read there).
 
+## Built (web wayfinding, Section D — 2026-12-09: Home, Portfolio and Research link to names and keep their filters)
+
+Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 18-21; sections E onward are
+not built yet). Research's list (`?list=`) and Portfolio's search (`?q=`), campaign status and symbol (`?status=`,
+`?symbol=`) live in the address, so Back returns to them; `/research?list=` links from the stock page now open the
+named list. Home's value book names and sector movers, Portfolio's name cards, campaign names, legs and calendar
+contracts, and Research's opportunity cards are links; a name card with an open campaign shows "The wheel". No trading
+behaviour, API, command or config changed. **Not done:** walk W2 (Research, Quality growth, a name, its value block,
+News, Back twice) needs a browser against a served build and is Task 39's; no browser inspection or fresh design
+reviewer ran.
+
 ---
 
 ## Built (2026-12-08 — the weekly community ticker scan, report only)

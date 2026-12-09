@@ -1991,6 +1991,13 @@ reskinned without an edit. The structure it added:
   stock; the Proposal page, the Position page (and its not-found state) and the stock page carry `NameLinks`;
   **`features/stock/YourName.tsx`** is the stock page's "Your SYM" card (the name's positions and its last five
   proposals). Walk W1 and the finish are Task 39's; Trades' hand-carried return query is kept until then.
+- **Web wayfinding, Section D (2026-12-09, same plan, Tasks 18-21) — Home, Portfolio and Research.** Web only; no API,
+  command or trading behaviour changed. Research's list and Portfolio's search, campaign status and symbol are kept in
+  the address through `lib/useUrlState.ts` (`?list=`, `?q=`, `?status=`, `?symbol=`; the typed text stays local and
+  reaches the address only while it is a plausible symbol); `app/research/page.tsx` gained a `Suspense` for it. Home's
+  value card and sector movers, Portfolio's name cards, campaign legs and calendar contracts, and Research's cards use
+  the Section C link pieces; a Portfolio name card reads the open campaigns (the Campaigns view's own query key) to offer
+  "The wheel". Walk W2 and the finish are Task 39's.
 - **`features/home/`** — the Home page (`HomePage`): the strategy switcher (`?strategy=`, through
   `lib/strategy.ts` + `lib/useStrategyFilter.ts`), `AccountHero` + `HeroChart` (account value over
   `GET /portfolio/value`, a scrubbable and keyboard-operable lightweight-charts line with range

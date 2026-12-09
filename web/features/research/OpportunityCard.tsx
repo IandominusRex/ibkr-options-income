@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TickerLink } from "@/components/nav/links";
 import { Card } from "@/components/ui/Card";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { price } from "@/components/value/format";
@@ -31,7 +32,7 @@ export function OpportunityCard({ item, canSellPut }: { item: TopItem; canSellPu
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 id={titleId} className="text-[1.0625rem] font-bold">
-            {item.symbol}
+            <TickerLink symbol={item.symbol} to="value" className="font-bold" />
           </h3>
           <p className="text-xs text-muted">{listWords(item.list_name)}</p>
         </div>

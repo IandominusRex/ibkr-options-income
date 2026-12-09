@@ -890,6 +890,10 @@ Operate. Dials as the project default.
   the phone banner's Open), the pay meter, the pending count and "Expires today".
 - **STORY:** you see what the account is worth, whether this month's income is on pace, what needs
   you, and which positions need watching, in that order of glance.
+- **Names are links (2026-12-09, Section D):** the value book card's held names and the name in its "is waiting
+  for cash" sentence link to that name's value block on its stock page; a Sectors row's best and worst movers link
+  to the stock page (a sector with no priced name keeps its hatched n/a and no link). The links are the underlined
+  `TickerLink`, in the line's own type.
 - **FIRST VIEWPORT:** desktop: the strategy switcher (All, CSPs, CCs, Credit spreads) across the
   very top; hero number, delta and 1M chart with range chips top-left; collapsed
   October pay card below it; positions card below that; the "Needs you" column of proposal cards on the right with "Done today" under it. Phone: strategy switcher, hero, chart, one-line proposals banner, October pay,
@@ -1046,6 +1050,13 @@ Operate. Dials as the project default. Built in web overhaul Part 3
 - **STORY:** how fresh is this reading and what is the account (the Account card); what do I hold
   (Positions); how did each wheel go (Campaigns); what expires when, and what happens then
   (Calendar).
+- **Filters live in the address (2026-12-09, Section D):** Positions' search is `?q=` (kept only while the typed
+  text is a plausible symbol; a longer search narrows locally and removes it), Campaigns' status and symbol are
+  `?status=` and `?symbol=`, so Back from a name's page returns to the same view. A name card's title is a
+  `TickerLink`; when the name has an open campaign its header also carries a quiet "The wheel" link to
+  `/portfolio?view=campaigns&symbol=SYM`. A campaign's name is a link, a leg that names a whole contract (side,
+  strike and expiry) is a `ContractLink` and one that does not stays text; a Calendar contract is a
+  `ContractLink`. The rows are never links themselves where they hold one of these.
 - **FIRST VIEWPORT:** the title with Refresh at its right; the Account card (the age of the
   reading in words, a Delayed word when it is older than 30 minutes or degraded, the API's note
   verbatim, then the account and the exposure as two blocks of figure lines, side by side from
@@ -1140,6 +1151,10 @@ overhaul Part 6) on the Stock page's frame.
 
 - **THESIS:** what is worth a look today. The value book's candidates lead; the names the operator follows and
   how each sector is doing follow them.
+- **The list is in the address (2026-12-09, Section D):** Top opportunities' list is `?list=deep_value` or
+  `?list=quality_growth` (the default list leaves the address bare), so Back from a name's page returns to the list
+  that was open. A card's symbol is a `TickerLink` to the stock page's value block, on every verdict; "See the value
+  file" and "Sell a put up to" stay as they are.
 - **FIRST VIEWPORT:** the title "Research" (24px, 800) with one muted line ("What the value book would buy, the
   names you follow, and how each sector is doing."), Search (secondary, the magnifier; it opens the search
   palette) and Universe (a secondary pill link) at the right, wrapping under the title on a phone; then
@@ -1440,6 +1455,12 @@ sibling keys; re-run the check after edits.
 
 ## Decision Log
 
+- 2026-12-09: **Web wayfinding, Section D** (plan 2026-12-09-web-wayfinding-and-plain-english Tasks 18-21). Extends
+  existing surfaces, so no structure workshop and no new route. Research's list and Portfolio's search, status and
+  symbol live in the address; Home's value and sector names, Portfolio's names, legs and calendar contracts, and
+  Research's cards link to their pages; a name card with an open campaign gains a quiet "The wheel" link. Walk W2 was
+  not run (no browser or served build may run here): it is Task 39's. Not inspected in a browser and not sent to the
+  finish reviewer; both are Task 39's. No new token, colour, font, radius or elevation.
 - 2026-12-09: **Web wayfinding, Section C** (plan 2026-12-09-web-wayfinding-and-plain-english Tasks 12-17). Extends
   existing surfaces, so no structure workshop and no new route. New link pieces (`TickerLink`, `ContractLink`,
   `ProposalLink`, `DayLink`) and the `NameLinks` pill row; a Traded card's "Details" button becomes a link row

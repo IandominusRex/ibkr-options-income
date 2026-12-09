@@ -1,5 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { OpportunityCard } from "./OpportunityCard";
 import type { TopItem } from "./types";
 
@@ -80,6 +81,20 @@ describe("OpportunityCard", () => {
     );
     expect(screen.getByText("Python's reasons")).toBeTruthy();
     expect(screen.getByText("The price, $195.00, is above the entry ceiling, $190.00.")).toBeTruthy();
+  });
+
+  it("links the card's symbol to the stock page's value block, on any verdict, and keeps its two buttons", () => {
+    const { container } = render(<OpportunityCard item={item({ put_ceiling: 190 })} canSellPut={true} />);
+    const card = screen.getByRole("article", { name: /GOOGL/ });
+    const symbol = within(card).getByRole("heading", { name: "GOOGL" });
+    expect(within(symbol).getByRole("link", { name: "GOOGL" })).toHaveAttribute("href", "/stock/GOOGL#value-block-GOOGL");
+    expect(within(card).getByRole("link", { name: "See the value file" })).toBeTruthy();
+    expect(within(card).getByRole("link", { name: /Sell a put up to/ })).toBeTruthy();
+    expectNoNestedInteractive(container);
+    cleanup();
+    render(<OpportunityCard item={item({ verdict: "WAIT" })} canSellPut={false} />);
+    expect(screen.getByRole("link", { name: "GOOGL" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "See the value file" })).toBeNull();
   });
 
   it("offers See the value file only on a READY name, and only as a link to the value block", () => {
