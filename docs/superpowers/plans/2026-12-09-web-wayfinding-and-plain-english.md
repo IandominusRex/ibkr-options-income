@@ -141,7 +141,7 @@ Progress log row; a "Section X entry" row rides in the next task's commit. A rev
 | **A0 setup** | done | `4ab1cca` (plan and spec on `main`, over `3b9e93f`) | Worktree `/Users/ianlim/Desktop/IBKR Investments/.claude/worktrees/web-wayfinding` on `feat/web-wayfinding`; `.venv` and `web/node_modules` symlinked; `init_db()` run; patch helper written; P1-P5 SHA-256 all match the table; disk 8.7 GiB free at 98% | 2026-12-09 | Ruling: the operator told the orchestrator to run "everything ... without stopping", so the plan's "stop and ask the operator before the next section" is not followed; each section still gates on its entry checks and a red gate that cannot be attributed to the section's own change stops the run. Cost if wrong: the operator sees all nine sections at once instead of one at a time (the branch is local and unmerged, so nothing is hard to undo). Ruling: red checks that need `git stash` use `git stash push -u -m "<unique-tag>"`, capture the SHA, `git stash apply <sha>` and drop it by tag (the stash stack is shared with other worktrees), never a bare `pop`. Cost if wrong: none |
 | **Section A entry** | done | (rides in Task 1) | A1 branch at `4ab1cca`, status clean; A2 web baseline vitest **1725 in 163 files**, `tsc --noEmit` clean, lint clean; A3 G1 empty, G2 the 20 listed lines, G3 exit 0, G7 one line (`web/app/layout.tsx:55`). Python baseline (A2): run in the background, result recorded by the orchestrator below | 2026-12-09 | none |
 | **Task 1: nav ownership, the tab bar, the rail** | done | this commit | Red: 5 tests failed on exactly the new assertions (nav, Rail Main/wordmark, TabBar Main, count, 12px). Green: vitest **1730 in 163 files** (+5), `tsc --noEmit` and lint clean; da-vinci small-edit path (lint over changed files clean) | 2026-12-09 | Ruling: no `TabBar.test.tsx` exists (TabBar is tested in `components/shell/shell.test.tsx`), so the TabBar assertions went into that file's TabBar block, new tests added there; cost if wrong: none (test location). Ruling: the badge sits at the icon's top-right corner inside a `relative` wrapper span (`-top-1.5 left-3`, 11px bold, `tabular`), the same lime pill as the rail; cost if wrong: 1px placement, da-vinci/owner can nudge |
-| **Task 2: the skip link** | | | | | |
+| **Task 2: the skip link** | done | this commit | Red: module missing (no tests ran). Green: vitest **1732 in 164 files** (+2, +1 file), `tsc --noEmit` and lint clean, da-vinci lint clean | 2026-12-09 | Ruling: `titles.test.ts` needed no mock for `SkipLink` (a plain anchor, no imports), so it is unchanged; cost if wrong: none. Ruling: the focused pill adds a 1px `border-control` border (no shadow, per DESIGN.md) so it reads against the page; cost if wrong: one class |
 | **Task 3: refresh has one meaning** | | | | | |
 | **Task 4: search pages and the Manual order button** | | | | | |
 | **Task 5: two names, scope lines, one spelling, the All line** | | | | | |
@@ -462,13 +462,13 @@ web/features/home web/components/pnl web/app/more web/features/explain web/featu
 **Files:** Create `web/components/shell/SkipLink.tsx` (+ `SkipLink.test.tsx`); modify `web/app/layout.tsx`;
 `web/app/titles.test.ts` (mock the new import if its import fails, as `:8-11` mock the shell).
 
-- [ ] **Step 1: Failing test.** `SkipLink.test.tsx`: `getByRole("link", { name: "Skip to content" })` has
+- [x] **Step 1: Failing test.** `SkipLink.test.tsx`: `getByRole("link", { name: "Skip to content" })` has
   `href="#main"` and class `sr-only` and `focus:not-sr-only`; it is the first element `render` produces.
-- [ ] **Step 2:** `npx vitest run components/shell/SkipLink.test.tsx` fails (module missing).
-- [ ] **Step 3: Implement.** `SkipLink()` returns that link. In `layout.tsx` render `<SkipLink />` first inside
+- [x] **Step 2:** `npx vitest run components/shell/SkipLink.test.tsx` fails (module missing).
+- [x] **Step 3: Implement.** `SkipLink()` returns that link. In `layout.tsx` render `<SkipLink />` first inside
   `Providers`, and give `<main>` `id="main"` and `tabIndex={-1}` (it has no id today).
-- [ ] **Step 4: Gate.** `npx vitest run components/shell app` green; full web gate green.
-- [ ] **Step 5: Commit** `feat(web): a skip link to the page's content`.
+- [x] **Step 4: Gate.** `npx vitest run components/shell app` green; full web gate green.
+- [x] **Step 5: Commit** `feat(web): a skip link to the page's content`.
 
 ### Task 3: Refresh has one meaning
 
