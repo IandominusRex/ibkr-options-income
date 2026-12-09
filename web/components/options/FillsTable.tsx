@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { TickerLink } from "@/components/nav/links";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { whenET } from "@/features/trades/time";
 import { apiFetch } from "@/lib/api";
@@ -12,11 +13,11 @@ const CAP = 500;
 const usd = (v: number) => `$${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 const lastWindow = (days: number) => (days === 365 ? "the last year" : `the last ${days} days`);
 
-function title(f: FillSummary): string {
-  if (!f.underlying) return "Contract not on record";
+/** The contract after the stock's name: "$185 put". A fill with no contract on record has no stock to name. */
+function contractWords(f: FillSummary): string {
   const strike = typeof f.strike === "number" ? usd(f.strike) : "strike n/a";
   const side = f.right === "P" ? "put" : f.right === "C" ? "call" : "option";
-  return `${f.underlying} ${strike} ${side}`;
+  return `${strike} ${side}`;
 }
 
 /**
@@ -44,7 +45,14 @@ export function FillsTable({ days = 7 }: { days?: number } = {}) {
           <li key={f.id} className="border-t border-border py-[11px] first:border-t-0">
             <div className="flex items-start justify-between gap-3 text-sm">
               <div className="min-w-0">
-                <span className="font-bold">{title(f)}</span>
+                {f.underlying ? (
+                  <>
+                    <TickerLink symbol={f.underlying} className="font-bold" />{" "}
+                    <span className="font-bold">{contractWords(f)}</span>
+                  </>
+                ) : (
+                  <span className="font-bold">Contract not on record</span>
+                )}
                 {!f.underlying && <span className="ml-1.5 font-mono text-xs text-muted">{f.candidate_id}</span>}
                 <span className="ml-1.5 align-[1px]">
                   <StatusWord>{f.is_live ? "live" : "paper"}</StatusWord>

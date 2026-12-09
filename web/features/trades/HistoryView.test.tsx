@@ -135,6 +135,17 @@ describe("HistoryView", () => {
     expect(within(flight).queryByText("AMD")).toBeNull();
   });
 
+  it("links the stock of a working order that has no proposal, and holds no link inside a row that is itself a link", async () => {
+    serve({ orders: [order(1, "NVDA", "cash_secured_put"), order(2, "MSFT", "covered_call", { approval_id: 9 })] });
+    mount();
+    const flight = await screen.findByRole("region", { name: "In flight" });
+    expect(await within(flight).findByRole("link", { name: "NVDA" })).toHaveAttribute("href", "/stock/NVDA");
+    const msft = (await within(flight).findByText("MSFT")).closest("a") as HTMLElement;
+    expect(msft).toHaveAttribute("href", expect.stringContaining("/trades/9"));
+    expect(within(msft).queryByRole("link")).toBeNull();
+    expectNoNestedInteractive(flight);
+  });
+
   it("leaves out In flight on a past day, and when nothing is in flight", async () => {
     serve({ orders: [order(1, "NVDA", "cash_secured_put")], trades: [trade()] });
     mount({ day: "2026-10-09" });

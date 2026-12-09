@@ -1,5 +1,6 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
 import { FillsTable } from "./FillsTable";
 
@@ -14,16 +15,25 @@ const serve = (fills: unknown[], days?: number) =>
 describe("FillsTable", () => {
   it("names the contract, the action, the price and when, in New York time", async () => {
     serve([fill()]);
-    expect(await screen.findByText("AAPL $185 put")).toBeInTheDocument();
+    expect(await screen.findByText("$185 put")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "AAPL" })).toHaveAttribute("href", "/stock/AAPL");
     expect(screen.getByText("SELL 1")).toBeInTheDocument();
     expect(screen.getByText("$3.10")).toBeInTheDocument();
     expect(screen.getByText(/Thu, Oct 22 · 2:31 PM ET/)).toBeInTheDocument();
     expect(screen.getByText(/paper/)).toBeInTheDocument();
   });
 
+  it("links the stock in each fill, and a fill with no contract on record has no link", async () => {
+    const { container } = serve([fill(), fill({ id: 2, underlying: null, strategy: null, right: null, strike: null, expiry: null, candidate_id: "ghost" })]);
+    await screen.findByText("Contract not on record");
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(within(screen.getByText("$185 put").closest("li") as HTMLElement).getByRole("link", { name: "AAPL" })).toBeInTheDocument();
+    expectNoNestedInteractive(container);
+  });
+
   it("says the commission is unknown rather than $0", async () => {
     serve([fill({ commission: null })]);
-    await screen.findByText("AAPL $185 put");
+    await screen.findByText("$185 put");
     expect(screen.getByText("commission").parentElement).toHaveTextContent("commission n/a");
     expect(screen.queryByText("$0.00")).toBeNull();
   });
@@ -36,7 +46,7 @@ describe("FillsTable", () => {
 
   it("asks for the window, and keeps the old seven days by default", async () => {
     serve([fill()]);
-    await screen.findByText("AAPL $185 put");
+    await screen.findByText("$185 put");
     expect(apiFetchMock.mock.calls.map((c) => c[0])).toContain("/options/fills?days=7&limit=500");
   });
 
@@ -56,13 +66,13 @@ describe("FillsTable", () => {
   });
   it("calls a contract with no recorded side an option, never a put", async () => {
     serve([fill({ right: null })]);
-    expect(await screen.findByText("AAPL $185 option")).toBeInTheDocument();
+    expect(await screen.findByText("$185 option")).toBeInTheDocument();
     expect(screen.queryByText(/put/)).toBeNull();
   });
 
   it("names a call a call", async () => {
     serve([fill({ right: "C", strategy: "covered_call" })]);
-    expect(await screen.findByText("AAPL $185 call")).toBeInTheDocument();
+    expect(await screen.findByText("$185 call")).toBeInTheDocument();
   });
 
   it("keeps the price column from shrinking, so its words never stack on a narrow screen", async () => {

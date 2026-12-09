@@ -401,6 +401,19 @@ behaviour, API, command or config changed. **Not done:** walk W2 (Research, Qual
 News, Back twice) needs a browser against a served build and is Task 39's; no browser inspection or fresh design
 reviewer ran.
 
+## Built (web wayfinding, Section E — 2026-12-09: News, Ledger, Activity, What Claude knows and search lead to a name's pages)
+
+Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 22-26; sections F onward are
+not built yet). News' group and symbol (`?group=`, `?symbol=`) and Fills and orders' list and window (`?list=`,
+`?days=`) live in the address. The news ticker page and the ledger ticker page show the `NameLinks` pills; a ledger
+trade's sheet links the stock in the ledger and its contract (the trades row itself holds no link); orders, fills,
+a campaign's opened panel, Today's plan and the Names card name their stocks as links, and an order with a proposal
+links to it; a search hit offers the stock, its news, its ledger page and its positions. A grep sweep over every
+`{symbol}`, `{underlying}` and `{ticker}` in the web classified each hit as a link or an exception. No trading
+behaviour, API, command or config changed. **Not done:** walks W3 (Home, a proposal, the symbol, Ledger, a trade's
+contract, Back four times) and W4 (Activity, Ledger, a ticker, Stock, Your positions, Back) need a browser against a
+served build and are Task 39's; no browser inspection or fresh design reviewer ran.
+
 ---
 
 ## Built (2026-12-08 — the weekly community ticker scan, report only)

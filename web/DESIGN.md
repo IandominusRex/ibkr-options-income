@@ -753,7 +753,9 @@ lifting), with 16px gutters on a phone. The input row is the magnifier, a 16px i
 company or page", so iOS does not zoom) and, on a phone, a quiet Close. Under a hairline, the results in two
 labelled groups, **Pages** first (the console's own pages from a fixed list in the web: "Trades, History",
 "Activity, Ledger", "What Claude knows" ..., at most five) then **Tickers** (`GET /research/search`, the
-symbol bold and the company muted, "ETF" as a neutral status word); each row is 44px on a phone and 40px from
+symbol bold and the company muted, "ETF" as a neutral status word; from 2026-12-09 each hit offers four rows: the
+stock page, "SYM news", "SYM in the ledger" and "Your SYM positions", the last left out only when the cached
+positions have answered and do not hold the name); each row is 44px on a phone and 40px from
 768px, and the active one is pressed sage. The arrow keys move, Enter opens, Escape or a tap on the scrim
 closes, focus goes back where it was. One status line says what is going on in words: "Type a ticker, a
 company or a page.", "Searching tickers." (while the first answer is pending and no page matches), "No ticker or page matches "xyz"." (only once the search has answered), "Tickers could
@@ -1113,6 +1115,13 @@ the figure face.
 - **STORY:** what did I earn this month and since the start (Pay); what does the broker ledger say
   (Ledger); what was sent, what filled, what IBKR executed (Fills and orders); how have the score
   and the size limits paid (System).
+- **Names are links and the lists live in the address (2026-12-09, Section E):** Fills and orders' list and window
+  are `?list=` (orders, fills, ibkr) and `?days=` (7, 30, 90, 365) beside `?view=`; the default list and window leave
+  the address bare. An order's and a fill's stock is a `TickerLink`, and an order that has a proposal gets a
+  "Proposal" link under its detail; a ledger trades row holds no link (the row opens the trade), and the trade's
+  sheet carries "SYM in the ledger" and the contract's `ContractLink`; a ledger roll-up's ticker links to that
+  ticker's ledger page; a ledger ticker page shows the `NameLinks` pills (Ledger current). A P&L campaign's header is a
+  button, so its stock is linked from the opened panel ("The campaign's stock").
 - **FIRST VIEWPORT:** the title and the view chips (Pay, Ledger, Fills and orders, System). Pay:
   the month stepper (previous, the month, next, "This month"), the month's stub open (premium
   collected, bought back, commissions, net so far, the pay meter when a target is set), then the
@@ -1319,8 +1328,11 @@ overhaul Part 5) on the Position page's frame.
   releases ("0.4% vs 0.3% forecast", a missing forecast hatched) and the earnings (the ticker a link to its news
   page, 44px on a phone, a neutral "Held" word, the day and BMO/AMC) as quiet rows. Empty, not yet written,
   loading and failed are each said; the card never vanishes.
-- **A ticker page** (`/news/SYM`): a back link to News, the ticker as the title, the "Stock page" link (the
-  secondary pill) and Refresh, then "Request fresh brief" (the secondary button; its receipt beside it; a refused
+- **The feed's filters are in the address (2026-12-09, Section E):** the group is `?group=` and the symbol `?symbol=`
+  (the typed text stays in the field and reaches the address only while it is a plausible symbol; the query still
+  follows 300ms after the last keystroke), so Back returns to the filtered feed.
+- **A ticker page** (`/news/SYM`): a back link to News, the ticker as the title and Refresh, then the `NameLinks`
+  pills for the name (News current; the old "Stock page" pill is the Stock pill), then "Request fresh brief" (the secondary button; its receipt beside it; a refused
   request is a plain sentence, never red). Then the next earnings, the latest brief (a post card with its chart),
   the market picture's notes on the name, and "Recent stories": one card of rows, the headline bold, the source
   count, and up to two sources as links (44px on a phone, "(opens in a new tab)"). One column at most 820px wide.
@@ -1344,6 +1356,9 @@ the market picture build (docs/superpowers/plans/2026-10-20-market-picture.md, T
 a row on More at `/more/claude`. The composition is the operator's: the spec (section 11) pinned
 "mockup option A" (the picture and the limits on top, one tile per Claude call, the dropped stories,
 then the names), so da-vinci's structure workshop was skipped: pinned beats roll.
+- **Names are links (2026-12-09, Section E):** each name in the Names card and each stock in Today's plan is a
+  `TickerLink` to its stock page, inside the same heading. The same notes row on a stock's or a position's own page
+  keeps the name as plain text, since that page is already about the name.
 - **THESIS:** Claude is only as good as what it is shown, so show the operator exactly that. The
   page answers, in order: what does the system think the market is and what does that do to new
   puts; what is the picture Claude reads; which Claude call reads which blocks; what did Claude
@@ -1455,6 +1470,15 @@ sibling keys; re-run the check after edits.
 
 ## Decision Log
 
+- 2026-12-09: **Web wayfinding, Section E** (plan 2026-12-09-web-wayfinding-and-plain-english Tasks 22-26). Extends
+  existing surfaces, so no structure workshop and no new route. News' group and symbol and Fills and orders' list and
+  window live in the address; the news ticker page, the ledger ticker page, a ledger trade's sheet, orders, fills,
+  campaign panels, Today's plan, the Names card and the search palette's ticker rows lead to the name's other pages;
+  no row that is itself a button or a link holds a link (rule R1), so a ledger trades row and a campaign header link
+  from their opened panel. The grep sweep over `{...symbol|underlying|ticker}` classified every hit (the table is in
+  the plan's Progress log, Task 26). Walks W3 and W4 were not run (no browser or served build may run here): they are
+  Task 39's. Not inspected in a browser and not sent to the finish reviewer; both are Task 39's. No new token,
+  colour, font, radius or elevation.
 - 2026-12-09: **Web wayfinding, Section D** (plan 2026-12-09-web-wayfinding-and-plain-english Tasks 18-21). Extends
   existing surfaces, so no structure workshop and no new route. Research's list and Portfolio's search, status and
   symbol live in the address; Home's value and sector names, Portfolio's names, legs and calendar contracts, and

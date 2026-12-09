@@ -1998,6 +1998,13 @@ reskinned without an edit. The structure it added:
   value card and sector movers, Portfolio's name cards, campaign legs and calendar contracts, and Research's cards use
   the Section C link pieces; a Portfolio name card reads the open campaigns (the Campaigns view's own query key) to offer
   "The wheel". Walk W2 and the finish are Task 39's.
+- **Web wayfinding, Section E (2026-12-09, same plan, Tasks 22-26) — News, Ledger, Activity, What Claude knows and the
+  palette.** Web only; no API, command or trading behaviour changed. News' group and symbol and Fills and orders' list
+  and window are kept in the address through `lib/useUrlState.ts` (`app/news/page.tsx` gained a `Suspense`); the
+  news ticker and ledger ticker pages carry `NameLinks`; orders, fills, a ledger trade's sheet, a campaign's opened
+  panel, Today's plan and the Names card use the link pieces (a row that is itself a button or a link holds none: rule
+  R1); `components/search/CommandPalette.tsx` offers a ticker hit's news, ledger and positions rows (it reads the
+  cached `["portfolio","positions"]` query without fetching it). Walks W3 and W4 and the finish are Task 39's.
 - **`features/home/`** — the Home page (`HomePage`): the strategy switcher (`?strategy=`, through
   `lib/strategy.ts` + `lib/useStrategyFilter.ts`), `AccountHero` + `HeroChart` (account value over
   `GET /portfolio/value`, a scrubbable and keyboard-operable lightweight-charts line with range

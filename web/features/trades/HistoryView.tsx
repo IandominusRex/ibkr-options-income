@@ -113,11 +113,18 @@ function Price({ value }: { value: number | null }) {
 
 function OrderRow({ o, detailQuery }: { o: OrderSummary; detailQuery: string }) {
   const state = ORDER_STATE[o.state] ?? { word: o.state, tone: "neutral" as const };
+  // An order with a proposal is a row that is itself a link (rule R1), so it names its stock in plain
+  // text; one without is a plain row, and its stock is a link.
+  const rowIsLink = o.approval_id !== null;
   const body = (
     <>
       <div className="min-w-0">
         <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-          <span className="font-bold">{o.underlying}</span>
+          {rowIsLink ? (
+            <span className="font-bold">{o.underlying}</span>
+          ) : (
+            <TickerLink symbol={o.underlying} className="font-bold" />
+          )}
           <span className="font-bold">{orderContract(o)}</span>
           <StatusWord tone={state.tone}>{state.word}</StatusWord>
         </p>
