@@ -1,5 +1,6 @@
 "use client";
 
+import { openBotSheet } from "@/lib/bot";
 import { formatDateTime } from "@/lib/format";
 import { useControls } from "./BotCard";
 
@@ -22,7 +23,11 @@ export function HaltedBanner() {
       <span>
         . No new CSP or covered-call orders are sent while halted. An order approved now is held, and may
         still go out after you resume. Credit spreads have their own halt and are not stopped by this one.
-        Open Bot controls to resume.
+        Open{" "}
+        <button type="button" onClick={openBotSheet} className="font-bold underline underline-offset-2">
+          Bot controls
+        </button>{" "}
+        to resume.
       </span>
     </div>
   );

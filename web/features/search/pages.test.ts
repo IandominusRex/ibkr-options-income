@@ -38,9 +38,15 @@ describe("matchPages", () => {
     expect(PAGES.find((p) => p.href === "/research")?.hint).toBe("Top opportunities, names you follow, sectors");
   });
 
+  it("finds Bot controls by halt, and marks it as an action rather than a route", () => {
+    const hit = matchPages("halt").find((p) => p.label === "Bot controls");
+    expect(hit?.action).toBe("bot");
+    expect(hit?.href).toBe("#bot");
+  });
+
   it("links only to routes the console has, and never to a write", () => {
     const routes = ["/", "/trades", "/portfolio", "/activity", "/research", "/research/universe", "/news", "/more", "/more/claude", "/explain", "/ledger/import", "/trades/manual", "/ledger/trades"];
-    for (const p of PAGES) expect(routes).toContain(p.href.split(/[?#]/)[0]);
+    for (const p of PAGES.filter((x) => !x.action)) expect(routes).toContain(p.href.split(/[?#]/)[0]);
     expect(new Set(PAGES.map((p) => p.href)).size).toBe(PAGES.length);
   });
 

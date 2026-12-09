@@ -3,7 +3,14 @@
  * the console's pages, from a fixed list in the web, no API change). Each entry is a place you can go,
  * named as the page names itself, with the words someone might type for it.
  */
-export type PageHit = { label: string; href: string; hint: string; words: string[] };
+export type PageHit = {
+  label: string;
+  href: string;
+  hint: string;
+  words: string[];
+  /** "bot" opens Bot controls (`openBotSheet()`) instead of going to a route; its href is a placeholder. */
+  action?: "bot";
+};
 
 export const PAGES: PageHit[] = [
   { label: "Home", href: "/", hint: "Account value, pay and positions", words: ["account", "dashboard"] },
@@ -28,6 +35,7 @@ export const PAGES: PageHit[] = [
   { label: "What Claude knows", href: "/more/claude", hint: "The market picture and what each call reads", words: ["regime", "picture", "limits"] },
   { label: "How it works", href: "/explain", hint: "The system in plain English", words: ["explain", "help"] },
   { label: "Import a statement", href: "/ledger/import", hint: "Upload an IBKR activity CSV", words: ["csv", "upload"] },
+  { label: "Bot controls", href: "#bot", action: "bot", hint: "Halt or resume the wheel, the autonomy rung", words: ["halt", "resume", "stop", "pause", "autonomy"] },
   { label: "More", href: "/more", hint: "Bot, theme, income target, system status", words: ["settings", "halt", "target", "theme"] },
 ];
 

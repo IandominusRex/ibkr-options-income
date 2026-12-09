@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { ControlsResponse } from "@/components/options/types";
+import { OPEN_BOT_EVENT } from "@/lib/bot";
 import { renderWithQuery } from "@/lib/test-query";
 
 const path = vi.hoisted(() => ({ current: "/" }));
@@ -87,11 +88,14 @@ describe("BotCard", () => {
     renderWithQuery(<BotCard />, { "/options/controls": controls({ drain_healthy: false }) });
     expect(await screen.findByText("The trading service is not draining commands")).toBeInTheDocument();
   });
-  it("opens the bot sheet with the halt control", async () => {
+  it("asks the one bot sheet to open and renders no sheet of its own", async () => {
+    const seen = vi.fn();
+    window.addEventListener(OPEN_BOT_EVENT, seen);
     renderWithQuery(<BotCard />, { "/options/controls": controls() });
     fireEvent.click(await screen.findByRole("button", { name: /Bot running/ }));
-    expect(screen.getByRole("dialog", { name: "Bot controls" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Halt/ })).toBeInTheDocument();
+    window.removeEventListener(OPEN_BOT_EVENT, seen);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
   it("tells assistive tech that it opens a dialog", async () => {
     renderWithQuery(<BotCard />, { "/options/controls": controls() });
@@ -108,6 +112,17 @@ describe("BotCard", () => {
 });
 
 describe("HaltedBanner", () => {
+  it("ends with Bot controls as a button that asks the one bot sheet to open", async () => {
+    const seen = vi.fn();
+    window.addEventListener(OPEN_BOT_EVENT, seen);
+    renderWithQuery(<HaltedBanner />, { "/options/controls": controls({ halted: true }) });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Open Bot controls to resume\.$/);
+    fireEvent.click(screen.getByRole("button", { name: "Bot controls" }));
+    window.removeEventListener(OPEN_BOT_EVENT, seen);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
   it("renders nothing while trading runs", async () => {
     const { container } = renderWithQuery(<HaltedBanner />, { "/options/controls": controls() });
     await screen.findByTestId("halted-banner-probe");

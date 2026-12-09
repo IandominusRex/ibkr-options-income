@@ -8,13 +8,14 @@ import { Button } from "@/components/ui/Button";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { matchPages } from "@/features/search/pages";
 import { apiFetch } from "@/lib/api";
+import { openBotSheet } from "@/lib/bot";
 import { OPEN_SEARCH_EVENT } from "@/lib/search";
 
 type Hit = { symbol: string; name: string; exchange: string | null; is_etf: boolean };
 type SearchResponse = { as_of: string; query: string; results: Hit[] };
 
 /** One row of the list: a page of the console or a ticker's stock page. */
-type Option = { key: string; group: "Pages" | "Tickers"; href: string; title: string; sub: string; etf: boolean };
+type Option = { key: string; group: "Pages" | "Tickers"; href: string; title: string; sub: string; etf: boolean; action?: "bot" };
 
 /** What the ticker search last answered, for the term it answered (so a stale answer is never shown). */
 type Answer = { term: string; hits: Hit[]; failed: boolean };
@@ -138,7 +139,7 @@ export function CommandPalette({
   const q = term.trim();
   const current = answer !== null && answer.term === q ? answer : null;
   const options: Option[] = [
-    ...matchPages(q).map((p): Option => ({ key: `page:${p.href}`, group: "Pages", href: p.href, title: p.label, sub: p.hint, etf: false })),
+    ...matchPages(q).map((p): Option => ({ key: `page:${p.href}`, group: "Pages", href: p.href, title: p.label, sub: p.hint, etf: false, action: p.action })),
     ...(current?.hits ?? []).map((h): Option => ({
       key: `ticker:${h.symbol}`,
       group: "Tickers",
@@ -153,7 +154,8 @@ export function CommandPalette({
 
   function go(o: Option) {
     setOpen(false);
-    router.push(o.href);
+    if (o.action === "bot") openBotSheet();
+    else router.push(o.href);
   }
 
   function onInputKey(e: ReactKeyboardEvent<HTMLInputElement>) {

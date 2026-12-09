@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { apiFetch } from "@/lib/api";
+import { OPEN_BOT_EVENT } from "@/lib/bot";
 import { openSearch } from "@/lib/search";
 import { CommandPalette } from "./CommandPalette";
 
@@ -50,6 +51,19 @@ describe("CommandPalette", () => {
     render(<CommandPalette />);
     act(() => openSearch());
     expect(input()).toHaveFocus();
+  });
+
+  it("opens the bot sheet instead of navigating when Bot controls is chosen", () => {
+    const seen = vi.fn();
+    window.addEventListener(OPEN_BOT_EVENT, seen);
+    render(<CommandPalette />);
+    openWithShortcut();
+    fireEvent.change(input(), { target: { value: "halt" } });
+    fireEvent.click(screen.getByText("Bot controls"));
+    window.removeEventListener(OPEN_BOT_EVENT, seen);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 
   it("shows ticker results and navigates on select", async () => {
