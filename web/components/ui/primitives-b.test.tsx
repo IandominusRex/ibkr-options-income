@@ -63,6 +63,19 @@ describe("Stub", () => {
     fireEvent.click(line);
     expect(screen.getByText("1 contract × $2.35 × 100 shares.")).toBeVisible();
   });
+  it("marks an explained line's label with a dotted underline, and a plain line's not", () => {
+    render(<Stub label="m" lines={lines} />);
+    const explained = screen.getByText("Premium");
+    expect(explained.className).toContain("underline");
+    expect(explained.className).toContain("decoration-dotted");
+    const plain = screen.getByText("Cash held aside");
+    expect(plain.className).not.toContain("underline");
+    expect(plain.className).not.toContain("decoration-dotted");
+  });
+  it("keeps the 24px minimum on an explained line", () => {
+    render(<Stub label="m" lines={lines} />);
+    expect(screen.getByRole("button", { name: /Premium/ }).className).toContain("min-h-6");
+  });
 });
 
 function SheetHarness({ onClose }: { onClose: () => void }) {

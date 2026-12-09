@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
 import type { ReactNode } from "react";
+import { Caption } from "@/components/ui/Caption";
 import { Card } from "@/components/ui/Card";
 import { Disclosure } from "@/components/ui/Disclosure";
 import { StatusWord } from "@/components/ui/StatusWord";
@@ -64,7 +65,7 @@ function Measure({
       <p className="tabular mt-1 text-[1.625rem] font-extrabold leading-none tracking-[-0.02em]">
         <Figure text={reading.text} unknown={reading.unknown} />
       </p>
-      <p className="mt-1 text-[0.8125rem] text-muted">{hint}</p>
+      <Caption>{hint}</Caption>
       <dl className="tabular mt-3 border-t-2 border-dashed border-perforation pt-2 font-mono text-[0.84375rem] font-medium">
         {lines.map((l) => (
           <div key={l.label} className="flex min-h-6 items-baseline justify-between gap-3">

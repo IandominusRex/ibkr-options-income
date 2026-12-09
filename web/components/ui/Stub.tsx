@@ -34,7 +34,9 @@ function StubLine({ line }: { line: StubLineData }) {
   const unknown = line.value === null || Number.isNaN(line.value);
   const row = (
     <>
-      <span>{line.label}</span>
+      <span className={clsx(line.explain && "underline decoration-dotted decoration-muted decoration-1 underline-offset-4")}>
+        {line.label}
+      </span>
       <span className={clsx(unknown && "hatch text-unknown")}>{formatStubValue(line.value, line.format)}</span>
     </>
   );
