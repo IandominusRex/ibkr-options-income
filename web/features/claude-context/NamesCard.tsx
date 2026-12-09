@@ -1,3 +1,4 @@
+import { TickerLink } from "@/components/nav/links";
 import { Card } from "@/components/ui/Card";
 import { Disclosure } from "@/components/ui/Disclosure";
 import { StatusWord } from "@/components/ui/StatusWord";
@@ -38,7 +39,8 @@ function Notes({ d }: { d: Dossier }) {
   return <p className="mt-2 text-[0.8125rem] text-muted">Notes rebuilt {etLabel(d.prose_at)}</p>;
 }
 
-export function Name({ d }: { d: Dossier }) {
+/** `link` is false where the page is already about this name (its own notes on its own page). */
+export function Name({ d, link = true }: { d: Dossier; link?: boolean }) {
   const events = d.events ?? [];
   const evidence = d.story_evidence ?? [];
   const reported = d.reported ?? [];
@@ -48,7 +50,7 @@ export function Name({ d }: { d: Dossier }) {
     <li aria-labelledby={`name-${d.symbol}`} className="border-t border-border py-3 first:border-t-0">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h3 id={`name-${d.symbol}`} className="text-[1.0625rem] font-bold">
-          {d.symbol}
+          {link ? <TickerLink symbol={d.symbol} /> : d.symbol}
         </h3>
         {d.held && <StatusWord>Held</StatusWord>}
         <span className="text-[0.8125rem] text-muted">{KIND[d.kind]}</span>

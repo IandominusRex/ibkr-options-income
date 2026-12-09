@@ -1,4 +1,5 @@
 import clsx from "clsx";
+import { TickerLink } from "@/components/nav/links";
 import { Card } from "@/components/ui/Card";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { FigureLines, type FigureRow } from "./FigureLines";
@@ -23,7 +24,9 @@ function Item({ item }: { item: PlanItem }) {
   return (
     <li className="border-t border-border py-2.5 first:border-t-0">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <h3 className="text-sm font-bold">{item.symbol}</h3>
+        <h3 className="text-sm font-bold">
+          <TickerLink symbol={item.symbol} />
+        </h3>
         <p className="text-sm font-semibold">{stanceWords(item)}</p>
       </div>
       <p className="mt-0.5 text-[0.8125rem] text-muted">{untilWords(item)}</p>

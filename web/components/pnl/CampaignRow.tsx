@@ -3,6 +3,7 @@
 import clsx from "clsx";
 import { ChevronDown } from "lucide-react";
 import { useState } from "react";
+import { TickerLink } from "@/components/nav/links";
 import { Money } from "@/components/portfolio/Money";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { LegRow } from "./LegRow";
@@ -16,6 +17,9 @@ const RIGHT = new Set(["Qty", "Days", "Realised", "Unrealised"]);
  * collapsed; expanding shows the legs in order through a real
  * `<button aria-expanded>` (each thread owns its own expand/collapse state so
  * opening one never affects another). The legs are rendered only while open.
+ *
+ * The header is itself a button, so it holds no link (rule R1); the campaign's stock is linked from
+ * the opened panel, the header's destination.
  *
  * The thread's net renders through `portfolio/Money` (kind "value": it mixes
  * realised and unrealised legs, so neither label would be accurate), with the
@@ -53,6 +57,9 @@ export function CampaignRow({ campaign }: { campaign: CampaignPnlData }) {
 
       {isOpen && (
         <div className="border-t border-border px-4 pb-3">
+          <p className="pt-2 text-[0.8125rem] text-muted">
+            The campaign&apos;s stock: <TickerLink symbol={campaign.symbol} />
+          </p>
           <p className="pt-2 text-xs text-muted md:hidden">Scroll sideways to see every column.</p>
           <div className="overflow-x-auto" data-testid="campaign-legs">
             <table className="w-full">

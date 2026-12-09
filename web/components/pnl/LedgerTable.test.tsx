@@ -4,6 +4,7 @@ import { CampaignRow } from "./CampaignRow";
 import { LedgerFilters } from "./LedgerFilters";
 import { LegRow } from "./LegRow";
 import { chooseOption } from "@/lib/test-pick";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { LedgerTable } from "./LedgerTable";
 import type { CampaignPnlData, LedgerResponseData, PnlLegData } from "./types";
 
@@ -146,6 +147,16 @@ describe("CampaignRow", () => {
     expect(legs).toHaveLength(2);
     expect(legs[0]).toHaveTextContent("100");
     expect(legs[1]).toHaveTextContent("200");
+  });
+
+  it("holds no link in the header button, and links the campaign's stock from the opened panel (rule R1)", () => {
+    const { container } = render(<CampaignRow campaign={aCampaign({ legs: [aLeg()] })} />);
+    const button = screen.getByRole("button", { name: /NVDA/i });
+    expect(within(button).queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(button);
+    expect(screen.getByRole("link", { name: "NVDA" })).toHaveAttribute("href", "/stock/NVDA");
+    expectNoNestedInteractive(container);
   });
 
   it("spells the legs' headers realised and unrealised, like the rest of the console", () => {

@@ -1,5 +1,6 @@
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { renderWithQuery } from "@/lib/test-query";
 import { PlanCard } from "./PlanCard";
 import type { Plan } from "./types";
@@ -107,6 +108,15 @@ describe("Today's plan card", () => {
     na.forEach((el) => expect(el.className).toContain("hatch"));
     expect(lines.queryByText("0 s")).toBeNull();
     expect(lines.queryByText("$0.00")).toBeNull();
+  });
+
+  it("names each item's stock as a link inside its heading", async () => {
+    const { container } = serve();
+    await loaded();
+    const aapl = screen.getByRole("heading", { name: "AAPL" });
+    expect(within(aapl).getByRole("link", { name: "AAPL" })).toHaveAttribute("href", "/stock/AAPL");
+    expect(screen.getByRole("link", { name: "NVDA" })).toHaveAttribute("href", "/stock/NVDA");
+    expectNoNestedInteractive(container);
   });
 
   it("says each item's stance in words", async () => {

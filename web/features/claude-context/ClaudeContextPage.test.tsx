@@ -323,6 +323,14 @@ describe("What Claude knows", () => {
     expect(screen.getByRole("region", { name: "What each Claude call reads" })).toBeInTheDocument();
   });
 
+  it("names each name in the Names card as a link to its stock page, inside the heading", async () => {
+    serve(base());
+    const names = within(await screen.findByRole("region", { name: "Names" }));
+    const meta = names.getByRole("heading", { name: "META" });
+    expect(within(meta).getByRole("link", { name: "META" })).toHaveAttribute("href", "/stock/META");
+    expect(names.getByRole("link", { name: "TQQQ" })).toHaveAttribute("href", "/stock/TQQQ");
+  });
+
   it("says there is no picture yet when the news service is up but has built none", async () => {
     serve(base({ picture: null }));
     expect(await screen.findByText("No picture has been built yet.")).toBeInTheDocument();

@@ -142,6 +142,11 @@ describe("NameNotes and NameFlags", () => {
     expect(await screen.findByText(/A product launch is due/)).toBeTruthy();
     expect(screen.getByText("Claude's story")).toBeTruthy();
   });
+  it("does not link the name to its own stock page, which the notes sit on", async () => {
+    renderWithQuery(<NameNotes symbol="amd" />, { "/claude/context": ctx() });
+    await screen.findByText(/A product launch is due/);
+    expect(screen.queryByRole("link", { name: "AMD" })).toBeNull();
+  });
   it("says a name has no notes yet", async () => {
     renderWithQuery(<NameNotes symbol="ZZZ" />, { "/claude/context": ctx() });
     expect(await screen.findByText(/No notes yet for ZZZ/)).toBeTruthy();

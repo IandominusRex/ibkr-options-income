@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { OrdersTable } from "./OrdersTable";
 
 function withClient(ui: React.ReactElement) {
@@ -187,5 +188,23 @@ describe("OrdersTable", () => {
     fireEvent.click(await screen.findByRole("button", { name: "All" }));
     expect(await screen.findByText("Partial")).toHaveAttribute("data-tone", "flag");
     expect(screen.getByText("Showing the latest 200 orders. Choose a shorter window to see every order in it.")).toBeInTheDocument();
+  });
+  it("names the stock as a link, and a proposal's order also links to that proposal, in the same row", async () => {
+    const { apiFetch } = await import("@/lib/api");
+    const order = (id: number, approval_id: number | null) => ({
+      as_of: "x", id, candidate_id: `c${id}`, approval_id, underlying: id === 1 ? "NVDA" : "AMD",
+      strategy: "cash_secured_put", strike: 190.0, expiry: null, state: "submitted", limit_price: 3.25,
+      filled_qty: 0, avg_fill_price: null, is_live: false, detail: null, created_at: "x", updated_at: "x",
+    });
+    (apiFetch as any).mockResolvedValue({ as_of: "x", orders: [order(1, 41), order(2, null)] });
+    const { container } = withClient(<OrdersTable />);
+    const nvda = await screen.findByRole("link", { name: "NVDA" });
+    expect(nvda).toHaveAttribute("href", "/stock/NVDA");
+    const row = nvda.closest("li") as HTMLElement;
+    expect(within(row).getByRole("link", { name: "Proposal" })).toHaveAttribute("href", "/trades/41");
+    const amd = screen.getByRole("link", { name: "AMD" });
+    expect(amd).toHaveAttribute("href", "/stock/AMD");
+    expect(within(amd.closest("li") as HTMLElement).queryByRole("link", { name: "Proposal" })).toBeNull();
+    expectNoNestedInteractive(container);
   });
 });

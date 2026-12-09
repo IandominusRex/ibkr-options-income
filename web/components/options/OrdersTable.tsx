@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ProposalLink, TickerLink } from "@/components/nav/links";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { StatusWord } from "@/components/ui/StatusWord";
 import { kindWord, reasonWords, sentSentence } from "@/features/market/market";
@@ -67,7 +68,7 @@ function Row({ o }: { o: OrderSummary }) {
   return (
     <li className="border-t border-border py-[11px] first:border-t-0">
       <div className="text-sm">
-        <span className="font-bold">{o.underlying}</span>{" "}
+        <TickerLink symbol={o.underlying} className="font-bold" />{" "}
         <span className="font-bold">
           {strike} {STRATEGY[o.strategy] ?? o.strategy.replace(/_/g, " ")}
         </span>
@@ -81,6 +82,11 @@ function Row({ o }: { o: OrderSummary }) {
           limit {price(o.limit_price)} · filled {o.filled_qty.toFixed(0)} · avg fill {price(o.avg_fill_price)}
         </div>
         {o.detail && <p className="mt-0.5 text-[0.8125rem] text-muted">{o.detail}</p>}
+        {o.approval_id !== null && (
+          <p className="mt-0.5 text-[0.8125rem]">
+            <ProposalLink approvalId={o.approval_id} />
+          </p>
+        )}
         {(o.sizing ?? []).map((a, i) => (
           <Sizing key={i} a={a} />
         ))}

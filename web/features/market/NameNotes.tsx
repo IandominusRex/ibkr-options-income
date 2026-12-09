@@ -25,7 +25,7 @@ export function NameNotes({ symbol }: { symbol: string }) {
         <p className="mt-2 text-sm">The news service has not written anything yet, so there are no notes.</p>
       ) : dossier ? (
         <ul className="mt-1">
-          <Name d={dossier} />
+          <Name d={dossier} link={false} />
         </ul>
       ) : (
         <p className="mt-2 text-sm text-muted">
