@@ -2,9 +2,11 @@
 
 import { use } from "react";
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { PageTrail } from "@/components/nav/BackLink";
 import { ApprovalDetailCard } from "@/components/options/ApprovalDetail";
 import type { ApprovalDetail } from "@/components/options/types";
+import { TEXT_LINK } from "@/components/nav/links";
 import { ApiError, apiFetch } from "@/lib/api";
 
 const SHELL = "mx-auto max-w-[1200px] px-4 py-3 md:px-7 md:py-4";
@@ -39,6 +41,14 @@ export default function ApprovalDetailPage({ params }: { params: Promise<{ appro
           {missing
             ? "This proposal does not exist or has been pruned."
             : "This proposal could not be loaded. Go back and open it again in a moment."}
+        </p>
+        <p className="mt-3 flex flex-wrap items-center gap-x-4 text-sm">
+          <Link href="/trades?view=history" className={`${TEXT_LINK} inline-flex min-h-11 items-center md:min-h-0`}>
+            Trades, History
+          </Link>
+          <Link href="/" className={`${TEXT_LINK} inline-flex min-h-11 items-center md:min-h-0`}>
+            Home
+          </Link>
         </p>
       </div>
     );

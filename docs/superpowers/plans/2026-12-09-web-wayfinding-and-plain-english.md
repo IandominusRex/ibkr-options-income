@@ -157,7 +157,7 @@ Progress log row; a "Section X entry" row rides in the next task's commit. A rev
 | **Section C entry** | done | (rides in Task 12) | C1 Sections A and B on the branch (eleven commits, `f809cfb7`..`feb6bc11`); status clean apart from this plan's own Progress log edit; web gate re-run by the orchestrator **1840 in 172 files**, tsc and lint clean; G1 empty, G2 the 20 lines, G3 exit 0, G7 `web/app/layout.tsx:62`, G8 `web/components/shell/BotSheetHost.tsx:26`; C2 `git apply --check` of P4 clean. Section B's G4 build: 21 route rows | 2026-12-09 | Ruling: the section-exit walks (W1 here, W2 in D, W3 and W4 in E) need a browser against a served build, which a section subagent does not drive; they are recorded in Task 39's walk table and the Section C/D/E exit rows say "walk deferred to Task 39". The trail, `useUrlState` and link logic are pinned by unit tests in each section. Cost if wrong: a navigation defect found at the end instead of at the section exit |
 | **Task 12: the link pieces and NameLinks (P4)** | done | this commit | P4 `git apply --check` clean, applied; red: `links.tsx`, `NameLinks.tsx` and `test-nesting.ts` moved aside gave `2 failed (2)` test files, no tests; green: the two files 13 passed, full vitest **1853 in 174 files** (+13 tests, +2 files), `tsc --noEmit` and lint clean | 2026-12-09 | none |
 | **Task 13: the Traded, sent and proposal cards** | done | this commit | Red (the four edited components restored to `HEAD`, `tradeLinks.ts` moved aside): 8 failed on exactly the new or renamed assertions (`tradeLinks` file could not load, 4 `TradeCard` links, `TodayTrades` Proposal, `NeedsYou` symbol link, Position page Proposal, History sent card and rows). Green: vitest **1864 in 176 files** (+11 tests, +2 files), `tsc --noEmit` and lint clean, G1 empty, da-vinci lint no non-test line over `features/home features/trades features/position` | 2026-12-09 | Ruling: no `TradeCard.test.tsx` existed (TradeCard was tested through `TodayTrades.test.tsx`), so a new one was created; the old `Details` assertions in `TodayTrades.test`, `PositionPage.test` now say `Proposal`; cost if wrong: none. Ruling: `TARGET` in `links.tsx` is now exported (the Position link, a plain `next/link` with `TEXT_LINK`, needs the same 44px target; it is not a `ContractLink` because a spread or value trade has other addresses); cost if wrong: one `export`. Ruling: the Traded card's link row is `Proposal · Position · SYM` with aria-hidden dots, no `Details` pill and no query (the card never carried `tradesReturnQuery`); the sent card (History) and `ProposalCard` keep their `Details` pill and gain the symbol link as a shrink-0 text link at the end of the same button row; cost if wrong: 390px width of the three-item row, da-vinci's call |
-| **Task 14: the Proposal page** | | | | | |
+| **Task 14: the Proposal page** | done | this commit | Red (`ApprovalDetail.tsx` and the page restored to `HEAD`): 4 failed on exactly the new assertions (the pills with and without Position, the not-found and failed-load ways out). Green: vitest **1869 in 177 files** (+5 tests, +1 file), `tsc --noEmit` and lint clean, G1 empty | 2026-12-09 | Ruling: the page had no test, so `app/trades/[approvalId]/page.test.tsx` is new (React 19 `use(params)` needs a `Suspense` and `await act(render)`); it also pins the failed-load state (a 500, not a 404), which gets the same two links, because "Not loaded" is as lost as "Not found"; cost if wrong: none. Ruling: `NameLinks` sits in the header under the status line (inside the title block, outside the decision card); the Position pill needs `order_id`, a known expiry and a right of C or P (the type says `string`, so it is narrowed); cost if wrong: none |
 | **Task 15: the Position page** | | | | | |
 | **Task 16: the Stock page and the "Your SYM" card** | | | | | |
 | **Task 17: walk W1, Trades' query, Section C's docs** | | | | | |
@@ -779,16 +779,16 @@ otherwise.
 **Files:** Modify `web/components/options/ApprovalDetail.tsx` (+ `ApprovalDetail.test.tsx`),
 `web/app/trades/[approvalId]/page.tsx` (+ test).
 
-- [ ] **Step 1: Failing tests.** Under the title, `getByRole("navigation", { name: "<SYM> pages" })`; with
+- [x] **Step 1: Failing tests.** Under the title, `getByRole("navigation", { name: "<SYM> pages" })`; with
   `order_id` set, its first pill is "Position" linking to `contractHref(underlying, expiry, right, strike)` (the
   `ApprovalDetail` type carries `underlying`, `right`, `strike`, `expiry`, `order_id`, `api-types.ts` `ApprovalDetail`);
   without an order, no Position pill; `DecideControls` is still rendered and byte-identical (G1). Not found: the page
   shows `PageTrail` and links "Trades, History" (`/trades?view=history`) and "Home" (ruling R18).
-- [ ] **Step 2:** those fail.
-- [ ] **Step 3: Implement.** `NameLinks symbol={a.underlying} extra={orderId ? [{ label: "Position", href }] : []}`
+- [x] **Step 2:** those fail.
+- [x] **Step 3: Implement.** `NameLinks symbol={a.underlying} extra={orderId ? [{ label: "Position", href }] : []}`
   under the h1, beside (never inside) the decision card. An expiry of null means no Position pill.
-- [ ] **Step 4: Gate.** `npx vitest run components/options app` green; full web gate; G1.
-- [ ] **Step 5: Commit** `feat(web): a proposal leads to its name's pages and, once ordered, its position`.
+- [x] **Step 4: Gate.** `npx vitest run components/options app` green; full web gate; G1.
+- [x] **Step 5: Commit** `feat(web): a proposal leads to its name's pages and, once ordered, its position`.
 
 ### Task 15: The Position page
 

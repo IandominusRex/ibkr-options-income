@@ -3,6 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { PageTrail } from "@/components/nav/BackLink";
+import { contractHref } from "@/components/nav/links";
+import { NameLinks } from "@/components/nav/NameLinks";
 import { useCrumb } from "@/components/nav/NavTrail";
 import { Card } from "@/components/ui/Card";
 import { StatusWord } from "@/components/ui/StatusWord";
@@ -64,6 +66,11 @@ export function ApprovalDetailCard({ detail }: { detail: ApprovalDetail }) {
   const decision = decisionWords(detail.status, detail.decided_by ?? null);
   const roll = isRoll ? rollStub(detail) : [];
   useCrumb(`${detail.underlying} proposal`);
+  // Once an order exists the contract has a position page; an unknown expiry has no address.
+  const position =
+    detail.order_id != null && detail.expiry && (detail.right === "C" || detail.right === "P")
+      ? [{ label: "Position", href: contractHref(detail.underlying, detail.expiry, detail.right, detail.strike) }]
+      : [];
 
   return (
     <div className="space-y-4">
@@ -79,6 +86,9 @@ export function ApprovalDetailCard({ detail }: { detail: ApprovalDetail }) {
           <span>{isRoll ? "A roll of a position you hold" : "From the scan"}</span>
           {detail.order_state && <span>order {detail.order_state}</span>}
         </p>
+        <div className="mt-2">
+          <NameLinks symbol={detail.underlying} extra={position} />
+        </div>
       </header>
 
       {/* One grid placed by CSS: the DOM order is the phone's (trade, review, decision, the rest);

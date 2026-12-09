@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NavTrailProvider } from "@/components/nav/NavTrail";
 import { TRAIL_KEY } from "@/lib/trail";
+import { contractHref } from "@/components/nav/links";
 import { ApprovalDetailCard } from "./ApprovalDetail";
 import type { ApprovalDetail } from "./types";
 
@@ -150,6 +151,32 @@ describe("ApprovalDetailCard", () => {
       expect(trail[trail.length - 1]).toEqual({ href: "/trades/1", label: "NVDA proposal" });
     });
     sessionStorage.clear();
+  });
+
+  it("leads to the name's pages under the title, with Position first once an order exists", () => {
+    withClient(<ApprovalDetailCard detail={{ ...base, order_id: 12 }} />);
+    const nav = screen.getByRole("navigation", { name: "NVDA pages" });
+    const pills = within(nav).getAllByRole("link");
+    expect(pills[0]).toHaveTextContent("Position");
+    expect(pills[0]).toHaveAttribute("href", contractHref("NVDA", "2026-10-16", "P", 190));
+    expect(within(nav).getByRole("link", { name: "Stock" })).toHaveAttribute("href", "/stock/NVDA");
+    // It sits under the title, outside the decision card.
+    expect(screen.getByRole("heading", { level: 1 }).compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Decision" }).contains(nav)).toBe(false);
+  });
+
+  it("has no Position pill before an order, or when the expiry is unknown", () => {
+    withClient(<ApprovalDetailCard detail={base} />);
+    expect(screen.queryByRole("link", { name: "Position" })).toBeNull();
+    cleanup();
+    withClient(<ApprovalDetailCard detail={{ ...base, order_id: 12, expiry: null }} />);
+    expect(screen.queryByRole("link", { name: "Position" })).toBeNull();
+    expect(screen.getByRole("navigation", { name: "NVDA pages" })).toBeInTheDocument();
+  });
+
+  it("keeps the decision controls beside the pills", () => {
+    withClient(<ApprovalDetailCard detail={base} />);
+    expect(screen.getByRole("button", { name: /Approve/ })).toBeInTheDocument();
   });
 
   it("titles the page with the contract and its status in words", () => {
