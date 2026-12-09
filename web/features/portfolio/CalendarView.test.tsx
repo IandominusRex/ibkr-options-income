@@ -2,6 +2,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { shortDay } from "@/features/claude-context/format";
 import { shiftDay, todayInNewYork } from "@/features/trades/time";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
 import { expiryLabel } from "./calendar";
 import { CalendarView } from "./CalendarView";
@@ -33,6 +34,17 @@ describe("CalendarView", () => {
     expect(within(card).getByText("AAPL $180 put")).toBeInTheDocument();
     expect(within(card).getByText("Short · 1 contract")).toBeInTheDocument();
     expect(within(card).getByText("Expires worthless")).toBeInTheDocument();
+  });
+
+  it("makes each contract a link to its position page, built from its underlying, expiry, side and strike", async () => {
+    const { container } = serve(calendar([day([entry(), entry({ symbol: "b", underlying: "KO", right: "C", strike: 72 })])]));
+    const card = await screen.findByRole("region", { name: `Expiries on ${expiryLabel(expiry)}` });
+    expect(within(card).getByRole("link", { name: "AAPL $180 put" })).toHaveAttribute(
+      "href",
+      `/positions/AAPL/${expiry}_P180`,
+    );
+    expect(within(card).getByRole("link", { name: "KO $72 call" })).toHaveAttribute("href", `/positions/KO/${expiry}_C72`);
+    expectNoNestedInteractive(container);
   });
 
   it("writes each consequence, and never calls an unknown one worthless", async () => {

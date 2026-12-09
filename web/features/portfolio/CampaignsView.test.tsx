@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
 
 const nav = vi.hoisted(() => ({ replace: vi.fn(), params: new URLSearchParams() }));
@@ -76,6 +77,26 @@ describe("CampaignsView", () => {
     expect(known).toBeVisible();
     expect(screen.getByText("Leg unavailable")).toBeVisible();
     expect(screen.getByText("b")).toBeInTheDocument();
+  });
+
+  it("links a campaign's name and each known leg with its contract, and a pruned leg stays plain", async () => {
+    const { container } = serve([
+      campaign({
+        legs: [leg("a"), leg("b", { known: false, right: null, strike: null, expiry: null }), leg("c", { expiry: null })],
+      }),
+    ]);
+    const card = (await screen.findByRole("heading", { name: "NVDA" })).closest("article") as HTMLElement;
+    expect(within(card).getByRole("link", { name: "NVDA" })).toHaveAttribute("href", "/stock/NVDA");
+    fireEvent.click(within(card).getByRole("button", { name: /3 legs/ }));
+    const contract = within(card).getByRole("link", { name: "CSP $180 put" });
+    expect(contract).toHaveAttribute("href", "/positions/NVDA/2026-11-20_P180");
+    // A leg with no expiry has no page address, and a pruned leg has none either: text, not a link.
+    expect(within(card).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
+      "/stock/NVDA",
+      "/positions/NVDA/2026-11-20_P180",
+    ]);
+    expect(within(card).getByText("Leg unavailable")).toBeInTheDocument();
+    expectNoNestedInteractive(container);
   });
 
   it("asks the API for the status and symbol the address holds, not a client-side filter", async () => {

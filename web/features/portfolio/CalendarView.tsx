@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { ContractLink } from "@/components/nav/links";
 import { FreshnessLabel } from "@/components/portfolio/FreshnessLabel";
 import type { CalendarDay, CalendarEntry, CalendarResponse } from "@/components/portfolio/types";
 import { Card } from "@/components/ui/Card";
@@ -48,7 +49,9 @@ function Entry({
     <li className="border-t border-border py-[11px] first:border-t-0">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 text-sm">
-          <span className="font-bold">{entryTitle(e)}</span>
+          <ContractLink underlying={e.underlying} expiry={day.expiry} right={e.right} strike={e.strike} className="font-bold">
+            {entryTitle(e)}
+          </ContractLink>
           {status && (
             <span className="ml-1.5 align-[1px]">
               <StatusWord tone={status.tone}>{status.word}</StatusWord>

@@ -3,6 +3,7 @@
 import clsx from "clsx";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
+import { ContractLink, TickerLink } from "@/components/nav/links";
 import type { CampaignLeg, CampaignSummary, CampaignsResponse } from "@/components/portfolio/types";
 import { Card } from "@/components/ui/Card";
 import { Disclosure } from "@/components/ui/Disclosure";
@@ -26,7 +27,7 @@ const STATUS: { value: StatusFilter; label: string }[] = [
   { value: "closed", label: "Closed" },
 ];
 
-function Leg({ leg }: { leg: CampaignLeg }) {
+function Leg({ leg, symbol }: { leg: CampaignLeg; symbol: string }) {
   const row = "flex items-center justify-between gap-3 border-t border-border py-2 text-sm first:border-t-0";
   if (!leg.known) {
     // The scan's record of this leg was pruned: the leg stays, with its id, and says why it is bare.
@@ -37,9 +38,18 @@ function Leg({ leg }: { leg: CampaignLeg }) {
       </li>
     );
   }
+  // A leg is a link only when it names a whole contract: a side, a strike and an expiry.
+  const contract =
+    leg.right != null && typeof leg.strike === "number" && leg.expiry ? (
+      <ContractLink underlying={symbol} expiry={leg.expiry} right={leg.right} strike={leg.strike}>
+        {legTitle(leg)}
+      </ContractLink>
+    ) : (
+      <span className="font-semibold">{legTitle(leg)}</span>
+    );
   return (
     <li className={row}>
-      <span className="font-semibold">{legTitle(leg)}</span>
+      {contract}
       <span className="text-[0.8125rem] text-muted">
         {leg.expiry ? shortDate(leg.expiry) : <span className="hatch text-unknown">{UNKNOWN}</span>}
       </span>
@@ -57,7 +67,7 @@ function Thread({ c }: { c: CampaignSummary }) {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 id={titleId} className="inline text-[1.0625rem] font-bold">
-            {c.symbol}
+            <TickerLink symbol={c.symbol} className="font-bold" />
           </h3>
           <span className="ml-1.5 align-[1px]">
             <StatusWord>{c.status === "open" ? "Open" : "Closed"}</StatusWord>
@@ -92,7 +102,7 @@ function Thread({ c }: { c: CampaignSummary }) {
         <Disclosure summary={<span className="text-sm font-semibold">{c.legs.length} {c.legs.length === 1 ? "leg" : "legs"}</span>}>
           <ul>
             {c.legs.map((l) => (
-              <Leg key={l.candidate_id} leg={l} />
+              <Leg key={l.candidate_id} leg={l} symbol={c.symbol} />
             ))}
           </ul>
         </Disclosure>

@@ -3,10 +3,12 @@
 import clsx from "clsx";
 import { useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
+import Link from "next/link";
 import { useId, useState, type ReactNode } from "react";
 import type { ShortListResponse } from "@/components/options/types";
+import { TARGET, TickerLink } from "@/components/nav/links";
 import { FreshnessLabel } from "@/components/portfolio/FreshnessLabel";
-import type { PositionsResponse } from "@/components/portfolio/types";
+import type { CampaignsResponse, PositionsResponse } from "@/components/portfolio/types";
 import { Card } from "@/components/ui/Card";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { StatusWord } from "@/components/ui/StatusWord";
@@ -73,7 +75,7 @@ function PriceBlock({ price }: { price: NamePrice | null }) {
   );
 }
 
-function NameCardView({ card }: { card: NameCard }) {
+function NameCardView({ card, hasWheel }: { card: NameCard; hasWheel: boolean }) {
   const pnl = rowsPnl(card.rows);
   const titleId = `name-${card.underlying}`;
   const figures = nameFigures(card);
@@ -82,10 +84,21 @@ function NameCardView({ card }: { card: NameCard }) {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 id={titleId} className="inline text-[1.0625rem] font-bold">
-            {card.underlying}
+            <TickerLink symbol={card.underlying} className="font-bold" />
           </h3>
           <NameFlags symbol={card.underlying} />
           <p className="tabular mt-0.5 text-[0.8125rem] text-muted">{nameSummary(card)}</p>
+          {hasWheel && (
+            <Link
+              href={`/portfolio?view=campaigns&symbol=${encodeURIComponent(card.underlying)}`}
+              className={clsx(
+                TARGET,
+                "text-[0.8125rem] text-muted underline decoration-1 underline-offset-2 hover:text-content",
+              )}
+            >
+              The wheel
+            </Link>
+          )}
         </div>
         <PriceBlock price={card.price} />
       </div>
@@ -170,6 +183,15 @@ export function PositionsView() {
     queryFn: () => apiFetch<ValuePositionsResponse>("/value/positions?status=open"),
     refetchInterval: 60_000,
   });
+
+  // The names with an open campaign, under the Campaigns view's own key (status open, no symbol) so the two share
+  // one read. A read that fails offers no link; it is never read as "no wheel".
+  const campaigns = useQuery({
+    queryKey: ["portfolio", "campaigns", "open", ""],
+    queryFn: () => apiFetch<CampaignsResponse>("/portfolio/campaigns?status=open"),
+    refetchInterval: 30_000,
+  });
+  const wheelNames = new Set((campaigns.data?.campaigns ?? []).map((c) => c.symbol.toUpperCase()));
 
   const today = todayInNewYork();
   const alerted = new Set(
@@ -263,7 +285,7 @@ export function PositionsView() {
       ) : (
         <div className="grid items-start gap-4 lg:grid-cols-2">
           {cards.map((c) => (
-            <NameCardView key={c.underlying} card={c} />
+            <NameCardView key={c.underlying} card={c} hasWheel={wheelNames.has(c.underlying.toUpperCase())} />
           ))}
           {spreadList.length > 0 && (
             <Card as="article" aria-labelledby="name-spreads">

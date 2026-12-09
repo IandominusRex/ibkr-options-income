@@ -1,5 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { expectNoNestedInteractive } from "@/lib/test-nesting";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
 
 const nav = vi.hoisted(() => ({ replace: vi.fn(), params: new URLSearchParams() }));
@@ -122,6 +123,34 @@ describe("PositionsView", () => {
     fireEvent.change(screen.getByLabelText("Search positions"), { target: { value: "ko" } });
     expect(screen.queryByRole("heading", { name: "AAPL" })).toBeNull();
     expect(screen.getByRole("button", { name: "All 1" })).toBeInTheDocument();
+  });
+
+  it("makes a name card's title a link to the stock page, and offers The wheel only for a name with an open campaign", async () => {
+    const campaigns = { as_of: "", campaigns: [{ campaign_id: "c1", symbol: "AAPL", status: "open" }] };
+    const { container } = renderWithQuery(<PositionsView />, {
+      ...base,
+      "/portfolio/campaigns": campaigns,
+      "/portfolio/positions": positions([aapl, ko]),
+    });
+    const aaplCard = await screen.findByRole("article", { name: /AAPL/ });
+    expect(within(aaplCard).getByRole("heading", { name: "AAPL" })).toContainElement(
+      within(aaplCard).getByRole("link", { name: "AAPL" }),
+    );
+    expect(within(aaplCard).getByRole("link", { name: "AAPL" })).toHaveAttribute("href", "/stock/AAPL");
+    const wheel = await within(aaplCard).findByRole("link", { name: "The wheel" });
+    expect(wheel).toHaveAttribute("href", "/portfolio?view=campaigns&symbol=AAPL");
+    const koCard = screen.getByRole("article", { name: /KO/ });
+    expect(within(koCard).getByRole("link", { name: "KO" })).toHaveAttribute("href", "/stock/KO");
+    expect(within(koCard).queryByRole("link", { name: "The wheel" })).toBeNull();
+    expect(apiFetchMock.mock.calls.map((c) => String(c[0]))).toContain("/portfolio/campaigns?status=open");
+    expectNoNestedInteractive(container);
+  });
+
+  it("offers no wheel link when the campaigns could not be read", async () => {
+    renderWithQuery(<PositionsView />, { ...base, "/portfolio/positions": positions([aapl]) });
+    const card = await screen.findByRole("article", { name: /AAPL/ });
+    expect(within(card).getByRole("link", { name: "AAPL" })).toBeInTheDocument();
+    expect(within(card).queryByRole("link", { name: "The wheel" })).toBeNull();
   });
 
   it("is seeded from ?q= and narrows to that name", async () => {
