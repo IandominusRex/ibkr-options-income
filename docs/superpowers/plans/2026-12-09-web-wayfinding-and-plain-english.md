@@ -144,7 +144,7 @@ Progress log row; a "Section X entry" row rides in the next task's commit. A rev
 | **Task 2: the skip link** | done | this commit | Red: module missing (no tests ran). Green: vitest **1732 in 164 files** (+2, +1 file), `tsc --noEmit` and lint clean, da-vinci lint clean | 2026-12-09 | Ruling: `titles.test.ts` needed no mock for `SkipLink` (a plain anchor, no imports), so it is unchanged; cost if wrong: none. Ruling: the focused pill adds a 1px `border-control` border (no shadow, per DESIGN.md) so it reads against the page; cost if wrong: one class |
 | **Task 3: refresh has one meaning** | done | this commit | Red: 15 tests failed on exactly the new or renamed assertions (RefreshButton, RefreshControl, PortfolioPage). Green: vitest **1735 in 164 files** (+3), `tsc --noEmit` and lint clean, da-vinci lint clean; G2 still the 20 lines, G1 empty | 2026-12-09 | Ruling: `BrokerRefresh` takes no `label` (it always reads "Update from IBKR", "Updating" while in flight), so the `label="Refresh the account"` and `label="Refresh this position"` props were removed at the four call sites (`AccountHero.tsx`, `PositionPage.tsx`); cost if wrong: none (they would have been ignored). Ruling: the page icon shows its label with `group-focus-visible:not-sr-only` and grows with `focus-visible:px-3` instead of an absolutely placed tooltip; cost if wrong: the icon widens by a label on focus, da-vinci's call. Ruling: `RefreshControl.test.tsx` and `PortfolioPage.test.tsx` queried `/refresh/i` and "Refresh"; they now query "Update from IBKR" (no test found the old "Refresh the account" names). Cost if wrong: none |
 | **Task 4: search pages and the Manual order button** | done | this commit | Red: 3 tests failed on exactly the new assertions. Green: vitest **1738 in 164 files** (+3), `tsc --noEmit` and lint clean, da-vinci lint clean | 2026-12-09 | Ruling: "Trades, Proposals" is inserted after "Trades, History" (not before), because `pages.test.ts` pins "trad" to rank Trades then Trades, History; cost if wrong: palette order only. Ruling: the Manual order pill copies `NewsTickerPage`'s LINK classes exactly (`bg-sunk`, 17px bold, `hover:bg-sunk-deep`); da-vinci may judge 17px too large beside Refresh at 390px; cost if wrong: one class |
-| **Task 5: two names, scope lines, one spelling, the All line** | | | | | |
+| **Task 5: two names, scope lines, one spelling, the All line** | done | this commit | Red: 15 tests failed on exactly the new or renamed strings. Green: vitest **1742 in 164 files** (+4), `tsc --noEmit` and lint clean, da-vinci lint clean | 2026-12-09 | Ruling: the Fills and orders scope sentence is "The system's orders and fills (the wheel, then credit spreads) and IBKR's own executions, in three lists that are never merged.", not the proposed "Orders the system's books sent, with their fills and IBKR's executions.", because `FillsView` lists the wheel's orders only (credit spreads record filled orders only, and show under Fills), the wheel's and the spreads' fills, and IBKR's executions in three separate lists; the proposal implied spread orders and a merge. Cost if wrong: one sentence. Ruling: "one spelling" went beyond R13's three sites to "Realised total" (`SummaryPanel`, with its tiles' tests and `PayView.test`) and `BreakdownTable`'s "Realized" header, since "Unrealised total" beside "Realized total" would leave two spellings on one card; `LedgerTable.test`'s own `<th>` fixture is test markup and unchanged; cost if wrong: copy. Ruling: History's and Fills' lines are plain text (no link) as the task gives the words; "Activity, Ledger" is not linked here (Section B-E link work owns links); cost if wrong: one link. Ruling: also `WatchlistTable`'s remove-failed sentence now reads "You still follow it." (it said "still on your watchlist", the same card); cost if wrong: copy. Ruling: the "Account-wide cards are under All." line sits directly under the hero, above where Mandate and Protections show under All; cost if wrong: placement |
 | **Task 6: More, the target link, the wrong sentence, docs** | | | | | |
 | **Section A exit** | | | | | |
 | **Section B entry** | | | | | |
@@ -519,7 +519,7 @@ test); every test that finds the broker refresh by its old name
 `CampaignRow.tsx`, `SummaryPanel.tsx`; their tests (`ActivityPage.test.tsx:91`, `ResearchPage.test.tsx:37-50`,
 `WatchlistTable.test.tsx:24,160-177`, the HomePage, HistoryView, FillsView, EquityChart and SummaryPanel tests).
 
-- [ ] **Step 1: Failing tests.** Activity's views read "Sizing and scores"; Research's h2 is "Names you follow"; the
+- [x] **Step 1: Failing tests.** Activity's views read "Sizing and scores"; Research's h2 is "Names you follow"; the
   watchlist's empty and failed sentences are "You follow no names yet. Add a ticker above to start tracking it here." and
   "Names you follow could not be loaded right now."; Home under a strategy other than All shows the muted line
   "Account-wide cards are under All." and under All does not; History opens with "What the system proposed, sent and
@@ -528,13 +528,13 @@ test); every test that finds the broker refresh by its old name
   and IBKR's executions."; correct it to the code and record a ruling if it is not true); the equity chart's series
   reads "Cumulative realised P&L"; the legs headers read "Realised", "Unrealised"; the summary tile reads "Unrealised
   total" (ruling R13).
-- [ ] **Step 2:** the listed tests fail on the new strings.
-- [ ] **Step 3: Implement** each string at its site (`views.ts:10`; `WatchlistTable.tsx:35,68,72,91-93`, and its loading label at `:70` becomes "Loading names you follow";
+- [x] **Step 2:** the listed tests fail on the new strings.
+- [x] **Step 3: Implement** each string at its site (`views.ts:10`; `WatchlistTable.tsx:35,68,72,91-93`, and its loading label at `:70` becomes "Loading names you follow";
   `HomePage.tsx:55-60` gains the line in the non-All branch; `EquityChart.tsx:57`; `CampaignRow.tsx:11-12`;
   `SummaryPanel.tsx:102`). `features/activity/fills.ts:27` and `ExecutionsList.tsx:15` say "System" for the system
   book, a different thing: unchanged.
-- [ ] **Step 4: Gate.** `npx vitest run features components` green; full web gate.
-- [ ] **Step 5: Commit** `feat(web): two names for two things, scope lines, one spelling of realised`.
+- [x] **Step 4: Gate.** `npx vitest run features components` green; full web gate.
+- [x] **Step 5: Commit** `feat(web): two names for two things, scope lines, one spelling of realised`.
 
 ### Task 6: More, the target link, the wrong sentence, docs
 

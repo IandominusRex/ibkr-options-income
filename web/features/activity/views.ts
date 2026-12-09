@@ -7,5 +7,5 @@ export const VIEW_LABEL: Record<ActivityView, string> = {
   pay: "Pay",
   ledger: "Ledger",
   fills: "Fills and orders",
-  system: "System",
+  system: "Sizing and scores",
 };

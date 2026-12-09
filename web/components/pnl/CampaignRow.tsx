@@ -8,8 +8,8 @@ import { StatusWord } from "@/components/ui/StatusWord";
 import { LegRow } from "./LegRow";
 import type { CampaignPnlData } from "./types";
 
-const LEG_HEADERS = ["Leg", "Contract", "Expiry", "Qty", "Days", "Realized", "Unrealized", "Outcome"];
-const RIGHT = new Set(["Qty", "Days", "Realized", "Unrealized"]);
+const LEG_HEADERS = ["Leg", "Contract", "Expiry", "Qty", "Days", "Realised", "Unrealised", "Outcome"];
+const RIGHT = new Set(["Qty", "Days", "Realised", "Unrealised"]);
 
 /**
  * One campaign thread of the P&L ledger: symbol, status, net and leg count

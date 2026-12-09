@@ -33,7 +33,7 @@ export function BreakdownTable({
             <tr className="border-b border-border text-left text-xs font-semibold tracking-[0.04em] text-muted">
               <th className="py-1.5 pr-3 font-semibold">Label</th>
               <th className={head}>Closed</th>
-              <th className={head}>Realized</th>
+              <th className={head}>Realised</th>
               <th className={head}>Win rate</th>
               <th className={head}>Mean days held</th>
             </tr>

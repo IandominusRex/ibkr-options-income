@@ -96,10 +96,10 @@ export function SummaryPanel({ book, qsString, onBookChange, onSelectLeg }: {
   return (
     <div className="space-y-5" data-testid="summary-panel">
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-5">
-        <Headline label="Realized total">
+        <Headline label="Realised total">
           <Money value={s.realized_total} kind="realized" signed complete={s.commissions_complete} />
         </Headline>
-        <Headline label="Unrealized total">
+        <Headline label="Unrealised total">
           <Money value={s.unrealized_total} kind="unrealized" signed />
         </Headline>
         <Headline label="Open">

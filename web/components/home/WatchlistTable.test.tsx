@@ -21,7 +21,7 @@ describe("WatchlistTable", () => {
     const { apiFetch } = await import("@/lib/api");
     (apiFetch as any).mockResolvedValue({ as_of: "x", items: [] });
     withClient(<WatchlistTable />);
-    expect(await screen.findByText(/Your watchlist is empty/i)).toBeDefined();
+    expect(await screen.findByText("You follow no names yet. Add a ticker above to start tracking it here.")).toBeDefined();
     expect(screen.queryByRole("img")).toBeNull();
   });
 
@@ -157,11 +157,11 @@ describe("WatchlistTable", () => {
     resolveDelete(undefined);
   });
 
-  it("is titled Your watchlist and points to the scan's own watchlist on Universe", async () => {
+  it("is titled Names you follow and points to the scan's own watchlist on Universe", async () => {
     const { apiFetch } = await import("@/lib/api");
     (apiFetch as any).mockResolvedValue({ as_of: "x", items: [] });
     withClient(<WatchlistTable />);
-    expect(screen.getByRole("heading", { level: 2, name: "Your watchlist" })).toBeDefined();
+    expect(screen.getByRole("heading", { level: 2, name: "Names you follow" })).toBeDefined();
     expect(screen.getByRole("link", { name: "Universe" }).getAttribute("href")).toBe("/research/universe");
   });
 
@@ -169,12 +169,12 @@ describe("WatchlistTable", () => {
     const { apiFetch } = await import("@/lib/api");
     (apiFetch as any).mockImplementation(() => new Promise(() => {}));
     const { unmount } = withClient(<WatchlistTable />);
-    expect(screen.getByRole("status", { name: "Loading your watchlist" })).toBeDefined();
-    expect(screen.queryByText(/Your watchlist is empty/i)).toBeNull();
+    expect(screen.getByRole("status", { name: "Loading names you follow" })).toBeDefined();
+    expect(screen.queryByText(/You follow no names yet/)).toBeNull();
     unmount();
     (apiFetch as any).mockRejectedValue(new Error("down"));
     withClient(<WatchlistTable />);
-    expect(await screen.findByText("Your watchlist could not be loaded right now.")).toBeDefined();
+    expect(await screen.findByText("Names you follow could not be loaded right now.")).toBeDefined();
   });
 
   it("writes a row as words: the price, the day's move signed but not coloured, IV rank, checks and earnings", async () => {

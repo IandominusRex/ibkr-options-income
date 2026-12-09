@@ -103,7 +103,7 @@ describe("EquityChart", () => {
   it("names both series in full in the legend", () => {
     render(<EquityChart curve={aCurve()} />);
     const legend = screen.getByRole("list", { name: /legend/i });
-    expect(within(legend).getByText(/cumulative realized/i)).toBeInTheDocument();
+    expect(within(legend).getByText(/cumulative realised/i)).toBeInTheDocument();
     expect(within(legend).getByText(/premium cashflow/i)).toBeInTheDocument();
   });
 

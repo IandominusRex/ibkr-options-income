@@ -88,7 +88,7 @@ describe("ActivityPage", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Activity" })).toBeInTheDocument();
     const views = screen.getByRole("group", { name: "View" });
     expect(within(views).getByRole("button", { name: "Pay" })).toHaveAttribute("aria-pressed", "true");
-    for (const name of ["Ledger", "Fills and orders", "System"]) {
+    for (const name of ["Ledger", "Fills and orders", "Sizing and scores"]) {
       expect(within(views).getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
     }
     expect(await screen.findByRole("group", { name: /pay stub$/ })).toBeInTheDocument();

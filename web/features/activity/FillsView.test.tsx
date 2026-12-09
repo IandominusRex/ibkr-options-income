@@ -28,6 +28,15 @@ describe("FillsView", () => {
     expect(await screen.findByText(/No working orders/i)).toBeInTheDocument();
   });
 
+  it("opens with one sentence on what the page lists, true to its three lists", async () => {
+    renderWithQuery(<FillsView />, world());
+    expect(
+      await screen.findByText(
+        "The system's orders and fills (the wheel, then credit spreads) and IBKR's own executions, in three lists that are never merged.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("ends with where each day's trades and their reasons are", async () => {
     renderWithQuery(<FillsView />, world());
     const link = await screen.findByRole("link", { name: "Trades, History" });

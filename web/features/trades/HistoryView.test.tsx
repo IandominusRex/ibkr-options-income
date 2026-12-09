@@ -98,6 +98,16 @@ beforeEach(() => {
 });
 
 describe("HistoryView", () => {
+  it("opens with what the page holds, and where IBKR's own record is", async () => {
+    serve({});
+    mount();
+    expect(
+      await screen.findByText(
+        "What the system proposed, sent and traded, one day at a time. IBKR's own record is under Activity, Ledger.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("shows today's in-flight work: a sent approval with its receipt, and working orders", async () => {
     serve({ sent: [approval()], orders: [order(4, "MSFT", "covered_call")] });
     mount({ submitted: new Map([[1, pending]]) });

@@ -30,6 +30,9 @@ export function FillsView() {
   const [days, setDays] = useState<number>(DEFAULT_WINDOW);
   return (
     <div className="grid gap-4">
+      <p className="text-[0.8125rem] text-muted">
+        The system&apos;s orders and fills (the wheel, then credit spreads) and IBKR&apos;s own executions, in three lists that are never merged.
+      </p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <SegmentedControl label="List" appearance="chips" options={LISTS} value={list} onChange={setList} />
         <SegmentedControl

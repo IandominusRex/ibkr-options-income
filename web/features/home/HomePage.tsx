@@ -51,6 +51,7 @@ export function HomePage() {
       <div className="mt-5 grid items-start gap-x-6 gap-y-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[auto_auto_1fr]">
         <div className="min-w-0 lg:col-start-1 lg:row-span-3 lg:row-start-1">
           <AccountHero />
+          {strategy !== "all" && <p className="mt-4 text-[0.8125rem] text-muted">Account-wide cards are under All.</p>}
           {/* The mandate is the whole account's (Run 2 foundations Task 15), so it sits under All only. */}
           {strategy === "all" && (
             <>

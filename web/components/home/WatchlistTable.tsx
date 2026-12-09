@@ -32,7 +32,7 @@ function signedPct(v: number): string {
 }
 
 /**
- * "Your watchlist" on Research (web overhaul Part 6): the names the operator follows here, kept in
+ * "Names you follow" on Research (web overhaul Part 6): the names the operator follows here, kept in
  * research.db so their quotes stay warm. It is not the scan's own watchlist (that one is on Universe and
  * changes through a command), and the card says so. Add is a typeahead over `GET /research/search`, so a
  * typo never reaches the write route; a pick adds at once (no order consequence, no dialog), and the
@@ -65,11 +65,11 @@ export function WatchlistTable() {
 
   let body;
   if (!data && isError) {
-    body = <p className="mt-3 text-sm">Your watchlist could not be loaded right now.</p>;
+    body = <p className="mt-3 text-sm">Names you follow could not be loaded right now.</p>;
   } else if (!data) {
-    body = <div role="status" aria-busy="true" aria-label="Loading your watchlist" className="mt-3 h-24 rounded-xl bg-sunk" />;
+    body = <div role="status" aria-busy="true" aria-label="Loading names you follow" className="mt-3 h-24 rounded-xl bg-sunk" />;
   } else if (items.length === 0) {
-    body = <p className="mt-3 text-sm">Your watchlist is empty. Add a ticker above to start tracking it here.</p>;
+    body = <p className="mt-3 text-sm">You follow no names yet. Add a ticker above to start tracking it here.</p>;
   } else {
     body = (
       <ul className="mt-2">
@@ -89,7 +89,7 @@ export function WatchlistTable() {
     <Card aria-labelledby="watchlist-title">
       <div className="flex items-baseline justify-between gap-3">
         <h2 id="watchlist-title" className="text-[1.0625rem] font-bold">
-          Your watchlist
+          Names you follow
         </h2>
         {items.length > 0 && <span className="tabular text-[0.8125rem] text-muted">{items.length === 1 ? "1 name" : `${items.length} names`}</span>}
       </div>
@@ -108,7 +108,7 @@ export function WatchlistTable() {
       )}
       {removeMutation.isError && (
         <p role="alert" className="mt-2 text-sm">
-          That name could not be removed. It is still on your watchlist.
+          That name could not be removed. You still follow it.
         </p>
       )}
       {body}

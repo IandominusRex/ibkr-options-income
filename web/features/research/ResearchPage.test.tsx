@@ -34,10 +34,10 @@ describe("ResearchPage", () => {
     expect(screen.getAllByRole("link", { name: "Universe" })[0]).toHaveAttribute("href", "/research/universe");
   });
 
-  it("puts Top opportunities first, then Your watchlist, then the Sectors card, which is the phone's order", async () => {
+  it("puts Top opportunities first, then Names you follow, then the Sectors card, which is the phone's order", async () => {
     renderWithQuery(<ResearchPage />, served);
     const top = screen.getByRole("heading", { level: 2, name: "Top opportunities" });
-    const watch = await screen.findByRole("heading", { level: 2, name: "Your watchlist" });
+    const watch = await screen.findByRole("heading", { level: 2, name: "Names you follow" });
     const sectors = screen.getByRole("heading", { level: 2, name: "Sectors by IV rank" });
     const follows = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     expect(follows(top, watch)).toBe(true);
@@ -47,7 +47,7 @@ describe("ResearchPage", () => {
 
   it("sizes both columns to one minmax(0,1fr) track, so a wide row never widens the page on a phone", async () => {
     renderWithQuery(<ResearchPage />, served);
-    const watch = await screen.findByRole("heading", { level: 2, name: "Your watchlist" });
+    const watch = await screen.findByRole("heading", { level: 2, name: "Names you follow" });
     expect(watch.closest("section")?.parentElement).toHaveClass("grid-cols-1", "min-w-0");
     const sectors = screen.getByRole("heading", { level: 2, name: "Sectors by IV rank" });
     expect(sectors.closest("section")?.parentElement).toHaveClass("grid-cols-1", "min-w-0");

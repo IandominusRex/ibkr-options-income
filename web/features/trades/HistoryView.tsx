@@ -313,6 +313,9 @@ export function HistoryView({
 
   return (
     <div className="grid gap-6">
+      <p className="text-[0.8125rem] text-muted">
+        What the system proposed, sent and traded, one day at a time. IBKR&apos;s own record is under Activity, Ledger.
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto text-[1.0625rem] font-bold">
           {dayLabel(day)}

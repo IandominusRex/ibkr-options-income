@@ -69,6 +69,18 @@ describe("HomePage", () => {
     expect(screen.queryByRole("region", { name: "Mandate" })).toBeNull();
     nav.params = new URLSearchParams();
   });
+  it("says the account-wide cards are under All when another strategy is chosen, and only then", async () => {
+    nav.params = new URLSearchParams();
+    renderWithQuery(<HomePage />, responses);
+    await screen.findByRole("region", { name: "Account value" });
+    expect(screen.queryByText("Account-wide cards are under All.")).toBeNull();
+    cleanup();
+    nav.params = new URLSearchParams("strategy=csp");
+    renderWithQuery(<HomePage />, responses);
+    await screen.findByRole("region", { name: "Account value" });
+    expect(screen.getByText("Account-wide cards are under All.")).toBeInTheDocument();
+    nav.params = new URLSearchParams();
+  });
   it("puts the Value book card right after Positions, under All only", async () => {
     nav.params = new URLSearchParams();
     renderWithQuery(<HomePage />, responses);

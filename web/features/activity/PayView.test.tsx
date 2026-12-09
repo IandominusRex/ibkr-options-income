@@ -167,7 +167,7 @@ describe("PayView", () => {
   it("puts the totals since the system began under the month", async () => {
     serve();
     expect(await screen.findByRole("heading", { name: "Since the system began" })).toBeInTheDocument();
-    expect(await screen.findByText("Realized total")).toBeInTheDocument();
+    expect(await screen.findByText("Realised total")).toBeInTheDocument();
   });
 
   it("narrows the totals, the curve and the legs by one set of filters, and the CSV carries them", async () => {

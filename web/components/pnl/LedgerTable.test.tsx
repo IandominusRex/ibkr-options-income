@@ -148,6 +148,15 @@ describe("CampaignRow", () => {
     expect(legs[1]).toHaveTextContent("200");
   });
 
+  it("spells the legs' headers realised and unrealised, like the rest of the console", () => {
+    render(<CampaignRow campaign={aCampaign({ legs: [aLeg()] })} />);
+    fireEvent.click(screen.getByRole("button", { name: /NVDA/i }));
+    const head = within(screen.getByTestId("campaign-legs")).getAllByRole("columnheader").map((h) => h.textContent);
+    expect(head).toContain("Realised");
+    expect(head).toContain("Unrealised");
+    expect(head).not.toContain("Realized");
+  });
+
   it("says a phone scrolls the legs sideways, once the thread is open", () => {
     render(<CampaignRow campaign={aCampaign({ legs: [aLeg()] })} />);
     expect(screen.queryByText("Scroll sideways to see every column.")).toBeNull();

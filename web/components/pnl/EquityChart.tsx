@@ -54,7 +54,7 @@ type SeriesSpec = {
 // paired P&L), and the full labels are what make that legible rather than
 // alarming.
 const SERIES: SeriesSpec[] = [
-  { key: "cumulative_realized", label: "Cumulative realized P&L", colorVar: "--color-focus" },
+  { key: "cumulative_realized", label: "Cumulative realised P&L", colorVar: "--color-focus" },
   { key: "premium_cashflow", label: "Premium cashflow", colorVar: "--color-gain" },
 ];
 

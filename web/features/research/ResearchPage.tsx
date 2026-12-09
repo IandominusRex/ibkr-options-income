@@ -14,7 +14,7 @@ const LINK =
 
 /**
  * Research (web overhaul Part 6): the title with Search (it opens the console's one palette) and a link to
- * Universe, then Top opportunities, then two columns from 1024px: Your watchlist on the left and the
+ * Universe, then Top opportunities, then two columns from 1024px: Names you follow on the left and the
  * Sectors card in a 340px column on the right. The DOM order is the phone order. It reads and links; its
  * only write is the per-user watchlist's add and remove (research.db, no order consequence).
  */

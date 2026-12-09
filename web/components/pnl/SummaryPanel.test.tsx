@@ -72,7 +72,7 @@ describe("SummaryPanel", () => {
     renderWithQuery(<SummaryPanel book="paper" qsString="symbol=NVDA&book=paper" />, {
       "/pnl/summary": aSummaryResponse(aSummary()),
     });
-    await screen.findByText("Realized total");
+    await screen.findByText("Realised total");
     expect(apiFetchMock.mock.calls.at(-1)?.[0]).toBe("/pnl/summary?symbol=NVDA&book=paper");
   });
 
@@ -80,8 +80,8 @@ describe("SummaryPanel", () => {
     renderWithQuery(<SummaryPanel book="paper" qsString="book=paper" />, {
       "/pnl/summary": aSummaryResponse(aSummary()),
     });
-    expect(await screen.findByText("Realized total")).toBeInTheDocument();
-    expect(screen.getByText("Unrealized total")).toBeInTheDocument();
+    expect(await screen.findByText("Realised total")).toBeInTheDocument();
+    expect(screen.getByText("Unrealised total")).toBeInTheDocument();
     expect(screen.getByText("Open")).toBeInTheDocument();
     expect(screen.getAllByText("Closed").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Win rate").length).toBeGreaterThan(0);
@@ -92,7 +92,7 @@ describe("SummaryPanel", () => {
     renderWithQuery(<SummaryPanel book="paper" qsString="book=paper" />, {
       "/pnl/summary": aSummaryResponse(aSummary({ win_rate: null, n_closed: 0, n_open: 1 })),
     });
-    await screen.findByText("Unrealized total");
+    await screen.findByText("Unrealised total");
     expect(screen.queryByText("0%")).toBeNull();
     expect(screen.getAllByText(/n\/a/i).length).toBeGreaterThan(0);
   });
