@@ -149,7 +149,7 @@ Progress log row; a "Section X entry" row rides in the next task's commit. A rev
 | **Section A exit** | done | this commit | Six task commits after A0 (`git log --oneline main..HEAD` exactly six); web gate green, vitest **1745 in 164 files** (baseline 1725 in 163), `tsc --noEmit` and lint clean; G1 empty; G2 the same 20 lines; G3 exit 0; G5 over the Section A folders prints no non-test line, only three test files' em dash assertions, all pre-existing and untouched by this section (`web/components/pnl/SystemPanel.test.tsx:20`, `:82` and the known `web/features/explain/ExplainPage.test.tsx:62`); G7 one line, `web/app/layout.tsx:57` (it was `:55` before the skip link was added); `git status --short` clean after this commit | 2026-12-09 | Ruling: G5 listed only `ExplainPage.test.tsx:62` as known, but `SystemPanel.test.tsx:20,82` also print (a test file, over `web/components/pnl`, which the Section A folder list names; the plan's prototype G5 did not cover `components/pnl`); both are test assertions on an em dash and not copy; cost if wrong: none. Ruling: no `da-vinci` browser inspection or fresh reviewer ran (small-edit path, no browser/dev server allowed in `web/`, and the agent may not dispatch subagents); the finish is deferred to Task 39 as the plan says; cost if wrong: a visual issue (badge placement, the 17px Manual order pill, Update from IBKR width at 390px) is found later rather than now |
 | **Section B entry** | done | (rides in Task 7) | B1 six Section A commits on the branch (`f809cfb7`..`215e949e`), status clean, web gate **1745 in 164 files**, tsc and lint clean, G1 empty, G2 the 20 lines, G7 one line (`web/app/layout.tsx:57`); B2 `git apply --check` of P1, P3, P2 each clean; B3 `where.ts` and `components/nav` absent. Orchestrator re-ran the gate itself. G5 over Section A's folders: only test-file em-dash assertions (`ExplainPage.test.tsx:62` known; `components/pnl/SystemPanel.test.tsx:20,82` unchanged from `main`, not in the plan's known list because the prototype's G5 folders did not include `web/components/pnl`) | 2026-12-09 | none |
 | **Task 7: the trail's words, the trail, useUrlState (P1, P3)** | done | this commit | P1 and P3 each `git apply --check` clean, applied; red: the three files moved aside gave `3 failed (3)` test files, no tests; green: the three files 70 passed (where 55, trail 10, useUrlState 5), full vitest **1815 in 167 files** (+70, +3 files), `tsc --noEmit` and lint clean | 2026-12-09 | none |
-| **Task 8: the trail provider, BackLink, Breadcrumb (P2)** | | | | | |
+| **Task 8: the trail provider, BackLink, Breadcrumb (P2)** | done | this commit | P2 `git apply --check` clean, applied; red: the four source files moved aside gave `1 failed (1)`, no tests; green: BackLink 10 passed, `components/nav app` 107 passed, full vitest **1825 in 168 files** (+10, +1 file), `tsc --noEmit` and lint clean; G7 one line (`web/app/layout.tsx:59`) | 2026-12-09 | Ruling: `NavTrailProvider` wraps the skip link's sibling `div` and the palette inside `Providers` (the skip link stays outside it, it needs no trail); the wrapped lines were re-indented; cost if wrong: none. `titles.test.ts` needed no `NavTrail` mock (it passes unchanged), so none was added; cost if wrong: none |
 | **Task 9: the seven back links become PageTrail** | | | | | |
 | **Task 10: the phone top bar, one bot sheet, the halted banner** | | | | | |
 | **Task 11: PageHeader, and Section B's docs** | | | | | |
@@ -621,15 +621,15 @@ web/features/explain web/app`), G7, G8; `git status --short` clean.
 `BackLink.test.tsx`; modify `web/app/layout.tsx` (mount `NavTrailProvider`); `web/app/titles.test.ts` if its import
 fails.
 
-- [ ] **Step 1: Check and apply `P2`.** `git status --short` shows `?? web/components/nav/`.
-- [ ] **Step 2: Red check.** Move `NavTrail.tsx BackLink.tsx Breadcrumb.tsx click.ts` to `<S>/ww/red/`;
+- [x] **Step 1: Check and apply `P2`.** `git status --short` shows `?? web/components/nav/`.
+- [x] **Step 2: Red check.** Move `NavTrail.tsx BackLink.tsx Breadcrumb.tsx click.ts` to `<S>/ww/red/`;
   `npx vitest run components/nav/BackLink.test.tsx` reports `1 failed (1)`, no tests; move them back.
-- [ ] **Step 3: Mount it.** In `web/app/layout.tsx`, wrap the shell (the `flex h-dvh` div and the palette) in
+- [x] **Step 3: Mount it.** In `web/app/layout.tsx`, wrap the shell (the `flex h-dvh` div and the palette) in
   `<NavTrailProvider>` inside `Providers`. Nothing else changes. If `app/titles.test.ts` fails on the import, add
   `vi.mock("@/components/nav/NavTrail", () => ({ NavTrailProvider: ({ children }) => children }))` beside `:8-11`.
-- [ ] **Step 4: Gate.** `npx vitest run components/nav app`: BackLink 10 passed; full vitest = Task 7's + 1 file, + 10
+- [x] **Step 4: Gate.** `npx vitest run components/nav app`: BackLink 10 passed; full vitest = Task 7's + 1 file, + 10
   tests; tsc, lint clean; G7.
-- [ ] **Step 5: Commit** `feat(web): a trail of the pages this tab visited, read by Back and the breadcrumb`.
+- [x] **Step 5: Commit** `feat(web): a trail of the pages this tab visited, read by Back and the breadcrumb`.
 
 ### Task 9: The seven back links become PageTrail
 

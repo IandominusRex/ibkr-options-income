@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Hanken_Grotesk, Red_Hat_Mono } from "next/font/google";
 import "./globals.css";
 import { CommandPalette } from "@/components/search/CommandPalette";
+import { NavTrailProvider } from "@/components/nav/NavTrail";
 import { HaltedBanner } from "@/components/shell/HaltedBanner";
 import { Rail } from "@/components/shell/Rail";
 import { SkipLink } from "@/components/shell/SkipLink";
@@ -45,16 +46,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       >
         <Providers>
           <SkipLink />
-          <div className="flex h-dvh overflow-hidden">
-            <Rail />
-            <div className="flex min-w-0 flex-1 flex-col">
-              <HaltedBanner />
-              <main id="main" tabIndex={-1} className="flex-1 overflow-y-auto overflow-x-hidden pb-24 md:pb-0">{children}</main>
+          <NavTrailProvider>
+            <div className="flex h-dvh overflow-hidden">
+              <Rail />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <HaltedBanner />
+                <main id="main" tabIndex={-1} className="flex-1 overflow-y-auto overflow-x-hidden pb-24 md:pb-0">{children}</main>
+              </div>
+              <TabBar />
             </div>
-            <TabBar />
-          </div>
-          {/* The console's one search dialog: ⌘K anywhere, and openSearch() from the rail, More and Research. */}
-          <CommandPalette />
+            {/* The console's one search dialog: ⌘K anywhere, and openSearch() from the rail, More and Research. */}
+            <CommandPalette />
+          </NavTrailProvider>
         </Providers>
       </body>
     </html>
