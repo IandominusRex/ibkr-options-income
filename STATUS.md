@@ -364,6 +364,19 @@ with no Value book row; How it works no longer states the removed one-and-a-half
 value; the donut reads "Cash set aside for puts". No trading behaviour, API, command or config changed. Known and left
 alone: `WorthBlock.tsx:78` still mentions the 1.5x cap (out of this section's scope; for the operator).
 
+## Built (web wayfinding, Section B — 2026-12-09: the trail and the phone top bar)
+
+Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 7-11; sections C onward
+are not built yet). Every nested page's Back now retraces the pages this tab visited (a trail in `sessionStorage`,
+`web/lib/where.ts`, `trail.ts`, `web/components/nav/`), with a breadcrumb from 768px and a section-parent fallback for
+a cold deep link; `useUrlState` is ready for the sections that move views into the address. A phone top bar
+(wordmark, Search, the bot's state) replaces "no header on a phone"; one Bot controls sheet is opened from the rail,
+the top bar, the halted banner and the search palette; `PageHeader` is the shared page head. No trading behaviour,
+API, command or config changed. **Not done:** no browser inspection and no fresh design reviewer ran (no browser or
+dev server may run in `web/`); the phone top bar's spacing and chip placement, the banner's inline "Bot controls"
+button and the new headers are checked in Task 39. Position, Stock, Proposal and the ledger ticker page keep their own
+headers (status words beside the title), recorded as skipped.
+
 ---
 
 ## Built (2026-12-08 — the weekly community ticker scan, report only)

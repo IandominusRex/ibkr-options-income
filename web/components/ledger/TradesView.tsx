@@ -3,6 +3,7 @@
 import clsx from "clsx";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { PageTrail } from "@/components/nav/BackLink";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { FIELD, FIELD_LABEL } from "@/components/ui/field";
@@ -75,10 +76,7 @@ export function TradesView({ fixedSymbol }: { fixedSymbol?: string }) {
   return (
     <div className="grid grid-cols-1 gap-4" data-testid="trades-view">
       {!fixedSymbol && (
-        <div className="grid gap-1">
-          <PageTrail />
-          <h1 className="text-2xl font-extrabold tracking-[-0.015em]">Ledger trades</h1>
-        </div>
+        <PageHeader back={<PageTrail />} title="Ledger trades" />
       )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {!fixedSymbol && (

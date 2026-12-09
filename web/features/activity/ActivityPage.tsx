@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/components/ui/PageHeader";
 import { LedgerOverview } from "@/components/ledger/LedgerOverview";
 import { RefreshButton } from "@/components/shell/RefreshButton";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -20,10 +21,7 @@ export function ActivityPage() {
   const options = ACTIVITY_VIEWS.map((v) => ({ value: v, label: VIEW_LABEL[v] }));
   return (
     <div className={SHELL}>
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-extrabold tracking-[-0.015em]">Activity</h1>
-        <RefreshButton label="Refresh activity" className="-mr-2" />
-      </div>
+      <PageHeader title="Activity" actions={<RefreshButton label="Refresh activity" className="-mr-2" />} />
       <div className="mt-4">
         <SegmentedControl label="View" appearance="chips" options={options} value={view} onChange={setView} />
       </div>

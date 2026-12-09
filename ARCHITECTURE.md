@@ -1968,6 +1968,20 @@ reskinned without an edit. The structure it added:
   the icon when the broker is not connected or the trading service is not draining; `scope="page"` on
   Stock, News, Trades and Activity sends nothing and only refetches the page's queries); `SystemStatusCard`
   now lives on More.
+- **Web wayfinding, Section B (2026-12-09, `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md`
+  Tasks 7-11) — the trail and the phone top bar.** Web only; no API, command or trading behaviour changed.
+  **`lib/where.ts`** says where each console address is in words and where Back goes with no trail (a section
+  parent: Trades, Portfolio, Research, News, More or Activity, Ledger); **`lib/trail.ts`** holds the pure rules
+  (four rules, twelve entries, a hostile `sessionStorage` entry dropped); **`components/nav/`** mounts the trail
+  once (`NavTrailProvider` in the root layout, `useCrumb` lets a page name its own entry) and holds `BackLink`,
+  `Breadcrumb` (from 768px) and `PageTrail`, which replaced the seven hand-written back links and
+  `components/ledger/BackToLedger`. **`lib/useUrlState.ts`** keeps one piece of a page's state in the address
+  (`router.replace`). **`components/shell/TopBar`** is the phone's 48px top bar (wordmark, Search button, the bot's
+  state as a chip); **`BotSheetHost`** is the console's one Bot controls sheet, mounted once in the root layout and
+  opened through `lib/bot.ts`'s `openBotSheet()` by the rail card, the top bar chip, the halted banner and the
+  palette (a "Bot controls" palette entry carries `action: "bot"`); **`components/ui/PageHeader`** is the shared
+  back slot, h1, dek and actions on Trades, Portfolio, Activity, Research, News, Universe, How it works, What
+  Claude knows, the news ticker page, Manual order and two ledger pages. `web/DESIGN.md` has the Navigation section.
 - **`features/home/`** — the Home page (`HomePage`): the strategy switcher (`?strategy=`, through
   `lib/strategy.ts` + `lib/useStrategyFilter.ts`), `AccountHero` + `HeroChart` (account value over
   `GET /portfolio/value`, a scrubbable and keyboard-operable lightweight-charts line with range

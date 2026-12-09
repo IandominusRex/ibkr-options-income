@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { PageTrail } from "@/components/nav/BackLink";
 import { RefreshButton } from "@/components/shell/RefreshButton";
 import { BriefRequest } from "@/components/news/BriefRequest";
@@ -20,19 +21,19 @@ export function NewsTickerPage({ symbol }: { symbol: string }) {
   const sym = symbol.toUpperCase();
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-3 md:px-7 md:py-4">
-      <PageTrail />
-      <header className="mt-1 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-extrabold tracking-[-0.015em]">{sym}</h1>
-          <p className="mt-1 text-sm text-muted">The latest brief on this name, its notes and the stories the news service grouped.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href={`/stock/${encodeURIComponent(sym)}`} className={LINK}>
-            Stock page
-          </Link>
-          <RefreshButton label={`Refresh ${sym} news`} />
-        </div>
-      </header>
+      <PageHeader
+        back={<PageTrail />}
+        title={sym}
+        dek="The latest brief on this name, its notes and the stories the news service grouped."
+        actions={
+          <>
+            <Link href={`/stock/${encodeURIComponent(sym)}`} className={LINK}>
+              Stock page
+            </Link>
+            <RefreshButton label={`Refresh ${sym} news`} />
+          </>
+        }
+      />
       <div className="mt-4">
         <BriefRequest symbol={sym} />
       </div>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { PageTrail } from "@/components/nav/BackLink";
 import { Card } from "@/components/ui/Card";
 
@@ -91,13 +92,11 @@ export const PARTS: Part[] = [
 export function ExplainPage() {
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-3 md:px-7 md:py-4">
-      <PageTrail />
-      <header className="mt-1">
-        <h1 className="text-2xl font-extrabold tracking-[-0.015em]">How it works</h1>
-        <p className="mt-1 max-w-[65ch] text-sm text-muted">
-          The system in plain English: what runs, who decides, and where to see it on this console.
-        </p>
-      </header>
+      <PageHeader
+        back={<PageTrail />}
+        title="How it works"
+        dek="The system in plain English: what runs, who decides, and where to see it on this console."
+      />
       <div className="mt-6 grid max-w-[820px] grid-cols-1 gap-4">
         {PARTS.map((p) => (
           <Card key={p.id} aria-labelledby={`explain-${p.id}`}>

@@ -184,7 +184,7 @@ app/                App Router pages and the root layout
                     components stay in components/options/.
   trades/[approvalId]/  The approval detail page, restyled in Part 2 (a payslip shell with its
                     own loading and not-found states around <ApprovalDetailCard/>,
-                    components/options/ApprovalDetail.tsx): <BackToTrades/>, then the
+                    components/options/ApprovalDetail.tsx): <PageTrail/> (Back retraces the trail; a cold open goes to Trades), then the
                     trade (the title, a status word and where it came from, one
                     consequence-first sentence, the stub, the facts and the IV-rank tag; a
                     roll shows its two legs and the net at the quotes it was priced at,
@@ -209,7 +209,7 @@ app/                App Router pages and the root layout
   ledger/           The ledger's own routes. `/ledger` has no page: next.config.ts redirects it (307)
                     to `/activity?view=ledger`. `ledger/trades`, `ledger/ticker/[symbol]` and
                     `ledger/import` keep their routes, sit in <LedgerShell/> (components/ledger/),
-                    lead back with <BackToLedger/> in place of the old sub-navigation, and open a trade
+                    lead back with <PageTrail/> ("Back to Activity, Ledger" on a cold open) in place of the old sub-navigation, and open a trade
                     in the Sheet. The rail still marks Activity current on them.
   news/             News (web overhaul Part 7 put it on the payslip). `/news` mounts
                     features/news/NewsPage (the frame, the Market card, then <NewsFeed/> "Latest" and
@@ -237,7 +237,9 @@ components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `fea
                     button at least 24px tall; unknown is n/a + hatch) and Sheet (bottom
                     sheet on phones, right sheet from 640px, portaled to <body>, focus
                     trapped by lib/useFocusTrap.ts, which hands Escape and Tab to a nested
-                    ConfirmAction; the only shadow besides the confirm dialog). field.ts holds
+                    ConfirmAction; the only shadow besides the confirm dialog), PageHeader (web wayfinding
+                    Section B: the back slot, the 24px/800 h1, one muted dek, the actions on the right; a plain div,
+                    not a banner landmark; Home keeps its hero). field.ts holds
                     FIELD and FIELD_LABEL, the `field` component's classes, shared by every labelled
                     input and select (Portfolio, Activity and the ledger's forms). Select (the
                     dropdown drawn in the console's face: the trigger is the `field`, the list a white
@@ -249,6 +251,14 @@ components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `fea
                     days out, Today and Clear in the foot; dates.ts is its UTC day arithmetic).
                     Activity's Book, Outcome, Since and Until and the ledger Trades page's filters use
                     them; a test drives them with `lib/test-pick.ts` (`chooseOption`, `chooseDay`).
+  nav/              Web wayfinding Section B: NavTrail (`NavTrailProvider`, mounted once in the root layout,
+                    keeps the trail of pages this tab visited in sessionStorage `trail`; `useTrail()`;
+                    `useCrumb(label)` lets a page name its own entry once its data loads), BackLink ("Back
+                    to <place>": the trail's entry under this page, else the section parent of
+                    lib/where.ts; a plain click on the page just before this one goes back through
+                    history), Breadcrumb (from 768px, at most four entries and an ellipsis), PageTrail
+                    (the pair, on the seven nested pages and the ledger pages) and click.ts
+                    (`isPlainClick`). Never a link inside a row that is itself interactive.
   shell/            Web overhaul Part 1: Rail (desktop, from 768px: since Part 6 a Search row under the
                     wordmark that calls `openSearch()`, then the lib/nav.ts destinations, the lime pending-count badge on Trades, BotCard at its
                     foot), TabBar (phones: five tabs; Research and News mark More
@@ -257,7 +267,12 @@ components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `fea
                     unchanged HaltControl and AutonomyControl, with the DrainWarning above
                     them), DrainWarning (the "trading service is not draining commands" line,
                     moved here unchanged from the deleted controls strip in Part 4, with its own
-                    2-case test; BotSheet and TradesPage import it), HaltedBanner (global; wheel-scoped wording), ThemeToggle. And
+                    2-case test; BotSheet and TradesPage import it), HaltedBanner (global; wheel-scoped wording; its "Bot controls" is a button that calls
+                    `openBotSheet()`), TopBar (web wayfinding Section B, phones only: 48px, the wordmark, a
+                    44px Search button and the bot chip "Running · paper" or "Wheel halted"; no page title),
+                    BotSheetHost (the console's one Bot controls sheet, mounted once in the root layout and
+                    opened by `openBotSheet()` from the rail card, the top bar chip, the banner and the
+                    palette; BotCard no longer mounts a sheet of its own), SkipLink, ThemeToggle. And
                     RefreshButton (2026-10-28: the refresh icon, quiet and round, 44px on a phone,
                     spinning while it works. `scope="broker"` on Home's hero and a position's
                     page sends the `refresh` command through portfolio/useBrokerRefresh, then asks
@@ -449,7 +464,7 @@ components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `fea
                     so the detail page's receipt can state a dead drain in words,
                     same as the list — drain_healthy defaults to true while loading
                     so an unloaded drain is not falsely reported as dead),
-                    ReviewPanel (2026-09-23: rebuilt on explain/FactCard + Tag instead of
+                    ReviewPanel (2026-09-23: rebuilt on Tag (the explain/FactCard it was first built on no longer exists) instead of
                     five plain `<h3>`/`<p>` sections, so why-attractive/risks/tradeoffs/
                     assignment/rolling read as five distinct, tri-tone-tagged ideas
                     ("Bull case"/"Bear case"/"Balance"/"Watch for"/"If challenged") rather
@@ -457,7 +472,7 @@ components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `fea
                     Explanation tab's ClaudePanel uses to describe this exact payload
                     shape; passes `bodyClass="text-sm text-content"` since this is Claude's
                     actual review a human is deciding on, not incidental caption text, so it
-                    keeps FactCard's original, more prominent body weight rather than the
+                    keeps its original, more prominent body weight rather than the
                     explain tab's smaller caption default; null review, or a review whose
                     fields are all empty strings, renders nothing at all, not a bordered
                     box), IdealZoneBar (bar with premium marked
@@ -681,8 +696,8 @@ components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `fea
                     carries a legend), TickerTable, TradesTable, TradesView and TradePanel (a trade
                     opens in the Sheet, with the unchanged `ledger_annotate` flow), TickerView,
                     ImportView (the unchanged `ledger_import` and `ledger_ca_reviewed` flows),
-                    LedgerShell (the page frame of the three routes) and BackToLedger (the link back
-                    to Activity, Ledger). The old LedgerNav tab strip was deleted in Part 4. Every
+                    LedgerShell (the page frame of the three routes); the link back is the trail's
+                    PageTrail (BackToLedger was deleted in web wayfinding Section B). The old LedgerNav tab strip was deleted in Part 4. Every
                     view root is one `grid-cols-1` column: a page-level grid with no column template
                     is sized by its widest table and would clip the page on a phone.
   news/             Restyled in place in web overhaul Part 7: NewsCard (a Card: title, a flag "Critical",
@@ -723,9 +738,10 @@ components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `fea
                     features/stock-value/AnalyseButton always give the protected CommandReceipt a
                     healthy drain, because it would name "the trading service", the wrong process for a
                     value tap, and render this line instead). The value flow lives here
-                    so `grep -rn "submitCommand\|confirmCommand" web/features` prints only
-                    features/more/TargetCard, features/stock-value/AnalyseButton (Section G) and their
-                    tests. A trim has no web button (plan ruling 10): the card
+                    so `grep -rln "submitCommand\|confirmCommand\|postCommand\|useCommand" web/features`
+                    (without tests) prints only features/home/ReviewSheet, features/more/TargetCard,
+                    features/stock-value/AnalyseButton, features/trade/ManualOrder (Run 2 foundations,
+                    the discretionary order form) and features/trades/SubmittedWatcher. A trim has no web button (plan ruling 10): the card
                     says it is offered in Telegram. Claude's words never sit on a button.
 features/
   stock/            The stock page (web overhaul Part 5). StockPage (react-query on GET /research/{symbol},
@@ -753,8 +769,9 @@ features/
                     while `computed` is "pending" and every 15 s for ten minutes after a Claude read is
                     queued), AnalyseButton ("Run Claude's analysis": a confirm-less one-click
                     `value_analyse` with a CommandReceipt, persisted under `value-analyse:<SYMBOL>`; the
-                    ONLY command site in this folder, so `grep -rn "submitCommand\|confirmCommand"
-                    web/features` prints `features/more/TargetCard.tsx`, its test, this file and its test),
+                    ONLY command site in this folder; elsewhere under web/features the command sites are
+                    features/home/ReviewSheet, features/more/TargetCard, features/trade/ManualOrder and
+                    features/trades/SubmittedWatcher),
                     parts.tsx (Hatched, Segments, ClaudeLabel), `types.ts` (aliases over the generated
                     api-types) and `format.ts` (sentences and the poll rule `refetchMs`). Every piece of
                     Claude's text carries a "Claude's ..." label with the date it was read against; a
@@ -1011,6 +1028,15 @@ lib/
                     with the rail renders its bare shell until hydration is over
   search.ts         Web overhaul Part 6: OPEN_SEARCH_EVENT and `openSearch()`, the one way to open the
                     shell's search palette.
+  bot.ts            Web wayfinding Section B: OPEN_BOT_EVENT and `openBotSheet()`, the one way to open Bot
+                    controls (the same event pattern as search.ts).
+  where.ts          Web wayfinding Section B: where a console address is, in words (`labelFor`, `dayWords`,
+                    `positionWords`), whether an address is one of the console's own (`isSafeHref`), where
+                    Back goes with no trail (`fallbackFor`) and which pages are top-level (`isRoot`).
+  trail.ts          The trail's pure rules (`stepTrail`, `refineTop`, `readTrail`): four rules, twelve
+                    entries, a hostile sessionStorage entry dropped.
+  useUrlState.ts    One piece of a page's state in the address (`useUrlState(key, allowed, fallback)`),
+                    written with router.replace; generalises useViewParam. `SYMBOL` is the ticker pattern.
   segment.ts        Web overhaul Part 6: `decodeSegment`, a dynamic segment decoded for a title, the raw
                     segment when the escape is malformed.
   nav.ts            NAV (the seven destinations, which five sit on the phone tab bar; Research's

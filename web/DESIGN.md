@@ -304,7 +304,9 @@ the build.
 Desktop: a 200px rail on the left with Home, Trades, Portfolio, Activity, Research, News, More, and
 the bot card pinned at its foot. From 1024px up, Home adds a 340px right column for "needs you" with "Done today" under it; below 1024px the first becomes a one-line proposals banner under the hero and the second moves to the foot of the page. Content max width is
 1200px. Below 768px the rail disappears, and a bottom tab bar (Home, Trades, Portfolio, Activity,
-More) takes its place, with the pending count on Trades at its icon corner and 12px labels. Everything is one column, in this order on Home: strategy switcher, hero, (under All only) the mandate
+More) takes its place, with the pending count on Trades at its icon corner and 12px labels, and a 48px **top bar**
+(white, hairline below, the safe-area inset above) carries the wordmark, a Search button and the bot's state, so
+"no header on a phone" no longer holds: the bar holds no page title, each page names itself. Everything is one column, in this order on Home: strategy switcher, hero, (under All only) the mandate
 card, which holds the account against the market, and the protections strip, then the proposals banner, October pay, the market card, positions, the value card (under All and Value) and Done today. Under any
 strategy but All a muted line, "Account-wide cards are under All.", stands where the mandate and the protections would be.
 
@@ -462,6 +464,39 @@ the magnifier means search alone); the wordmark is a link home. Both the rail an
 holds Home, Trades, Portfolio, Activity and More with 12px labels and the same lime pending count at the Trades
 icon's corner (the link's name reads "Trades, 2 waiting"), and marks More current on Research, Universe,
 stock and News pages, which a phone reaches through More. A position's page belongs to Portfolio.
+
+**Top bar** (`TopBar`, phones only): 48px, `surface` white, a hairline below, the safe-area top inset above it. The
+wordmark ("IBKR Income", a link home) on the left; on the right the bot chip and a 44px Search icon button
+(`aria-label="Search"`, opens the one palette). The chip is a `StatusWord` in a 44px button: "Running · paper"
+neutral, or "Wheel halted" in the flag word; it opens Bot controls. While the controls load a labelled block holds
+its place; if they cannot be read it says "Bot status unknown" in muted text, never "Running". It has no page title
+and is not a banner landmark (`role="presentation"`). The halted banner sits directly under it, and its words end
+with "Bot controls" as an underlined button that opens the same sheet.
+
+**Bot sheet host** (`BotSheetHost`): the console's one Bot controls sheet, mounted once in the root layout and opened by
+`openBotSheet()` (`lib/bot.ts`, an event like `lib/search.ts`) from the rail's bot card, the top bar's chip, the halted
+banner and the palette's Bot controls entry. If the controls could not be read it says so instead of showing controls.
+Its content is `BotSheet`, unchanged.
+
+**Back link, breadcrumb and page trail** (`BackLink`, `Breadcrumb`, `PageTrail` in `components/nav/`): the Back link is a
+chevron then "Back to <place>", `text-content`, 13px/600, 44px tall on a phone and 32px from 768px, underlined on hover.
+It is a real link (a new tab works); a plain click on the page just before this one in the trail goes back through
+the browser's history, so scroll and the page's own state return. From 768px the breadcrumb sits beside it: muted
+chevrons, earlier pages as underlined links, this page last in semibold ink and not a link, at most four shown with an
+ellipsis for older ones. `PageTrail` is the pair; a page names its own entry with `useCrumb` ("BAC proposal" for
+`/trades/7`, "AAPL $180 put" for a position). `NavTrailProvider` (`components/nav/NavTrail.tsx`) is mounted once in the
+root layout and keeps the trail in `sessionStorage`.
+
+**Page header** (`PageHeader`): the back slot first (`PageTrail`, none on a top-level page), the 24px/800 title as the
+page's one h1, one muted line under it (the dek, at most 65 characters wide) and the page's actions on the right
+(Refresh, a link to a sibling page), in that DOM order. A plain div, not a banner landmark. Trades, Portfolio,
+Activity, Research, News, Universe, How it works, What Claude knows, the news ticker page, Manual order and the two
+ledger pages that have a plain title use it; Home keeps its hero, and the Position, Stock, Proposal and ledger ticker pages keep their own
+headers, which carry status words and a figure face beside the title.
+
+**`useUrlState`** (`lib/useUrlState.ts`): one piece of a page's state kept in the address, so Back, a reload and the
+trail return to it: a value from a list, or a ticker-shaped value read upper-cased. It writes with `router.replace`
+(never a push), the default value removes the parameter, and every other parameter is kept.
 
 **More**: six groups, each under a small muted heading (13px/600): Look things up (a Search row first, since a phone has no rail and no shortcut, then Research, Universe and News), Records (Ledger, Import a statement), Learn (How it works, What Claude knows), Bot (the bot card), Settings (the theme toggle, the income target card) and System (system status, Credits: the chart library's licence link). There is no Value book row: the book has no page of its own, and its candidates lead Research.
 
@@ -710,6 +745,31 @@ each, never lime: neither repeats nor starts an act on the account, and the erro
 console, never on the screen. There is no loading boundary, because every page draws its own `role="status"`
 skeleton, and no global error page, because the root layout renders no data.
 
+## Navigation
+
+Wayfinding (web wayfinding spec 2026-12-09, Section B). The console keeps a **trail** of the pages this tab visited, in
+`sessionStorage` under `trail`, twelve entries at most. Four rules decide each new address, in order: a top-level
+destination for this screen size (Home, Trades, Portfolio, Activity and More; from 768px also Research and News)
+starts the trail again; the same path as the top entry (a view, day or filter changed) replaces the top; an address
+already in the trail cuts the trail back to it; anything else is added. An entry read back from storage that is not
+one of the console's own addresses is dropped, so nothing outside the app can become a Back target. Back goes to the
+trail's entry under this page; with none (a cold deep link from Telegram, a new tab, a bookmark) it goes to the page's
+section parent:
+
+| Page | Back goes to when the trail is empty |
+|---|---|
+| A proposal (`/trades/7`), Manual order | Trades |
+| A position | Portfolio |
+| A stock page, Universe, Weekly candidates | Research |
+| A ticker's news page | News |
+| What Claude knows, How it works | More |
+| A ledger page (ticker, trades, import) | Activity, Ledger |
+| A top-level destination | nothing |
+
+**State in the address.** A page's view, filter, day or symbol that Back should return to lives in the URL
+(`useUrlState`, `useViewParam`), never in component state alone, and changing it replaces the history entry rather
+than adding one. The trail names a view in words ("Trades, Tue 8 Dec", "Portfolio, Campaigns").
+
 ## Do's and Don'ts
 
 - Do end every trade and every income figure in a stub or a sentence; never a bare percentage.
@@ -918,8 +978,9 @@ Operate. Dials as the project default. Built in web overhaul Part 2
   orders could not be loaded right now." or "Proposals that did not trade could not be loaded right now." when
   their read failed, never nothing, and a Not traded read that hit its 200-proposal limit adds "Only the newest 200
   proposals over these days could be read, so an older one may be missing." A card's Details link carries the view,
-  the day (not today) and the strategy (not All) it was opened from, and Back to Trades on the proposal's page
-  returns to them; opened from Home or a bare link it goes to plain Trades. Credit spreads keeps its day in `?day=`
+  the day (not today) and the strategy (not All) it was opened from, and Back on the proposal's page returns to the
+  page the trail holds before it (Back remembers: the trail replaces the hand-carried query; from Home it returns
+  Home), or to plain Trades on a cold open. Credit spreads keeps its day in `?day=`
   as History does. No new token, colour, font, radius or elevation.
 - **Manual order (2026-11-19, Run 2 foundations Task 23):** a quiet "Manual order" link beside Refresh in the
   Trades title row opens `/trades/manual`, under a Trades back link. One card to fill (Buy or Sell, symbol, whole
@@ -1334,6 +1395,13 @@ sibling keys; re-run the check after edits.
 
 ## Decision Log
 
+- 2026-12-09: **Web wayfinding, Section B** (plan 2026-12-09-web-wayfinding-and-plain-english Tasks 7-11). Extends
+  existing surfaces, no structure workshop and no new route. A trail of the pages this tab visited, with a Back link
+  and a breadcrumb on the seven nested pages; a 48px phone top bar (wordmark, Search, the bot's state) that replaces
+  "no header on a phone"; one Bot controls sheet opened from four places; the halted banner's "Bot controls" is a
+  button; `PageHeader` (back slot, title, dek, actions); `useUrlState`. New Navigation section. Not inspected in a
+  browser and not sent to the finish reviewer (no browser or dev server in `web/`); both are Task 39's. No new
+  token, colour, font, radius or elevation.
 - 2026-12-09: **Web wayfinding, Section A** (plan 2026-12-09-web-wayfinding-and-plain-english Tasks 1-6). Extends
   existing surfaces, so no structure workshop and no new route. The phone tab bar counts what waits on Trades and its
   labels are 12px; the rail and the tab bar are both the "Main" navigation and the wordmark links home; a skip link;

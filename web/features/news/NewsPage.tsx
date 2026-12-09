@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/components/ui/PageHeader";
 import { RefreshButton } from "@/components/shell/RefreshButton";
 import { CalendarColumn } from "@/components/news/CalendarColumn";
 import { NewsFeed } from "@/components/news/NewsFeed";
@@ -14,13 +15,12 @@ import { MarketCard } from "@/features/market/MarketCard";
 export function NewsPage() {
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-3 md:px-7 md:py-4" data-testid="news-page">
-      <header className="mt-1 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-extrabold tracking-[-0.015em]">News</h1>
-          <p className="mt-1 text-sm text-muted">What moved, what is scheduled this week, and what the news service made of it. Nothing here trades.</p>
-        </div>
-        <RefreshButton label="Refresh the news" />
-      </header>
+      <PageHeader
+        title="News"
+        dek="What moved, what is scheduled this week, and what the news service made of it. Nothing here trades."
+        actions={<RefreshButton label="Refresh the news" />}
+        className="mt-1"
+      />
 
       <div className="mt-6">
         <MarketCard variant="news" />

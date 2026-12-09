@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AssessedBrowser } from "@/components/options/AssessedBrowser";
 import { DrainWarning } from "@/components/shell/DrainWarning";
 import { useControls } from "@/components/shell/BotCard";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { RefreshButton } from "@/components/shell/RefreshButton";
 import { usePendingApprovals } from "@/features/home/NeedsYou";
@@ -55,23 +56,24 @@ export function TradesPage() {
     count: v === "proposals" ? pendingCount : v === "history" ? inFlight || null : null,
   }));
 
-  const heading = <h1 className="text-2xl font-extrabold tracking-[-0.015em]">Trades</h1>;
-  if (!hydrated) return <div className={SHELL}>{heading}</div>;
+  if (!hydrated) return <div className={SHELL}><PageHeader title="Trades" /></div>;
 
   return (
     <div className={SHELL}>
-      <div className="flex items-center justify-between gap-3">
-        {heading}
-        <div className="flex items-center gap-1">
-          <Link
-            href="/trades/manual"
-            className="inline-flex min-h-11 items-center justify-center rounded-full bg-sunk px-[18px] text-[1.0625rem] font-bold text-content hover:bg-sunk-deep"
-          >
-            Manual order
-          </Link>
-          <RefreshButton label="Refresh trades" className="-mr-2" />
-        </div>
-      </div>
+      <PageHeader
+        title="Trades"
+        actions={
+          <div className="flex items-center gap-1">
+            <Link
+              href="/trades/manual"
+              className="inline-flex min-h-11 items-center justify-center rounded-full bg-sunk px-[18px] text-[1.0625rem] font-bold text-content hover:bg-sunk-deep"
+            >
+              Manual order
+            </Link>
+            <RefreshButton label="Refresh trades" className="-mr-2" />
+          </div>
+        }
+      />
       {/* One null-rendering watcher per Approve in flight, so a failed or expired one comes back
           from any view (hooks cannot be looped, hence a component per id). */}
       {[...submitted].map(([approvalId, command]) => (

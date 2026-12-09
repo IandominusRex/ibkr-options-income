@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { PageTrail } from "@/components/nav/BackLink";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -19,12 +20,11 @@ import { useClaudeContext } from "./useClaudeContext";
 function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="mx-auto max-w-[720px] px-4 py-3 md:px-7 md:py-4">
-      <PageTrail />
-      <h1 className="mt-2 text-2xl font-extrabold tracking-[-0.015em]">What Claude knows</h1>
-      <p className="mt-1 text-sm text-muted">
-        The market picture Claude reads, the limits the system puts on new puts, and what each Claude call is given.
-        Read-only: nothing here changes a limit, a size or an order.
-      </p>
+      <PageHeader
+        back={<PageTrail />}
+        title="What Claude knows"
+        dek="The market picture Claude reads, the limits the system puts on new puts, and what each Claude call is given. Read-only: nothing here changes a limit, a size or an order."
+      />
       <div className="mt-5 grid gap-4">{children}</div>
     </div>
   );

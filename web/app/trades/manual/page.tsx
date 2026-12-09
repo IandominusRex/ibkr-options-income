@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { PageTrail } from "@/components/nav/BackLink";
 import { ManualOrder } from "@/features/trade/ManualOrder";
 
@@ -10,8 +11,7 @@ const SHELL = "mx-auto max-w-[1200px] px-4 py-3 md:px-7 md:py-4";
 export default function Page() {
   return (
     <div className={SHELL}>
-      <PageTrail />
-      <h1 className="mt-1 text-2xl font-extrabold tracking-[-0.015em]">Manual order</h1>
+      <PageHeader back={<PageTrail />} title="Manual order" />
       <ManualOrder />
     </div>
   );

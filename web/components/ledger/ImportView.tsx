@@ -3,6 +3,7 @@
 import clsx from "clsx";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { PageTrail } from "@/components/nav/BackLink";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -106,10 +107,7 @@ export function ImportView() {
 
   return (
     <div className="grid grid-cols-1 gap-4" data-testid="import-view">
-      <div className="grid gap-1">
-        <PageTrail />
-        <h1 className="text-2xl font-extrabold tracking-[-0.015em]">Import a statement</h1>
-      </div>
+      <PageHeader back={<PageTrail />} title="Import a statement" />
       <Card as="section" aria-labelledby="upload-title">
         <h2 id="upload-title" className={H2}>
           Upload an IBKR Activity Statement

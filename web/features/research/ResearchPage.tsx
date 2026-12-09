@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Search } from "lucide-react";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { SectorGrid } from "@/components/home/SectorGrid";
 import { WatchlistTable } from "@/components/home/WatchlistTable";
 import { Button } from "@/components/ui/Button";
@@ -21,21 +22,22 @@ const LINK =
 export function ResearchPage() {
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-3 md:px-7 md:py-4">
-      <header className="mt-1 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-extrabold tracking-[-0.015em]">Research</h1>
-          <p className="mt-1 text-sm text-muted">What the value book would buy, the names you follow, and how each sector is doing.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={openSearch} aria-keyshortcuts="Meta+K Control+K">
-            <Search aria-hidden="true" size={18} />
-            Search
-          </Button>
-          <Link href="/research/universe" className={LINK}>
-            Universe
-          </Link>
-        </div>
-      </header>
+      <PageHeader
+        title="Research"
+        dek="What the value book would buy, the names you follow, and how each sector is doing."
+        actions={
+          <>
+            <Button variant="secondary" onClick={openSearch} aria-keyshortcuts="Meta+K Control+K">
+              <Search aria-hidden="true" size={18} />
+              Search
+            </Button>
+            <Link href="/research/universe" className={LINK}>
+              Universe
+            </Link>
+          </>
+        }
+        className="mt-1"
+      />
 
       <section aria-labelledby="top-title" className="mt-6">
         <h2 id="top-title" className="text-[1.0625rem] font-bold">

@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/components/ui/PageHeader";
 import { RefreshControl } from "@/components/portfolio/RefreshControl";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useViewParam } from "@/lib/useViewParam";
@@ -23,10 +24,7 @@ export function PortfolioPage() {
   const options = PORTFOLIO_VIEWS.map((v) => ({ value: v, label: VIEW_LABEL[v] }));
   return (
     <div className={SHELL}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-extrabold tracking-[-0.015em]">Portfolio</h1>
-        <RefreshControl />
-      </div>
+      <PageHeader title="Portfolio" actions={<RefreshControl />} />
       <div className="mt-4">
         <SummaryCard />
       </div>

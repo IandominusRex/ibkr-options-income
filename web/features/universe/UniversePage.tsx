@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { PageTrail } from "@/components/nav/BackLink";
 import type { ControlsResponse } from "@/components/options/types";
 import { UniverseList } from "@/components/universe/UniverseList";
@@ -61,14 +62,11 @@ export function UniversePage() {
 
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-3 md:px-7 md:py-4">
-      <PageTrail />
-      <header className="mt-1">
-        <h1 className="text-2xl font-extrabold tracking-[-0.015em]">Universe</h1>
-        <p className="mt-1 max-w-[65ch] text-sm text-muted">
-          The names the scan covers. Would own and Watchlist take add and remove here; Indexes and Actively wheeling
-          are set in config/universe.yaml.
-        </p>
-      </header>
+      <PageHeader
+        back={<PageTrail />}
+        title="Universe"
+        dek="The names the scan covers. Would own and Watchlist take add and remove here; Indexes and Actively wheeling are set in config/universe.yaml."
+      />
       {body}
     </div>
   );
