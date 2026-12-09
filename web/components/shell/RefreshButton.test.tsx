@@ -44,6 +44,11 @@ describe("RefreshButton", () => {
     expect(button).toHaveAttribute("data-variant", "secondary");
   });
 
+  it("keeps the broker label on one line at any width, so a 390px phone never stacks it over three", () => {
+    mount(<RefreshButton scope="broker" />);
+    expect(screen.getByRole("button", { name: "Update from IBKR" })).toHaveClass("whitespace-nowrap", "shrink-0");
+  });
+
   it("on a page scope sends nothing and asks for every query again", async () => {
     apiFetchMock.mockImplementation(async () => {
       throw new Error("a page refresh must not call the API by itself");

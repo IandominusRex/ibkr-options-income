@@ -139,7 +139,7 @@ export function PositionPage({ underlying, slug }: { underlying: string; slug: s
         <PageTrail />
         <div className="mt-2 flex items-start justify-between gap-3">
           <h1 className="text-2xl font-extrabold tracking-[-0.015em]">{underlying.toUpperCase()}</h1>
-          <RefreshButton scope="broker" className="-mr-2 -mt-1" />
+          <RefreshButton scope="broker" className="-mt-1" />
         </div>
         <div className="mt-2">
           <NameLinks symbol={underlying} />
@@ -185,7 +185,7 @@ export function PositionPage({ underlying, slug }: { underlying: string; slug: s
             <NameLinks symbol={symbol} />
           </div>
         </div>
-        <RefreshButton scope="broker" className="-mr-2 -mt-1" />
+        <RefreshButton scope="broker" className="-mt-1" />
       </header>
 
       {/* One grid, placed by CSS so the DOM order is the phone order: chart, the trade, headlines.

@@ -49,7 +49,7 @@ function BrokerRefresh({ className }: { className?: string }) {
         </span>
       )}
       {/* Asking IBKR for fresh data is a labelled secondary button, never lime: it decides nothing. */}
-      <Button variant="secondary" aria-busy={inFlight} disabled={inFlight} onClick={refresh}>
+      <Button variant="secondary" aria-busy={inFlight} disabled={inFlight} onClick={refresh} className="shrink-0 whitespace-nowrap">
         <RefreshCw size={16} strokeWidth={2.25} aria-hidden="true" className={clsx(inFlight && "motion-safe:animate-spin")} />
         {inFlight ? "Updating" : "Update from IBKR"}
       </Button>

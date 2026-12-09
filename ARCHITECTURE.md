@@ -1977,7 +1977,7 @@ reskinned without an edit. The structure it added:
   once (`NavTrailProvider` in the root layout, `useCrumb` lets a page name its own entry) and holds `BackLink`,
   `Breadcrumb` (from 768px) and `PageTrail`, which replaced the seven hand-written back links and
   `components/ledger/BackToLedger`. **`lib/useUrlState.ts`** keeps one piece of a page's state in the address
-  (`router.replace`). **`components/shell/TopBar`** is the phone's 48px top bar (wordmark, Search button, the bot's
+  (`router.replace`). **`components/shell/SkipLink`** is the first tab stop on every page (a pill that appears on focus and jumps to `#main`); **`components/shell/TopBar`** is the phone's 48px top bar (wordmark, Search button, the bot's
   state as a chip); **`BotSheetHost`** is the console's one Bot controls sheet, mounted once in the root layout and
   opened through `lib/bot.ts`'s `openBotSheet()` by the rail card, the top bar chip, the halted banner and the
   palette (a "Bot controls" palette entry carries `action: "bot"`); **`components/ui/PageHeader`** is the shared
@@ -2190,14 +2190,14 @@ controls on `would_own`/`watchlist` only, `indexes`/`actively_wheeling` read-onl
 edit actions and the CSV upload go through the command queue like every other write). Since web overhaul Part 3
 the overview, `LedgerOverview` (`Tile` figure lines, `Charts` cumulative-P&L curve and monthly bars with a legend,
 `TickerTable`), is the Ledger view on Activity and `/ledger` redirects there, so the folder has no `page.tsx` and
-its three pages lead back with `BackToLedger` inside `LedgerShell`. Pages: `trades/page.tsx` (`TradesView` — one composed query string drives
+its three pages lead back with `PageTrail` (the trail's Back link; `BackToLedger` was deleted in web wayfinding) inside `LedgerShell`. Pages: `trades/page.tsx` (`TradesView` — one composed query string drives
 both the fetch and the CSV-export link, with a Book filter of All/System/Manual/Spreads; `TradesTable`, `OutcomePill` — label always printed,
 colour secondary — and `TradePanel`, the note/tag/outcome-override editor submitting
 `ledger_annotate`), `ticker/[symbol]/page.tsx` (`TickerView` — wheel cost-basis walk, lots,
 dividends, and a `TradesView` pinned to the symbol) and `import/page.tsx` (`ImportView` — CSV file
 picker submitting `ledger_import`, feed status incl. the Google Sheet mirror line, corporate
 actions with a mark-reviewed button submitting `ledger_ca_reviewed`, import history).
-`BackToLedger` is the way back (the old `LedgerNav` tab strip was deleted in Part 4); `format.ts`/`types.ts` hold display helpers and response types.
+`PageTrail` is the way back (the old `LedgerNav` tab strip was deleted in Part 4; the failed and no-history states of `TickerView` keep `NameLinks`, so the name's Stock page is one tap away); `format.ts`/`types.ts` hold display helpers and response types.
 
 `app/news/` + `features/news/` + `components/news/` is the News console (reads `GET /news/*`; web overhaul Part 7
 put it on the payslip). `page.tsx` only mounts `features/news/NewsPage`: the title, the Market card, then "Latest"

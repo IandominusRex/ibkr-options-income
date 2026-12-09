@@ -27,6 +27,7 @@ export function TickerView({ symbol }: { symbol: string }) {
       <div className="grid gap-3">
         <PageTrail />
         <p className="text-sm text-muted">No ledger history for {upper}.</p>
+        <NameLinks symbol={upper} current="ledger" />
       </div>
     );
   }
@@ -35,6 +36,7 @@ export function TickerView({ symbol }: { symbol: string }) {
       <div className="grid gap-3">
         <PageTrail />
         <p className="text-sm text-muted">Could not load {upper}.</p>
+        <NameLinks symbol={upper} current="ledger" />
       </div>
     );
   }

@@ -334,6 +334,24 @@ describe("PositionPage", () => {
     expect(within(nav).getByRole("link", { name: "Stock" })).toHaveAttribute("href", "/stock/AAPL");
   });
 
+  it("keeps Update from IBKR inside the page's gutter, loaded or not found (no negative right margin)", async () => {
+    const { unmount } = renderWithQuery(<PositionPage underlying="AAPL" slug={SLUG} />, serve());
+    const loaded = (await screen.findByRole("button", { name: "Update from IBKR" })).parentElement as HTMLElement;
+    expect(loaded.className).not.toMatch(/(^|\s)-mr-/);
+    unmount();
+    apiFetchMock.mockImplementation(async () => {
+      throw new ApiError(404, "No such position");
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <PositionPage underlying="AAPL" slug="2099-01-15_P999" />
+      </QueryClientProvider>,
+    );
+    const missing = (await screen.findByRole("button", { name: "Update from IBKR" })).parentElement as HTMLElement;
+    expect(missing.className).not.toMatch(/(^|\s)-mr-/);
+  });
+
   it("holds its place while loading", async () => {
     renderWithQuery(<PositionPage underlying="AAPL" slug={SLUG} />, serve());
     expect(screen.getByRole("status", { name: "Loading the position" })).toBeInTheDocument();

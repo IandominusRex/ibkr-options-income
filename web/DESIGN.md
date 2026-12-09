@@ -499,8 +499,9 @@ ellipsis for older ones. `PageTrail` is the pair; a page names its own entry wit
 root layout and keeps the trail in `sessionStorage`.
 
 **Page header** (`PageHeader`): the back slot first (`PageTrail`, none on a top-level page), the 24px/800 title as the
-page's one h1, one muted line under it (the dek, at most 65 characters wide) and the page's actions on the right
-(Refresh, a link to a sibling page), in that DOM order. A plain div, not a banner landmark. Trades, Portfolio,
+page's one h1, one muted line under it (the dek, at most 65 characters wide) and the page's actions on the right of
+the title (Refresh, a link to a sibling page), in that DOM order; to the eye the dek takes its own full-width line under
+the title and the actions, so a phone keeps the actions beside the title instead of dropping them under the sentence. A plain div, not a banner landmark. Trades, Portfolio,
 Activity, Research, News, Universe, How it works, What Claude knows, the news ticker page, Manual order and the two
 ledger pages that have a plain title use it; Home keeps its hero, and the Position, Stock, Proposal and ledger ticker pages keep their own
 headers, which carry status words and a figure face beside the title.
@@ -1513,6 +1514,16 @@ sibling keys; re-run the check after edits.
 
 ## Decision Log
 
+- 2026-12-09: **Web wayfinding, Task 39: the finish** (browser walk, critique, audit and polish over the built console at 1440
+  and 390px, light and dark, against a scratch build with an unreachable API, so every read showed its failed or loading
+  state). Four fixes, none a new token, colour, font, radius or elevation: `PageHeader` keeps the actions beside the
+  title and the dek on its own line (a phone had dropped a lone Refresh icon under News's sentence); "Update from IBKR"
+  holds one line (it stacked over three at 390px on Home); the Position page's labelled button no longer hangs 8px past
+  the gutter (the old icon's negative margin); the ledger ticker's failed and no-history states keep the name's
+  `NameLinks`. Left, with reasons, in the plan's Task 39 row: the wrapped Strategy track on Home at 390px (the
+  primitive's documented wrap), the Stock page's row-1 gap under "Your SYM" on wide screens (needs a loaded chart to
+  judge and a DOM-order trade-off to fix), `viewport-fit=cover` (not added: the top bar's safe-area inset is a no-op
+  without it, which is harmless).
 - 2026-12-09: **Web wayfinding, Section G: Weekly candidates** (plan Tasks 33-37). Extends the ratified system, so no workshop
   and no new token, colour, radius or shadow. A read-only page over the weekly community scan; the add is a link to Universe's
   prefilled add field and never lime; `addable` is computed by the API, not the page; a summary card on Research, a row on More,

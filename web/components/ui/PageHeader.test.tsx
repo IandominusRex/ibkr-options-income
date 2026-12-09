@@ -31,4 +31,27 @@ describe("PageHeader", () => {
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
   });
+
+  it("keeps the actions beside the title and the dek on its own full-width row, so a phone never drops a lone Refresh under the sentence", () => {
+    render(
+      <PageHeader
+        title="News"
+        dek="What moved, what is scheduled this week, and what the news service made of it."
+        actions={<button type="button">Refresh news</button>}
+      />,
+    );
+    const heading = screen.getByRole("heading", { level: 1, name: "News" });
+    const dek = screen.getByText(/What moved/);
+    const action = screen.getByRole("button", { name: "Refresh news" }).parentElement as HTMLElement;
+    const row = heading.parentElement as HTMLElement;
+    // One flex row holds all three; the dek's own wrapper takes a whole line below the title and its actions. The
+    // wrapper, not the dek: a 65ch cap on the dek itself would let a wide row keep it on the title's line.
+    expect(row).toHaveClass("flex", "flex-wrap");
+    expect(row).toContainElement(dek);
+    expect(row).toContainElement(action);
+    expect(dek.parentElement).toHaveClass("basis-full", "order-3");
+    expect(dek).toHaveClass("max-w-[65ch]");
+    expect(heading).toHaveClass("order-1");
+    expect(action).toHaveClass("order-2");
+  });
 });

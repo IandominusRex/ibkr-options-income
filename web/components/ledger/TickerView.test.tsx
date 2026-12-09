@@ -76,6 +76,22 @@ describe("TickerView", () => {
     expect(screen.getByRole("link", { name: "Back to Activity, Ledger" })).toBeInTheDocument();
   });
 
+  it("keeps the name's other pages one tap away when the ledger has no history for it, or cannot load", async () => {
+    for (const [error, text] of [
+      [new ApiError(404, "No ledger history"), /No ledger history for ZZZZ/],
+      [new ApiError(502, "boom"), /Could not load ZZZZ/],
+    ] as const) {
+      apiFetchMock.mockImplementation(async () => { throw error; });
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { unmount } = render(<QueryClientProvider client={qc}><TickerView symbol="ZZZZ" /></QueryClientProvider>);
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      const nav = screen.getByRole("navigation", { name: "ZZZZ pages" });
+      expect(within(nav).getByRole("link", { name: "Stock" })).toHaveAttribute("href", "/stock/ZZZZ");
+      expect(within(nav).getByText("Ledger")).toHaveAttribute("aria-current", "page");
+      unmount();
+    }
+  });
+
   it("keeps the page in one column that cannot outgrow the phone, so its tables scroll inside their cards", async () => {
     renderWithQuery(<TickerView symbol="amzn" />, {
       "/ledger/tickers/AMZN": { as_of: ISO, detail: DETAIL },
