@@ -25,6 +25,7 @@ import { metadata as more } from "./more/layout";
 import { metadata as claude } from "./more/claude/layout";
 import { metadata as research } from "./research/layout";
 import { metadata as universe } from "./research/universe/layout";
+import { metadata as candidates } from "./research/candidates/layout";
 import { generateMetadata as stock } from "./stock/[symbol]/layout";
 import { generateMetadata as newsTicker } from "./news/[symbol]/layout";
 import { generateMetadata as ledgerTicker } from "./ledger/ticker/[symbol]/layout";
@@ -53,6 +54,7 @@ describe("route titles (web overhaul Part 4, ruling 23)", () => {
     ["What Claude knows", claude],
     ["Research", research],
     ["Universe", universe],
+    ["Weekly candidates", candidates],
   ] as [string, Metadata][])("a static page is titled %s", (title, meta) => {
     expect(meta.title).toBe(title);
   });
@@ -99,7 +101,7 @@ describe("route titles (web overhaul Part 4, ruling 23)", () => {
   );
 
   it("no title carries an em dash", async () => {
-    const all = [activity, explain, ledgerImport, ledgerTrades, news, portfolio, trades, manualOrder, more, claude, research, universe];
+    const all = [activity, explain, ledgerImport, ledgerTrades, news, portfolio, trades, manualOrder, more, claude, research, universe, candidates];
     for (const m of all) expect(String(m.title)).not.toContain("—");
   });
 });
