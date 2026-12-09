@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TRAIL_MAX, readTrail, refineTop, stepTrail } from "./trail";
+import { TRAIL_MAX, isPushStep, readTrail, refineTop, stepTrail } from "./trail";
 import type { Crumb } from "./where";
 
 const T: Crumb = { href: "/trades?day=2026-12-08&view=history", label: "Trades, Tue 8 Dec" };
@@ -89,5 +89,27 @@ describe("readTrail: storage is untrusted", () => {
     expect(readTrail(null)).toEqual([]);
     expect(readTrail("{")).toEqual([]);
     expect(readTrail(JSON.stringify({ href: "/" }))).toEqual([]);
+  });
+});
+
+describe("isPushStep: only rule 4 appends a new entry", () => {
+  const visit = (trail: Crumb[], next: Crumb) => isPushStep(trail, stepTrail(trail, next, false));
+
+  it("is true for a new page after the top", () => {
+    expect(visit([T], P)).toBe(true);
+    expect(visit([T, P], S)).toBe(true);
+  });
+
+  it("is false for the first entry, a root restart, a same-path replace and a return that cuts", () => {
+    expect(visit([], T)).toBe(false);
+    expect(visit([T, P], { href: "/portfolio", label: "Portfolio" })).toBe(false);
+    expect(visit([T, P], { href: "/positions/BAC/2026-12-18_P42?x=1", label: "BAC $42 put" })).toBe(false);
+    expect(visit([T, P, S], P)).toBe(false);
+  });
+
+  it("is still true once the trail is full and the oldest entry falls off", () => {
+    let trail: Crumb[] = [];
+    for (let i = 1; i <= TRAIL_MAX; i += 1) trail = stepTrail(trail, { href: `/trades/${i}`, label: `Proposal ${i}` }, false);
+    expect(visit(trail, { href: "/trades/99", label: "Proposal 99" })).toBe(true);
   });
 });

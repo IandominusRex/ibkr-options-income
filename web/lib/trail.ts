@@ -24,6 +24,20 @@ export function stepTrail(trail: readonly Crumb[], next: Crumb, wide: boolean): 
   return [...trail, entry].slice(-TRAIL_MAX);
 }
 
+/**
+ * True when `next` came from `prev` by rule 4: one new entry was appended after the old top (the old
+ * top is now second from the top). A root restart, a same-path replace and a return that cuts the
+ * trail are not pushes. Only a push leaves the browser's history one entry longer in step with the trail.
+ */
+export function isPushStep(prev: readonly Crumb[], next: readonly Crumb[]): boolean {
+  const oldTop = prev[prev.length - 1];
+  const under = next[next.length - 2];
+  const top = next[next.length - 1];
+  if (!oldTop || !under || !top) return false;
+  if (under.href !== oldTop.href || top.href === oldTop.href) return false;
+  return !prev.some((c) => c.href === top.href);
+}
+
 /** The trail with the top entry's words replaced, when the top is `pathname` (a page naming itself). */
 export function refineTop(trail: readonly Crumb[], pathname: string, label: string): Crumb[] {
   const top = trail[trail.length - 1];

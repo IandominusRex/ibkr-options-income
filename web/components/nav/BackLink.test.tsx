@@ -40,7 +40,7 @@ beforeEach(() => {
 });
 
 describe("BackLink", () => {
-  it("names the page under this one and goes back through history on a plain click", async () => {
+  it("on a cold load names the page under this one but navigates by link, not history", async () => {
     seed([T, P]);
     render(
       <NavTrailProvider>
@@ -50,7 +50,7 @@ describe("BackLink", () => {
     const link = await screen.findByRole("link", { name: "Back to BAC $42 put" });
     expect(link).toHaveAttribute("href", P.href);
     fireEvent.click(link);
-    expect(nav.back).toHaveBeenCalledTimes(1);
+    expect(nav.back).not.toHaveBeenCalled();
     expect(JSON.parse(sessionStorage.getItem(TRAIL_KEY) ?? "[]")).toEqual([T, P, { href: "/stock/BAC", label: "BAC" }]);
   });
 
@@ -156,7 +156,7 @@ describe("Breadcrumb", () => {
     expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual(["Three", "Four", "Five"]);
   });
 
-  it("an earlier crumb navigates; only the one under the top uses history", async () => {
+  it("on a cold load every crumb navigates by link (history is used only on a pushed visit)", async () => {
     seed([T, P]);
     render(
       <NavTrailProvider>
@@ -166,7 +166,7 @@ describe("Breadcrumb", () => {
     fireEvent.click(await screen.findByRole("link", { name: "Trades, Tue 8 Dec" }));
     expect(nav.back).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("link", { name: "BAC $42 put" }));
-    expect(nav.back).toHaveBeenCalledTimes(1);
+    expect(nav.back).not.toHaveBeenCalled();
   });
 
   it("PageTrail holds both", async () => {

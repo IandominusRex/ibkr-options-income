@@ -2,12 +2,18 @@
 
 import { usePathname, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { TRAIL_KEY, readTrail, refineTop, stepTrail } from "@/lib/trail";
+import { TRAIL_KEY, isPushStep, readTrail, refineTop, stepTrail } from "@/lib/trail";
 import { type Crumb, labelFor } from "@/lib/where";
 
-type TrailValue = { trail: Crumb[]; refine: (pathname: string, label: string) => void };
+/**
+ * Set only when the trail's second-from-top entry is provably the browser's previous history entry:
+ * `len` is `window.history.length` right after the visit. Null everywhere else.
+ */
+export type Aligned = { len: number };
 
-const TrailContext = createContext<TrailValue>({ trail: [], refine: () => {} });
+type TrailValue = { trail: Crumb[]; aligned: Aligned | null; refine: (pathname: string, label: string) => void };
+
+const TrailContext = createContext<TrailValue>({ trail: [], aligned: null, refine: () => {} });
 
 const WIDE = "(min-width: 768px)";
 
@@ -16,6 +22,16 @@ function load(): Crumb[] {
     return readTrail(window.sessionStorage.getItem(TRAIL_KEY));
   } catch {
     return [];
+  }
+}
+
+/** True when the browser says this document is a fresh load by address (not a reload or a history return). */
+function freshLoad(): boolean {
+  try {
+    const entry = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+    return entry?.type === "navigate";
+  } catch {
+    return false;
   }
 }
 
@@ -47,32 +63,52 @@ function Watcher({ onVisit }: { onVisit: (href: string) => void }) {
  */
 export function NavTrailProvider({ children }: { children: ReactNode }) {
   const [trail, setTrail] = useState<Crumb[]>([]);
+  const [aligned, setAligned] = useState<Aligned | null>(null);
+  // The trail as of the last visit or refinement, so a visit works out its own step outside any updater.
+  const trailRef = useRef<Crumb[]>([]);
   const loaded = useRef(false);
+  const lastLen = useRef<number | null>(null); // history.length at the previous labelled visit
+  const popped = useRef(false); // a popstate since the previous visit
+
+  useEffect(() => {
+    const onPop = () => {
+      popped.current = true;
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   const onVisit = useCallback((href: string) => {
+    const wasPopped = popped.current;
+    popped.current = false;
     const label = labelFor(href);
     if (label === null) return; // not one of the console's addresses: leave the trail alone
     const wide = typeof window.matchMedia === "function" && window.matchMedia(WIDE).matches;
-    // Storage is read once, outside the updater: React may run an updater twice.
-    const stored = loaded.current ? null : load();
+    const first = !loaded.current;
     loaded.current = true;
-    setTrail((prev) => {
-      const next = stepTrail(stored ?? prev, { href, label }, wide);
-      save(next);
-      return next;
-    });
+    // A fresh load by address, bookmark or link ignores whatever an earlier page in this tab stored;
+    // a reload or a history return keeps it.
+    const prev = first ? (freshLoad() ? [] : load()) : trailRef.current;
+    const next = stepTrail(prev, { href, label }, wide);
+    const len = window.history.length;
+    const inStep = !first && !wasPopped && lastLen.current !== null && len === lastLen.current + 1;
+    lastLen.current = len;
+    trailRef.current = next;
+    save(next);
+    setTrail(next);
+    setAligned(inStep && isPushStep(prev, next) ? { len } : null);
   }, []);
 
   const refine = useCallback((pathname: string, label: string) => {
-    setTrail((prev) => {
-      const next = refineTop(prev, pathname, label);
-      if (next[next.length - 1]?.label === prev[prev.length - 1]?.label) return prev;
-      save(next);
-      return next;
-    });
+    const prev = trailRef.current;
+    const next = refineTop(prev, pathname, label);
+    if (next[next.length - 1]?.label === prev[prev.length - 1]?.label) return;
+    trailRef.current = next;
+    save(next);
+    setTrail(next);
   }, []);
 
-  const value = useMemo(() => ({ trail, refine }), [trail, refine]);
+  const value = useMemo(() => ({ trail, aligned, refine }), [trail, aligned, refine]);
   return (
     <TrailContext.Provider value={value}>
       <Suspense fallback={null}>

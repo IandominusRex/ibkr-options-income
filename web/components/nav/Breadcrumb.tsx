@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useHydrated } from "@/lib/useHydrated";
 import { pathOf } from "@/lib/where";
-import { isPlainClick } from "./click";
+import { mayUseHistory } from "./click";
 import { useTrail } from "./NavTrail";
 
 export const CRUMBS_SHOWN = 4;
@@ -15,7 +15,7 @@ export const CRUMBS_SHOWN = 4;
  * four with an ellipsis for older ones. Nothing until the trail holds a page before this one.
  */
 export function Breadcrumb() {
-  const { trail } = useTrail();
+  const { trail, aligned } = useTrail();
   const pathname = usePathname();
   const router = useRouter();
   const hydrated = useHydrated();
@@ -47,7 +47,7 @@ export function Breadcrumb() {
                   href={c.href}
                   className="inline-flex min-h-8 items-center font-semibold text-content underline underline-offset-2"
                   onClick={(e) => {
-                    if (underTop && isPlainClick(e)) {
+                    if (underTop && mayUseHistory(e, aligned)) {
                       e.preventDefault();
                       router.back();
                     }
