@@ -359,8 +359,17 @@ A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit
 
 - **Task 1 — `src/ibkr/order_state.py::settle_terminal`.** The one routine that confirms an order is gone with the
   broker's own open-order list before any executor records it cancelled or rejected (ruling R-1: an order the broker cannot
-  confirm gone stays `submitted`, or `partial` with a fill, and the operator is told). Nothing calls it yet: Tasks 2-4 wire
-  it into the entry, roll, close, spreads and hedge executors.
+  confirm gone stays `submitted`, or `partial` with a fill, and the operator is told). Tasks 2-4 wire it into the entry,
+  roll, close, spreads and hedge executors.
+- **Task 2 — the entry executor (`src/execution/executor.py::execute_candidate`).** The timeout no longer cancels, sleeps
+  and records: it hands the trade to `settle_terminal`, and a not-completely-filled order is recorded `cancelled` or
+  `rejected` only when the broker confirms it gone. Unconfirmed: the row stays `submitted` (`partial` with a part fill, the
+  fill still booked), its detail starts `cancel not confirmed`, one Telegram line goes out. The re-price re-checks
+  `trade.isDone()` after the awaited requote, so a fill that lands while the quote is fetched is never "modified" (A3-F02).
+  An exception after `placeOrder` keeps the row `submitted` and writes the broker's order id (A3-F11, O1-F02: it used to
+  read `rejected`, which let the next scan queue a duplicate). An exception before `placeOrder` is still `rejected`.
+  *Still open (until Tasks 5-6):* a part fill whose rest stays live is not yet topped up by fill recovery, and a
+  `submitted` row from an earlier session is not yet ended by the resolver.
 
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
