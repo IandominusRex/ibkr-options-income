@@ -370,6 +370,22 @@ A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit
   read `rejected`, which let the next scan queue a duplicate). An exception before `placeOrder` is still `rejected`.
   *Still open (until Tasks 5-6):* a part fill whose rest stays live is not yet topped up by fill recovery, and a
   `submitted` row from an earlier session is not yet ended by the resolver.
+- **Task 5 — fill recovery that knows about rolls and part fills (`src/execution/reconciliation.py::reconcile_orphan_fills`).**
+  A3-F03: a recovered roll used to book one blended `SELL` for its two executions (the sale of the new short and the
+  buy-back of the old one are two contracts), and an order-id match skipped the contract check entirely. Now the
+  execution must be on the order's contract and side whatever its id says (`_exec_matches_candidate`), and a roll
+  (snapshot `roll_from`) is recovered leg by leg: a `SELL` under the roll candidate from the new leg's executions and
+  a `BUY` under the short it closed (`roll_from.candidate_id`, else the system short on that contract, else the
+  synthetic `roll-close:` id; `close_reason=roll`) from the old leg's. O4-F09 and R-1: a `partial` entry or roll is no
+  longer skipped. What its FillRows already hold is subtracted by quantity, oldest execution first (the executor books
+  one FillRow per fill and keeps only the last `execId` on it, so ids cannot say what is in), the rest is booked as new
+  FillRows from the executions' own prices, and the row becomes `filled` once its approved quantity (both legs, for a
+  roll) is in; a replay adds nothing. A top-up takes only executions of this very order id placed no earlier than the
+  order (a reused id after a Gateway restart is another order's) and only for rows from the last 7 days. A roll whose
+  other leg is not yet seen is `partial` until it is. Also: `reconciliation._STOCK_PREFIXES` now lists `manual:` as
+  `stock_orders.STOCK_REF_PREFIXES` does, so a manual stock order that died before `placeOrder` is rejected, not
+  reset to `queued` for the option poll to read as a candidate. *Not done:* a `partial` **close** is not topped up
+  here (Section B).
 - **Task 3 — the roll and close executors (`roll_executor.execute_roll`, `position_manager.close_short_position`).**
   Same rule as the entry path. The timeout and the walk/re-price no longer cancel-and-record on the library's word:
   `settle_terminal` cancels what is working and asks the broker's open orders, and a roll or close that is not
@@ -3234,7 +3250,8 @@ were wrong in two ways.
   the exec connection was down the whole time is marked CANCELLED, because `reqExecutions` only
   returns recent executions; the trade ledger (Flex/CSV) still shows the true fill. IBKR order
   ids restarting after a Gateway restart remain a hazard for the *entry* reconciliation's
-  order-id match; only the close path now also requires the contract.
+  order-id match; only the close path now also requires the contract. **Closed 2026-12-15 (audit fixes,
+  Section A, Task 5):** the entry path's id match now needs the contract and the side too.
 - Tests: `tests/test_close_fill_recovery.py`. The test suite also now resets `ledger.account` to
   `""` per test (`tests/conftest.py`), since an operator-set account broke the ledger tests.
 

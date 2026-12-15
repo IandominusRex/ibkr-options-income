@@ -1,0 +1,556 @@
+"""Fill recovery after a lost fill event (audit 2026-12-15, Section A, Tasks 5-6).
+
+A3-F03: a recovered roll booked one blended fill for two legs, and an order-id match skipped the
+contract check. O4-F09: a ``partial`` row was never topped up, so it stayed ``partial`` after the
+rest filled. Task 6: a ``submitted`` entry or roll from an earlier session is ended from the broker's
+word, never from the clock.
+
+All IB calls are faked; the DB is the test's own.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from src.common.schemas import (
+    OptionRight,
+    OrderState,
+    RollOrigin,
+    ScoreCard,
+    Strategy,
+    TradeCandidate,
+)
+from src.storage.models import CandidateRow, FillRow, OrderRow
+
+_NEW_EXPIRY = date(2027, 2, 19)
+_OLD_EXPIRY = date(2027, 1, 15)
+
+
+def _db_setup(tmp_path, monkeypatch) -> None:
+    import src.storage.db as dbmod
+    from src.common.config import Config
+
+    monkeypatch.setattr(dbmod, "_engine", None)
+    monkeypatch.setattr(dbmod, "_SessionLocal", None)
+    monkeypatch.setattr(Config, "db_url_abs", lambda self: f"sqlite:///{tmp_path / 't.db'}")
+    dbmod.init_db()
+
+
+def _fill(
+    order_id: int,
+    side: str,
+    shares: float,
+    price: float,
+    *,
+    strike: float,
+    expiry: date,
+    exec_id: str,
+    right: str = "P",
+    symbol: str = "AAPL",
+    commission: float | None = None,
+) -> Any:
+    return SimpleNamespace(
+        execution=SimpleNamespace(
+            orderId=order_id,
+            shares=shares,
+            price=price,
+            side=side,
+            execId=exec_id,
+            orderRef="",
+            time=None,
+        ),
+        contract=SimpleNamespace(
+            symbol=symbol,
+            secType="OPT",
+            right=right,
+            strike=strike,
+            lastTradeDateOrContractMonth=f"{expiry:%Y%m%d}",
+        ),
+        commissionReport=None if commission is None else SimpleNamespace(commission=commission),
+    )
+
+
+def _ib(fills: list[Any]) -> MagicMock:
+    ib = MagicMock()
+    ib.reqExecutionsAsync = AsyncMock(return_value=fills)
+    return ib
+
+
+def _entry(s, *, contracts: int = 4, candidate_id: str = "entry-1") -> None:
+    s.add(
+        CandidateRow(
+            candidate_id=candidate_id,
+            run_id="r",
+            strategy="cash_secured_put",
+            underlying="AAPL",
+            right="P",
+            strike=180.0,
+            expiry=_NEW_EXPIRY,
+            blended_score=60.0,
+            payload={"contracts": contracts},
+        )
+    )
+
+
+def _roll_candidate(*, origin_candidate: str | None = "orig-1", contracts: int = 2):
+    return TradeCandidate(
+        candidate_id="roll:AAPL:P:180:x",
+        strategy=Strategy.ROLL,
+        underlying="AAPL",
+        right=OptionRight.PUT,
+        strike=180.0,
+        expiry=_NEW_EXPIRY,
+        contracts=contracts,
+        premium=1.00,
+        collateral=180.0 * contracts * 100,
+        roc_pct=0.55,
+        annualized_yield_pct=14.0,
+        breakeven=179.0,
+        delta=-0.25,
+        dte=60,
+        scores=ScoreCard(symbol="AAPL"),
+        roll_from=RollOrigin(
+            con_id=None,
+            candidate_id=origin_candidate,
+            strike=185.0,
+            expiry=_OLD_EXPIRY,
+            right=OptionRight.PUT,
+            contracts=contracts,
+            chain_id="c",
+            seq=1,
+            original_expiry=_OLD_EXPIRY,
+            old_mid=0.80,
+            new_mid=1.80,
+        ),
+    )
+
+
+def _seed_roll(
+    s, cand: TradeCandidate, *, ib_order_id: int = 77, state: str = OrderState.SUBMITTED
+) -> int:
+    dump = cand.model_dump(mode="json")
+    s.add(
+        CandidateRow(
+            candidate_id=cand.candidate_id,
+            run_id="r",
+            strategy="roll",
+            underlying=cand.underlying,
+            right=cand.right.value,
+            strike=cand.strike,
+            expiry=cand.expiry,
+            blended_score=0.0,
+            payload=dump,
+        )
+    )
+    row = OrderRow(
+        candidate_id=cand.candidate_id,
+        approval_id=1,
+        state=state,
+        ib_order_id=ib_order_id,
+        snapshot=dump,
+    )
+    s.add(row)
+    s.flush()
+    return int(row.id)
+
+
+def _new_leg(order_id: int, shares: float, price: float, exec_id: str) -> Any:
+    return _fill(order_id, "SLD", shares, price, strike=180.0, expiry=_NEW_EXPIRY, exec_id=exec_id)
+
+
+def _old_leg(order_id: int, shares: float, price: float, exec_id: str) -> Any:
+    return _fill(order_id, "BOT", shares, price, strike=185.0, expiry=_OLD_EXPIRY, exec_id=exec_id)
+
+
+# --------------------------------------------------------------------------- #
+# Task 5
+# --------------------------------------------------------------------------- #
+def test_an_order_id_match_still_needs_the_contract() -> None:
+    """Order ids restart with the Gateway: an execution that carries the order's id but is another
+    contract (or the other side) is not this order's fill."""
+    from src.execution.reconciliation import _exec_matches_candidate
+
+    cand = CandidateRow(
+        candidate_id="c",
+        run_id="r",
+        strategy="cash_secured_put",
+        underlying="AAPL",
+        right="P",
+        strike=180.0,
+        expiry=_NEW_EXPIRY,
+        blended_score=0.0,
+        payload={},
+    )
+    same = _fill(555, "SLD", 2, 2.5, strike=180.0, expiry=_NEW_EXPIRY, exec_id="e1")
+    assert _exec_matches_candidate(same, cand, 555)
+    other_strike = _fill(555, "SLD", 2, 2.5, strike=175.0, expiry=_NEW_EXPIRY, exec_id="e2")
+    assert not _exec_matches_candidate(other_strike, cand, 555)
+    other_expiry = _fill(555, "SLD", 2, 2.5, strike=180.0, expiry=_OLD_EXPIRY, exec_id="e3")
+    assert not _exec_matches_candidate(other_expiry, cand, 555)
+    other_right = _fill(
+        555, "SLD", 2, 2.5, strike=180.0, expiry=_NEW_EXPIRY, right="C", exec_id="e4"
+    )
+    assert not _exec_matches_candidate(other_right, cand, 555)
+    bought = _fill(555, "BOT", 2, 2.5, strike=180.0, expiry=_NEW_EXPIRY, exec_id="e5")
+    assert not _exec_matches_candidate(bought, cand, 555)
+
+
+async def test_an_execution_with_the_orders_id_on_another_contract_records_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import reconcile_orphan_fills
+
+    with dbmod.session_scope() as s:
+        _entry(s, contracts=2)
+        s.add(OrderRow(candidate_id="entry-1", approval_id=1, state="submitted", ib_order_id=555))
+    wrong = _fill(555, "SLD", 2, 2.5, strike=175.0, expiry=_NEW_EXPIRY, exec_id="e1")
+    bot = AsyncMock()
+
+    await reconcile_orphan_fills(_ib([wrong]), bot, "1")
+
+    with dbmod.session_scope() as s:
+        assert s.query(FillRow).count() == 0
+        assert s.query(OrderRow).one().state == "submitted"
+    bot.send_message.assert_not_awaited()
+
+
+async def test_a_recovered_roll_writes_two_legs(tmp_path, monkeypatch) -> None:
+    """A roll whose fill event was lost: the sale of the new leg and the buy-back of the old one are
+    two executions on two contracts. They must not be blended into one SELL (A3-F03)."""
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import reconcile_orphan_fills
+
+    cand = _roll_candidate()
+    with dbmod.session_scope() as s:
+        oid = _seed_roll(s, cand)
+    fills = [_new_leg(77, 2, 1.80, "e-new"), _old_leg(77, 2, 0.80, "e-old")]
+    bot = AsyncMock()
+
+    await reconcile_orphan_fills(_ib(fills), bot, "1")
+
+    with dbmod.session_scope() as s:
+        order = s.get(OrderRow, oid)
+        rows = {f.action: f for f in s.query(FillRow).filter_by(order_id=oid).all()}
+        assert order.state == "filled" and order.filled_qty == 2
+        assert set(rows) == {"SELL", "BUY"}
+        sell, buy = rows["SELL"], rows["BUY"]
+        assert sell.candidate_id == cand.candidate_id
+        assert (sell.filled_qty, sell.avg_price, sell.ib_exec_id) == (2, 1.80, "e-new")
+        assert buy.candidate_id == "orig-1"  # the short the roll closed, as the executor books it
+        assert (buy.filled_qty, buy.avg_price, buy.ib_exec_id) == (2, 0.80, "e-old")
+        assert buy.close_reason == "roll" and sell.close_reason is None
+    bot.send_message.assert_awaited()
+
+
+async def test_a_recovered_roll_of_a_short_the_system_did_not_sell_books_the_synthetic_close(
+    tmp_path, monkeypatch
+) -> None:
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import reconcile_orphan_fills
+    from src.storage.roll_chains import synthetic_close_id
+
+    cand = _roll_candidate(origin_candidate=None)
+    with dbmod.session_scope() as s:
+        oid = _seed_roll(s, cand)
+
+    await reconcile_orphan_fills(
+        _ib([_new_leg(77, 2, 1.80, "e-new"), _old_leg(77, 2, 0.80, "e-old")]), AsyncMock(), "1"
+    )
+
+    with dbmod.session_scope() as s:
+        buy = s.query(FillRow).filter_by(order_id=oid, action="BUY").one()
+        assert buy.candidate_id == synthetic_close_id("AAPL", _OLD_EXPIRY, 185.0, "P")
+
+
+async def test_a_roll_with_only_its_new_leg_seen_books_that_leg_and_stays_partial(
+    tmp_path, monkeypatch
+) -> None:
+    """reqExecutions can return the legs one at a time. What is seen is booked; the other leg is
+    added on a later pass, and the order is not ``filled`` until both are in."""
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import reconcile_orphan_fills
+
+    cand = _roll_candidate()
+    with dbmod.session_scope() as s:
+        oid = _seed_roll(s, cand)
+    bot = AsyncMock()
+    await reconcile_orphan_fills(_ib([_new_leg(77, 2, 1.80, "e-new")]), bot, "1")
+    with dbmod.session_scope() as s:
+        assert [f.action for f in s.query(FillRow).filter_by(order_id=oid)] == ["SELL"]
+        assert s.get(OrderRow, oid).state == "partial"
+
+    await reconcile_orphan_fills(
+        _ib([_new_leg(77, 2, 1.80, "e-new"), _old_leg(77, 2, 0.80, "e-old")]), bot, "1"
+    )
+    with dbmod.session_scope() as s:
+        assert sorted(f.action for f in s.query(FillRow).filter_by(order_id=oid)) == ["BUY", "SELL"]
+        assert s.get(OrderRow, oid).state == "filled"
+
+
+async def test_a_partial_row_is_topped_up_by_exec_id(tmp_path, monkeypatch) -> None:
+    """The executor booked the first execution and the order went ``partial`` (its cancel was not
+    confirmed). A second execution the executor never saw is booked once; replaying adds nothing."""
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import reconcile_orphan_fills
+
+    with dbmod.session_scope() as s:
+        _entry(s, contracts=4)
+        row = OrderRow(
+            candidate_id="entry-1",
+            approval_id=1,
+            state="partial",
+            ib_order_id=555,
+            filled_qty=2.0,
+            avg_fill_price=2.50,
+        )
+        s.add(row)
+        s.flush()
+        oid = int(row.id)
+        s.add(
+            FillRow(
+                order_id=oid,
+                candidate_id="entry-1",
+                action="SELL",
+                filled_qty=2.0,
+                avg_price=2.50,
+                ib_exec_id="e1",
+            )
+        )
+    fills = [
+        _fill(555, "SLD", 2, 2.50, strike=180.0, expiry=_NEW_EXPIRY, exec_id="e1"),
+        _fill(555, "SLD", 1, 2.80, strike=180.0, expiry=_NEW_EXPIRY, exec_id="e2", commission=0.65),
+    ]
+    bot = AsyncMock()
+
+    await reconcile_orphan_fills(_ib(fills), bot, "1")
+
+    with dbmod.session_scope() as s:
+        rows = s.query(FillRow).filter_by(order_id=oid).order_by(FillRow.id).all()
+        assert [(f.filled_qty, f.avg_price, f.ib_exec_id) for f in rows] == [
+            (2.0, 2.50, "e1"),
+            (1.0, pytest.approx(2.80), "e2"),
+        ]
+        order = s.get(OrderRow, oid)
+        assert order.state == "partial" and order.filled_qty == 3.0  # 3 of 4
+        assert order.avg_fill_price == pytest.approx((2 * 2.50 + 2.80) / 3)
+    bot.send_message.assert_awaited_once()
+
+    await reconcile_orphan_fills(_ib(fills), bot, "1")  # replay: nothing new
+    with dbmod.session_scope() as s:
+        assert s.query(FillRow).filter_by(order_id=oid).count() == 2
+        assert s.get(OrderRow, oid).filled_qty == 3.0
+    bot.send_message.assert_awaited_once()
+
+
+async def test_a_multi_execution_fill_row_is_not_double_counted(tmp_path, monkeypatch) -> None:
+    """The executor books one FillRow for a fill that arrived in pieces and keeps only the LAST
+    execId on it. The earlier pieces must not look unseen."""
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import reconcile_orphan_fills
+
+    with dbmod.session_scope() as s:
+        _entry(s, contracts=4)
+        row = OrderRow(
+            candidate_id="entry-1",
+            approval_id=1,
+            state="partial",
+            ib_order_id=555,
+            filled_qty=3.0,
+            avg_fill_price=2.60,
+        )
+        s.add(row)
+        s.flush()
+        oid = int(row.id)
+        s.add(
+            FillRow(
+                order_id=oid,
+                candidate_id="entry-1",
+                action="SELL",
+                filled_qty=3.0,
+                avg_price=2.60,
+                ib_exec_id="e2",  # the last of e1 (1) and e2 (2)
+            )
+        )
+    fills = [
+        _fill(555, "SLD", 1, 2.40, strike=180.0, expiry=_NEW_EXPIRY, exec_id="e1"),
+        _fill(555, "SLD", 2, 2.70, strike=180.0, expiry=_NEW_EXPIRY, exec_id="e2"),
+        _fill(555, "SLD", 1, 3.00, strike=180.0, expiry=_NEW_EXPIRY, exec_id="e3"),
+    ]
+
+    await reconcile_orphan_fills(_ib(fills), AsyncMock(), "1")
+
+    with dbmod.session_scope() as s:
+        rows = s.query(FillRow).filter_by(order_id=oid).order_by(FillRow.id).all()
+        assert [(f.filled_qty, f.ib_exec_id) for f in rows] == [(3.0, "e2"), (1.0, "e3")]
+        assert rows[1].avg_price == pytest.approx(3.00)  # e3's own price, not a blend
+        order = s.get(OrderRow, oid)
+        assert order.state == "filled" and order.filled_qty == 4.0
+
+
+async def test_a_partial_row_filled_to_its_quantity_becomes_filled(tmp_path, monkeypatch) -> None:
+    """O4-F09: ``filled_qty`` reaching ``contracts`` ends the row ``filled``, not ``partial``."""
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import reconcile_orphan_fills
+
+    with dbmod.session_scope() as s:
+        _entry(s, contracts=2)
+        row = OrderRow(
+            candidate_id="entry-1",
+            approval_id=1,
+            state="partial",
+            ib_order_id=555,
+            filled_qty=1.0,
+            avg_fill_price=2.50,
+        )
+        s.add(row)
+        s.flush()
+        oid = int(row.id)
+        s.add(
+            FillRow(
+                order_id=oid,
+                candidate_id="entry-1",
+                action="SELL",
+                filled_qty=1.0,
+                avg_price=2.50,
+                ib_exec_id="e1",
+            )
+        )
+    fills = [
+        _fill(555, "SLD", 1, 2.50, strike=180.0, expiry=_NEW_EXPIRY, exec_id="e1"),
+        _fill(555, "SLD", 1, 2.60, strike=180.0, expiry=_NEW_EXPIRY, exec_id="e2"),
+    ]
+
+    await reconcile_orphan_fills(_ib(fills), AsyncMock(), "1")
+
+    with dbmod.session_scope() as s:
+        order = s.get(OrderRow, oid)
+        assert order.state == "filled" and order.filled_qty == 2.0
+
+
+async def test_a_partial_rolls_other_leg_is_topped_up_too(tmp_path, monkeypatch) -> None:
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import reconcile_orphan_fills
+
+    cand = _roll_candidate()
+    with dbmod.session_scope() as s:
+        oid = _seed_roll(s, cand, state=OrderState.PARTIAL)
+        order = s.get(OrderRow, oid)
+        order.filled_qty = 1.0
+        s.add(
+            FillRow(
+                order_id=oid,
+                candidate_id=cand.candidate_id,
+                action="SELL",
+                filled_qty=1.0,
+                avg_price=1.80,
+                ib_exec_id="n1",
+            )
+        )
+        s.add(
+            FillRow(
+                order_id=oid,
+                candidate_id="orig-1",
+                action="BUY",
+                filled_qty=1.0,
+                avg_price=0.80,
+                ib_exec_id="o1",
+                close_reason="roll",
+            )
+        )
+    fills = [
+        _new_leg(77, 1, 1.80, "n1"),
+        _old_leg(77, 1, 0.80, "o1"),
+        _new_leg(77, 1, 1.90, "n2"),
+        _old_leg(77, 1, 0.85, "o2"),
+    ]
+
+    await reconcile_orphan_fills(_ib(fills), AsyncMock(), "1")
+
+    with dbmod.session_scope() as s:
+        rows = s.query(FillRow).filter_by(order_id=oid).order_by(FillRow.id).all()
+        assert [(f.action, f.filled_qty, f.ib_exec_id) for f in rows] == [
+            ("SELL", 1.0, "n1"),
+            ("BUY", 1.0, "o1"),
+            ("SELL", 1.0, "n2"),
+            ("BUY", 1.0, "o2"),
+        ]
+        assert s.get(OrderRow, oid).state == "filled"
+
+
+async def test_a_stale_executions_time_keeps_a_reused_order_id_out(tmp_path, monkeypatch) -> None:
+    """Order ids restart after a Gateway restart: an execution from before this order was placed is
+    an earlier order's, even on the same contract."""
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import reconcile_orphan_fills
+
+    with dbmod.session_scope() as s:
+        _entry(s, contracts=2)
+        row = OrderRow(
+            candidate_id="entry-1",
+            approval_id=1,
+            state="partial",
+            ib_order_id=555,
+            filled_qty=1.0,
+            avg_fill_price=2.50,
+        )
+        s.add(row)
+        s.flush()
+        oid = int(row.id)
+        s.add(
+            FillRow(
+                order_id=oid,
+                candidate_id="entry-1",
+                action="SELL",
+                filled_qty=1.0,
+                avg_price=2.50,
+                ib_exec_id="e1",
+            )
+        )
+        row.created_at = datetime.now(UTC).replace(tzinfo=None)
+    old = _fill(555, "SLD", 1, 2.60, strike=180.0, expiry=_NEW_EXPIRY, exec_id="old")
+    old.execution.time = datetime.now(UTC) - timedelta(days=3)
+    mine = _fill(555, "SLD", 1, 2.50, strike=180.0, expiry=_NEW_EXPIRY, exec_id="e1")
+    mine.execution.time = datetime.now(UTC)
+
+    await reconcile_orphan_fills(_ib([old, mine]), AsyncMock(), "1")
+
+    with dbmod.session_scope() as s:
+        assert s.query(FillRow).filter_by(order_id=oid).count() == 1
+        assert s.get(OrderRow, oid).filled_qty == 1.0
+
+
+def test_a_manual_stock_order_that_never_reached_the_broker_is_not_requeued(
+    tmp_path, monkeypatch
+) -> None:
+    """``manual:`` is a stock order's ref like ``repair:`` and ``les:`` (``stock_orders.
+    STOCK_REF_PREFIXES``). One that died before ``placeOrder`` must be rejected, not reset to
+    ``queued``, where the option order poll would read it as a TradeCandidate."""
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import recover_orphan_orders
+
+    with dbmod.session_scope() as s:
+        s.add(OrderRow(candidate_id="manual:7", approval_id=None, state="submitted"))
+        s.add(OrderRow(candidate_id="entry-9", approval_id=1, state="submitted"))
+
+    recover_orphan_orders()
+
+    with dbmod.session_scope() as s:
+        by_id = {o.candidate_id: o for o in s.query(OrderRow).all()}
+        assert by_id["manual:7"].state == "rejected"
+        assert by_id["entry-9"].state == "queued"  # an option entry is still retried
