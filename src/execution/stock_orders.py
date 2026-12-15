@@ -375,6 +375,10 @@ async def book_for(ib: Any, intent: StockOrderIntent, mid: float) -> dict[str, A
         if les_book.readable
         else None
     )
+    working_calls = 0
+    if intent.side == "SELL":
+        # A covered call still working is not in the broker's positions yet (O1-F01).
+        working_calls = await asyncio.to_thread(_working_calls, sym)
     envelope = None
     if intent.side == "BUY":
         envelope = await buy_envelope(ib, positions, account, sym)
@@ -388,7 +392,15 @@ async def book_for(ib: Any, intent: StockOrderIntent, mid: float) -> dict[str, A
         "envelope": envelope,
         "les_shares": les_book.shares.get(sym, 0.0),
         "manual_shares": manual_shares,
+        "working_calls": working_calls,
     }
+
+
+def _working_calls(symbol: str) -> int:
+    from src.storage.orders import working_short_call_contracts
+
+    with session_scope() as s:
+        return working_short_call_contracts(s, symbol)
 
 
 def manual_origin_shares() -> dict[str, float] | None:
@@ -460,6 +472,7 @@ async def gate_book(
         attribution=book["attribution"],
         les_shares=book.get("les_shares", 0.0),
         manual_shares=book.get("manual_shares"),
+        working_calls=int(book.get("working_calls", 0) or 0),
     )
     return verdict, book
 

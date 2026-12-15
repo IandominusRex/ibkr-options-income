@@ -2020,3 +2020,113 @@ async def test_an_exception_before_placement_is_still_rejected(monkeypatch, tmp_
     row = _order_row(order_id)
     assert row.state == OrderState.REJECTED
     assert row.detail == "Execution exception"
+
+
+async def _run_cc_pass(monkeypatch, tmp_path, *, positions, extra_orders=()):
+    """One `process_queued_orders` pass with a queued covered call for 1 contract on AAPL; the
+    executor is a stub. Returns (executed ids, the CC's order id)."""
+    _db_setup(tmp_path, monkeypatch)
+
+    import src.storage.db as dbmod
+
+    mock_cfg = MagicMock()
+    mock_cfg.secrets.ibkr_account = ""
+    mock_cfg.execution.transmit_only_in_rth = False
+    monkeypatch.setattr("src.execution.approval.get_config", lambda: mock_cfg)
+    monkeypatch.setattr("src.execution.approval.is_rth", lambda: True)
+    monkeypatch.setattr(
+        "src.execution.approval.get_account_snapshot_async",
+        AsyncMock(return_value=_make_account()),
+    )
+    monkeypatch.setattr("src.execution.approval.get_positions", lambda ib: positions)
+
+    from src.common.schemas import RiskVerdict
+
+    monkeypatch.setattr(
+        "src.execution.approval.validate_candidates",
+        lambda candidates, account, positions, sizing=None, envelope=None: [
+            RiskVerdict(candidate_id=c.candidate_id, verdict=Verdict.PASS, reasons=[])
+            for c in candidates
+        ],
+    )
+    executed: list[int] = []
+
+    async def mock_execute(ib, bot, chat_id, order_id, candidate, sizing=None, envelope=None):
+        executed.append(order_id)
+
+    monkeypatch.setattr("src.execution.approval.execute_candidate", mock_execute)
+
+    candidate = _make_candidate(strategy=Strategy.COVERED_CALL, contracts=1)
+    with dbmod.session_scope() as session:
+        _insert_candidate_row(session, candidate)
+        _, order_id = _insert_queued_order(session, candidate.candidate_id)
+        session.get(OrderRow, order_id).snapshot = candidate.model_dump(mode="json")
+        for state, snapshot in extra_orders:
+            session.add(OrderRow(candidate_id="manual:x", state=state, snapshot=snapshot))
+
+    from src.execution.approval import process_queued_orders
+
+    mock_ib = MagicMock()
+    mock_ib.managedAccounts.return_value = ["DU123456"]
+    await process_queued_orders(mock_ib, AsyncMock(), "99999")
+    return executed, order_id
+
+
+def _book_700_with_6_short_calls():
+    return [
+        PositionSnapshot(symbol="AAPL", sec_type="STK", position=700.0, avg_cost=175.0),
+        PositionSnapshot(
+            symbol="AAPL C",
+            sec_type="OPT",
+            position=-6.0,
+            avg_cost=1.0,
+            right=OptionRight.CALL,
+            strike=200.0,
+            underlying="AAPL",
+        ),
+    ]
+
+
+async def test_a_covered_call_is_refused_while_a_share_sale_is_working(monkeypatch, tmp_path):
+    """O1-F01: 700 shares, 6 short calls (one contract spare), a `manual:` sale of 100 shares is
+    working at the broker. The call would be written over shares that are leaving."""
+    sale = {"strategy": "stock_sell", "underlying": "AAPL", "side": "SELL", "qty": 100}
+    executed, order_id = await _run_cc_pass(
+        monkeypatch,
+        tmp_path,
+        positions=_book_700_with_6_short_calls(),
+        extra_orders=[(OrderState.SUBMITTED, sale)],
+    )
+    assert executed == []
+    import src.storage.db as dbmod
+
+    with dbmod.session_scope() as s:
+        row = s.get(OrderRow, order_id)
+        assert row.state == OrderState.CANCELLED
+        assert "insufficient_shares_at_execution" in (row.detail or "")
+
+
+async def test_a_covered_call_passes_when_no_sale_is_working(monkeypatch, tmp_path):
+    """The control for the test above: the same book, no sale in flight, is not a false positive,
+    and neither is the order's own row (nor a BUY) counted against itself."""
+    buy = {"strategy": "stock_buy", "underlying": "AAPL", "side": "BUY", "qty": 100}
+    executed, order_id = await _run_cc_pass(
+        monkeypatch,
+        tmp_path,
+        positions=_book_700_with_6_short_calls(),
+        extra_orders=[(OrderState.SUBMITTED, buy)],
+    )
+    assert executed == [order_id]
+
+
+async def test_a_covered_call_is_refused_while_another_one_is_working(monkeypatch, tmp_path):
+    """The covered calls in flight (a SUBMITTED one the broker has not filled yet) take the spare
+    contract; this pass's own queued calls are not counted twice."""
+    other = {"strategy": "covered_call", "underlying": "AAPL", "contracts": 1}
+    executed, _ = await _run_cc_pass(
+        monkeypatch,
+        tmp_path,
+        positions=_book_700_with_6_short_calls(),
+        extra_orders=[(OrderState.SUBMITTED, other)],
+    )
+    assert executed == []

@@ -1137,6 +1137,7 @@ def validate_stock_order(
     attribution: Attribution | None,
     les_shares: float = 0.0,
     manual_shares: Mapping[str, float] | None = None,
+    working_calls: int = 0,
 ) -> RiskVerdict:
     """The Rules Engine's gate for a stock order (risk-envelope Tasks 31, 32a; rulings P10, L5-L7).
 
@@ -1153,7 +1154,9 @@ def validate_stock_order(
       ``stock_sell_uncovers_call`` into the shares under a call). An LES sell may take at most the
       LES shares held (``stock_sell_not_les_shares``) and never the broker's shares that back the
       wheel's calls once the value book's are set aside (``stock_sell_uncovers_call``). A sell
-      lowers risk, so the envelope never blocks one.
+      lowers risk, so the envelope never blocks one. The open short calls include
+      *working_calls*: the covered-call orders still in flight (not in *positions* yet), so a sale
+      cannot be gated against a book that is about to hold one more call (O1-F01).
     * A **manual** order (``source="manual"``, the operator's ``/buy`` and ``/sell``, Task 21) needs
       ``tapped`` (``stock_not_tapped``) and is allowed in live through these same gates. A manual
       sell is the repair sell rule (never a value or LES share, never into the shares under a call)
@@ -1182,7 +1185,7 @@ def validate_stock_order(
     if mid is None or not mid > 0:
         reasons.append("stock_no_quote")
     if order.side == "SELL":
-        calls = _short_calls(positions, sym)
+        calls = _short_calls(positions, sym) + max(0, working_calls)
         if attribution is None:
             reasons.append("stock_book_unknown")
         elif order.source in ("repair", "manual"):

@@ -14,13 +14,14 @@ for manual approvals).
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from src.common.schemas import OrderState, PositionSnapshot
+from src.common.schemas import OrderState, PositionSnapshot, Strategy
 from src.storage.db import session_scope
 from src.storage.models import CandidateRow, FillRow, OrderRow
 
@@ -77,6 +78,69 @@ def active_order_for(session: Session, candidate_id: str) -> OrderRow | None:
         .order_by(OrderRow.created_at.desc(), OrderRow.id.desc())
         .limit(1)
     ).scalar_one_or_none()
+
+
+# States in which an order may still reach the broker: queued (not sent yet), submitted (working)
+# and partial. A PARTIAL row is working only while its cancel is unconfirmed (Section A, ruling
+# R-1: the detail starts ``cancel not confirmed``); a partial whose rest the broker confirmed
+# cancelled has nothing left in flight.
+_WORKING_STATES = (OrderState.QUEUED, OrderState.SUBMITTED, OrderState.PARTIAL)
+_UNCONFIRMED_CANCEL = "cancel not confirmed"
+
+
+def _unfilled(row: OrderRow, total: float) -> float:
+    """What *row* may still fill: the whole order less its fills, but nothing for a partial whose
+    cancel the broker confirmed (its fills are already positions or shares)."""
+    if row.state == OrderState.PARTIAL and not (row.detail or "").startswith(_UNCONFIRMED_CANCEL):
+        return 0.0
+    return max(0.0, total - float(row.filled_qty or 0.0))
+
+
+def _working_rows(session: Session, underlying: str) -> list[OrderRow]:
+    """The orders that may still reach the broker for *underlying*, with a frozen snapshot."""
+    sym = underlying.upper()
+    rows = session.execute(select(OrderRow).where(OrderRow.state.in_(_WORKING_STATES))).scalars()
+    return [
+        r
+        for r in rows
+        if isinstance(r.snapshot, dict) and str(r.snapshot.get("underlying", "")).upper() == sym
+    ]
+
+
+def working_stock_sell_shares(session: Session, underlying: str) -> float:
+    """Shares of *underlying* that stock SELL orders (a ``/sell``, a repair trim, an LES exit)
+    may still sell: QUEUED, SUBMITTED, or PARTIAL with an unconfirmed cancel, quantity less
+    filled. A covered call is not written over shares that are on their way out (O1-F01)."""
+    total = 0.0
+    for r in _working_rows(session, underlying):
+        snap = r.snapshot or {}
+        if str(snap.get("side", "")).upper() == "SELL":
+            total += _unfilled(r, float(snap.get("qty") or 0))
+    return total
+
+
+def working_short_call_contracts(
+    session: Session,
+    underlying: str,
+    *,
+    exclude_order_id: int | None = None,
+    exclude_order_ids: Collection[int] = (),
+) -> int:
+    """Covered-call contracts of *underlying* that are opening orders still in flight (QUEUED,
+    SUBMITTED, or PARTIAL with an unconfirmed cancel), contracts less filled. They are not in the
+    broker's positions yet, so a share sale that ignores them can leave the call naked (O1-F01).
+    Rolls are left out (a roll swaps one short for another). *exclude_order_id* / *exclude_order_ids*
+    leave out the order being sent, or this pass's own batch."""
+    skip = set(exclude_order_ids)
+    if exclude_order_id is not None:
+        skip.add(exclude_order_id)
+    total = 0
+    for r in _working_rows(session, underlying):
+        snap = r.snapshot or {}
+        if r.id in skip or snap.get("strategy") != Strategy.COVERED_CALL.value:
+            continue
+        total += int(_unfilled(r, float(snap.get("contracts") or 0)))
+    return total
 
 
 def open_short_candidate_id(

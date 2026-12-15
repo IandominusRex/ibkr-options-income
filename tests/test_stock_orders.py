@@ -420,3 +420,166 @@ async def test_a_tapped_trim_is_gated_twice_and_recorded(db, fake_quote, monkeyp
     with db() as s:
         row = s.get(RepairProposalRow, p.id)
         assert row.status == "sent" and "GOOGL" in (row.result or "")
+
+
+# --------------------------------------------------------------------------- #
+# A covered call and a share sale see each other (audit O1-F01)
+# --------------------------------------------------------------------------- #
+
+
+def _working_call_order(
+    underlying: str = "GOOGL",
+    contracts: int = 1,
+    *,
+    state: str = "queued",
+    strategy: str = "covered_call",
+    filled: float = 0.0,
+    detail: str | None = None,
+) -> int:
+    from src.storage.db import session_scope
+    from src.storage.models import OrderRow
+
+    with session_scope() as s:
+        row = OrderRow(
+            candidate_id=f"cc-{underlying}-{contracts}-{state}-{strategy}",
+            approval_id=None,
+            state=state,
+            filled_qty=filled,
+            detail=detail,
+            snapshot={"strategy": strategy, "underlying": underlying, "contracts": contracts},
+        )
+        s.add(row)
+        s.flush()
+        return int(row.id)
+
+
+def _working_stock_order(
+    side: str,
+    qty: int,
+    underlying: str = "GOOGL",
+    *,
+    state: str = "submitted",
+    filled: float = 0.0,
+    detail: str | None = None,
+) -> int:
+    from src.storage.db import session_scope
+    from src.storage.models import OrderRow
+
+    with session_scope() as s:
+        row = OrderRow(
+            candidate_id=f"manual:{side}-{qty}-{state}-{detail}",
+            approval_id=None,
+            state=state,
+            filled_qty=filled,
+            detail=detail,
+            snapshot={"strategy": "stock_sell", "underlying": underlying, "side": side, "qty": qty},
+        )
+        s.add(row)
+        s.flush()
+        return int(row.id)
+
+
+def test_a_share_sale_is_refused_while_a_covered_call_order_is_working() -> None:
+    # 700 shares, 6 short calls: 100 spare shares. A covered call for 1 more is working.
+    att = attribute(700, 700, ValueHolding("GOOGL"))
+    positions = [_call(contracts=6)]
+    alone = validate_stock_order(
+        _sell(100, source="manual"), ACCOUNT, positions, envelope=None, mid=150.0, attribution=att
+    )
+    assert alone.verdict == Verdict.PASS, alone.reasons  # nothing working: the sale is fine
+    refused = validate_stock_order(
+        _sell(100, source="manual"),
+        ACCOUNT,
+        positions,
+        envelope=None,
+        mid=150.0,
+        attribution=att,
+        working_calls=1,
+    )
+    assert refused.reasons == ["stock_sell_uncovers_call"]
+    # the LES sell rule reads the same count
+    les = validate_stock_order(
+        _sell(100, source="les", tapped=False),
+        ACCOUNT,
+        positions,
+        envelope=None,
+        mid=150.0,
+        attribution=att,
+        les_shares=100.0,
+        working_calls=1,
+    )
+    assert "stock_sell_uncovers_call" in les.reasons
+
+
+def test_working_short_call_contracts_counts_the_orders_in_flight() -> None:
+    from src.storage.db import session_scope
+    from src.storage.orders import working_short_call_contracts
+
+    queued = _working_call_order(contracts=2, state="queued")
+    _working_call_order(contracts=3, state="submitted")
+    _working_call_order(contracts=4, state="partial", filled=1.0, detail="cancel not confirmed")
+    _working_call_order(contracts=5, state="partial", filled=2.0, detail="partial; rest cancelled")
+    _working_call_order(contracts=6, state="filled", filled=6.0)  # on the book: positions count it
+    _working_call_order(contracts=7, state="cancelled")
+    _working_call_order(contracts=8, strategy="roll")  # a roll swaps one short for another
+    _working_call_order("AAPL", contracts=9)  # another name
+    with session_scope() as s:
+        # queued 2 + submitted 3 + the unconfirmed partial's unfilled 3; the confirmed partial's
+        # rest is cancelled and its filled part is a position already
+        assert working_short_call_contracts(s, "GOOGL") == 2 + 3 + 3
+        assert working_short_call_contracts(s, "GOOGL", exclude_order_id=queued) == 3 + 3
+        assert working_short_call_contracts(s, "GOOGL", exclude_order_ids=[queued]) == 3 + 3
+        assert working_short_call_contracts(s, "NVDA") == 0
+
+
+def test_working_stock_sell_shares_counts_only_sells_in_flight() -> None:
+    from src.storage.db import session_scope
+    from src.storage.orders import working_stock_sell_shares
+
+    _working_stock_order("SELL", 100, state="submitted")
+    _working_stock_order("SELL", 50, state="queued")
+    _working_stock_order(
+        "SELL", 80, state="partial", filled=30.0, detail="cancel not confirmed; resolved later"
+    )
+    _working_stock_order("SELL", 60, state="partial", filled=10.0, detail="the rest cancelled")
+    _working_stock_order("SELL", 40, state="filled", filled=40.0)
+    _working_stock_order("BUY", 90, state="submitted")
+    _working_stock_order("SELL", 70, "AAPL", state="submitted")
+    _working_call_order(contracts=1)  # an option order has no side
+    with session_scope() as s:
+        assert working_stock_sell_shares(s, "GOOGL") == 100 + 50 + 50
+        assert working_stock_sell_shares(s, "AAPL") == 70
+
+
+async def test_the_stock_gate_reads_the_working_covered_calls(monkeypatch) -> None:
+    """`book_for` hands the Rules Engine the covered calls still in flight, so a `/sell` sent while
+    a call works is refused at both gates (the positions alone show no such call yet)."""
+    from src.common import books, value_view
+    from src.execution import stock_orders
+    from src.ibkr import portfolio
+    from src.storage import wheel_shares
+
+    _working_call_order(contracts=1, state="submitted")
+    stock = PositionSnapshot(symbol="GOOGL", sec_type="STK", position=700.0, avg_cost=100.0)
+    monkeypatch.setattr(portfolio, "get_positions", lambda ib, **kw: [stock, _call(contracts=6)])
+    monkeypatch.setattr(
+        portfolio, "get_account_snapshot_async", lambda ib, acct: _async_value(ACCOUNT)
+    )
+    monkeypatch.setattr(
+        wheel_shares, "wheel_shares", lambda syms: {s: SimpleNamespace(shares=700.0) for s in syms}
+    )
+    monkeypatch.setattr(value_view, "read_book", lambda: None)
+    monkeypatch.setattr(
+        books, "les_exposure", lambda: SimpleNamespace(readable=True, shares={}, by_name={})
+    )
+    monkeypatch.setattr(
+        books, "attribute", lambda *a, **k: attribute(700, 700, ValueHolding("GOOGL"))
+    )
+    intent = _sell(100, source="manual")
+    verdict, book = await stock_orders.gate_book(object(), intent, 150.0)
+    assert book["working_calls"] == 1
+    assert verdict.reasons == ["stock_sell_uncovers_call"]
+
+
+async def _async_value(value):
+    return value

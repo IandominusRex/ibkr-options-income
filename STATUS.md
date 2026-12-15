@@ -469,6 +469,15 @@ stacked on `fix/audit-B`; not merged, not restarted.
   step (`_intraday_scan_loop`; skipped while already halted, a failed read is logged and the cycle goes on). The slow
   breaker and the escalation check are unchanged (the scan evaluates them).
 
+- **Task 10 — a covered call and a share sale see each other (O1-F01).** The stock sell gate counted only the short calls
+  already in the broker's positions and the send-time covered-call re-check counted only positions and its own pass, so a
+  `/sell` (or a repair trim) sent while a covered call worked, or a call sent while a sale worked, could both pass and
+  leave a naked call. `storage/orders.py` gains `working_stock_sell_shares` and `working_short_call_contracts`
+  (QUEUED, SUBMITTED, or PARTIAL whose cancel is unconfirmed; a partial whose rest the broker confirmed cancelled has
+  nothing in flight and counts none); `validate_stock_order(..., working_calls=)` adds the calls to the open ones
+  (`stock_sell_uncovers_call`, LES sells included) and `uncovered_call_capacity` subtracts both. *Known limit:* the two
+  checks are still read-then-act, not atomic; a tap landing in the same instant as the send can pass both.
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the

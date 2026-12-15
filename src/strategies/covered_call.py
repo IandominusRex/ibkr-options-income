@@ -71,16 +71,27 @@ def basis_floor(configured: float) -> float:
     return min(float(configured), switched)
 
 
-def uncovered_call_capacity(positions: list[PositionSnapshot], underlying: str) -> int:
+def uncovered_call_capacity(
+    positions: list[PositionSnapshot],
+    underlying: str,
+    *,
+    pending_sell_shares: float = 0.0,
+    working_calls: int = 0,
+) -> int:
     """How many *fresh* call contracts *underlying*'s current book can cover right now.
 
-    ``floor(long shares / 100) - existing short calls`` — the exact sizing formula
+    ``floor((long shares - pending sells) / 100) - existing short calls - working calls`` — the
+    exact sizing formula
     ``screen_cc_candidates`` uses, extracted so a caller that only needs the number (not a
     full screen) doesn't re-derive it. Used both at scan time (indirectly, via
     ``screen_cc_candidates``) and at execution time by ``execution.approval.process_queued_orders``,
     which re-checks a queued covered call against a **fresh** position snapshot immediately
     before sending it — shares sold (manually, or by an assignment the reconciler hasn't
     caught yet) between scan and execution must not result in a naked call.
+
+    *pending_sell_shares* (stock sells still working: ``storage.orders.working_stock_sell_shares``)
+    and *working_calls* (covered calls queued or working, not yet in positions:
+    ``working_short_call_contracts``) are what the broker's positions do not show yet (O1-F01).
     """
     shares = sum(
         p.position
@@ -95,7 +106,8 @@ def uncovered_call_capacity(positions: list[PositionSnapshot], underlying: str) 
         and p.right == OptionRight.CALL
         and p.position < 0
     )
-    return math.floor(shares / 100) - max(0, existing_short_calls)
+    covered = math.floor(max(0.0, shares - max(0.0, pending_sell_shares)) / 100)
+    return covered - max(0, existing_short_calls) - max(0, working_calls)
 
 
 def generate_cc_candidates(

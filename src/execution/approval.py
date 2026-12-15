@@ -66,6 +66,7 @@ from src.regime.refresh import refresh_regime_cached
 from src.storage import plan_caps
 from src.storage.db import session_scope
 from src.storage.models import ApprovalRow, CandidateRow, OrderRow
+from src.storage.orders import working_short_call_contracts, working_stock_sell_shares
 from src.storage.system_settings import (
     get_halt_source,
     get_setting,
@@ -858,6 +859,7 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
         # `cc_shares_committed` tracks contracts claimed so far THIS PASS so the second one is
         # checked against what the first has already taken, not just the static snapshot.
         cc_shares_committed: dict[str, int] = {}
+        batch_order_ids = {o.id for o, _ in ordered}
 
         for order_row, candidate in ordered:
             verdict = verdict_map.get(candidate.candidate_id)
@@ -890,7 +892,17 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
                 continue
 
             if candidate.strategy == Strategy.COVERED_CALL:
-                capacity = uncovered_call_capacity(positions, candidate.underlying)
+                # The shares a stock sale still working is taking, and the calls still working
+                # elsewhere (this pass's own batch is counted by `cc_shares_committed`), are not
+                # in the positions yet (O1-F01).
+                capacity = uncovered_call_capacity(
+                    positions,
+                    candidate.underlying,
+                    pending_sell_shares=working_stock_sell_shares(session, candidate.underlying),
+                    working_calls=working_short_call_contracts(
+                        session, candidate.underlying, exclude_order_ids=batch_order_ids
+                    ),
+                )
                 committed = cc_shares_committed.get(candidate.underlying, 0)
                 if candidate.contracts > capacity - committed:
                     reason = "insufficient_shares_at_execution"
