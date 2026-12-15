@@ -68,6 +68,7 @@ from src.storage.db import session_scope
 from src.storage.models import ApprovalRow, CandidateRow, OrderRow
 from src.storage.orders import working_short_call_contracts, working_stock_sell_shares
 from src.storage.system_settings import (
+    HaltNotStored,
     get_halt_source,
     get_setting,
     is_halted,
@@ -584,11 +585,24 @@ async def run_breaker_check(
     reason = evaluate_breakers(positions, account.net_liquidation)
     if reason is None:
         return None
-    set_halted(True, reason, source="breaker")
-    log.critical("Circuit breaker tripped — %s. Execution halted.", reason)
+    stored = True
+    try:
+        set_halted(True, reason, source="breaker")
+    except HaltNotStored:
+        # The breach stands and this pass still stops (the caller returns on a reason), but the
+        # halt is not in the store: the next poll re-measures and tries again. Say so loudly.
+        stored = False
+        log.critical("Circuit breaker tripped — %s — but the halt was NOT stored.", reason)
+    else:
+        log.critical("Circuit breaker tripped — %s. Execution halted.", reason)
     from src.notify.formatters import format_breaker_halt
 
     text = format_breaker_halt(reason)
+    if not stored:
+        text += (
+            "\n\n⚠️ The halt was NOT stored (the database write failed): other processes are not "
+            "halted. It is retried on the next poll; send /halt to be sure."
+        )
     # The main chat, and the scan thread where every skipped cycle now shows (2026-10-12:
     # the main-chat alert alone was missed and the scans stopped for the session).
     scan_thread = get_config().secrets.telegram_thread_scan
@@ -1061,6 +1075,21 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
 
     env = send_envelope
     for order_id, candidate in to_execute:
+        # The kill switch is re-read before every send (audit A3-F07): a /halt, or a breaker, that
+        # lands after this pass claimed its orders must stop the rest. A breaker halt still lets a
+        # roll through (the 2026-10-15 ruling: it swaps one short for another of the same size);
+        # an operator /halt, or a halt of unknown source, stops everything. The order goes back to
+        # QUEUED and is classified again when the halt is lifted.
+        if is_halted() and not (
+            candidate.strategy == Strategy.ROLL and get_halt_source() == "breaker"
+        ):
+            log.warning("Execution halted before send — order_id=%s back to queued", order_id)
+            with session_scope() as session:
+                held = session.get(OrderRow, order_id)
+                if held is not None and held.state == OrderState.SUBMITTED:
+                    held.state = OrderState.QUEUED
+                    held.detail = "halted before send"
+            continue
         is_csp = candidate.strategy == Strategy.CASH_SECURED_PUT
         try:
             await execute_candidate(

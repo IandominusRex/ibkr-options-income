@@ -138,10 +138,14 @@ def _update(data: str) -> MagicMock:
 
 
 async def test_close_button_buys_back_the_exact_contract_as_defensive() -> None:
+    import asyncio
+
     from src.notify import approval_service as svc
 
     ctx = MagicMock()
     ctx.bot_data = {"ib_exec": MagicMock(), "ib_scan": MagicMock()}
+    tasks: list[asyncio.Future] = []  # the Close tap hands the close to a task (audit A3-F10)
+    ctx.application.create_task = lambda coro, **kw: tasks.append(asyncio.ensure_future(coro))
     other = _pos().model_copy(update={"con_id": 1, "strike": 330.0})
     result = MagicMock(status="filled", filled_qty=2.0, avg_price=6.10, detail=None)
     with (
@@ -154,6 +158,7 @@ async def test_close_button_buys_back_the_exact_contract_as_defensive() -> None:
         ) as close,
     ):
         await svc.handle_close_short(_update("close_short:4242"), ctx)
+        await asyncio.gather(*tasks)
     pos = close.await_args.args[1]
     assert pos.con_id == 4242 and close.await_args.kwargs["reason"] is CloseReason.DEFENSIVE
 

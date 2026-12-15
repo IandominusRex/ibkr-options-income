@@ -461,6 +461,7 @@ async def gate_book(
     """``risk_engine.validate_stock_order`` on a book read now and the quote's *mid*, with the book
     it read (the discretionary card measures the envelope from the same one)."""
     from src.engine.risk_engine import validate_stock_order
+    from src.storage.system_settings import is_halted
 
     book = await book_for(ib, intent, mid)
     verdict = validate_stock_order(
@@ -473,6 +474,7 @@ async def gate_book(
         les_shares=book.get("les_shares", 0.0),
         manual_shares=book.get("manual_shares"),
         working_calls=int(book.get("working_calls", 0) or 0),
+        halted=is_halted(),  # a buy is refused while the kill switch is engaged (R-4)
     )
     return verdict, book
 

@@ -372,6 +372,7 @@ async def _decide(
         attribution=book.get("attribution"),
         les_shares=held,
         working_calls=int(book.get("working_calls", 0) or 0),
+        halted=is_halted(),
     )
 
 

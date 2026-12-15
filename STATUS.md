@@ -485,6 +485,22 @@ stacked on `fix/audit-B`; not merged, not restarted.
   (`_earnings_for_queue`; an order queued after that read waits for the next poll) and the outcome records are
   collected and written after it closes.
 
+- **Task 12 — the kill switch binds, and `/halt` says whether it was stored (A3-F07, A3-F09, A3-F10; ruling R-4,
+  confirmed by the operator 2026-12-16).** (1) `process_queued_orders` re-reads the halt before **every** send: an order
+  claimed before a `/halt` or a breaker went back to `queued` (detail `halted before send`) instead of being sent minutes
+  later; a breaker halt still lets a queued **roll** through (the 2026-10-15 ruling), an operator `/halt` stops rolls too.
+  (2) `validate_stock_order(..., halted=)`: while halted every stock **buy** is refused (`halted`: `/buy`, repair buys, LES
+  buys) and every stock **sell** is let through (LES trend-break sells, repair trims, `/sell`); both stock gates pass
+  `is_halted()`. (3) `set_halted` writes its three keys in one transaction, reads them back and raises `HaltNotStored`;
+  `/halt` and `/resume` reply `NOT stored` on it, the web `halt`/`resume` commands fail instead of reading `applied`, and
+  a breaker trip that cannot be stored still stops its own pass and says so in the alert. `is_halted()` now fails
+  **closed**: an unreadable store reads as halted, with an error line (the web banner and the book-facts display also
+  read it, so an unreadable store shows as halted there). (4) The Close button runs its buy-to-close as a task, so
+  `/halt` is not queued behind a close that waits for its fill. *Not changed:* `execute_candidate` itself does not
+  re-read the halt (the pass's per-order check is the one before `placeOrder`); `/buy` and `/sell` confirmations in
+  flight when a halt lands are re-gated at send time, which now refuses a buy. *Known limit:* a `/halt` taken while a
+  reprice loop is already working an order does not cancel that working order.
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the

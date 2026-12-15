@@ -166,6 +166,7 @@ _REASON_LABELS: dict[str, str] = {
     "stock_sell_uncovers_call": "would leave a short call uncovered",
     "stock_book_unknown": "the name's share book could not be read",
     "stock_no_quote": "no fresh two-sided quote",
+    "halted": "execution is halted (the kill switch), so no shares are bought",
     "above_value_ceiling": "strike above the value book's price worth paying",
     "release_not_paper": "closing a put to fund a value buy is paper only",
     "release_not_csp": "only a cash-secured put can be closed to free cash",

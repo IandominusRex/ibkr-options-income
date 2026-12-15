@@ -96,6 +96,7 @@ from src.storage.orders import has_active_order
 from src.storage.regime_state import regime_suspended, resume_regime, suspend_regime
 from src.storage.system_settings import (
     SCAN_COMPLETED_KEY,
+    HaltNotStored,
     autonomy_progress,
     enforce_live_autonomy_evidence,
     get_autonomy_level,
@@ -659,26 +660,46 @@ async def handle_close_short(update: Update, context: ContextTypes.DEFAULT_TYPE)
         _tapped("no_quote")
         await query.edit_message_text("No live quote for that short — nothing was closed.")
         return
-    result = await position_manager.close_short_position(
-        ib_exec,
-        pos,
-        bid,
-        ask,
-        reason=CloseReason.DEFENSIVE,
-        note=f"x1:{x1_id}" if x1_id is not None else "",
-    )
-    _tapped(
-        result.status if result.status in ("filled", "partial", "working", "skipped") else "failed"
-    )
-    if result.status in ("filled", "partial"):
-        text = f"🛑 Closed {result.filled_qty:.0f} of {pos.symbol} @ {result.avg_price:.2f}."
-    elif result.status == "skipped":
-        text = "A close for that short is already working."
-    elif result.status == "working":
-        text = "Close order did not fill before the timeout — cancelled; check IBKR."
-    else:
-        text = "Close failed — check IBKR manually."
-    await query.edit_message_text(text)
+    note = f"x1:{x1_id}" if x1_id is not None else ""
+
+    async def _close() -> None:
+        # Its own task (audit A3-F10): a close waits up to the fill timeout, and the bot handles
+        # one update at a time, so awaiting it here queued /halt, Approve and Reject behind it.
+        try:
+            result = await position_manager.close_short_position(
+                ib_exec, pos, bid, ask, reason=CloseReason.DEFENSIVE, note=note
+            )
+        except Exception:
+            logger.exception("Close tap: the close of %s raised", pos.symbol)
+            _tapped("failed")
+            text = "Close failed — check IBKR manually."
+        else:
+            _tapped(
+                result.status
+                if result.status in ("filled", "partial", "working", "skipped")
+                else "failed"
+            )
+            if result.status in ("filled", "partial"):
+                text = (
+                    f"🛑 Closed {result.filled_qty:.0f} of {pos.symbol} @ {result.avg_price:.2f}."
+                )
+            elif result.status == "skipped":
+                text = "A close for that short is already working."
+            elif result.status == "working" and result.detail == "cancel_not_confirmed":
+                text = (
+                    "Close order did not fill before the timeout and the broker has not confirmed "
+                    "the cancel — it may still be working; check IBKR."
+                )
+            elif result.status == "working":
+                text = "Close order did not fill before the timeout — cancelled; check IBKR."
+            else:
+                text = "Close failed — check IBKR manually."
+        try:
+            await query.edit_message_text(text)
+        except Exception:
+            logger.warning("Close tap: the card was not updated", exc_info=True)
+
+    context.application.create_task(_close())
 
 
 # ---------------------------------------------------------------------------
@@ -1567,11 +1588,21 @@ async def handle_halt_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not _is_authorized(update) or update.message is None:
         return
     reason = " ".join(context.args) if context.args else "manual /halt"
-    set_halted(True, reason)
+    try:
+        set_halted(True, reason)
+    except HaltNotStored as exc:
+        # The reply must never say "halted" for a halt that was not stored (audit A3-F09).
+        logger.critical("/halt could not be stored — %s", exc)
+        await update.message.reply_text(
+            "⚠️ The halt was NOT stored (the database write failed), so execution is NOT halted.\n"
+            "Send /halt again; if it keeps failing, stop the trading service from the terminal."
+        )
+        return
     logger.warning("Kill switch ENGAGED via /halt — %s", reason)
     await update.message.reply_text(
         f"🛑 Execution HALTED — {reason}.\n"
-        "No new orders will be queued or transmitted (profit-take closes still run). "
+        "No new orders will be queued or transmitted: option entries and rolls wait, and a stock "
+        "buy is refused (profit-take closes, loss exits and stock sells still run). "
         "Send /resume to re-enable."
     )
 
@@ -1584,7 +1615,15 @@ async def handle_resume_command(update: Update, context: ContextTypes.DEFAULT_TY
         await update.message.reply_text("Execution is not halted — nothing to resume.")
         return
     prior = get_halt_reason()
-    set_halted(False)
+    try:
+        set_halted(False)
+    except HaltNotStored as exc:
+        logger.critical("/resume could not be stored — %s", exc)
+        await update.message.reply_text(
+            "⚠️ The resume was NOT stored (the database write failed): execution is still halted. "
+            "Send /resume again."
+        )
+        return
     logger.warning("Kill switch RELEASED via /resume (was: %s)", prior or "—")
     await update.message.reply_text(
         f"✅ Execution RESUMED (was halted: {prior or 'manual'}). "
