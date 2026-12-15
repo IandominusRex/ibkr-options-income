@@ -602,6 +602,20 @@ does not say whether research knows those names.
 
 ---
 
+## Built (2026-12-16 — full-system audit fixes, Section H: news failures are failures)
+
+**A CLI error reply is not an answer (Task 23, A8-F01).** `src/claude/parser.py::_unwrap_cli` returns None for an
+envelope with `is_error: true` (its `result` is the CLI's message, not the model's reply), so `_run_cli_outcome` reports
+`bad_envelope` and the news chain falls back to Ollama; the strategist review, the roll review and the EOD journal
+parsers read the same None as their existing "no review / no narrative" fallback. `news.explain.validated_call` no
+longer turns a reply with no JSON object into an all-defaults answer: it retries once with the problem shown, then
+fails. `TriageOutput.items`, `PictureDraft.stories` and `DigestReads.items` are required, so `{}` is a failure and
+only an explicit `[]` is "nothing found".
+
+**Restart.** Section H needs only the news service restarted.
+
+---
+
 ## Built (2026-12-08 — the weekly community ticker scan, report only)
 
 `src/community/` + `scripts/run_community.py` (`SETUP.md` §24, `ARCHITECTURE.md` `src/community/`).

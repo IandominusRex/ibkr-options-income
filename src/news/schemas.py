@@ -181,7 +181,7 @@ class DigestRead(BaseModel):
 
 
 class DigestReads(BaseModel):
-    items: list[DigestRead] = Field(default_factory=list, max_length=10)
+    items: list[DigestRead] = Field(max_length=10)  # required: a reply without it is a failure
 
 
 class TriageItem(BaseModel):
@@ -193,7 +193,7 @@ class TriageItem(BaseModel):
 
 
 class TriageOutput(BaseModel):
-    items: list[TriageItem] = Field(default_factory=list)
+    items: list[TriageItem]  # required: a reply without it is a failure, not []
 
 
 class PictureStoryDraft(BaseModel):
@@ -207,7 +207,7 @@ class PictureStoryDraft(BaseModel):
 
 
 class PictureDraft(BaseModel):
-    stories: list[PictureStoryDraft] = Field(default_factory=list, max_length=5)
+    stories: list[PictureStoryDraft] = Field(max_length=5)  # required, like items
 
 
 class DossierEventDraft(BaseModel):
