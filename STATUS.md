@@ -612,6 +612,13 @@ longer turns a reply with no JSON object into an all-defaults answer: it retries
 fails. `TriageOutput.items`, `PictureDraft.stories` and `DigestReads.items` are required, so `{}` is a failure and
 only an explicit `[]` is "nothing found".
 
+**Keep polling until a release's actual arrives (Task 24, A8-F02; R-17).** New key `news.sources.econ_pending_poll_seconds`
+(120, in `config/examples/news.yaml`; the private `news.yaml` falls back to the code default). `Collector.has_pending_actual(now,
+max_late_minutes)` (pure, one local read) is true while a released event that carries a number lacks its actual and is
+younger than `alerts.macro_max_late_minutes`; `NewsService._econ_interval` then polls at that interval instead of the
+hourly one, and falls back to the slow interval after the late window, so a release that never prints does not poll
+every two minutes forever. FOMC on 28 October and 9 December first showed up 221 minutes after release and was dropped.
+
 **Restart.** Section H needs only the news service restarted.
 
 ---

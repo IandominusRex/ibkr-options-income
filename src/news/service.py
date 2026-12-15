@@ -230,6 +230,10 @@ class NewsService:
         if self.collector.in_fast_econ_window(now):
             return float(s.econ_fast_poll_seconds)
         slow = float(s.econ_poll_minutes * 60)
+        if self.collector.has_pending_actual(now, self.ncfg.alerts.macro_max_late_minutes):
+            # A release still has no actual: keep asking until it arrives or is too late to alert
+            # (A8-F02: 2026-10-28 and 12-09 FOMC first showed up 221 minutes late, past the cap).
+            slow = min(slow, float(s.econ_pending_poll_seconds))
         until_window = self.collector.seconds_to_next_fast_window(now)
         return slow if until_window is None else min(slow, until_window)
 

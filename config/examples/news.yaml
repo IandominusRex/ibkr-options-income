@@ -32,6 +32,7 @@ sources:
   ticker_round_robin_minutes: 30
   econ_poll_minutes: 60
   econ_fast_poll_seconds: 30
+  econ_pending_poll_seconds: 120   # a released event still without its actual: poll this often until macro_max_late_minutes
   econ_fast_window_before_min: 2
   econ_fast_window_after_min: 10
   earnings_poll_hours: 6
