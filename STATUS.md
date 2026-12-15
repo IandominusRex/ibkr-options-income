@@ -510,6 +510,23 @@ stacked on `fix/audit-B`; not merged, not restarted.
   acts only when its own tap made the pending-to-approved move (`RepairTap.approved_now`). No repair proposal has ever
   been sent in production (0 rows), so nothing already live changes.
 
+## Built (2026-12-16 — full-system audit fixes, Section F: the cut breaker counts names)
+
+Plan Task 19 (A2-F01, A6-F01; ruling R-6, confirmed by the operator), built on `fix/audit-F` stacked on `fix/audit-C`;
+not merged, not restarted. **Section F needs `./ibkr restart`.**
+
+- **The daily breaker's unit is the name, not the strike (`src/notify/sender.py`).** Claude's cut breaker used to count
+  candidate ids, so one name re-proposed at four strikes and cut to zero each time tripped it, and the veto then went
+  off for every name for the rest of the day (the lot Claude rejected was sent). `_CutDay` now holds `reviewed_names`
+  (underlyings of the Claude-CLI-reviewed auto CSPs) and `zeroed_by_name` (underlying -> its zeroed candidate ids);
+  `_cut_may_apply` hands `cut_applies` the number of names other than the candidate's own with a zeroed candidate and
+  the number of reviewed names other than its own. Unchanged: the thresholds (`breaker_min` 4, `breaker_pct` 50), the
+  alert-once behaviour, a cut already counted not blocking itself, `regime_limits.cut_applies`, the rung and `apply_live`.
+- **State compatibility.** The `claude_cut_state` setting gains `reviewed_names`. A state saved by the old code the same
+  ET day (ids only) loads: each id maps to its underlying through today's `claude_cut` rows, any other id stands in as
+  its own name (the old count), so nothing raises and the breaker is never weaker than before on the upgrade day. A
+  state from another day resets as before; an unreadable record still means no cut applies.
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the

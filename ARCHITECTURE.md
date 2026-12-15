@@ -262,7 +262,8 @@ once an ET day; the approval service checks the blocks at start-up, alerts and s
 - **The single LLM exception.** Claude may lower, never raise, the contract count of an auto-opened
   opening CSP, through one clamped integer function (`regime_limits.claude_cut`): applied in paper,
   record-only in live until the operator switches `claude_cut.apply_live` on, with a daily circuit
-  breaker. A missing, malformed, out-of-range or Ollama-produced value means the deterministic size.
+  breaker (which counts distinct underlyings, not candidate ids: one name re-proposed at three strikes is one
+  decision; the sender's `_CutDay` keeps `reviewed_names` and `zeroed_by_name`). A missing, malformed, out-of-range or Ollama-produced value means the deterministic size.
   Every override is recorded (`sizing_actions`) for a human to read. Nothing else an LLM produces
   reaches a gate, a size, a strike, a price, an exit or a roll; this is the one exception the root
   `CLAUDE.md` core invariant now carries. **Since Mastermind B2 the same function has a second input, the Mastermind plan's cap
