@@ -510,6 +510,29 @@ stacked on `fix/audit-B`; not merged, not restarted.
   acts only when its own tap made the pending-to-approved move (`RepairTap.approved_now`). No repair proposal has ever
   been sent in production (0 rows), so nothing already live changes.
 
+## Built (2026-12-16 — full-system audit fixes, Section E: what Claude is told)
+
+Tasks 16-18 of `docs/superpowers/plans/2026-12-15-full-system-audit-fixes.md` (audit findings A5-F01 and
+O3-F08, A5-F02 and A6-F04, A5-F03 and A1-F03's warning). Prompt text and one fact block only: no gate, size,
+price or cut rule moved (R-8).
+
+- **Universe table (D-1).** `strategist.universe_context(names)` replaces the hand-typed `_UNIVERSE_CONTEXT`. It lists
+  only the names under review: their hand-written tier and risk prose (`_NAME_PROSE`, which states no membership; a
+  test pins that) and a membership line rendered from `effective_universe()` at build time (`in would_own` and
+  ACTIVELY_WHEELING or DIP-WATCH, `NOT in would_own: CC only`, or `membership unavailable`). The old table called ASTS
+  "CC ONLY" while the universe held it in `would_own`, and Claude cut two ASTS puts to zero on it. Adding or removing a
+  ticker no longer needs a strategist edit for membership (the CLAUDE.md doc-update row says so).
+- **Trial lots (D-2).** A `premium_trial` candidate gets its own `F7` naming the waived fair-value floor and IV/RV
+  minimum instead of "passed ... fair value, IV". Whether the cut applies to trial lots is unchanged (R-8: Stage 4).
+- **Stale market state (D-4).** `market_state.build_market_block`: a regime record taken before the close of the newest
+  session the block shows is dated in its line and named `regime record (stale)` in the note; every `rv_iv.*` line
+  prints its stored IV's date, and when that IV is more than one session older than the newest close the ratio is left
+  out and the note names `<SYM> implied vol (stale)`. (Why IV history stopped on 2026-12-09 is Task 25's.)
+- **Operator:** needs `./ibkr restart` (trading service and the Mastermind run pick it up). `PROMPT_VERSION` is now
+  `2026-12-16.1` and `market_state.py` is in `fact_context.CONTEXT_MODULES`, so **merging this section opens a new B1
+  measurement window and a new `plan_cap` window (R-7)**: merge Sections E's three commits as one change and record the
+  merge date in the plan's Progress log. The pre-registration files are untouched (a change there is a new version file).
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the
