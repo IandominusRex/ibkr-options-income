@@ -40,6 +40,7 @@ order machinery runs, so it stays clear of "the fence" around the deterministic 
 from __future__ import annotations
 
 import logging
+import math
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -157,8 +158,25 @@ def _position_key(p: PositionSnapshot) -> tuple:
     return (p.sec_type, p.symbol, p.right, p.strike, p.expiry)
 
 
-def _closing_fills_today() -> dict[str, float]:
-    """``close:`` candidate id → volume-weighted buy-back price of today's buy-to-close fills."""
+# A contract as the breaker keys it: (underlying, expiry, strike, right letter).
+_ContractKey = tuple[str, date, float, str]
+
+
+def _contract_key(underlying: str, expiry: date, strike: float, right: str) -> _ContractKey:
+    return (underlying, expiry, round(float(strike), 3), right[:1].upper())
+
+
+def _closing_fills_today() -> dict[_ContractKey, tuple[float, float]]:
+    """Contract → ``(contracts bought back, volume-weighted price)`` from today's BUY fills.
+
+    ``close_short_position`` files its BUY under the **open short's** candidate id and keeps the
+    synthetic ``close:`` id only on the ``OrderRow``, so the fill is found through the candidate's
+    contract (audit 2026-12-15, A4-F02). A fill that still carries a ``close:`` id (a short the
+    system never sold, or a row written before the fix) is read from the id's own contract.
+    """
+    from src.execution.reconciliation import _parse_close_id
+    from src.storage.models import CandidateRow
+
     start, end = _et_day_window_utc()
     with session_scope() as s:
         rows = s.execute(
@@ -166,27 +184,55 @@ def _closing_fills_today() -> dict[str, float]:
                 FillRow.filled_at >= start,
                 FillRow.filled_at < end,
                 FillRow.action == "BUY",
-                FillRow.candidate_id.like("close:%"),
             )
         ).all()
-    qty: dict[str, float] = {}
-    notional: dict[str, float] = {}
+        cand_ids = {cid for cid, _, _ in rows if cid}
+        contracts: dict[str, _ContractKey] = {}
+        if cand_ids:
+            for cid, und, right, strike, expiry in s.execute(
+                select(
+                    CandidateRow.candidate_id,
+                    CandidateRow.underlying,
+                    CandidateRow.right,
+                    CandidateRow.strike,
+                    CandidateRow.expiry,
+                ).where(CandidateRow.candidate_id.in_(cand_ids))
+            ).all():
+                contracts[cid] = _contract_key(und, expiry, strike, right)
+    qty: dict[_ContractKey, float] = {}
+    notional: dict[_ContractKey, float] = {}
     for cid, q, px in rows:
-        qty[cid] = qty.get(cid, 0.0) + q
-        notional[cid] = notional.get(cid, 0.0) + q * px
-    return {cid: notional[cid] / q for cid, q in qty.items() if q > 0}
+        key = contracts.get(cid)
+        if key is None:
+            parsed = _parse_close_id(cid or "")
+            if parsed is None:
+                continue  # not an option buy-back (a stock order, an orphan): neutral
+            und, expiry, strike, right = parsed
+            key = _contract_key(und, expiry, strike, right)
+        qty[key] = qty.get(key, 0.0) + q
+        notional[key] = notional.get(key, 0.0) + q * px
+    return {key: (q, notional[key] / q) for key, q in qty.items() if q > 0}
+
+
+def _kept_fraction(before: PositionSnapshot, now: PositionSnapshot) -> float:
+    """The share of the baseline holding still held now, in ``[0, 1]`` (a holding that grew, or
+    flipped side, keeps all of it or none of it: only a reduction is a part-close)."""
+    if not before.position or before.position * now.position <= 0:
+        return 0.0
+    return max(0.0, min(1.0, now.position / before.position))
 
 
 def _mark_delta(positions: list[PositionSnapshot]) -> float | None:
     """Today's change in the book's value against the prior EOD snapshot (negative = loss).
 
-    Like-for-like: a holding in both snapshots contributes the change in its unrealized P&L;
-    one opened today contributes its whole unrealized P&L. One that is gone contributes its
-    move from the snapshot mark to today's buy-to-close fill when a ``close:`` fill is on file —
-    the realized part the old sum threw away, which made a profit-take close read as a loss
-    (its unrealized left the sum) and a loss exit read as relief. A holding that vanished with
-    no ``close:`` fill (a roll, an assignment, an expiry, a manual trade) contributes nothing:
-    unknown is neutral, never a guessed loss or gain. ``None`` when there is no baseline yet.
+    Like-for-like: a holding in both snapshots contributes the change in its unrealized P&L on the
+    part still held (``now - before x kept``, so a part-close does not read as a gain); one opened
+    today contributes its whole unrealized P&L. The part bought back today contributes its move
+    from the snapshot mark to the buy-to-close fill, found through ``_closing_fills_today`` (the
+    realized part the old sum threw away, which made a profit-take close read as a loss and a loss
+    exit as relief). A holding that vanished with no buy-back on file (a roll, an assignment, an
+    expiry, a manual trade) contributes nothing: unknown is neutral, never a guessed loss or gain.
+    ``None`` when there is no baseline yet.
     """
     baseline = load_latest_position_snapshot(before=today_et())
     if not baseline:
@@ -198,21 +244,53 @@ def _mark_delta(positions: list[PositionSnapshot]) -> float | None:
     delta = 0.0
     for key, p in now.items():
         b = before.get(key)
-        delta += (p.unrealized_pnl or 0.0) - ((b.unrealized_pnl or 0.0) if b else 0.0)
-    gone = [b for key, b in before.items() if key not in now]
-    if gone:
-        from src.execution.position_manager import close_candidate_id
-
+        if b is None:
+            delta += p.unrealized_pnl or 0.0
+        else:
+            delta += (p.unrealized_pnl or 0.0) - (b.unrealized_pnl or 0.0) * _kept_fraction(b, p)
+    closed = [
+        b
+        for key, b in before.items()
+        if b.sec_type == "OPT"
+        and b.market_price is not None
+        and b.expiry is not None
+        and b.strike is not None
+        and b.right is not None
+        and (key not in now or abs(now[key].position) < abs(b.position))
+    ]
+    if closed:
         fills = _closing_fills_today()
-        for b in gone:
-            if b.sec_type != "OPT" or b.market_price is None or b.expiry is None:
+        for b in closed:
+            assert b.market_price is not None and b.expiry is not None
+            assert b.strike is not None and b.right is not None
+            hit = fills.get(
+                _contract_key(b.underlying or b.symbol, b.expiry, b.strike, b.right.value)
+            )
+            if hit is None:
                 continue
-            if b.strike is None or b.right is None:
-                continue
-            fill = fills.get(close_candidate_id(b))
-            if fill is not None:
-                delta += (fill - b.market_price) * b.position * 100.0
+            fill_qty, fill_px = hit
+            held = now.get(_position_key(b))
+            gone = abs(b.position) - (
+                min(abs(held.position), abs(b.position))
+                if held and held.position * b.position > 0
+                else 0.0
+            )
+            bought = min(fill_qty, gone)
+            delta += (fill_px - b.market_price) * math.copysign(bought, b.position) * 100.0
     return delta
+
+
+def _stale_baseline_note() -> str:
+    """``"; measured from the YYYY-MM-DD snapshot"`` when the daily leg's baseline is older than the
+    previous session (a missed EOD, audit O2-F04), else an empty string."""
+    from src.common.market_hours import previous_session
+    from src.storage.positions import latest_position_snapshot_date
+
+    day = today_et()
+    base = latest_position_snapshot_date(before=day) or latest_position_snapshot_date()
+    if base is None or base >= previous_session(day):
+        return ""
+    return f"; measured from the {base.isoformat()} snapshot, not the last session"
 
 
 def _signed_usd(x: float) -> str:
@@ -344,7 +422,7 @@ def evaluate_breakers(positions: list[PositionSnapshot], net_liquidation: float)
             reason = (
                 f"Daily mark-to-market loss ${loss:,.0f} "
                 f"(wheel {_signed_usd(wheel)}, spreads {_signed_usd(spreads)}, "
-                f"hedge {_signed_usd(hedge)})"
+                f"hedge {_signed_usd(hedge)}){_stale_baseline_note()}"
             )
 
     raw = _drawdown_raw(net_liquidation)

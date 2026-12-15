@@ -49,3 +49,23 @@ def load_latest_position_snapshot(before: date | None = None) -> list[PositionSn
         log.exception("load_latest_position_snapshot failed")
         return []
     return [PositionSnapshot.model_validate(p) for p in payload]
+
+
+def latest_position_snapshot_date(before: date | None = None) -> date | None:
+    """The date of the snapshot ``load_latest_position_snapshot(before)`` would return, or None.
+
+    Lets the daily-loss breaker say which snapshot it measured from (audit 2026-12-15, O2-F04):
+    after a missed EOD the newest stored snapshot is several sessions old.
+    """
+    try:
+        with session_scope() as s:
+            stmt = select(PositionSnapshotRow.snapshot_date).order_by(
+                PositionSnapshotRow.snapshot_date.desc()
+            )
+            if before is not None:
+                stmt = stmt.where(PositionSnapshotRow.snapshot_date < before)
+            found = s.execute(stmt.limit(1)).scalar_one_or_none()
+    except Exception:
+        log.exception("latest_position_snapshot_date failed")
+        return None
+    return found

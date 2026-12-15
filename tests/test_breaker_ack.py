@@ -180,37 +180,61 @@ def _short_put(unrealized: float = -500.0) -> PositionSnapshot:
     )
 
 
-def _close_fill(price: float, qty: float = 10) -> None:
+async def _close_fill(monkeypatch, price: float, qty: float = 10) -> None:
+    """Close the short through ``close_short_position``, as production does: the BUY is filed under
+    the candidate that sold the contract, never under a synthetic ``close:`` id (audit A4-F02)."""
+    from src.common.schemas import CloseReason
+    from src.execution.position_manager import close_short_position
     from src.storage.db import session_scope
+    from src.storage.models import CandidateRow
+    from tests.test_position_manager import _make_close_ib, _mock_cfg
 
+    pos = _short_put()
     with session_scope() as s:
+        s.add(
+            CandidateRow(
+                candidate_id="cand-tqqq-78p",
+                run_id="r1",
+                strategy="csp",
+                underlying="TQQQ",
+                right="P",
+                strike=78.0,
+                expiry=date(2026, 10, 16),
+                payload={},
+            )
+        )
         s.add(
             FillRow(
                 order_id=1,
-                candidate_id="close:TQQQ:20261016:78:P",
-                action="BUY",
+                candidate_id="cand-tqqq-78p",
+                action="SELL",
                 filled_qty=qty,
-                avg_price=price,
-                filled_at=datetime.now(UTC),
+                avg_price=1.22,
             )
         )
+    _mock_cfg(monkeypatch)
+    ib = _make_close_ib(filled=True, fill_qty=qty, avg_price=price)
+    result = await close_short_position(
+        ib, pos, bid=price - 0.01, ask=price + 0.01, reason=CloseReason.LOSS_EXIT
+    )
+    assert result.status == "filled"
 
 
-def test_a_loss_exit_close_counts_as_the_loss_it_realized() -> None:
+async def test_a_loss_exit_close_counts_as_the_loss_it_realized(monkeypatch) -> None:
     from src.execution.circuit_breakers import _mark_delta
 
     _baseline(_short_put())
-    _close_fill(2.80)  # bought back $1.30 over the EOD mark, ten contracts
+    await _close_fill(monkeypatch, 2.80)  # bought back $1.30 over the EOD mark, ten contracts
     assert _mark_delta([]) == pytest.approx(-1_300.0)
 
 
-def test_a_profit_take_close_is_not_read_as_a_loss() -> None:
+async def test_a_profit_take_close_is_not_read_as_a_loss(monkeypatch) -> None:
     """The old sum dropped the closed short's unrealized from the book and read a winner as a
     loss of exactly that much."""
     from src.execution.circuit_breakers import _mark_delta
 
     _baseline(_short_put(unrealized=+800.0))
-    _close_fill(0.50)
+    await _close_fill(monkeypatch, 0.50)
     assert _mark_delta([]) == pytest.approx(+1_000.0)
 
 

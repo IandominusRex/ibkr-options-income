@@ -422,6 +422,24 @@ A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit
   `working` (detail `cancel not confirmed…`) and a lagging fill list is left to `resolve_working` until the broker
   confirms the order over.
 
+## Built (2026-12-15 — full-system audit fixes, Section B: the breaker sees closes; a partial close can finish)
+
+Plan Tasks 7-8 (A4-F02, O2-F04; A4-F03, A3-F08, A11-F03, O1-F03), built on `fix/audit-B`, stacked on `fix/audit-A`; not
+merged, not restarted.
+
+- **Task 7 — the daily leg counts realised closes (`circuit_breakers._closing_fills_today`, `_mark_delta`).** A close's
+  BUY fill is filed under the open short's candidate id (the synthetic `close:` id stays on the `OrderRow`), so the
+  `close:` filter found no production close and a loss exit, a manual close or a capital release could never push the 3%
+  line (the drawdown leg, which reads net liquidation, still saw it). The fills are now found through the candidate's
+  contract (a `close:` id on a fill, for a short the system never sold, is read from the id), keyed by contract. A
+  holding still held but reduced contributes `unrealised now - baseline x share kept` and the part bought back
+  contributes `(fill - baseline mark) x contracts bought back`, so a part-close reads as the loss or gain it realised
+  and not as a gain. O2-F04: after a missed EOD the baseline can be several sessions old; the halt reason now ends
+  `; measured from the YYYY-MM-DD snapshot, not the last session` when the baseline is older than the previous
+  session (`storage.positions.latest_position_snapshot_date`). *Not changed:* the baseline is still the EOD
+  position snapshot (the spec's alternative, the monitor's last portfolio snapshot, is not built); a roll's buy
+  leg and an assignment stay neutral unless a BUY fill is on file.
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the
