@@ -160,3 +160,36 @@ def test_the_stored_model_is_the_backends(tmp_path, monkeypatch) -> None:
     with session_scope() as s:
         rows = {r.candidate_id: r.model for r in s.execute(select(ClaudeReviewRow)).scalars()}
     assert rows == {"c-1": "claude-sonnet-5-5", "c-2": "ollama:qwen3.5:4b"}
+
+
+def _f7(**update: object) -> str:
+    cand = _candidate().model_copy(update=update)
+    prompt = strat.build_prompt([cand], _make_account())
+    return next(ln for ln in prompt.splitlines() if ln.strip().startswith("F7"))
+
+
+def test_a_trial_lot_is_labelled_and_f7_names_the_waived_gates() -> None:
+    plain = _f7()
+    assert "fair value, IV" in plain and "premium trial" not in plain
+    f7 = _f7(premium_trial=True)
+    assert "fair value, IV" not in f7
+    assert "premium trial" in f7
+    assert "fair-value floor" in f7 and "IV/RV" in f7
+    assert "waived" in f7
+    # it only tells Claude what happened: nothing about the cut or the size
+    assert "cut" not in f7.lower() and "max_contracts" not in f7
+
+
+def test_a_bottoming_lot_keeps_its_own_f7() -> None:
+    from src.common.schemas import SizingNote
+
+    note = SizingNote(
+        pre_regime_contracts=1,
+        regime="normal",
+        regime_index="SPY",
+        per_trade_cap=1,
+        budget_multiplier=1.0,
+        vrp_waived=True,
+    )
+    f7 = _f7(sizing=note)
+    assert "bottoming signal" in f7 and "premium trial" not in f7

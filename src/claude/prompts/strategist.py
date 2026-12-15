@@ -469,7 +469,25 @@ def _candidate_facts(
         facts.append(f"F6 IV/RV {c.iv_rv_ratio:.2f} → {note}")
 
     if gate_passed:
-        if c.sizing is not None and c.sizing.vrp_waived:
+        if c.premium_trial:
+            # A premium-trial lot (paper; ``premium_trial:`` in risk_limits.yaml; audit D-2): a
+            # deliberate one-lot put the Rules Engine let through although its credit is under the
+            # fair-value floor and/or its IV/RV ratio under the minimum. F7 must not claim those
+            # gates passed (F4 and F6 show otherwise). It says what was waived and nothing about
+            # the size or the cut (R-8): it only tells the truth.
+            facts.append(
+                "F7 This is a premium trial lot: it passed the other deterministic gates (delta, liquidity, "
+                "earnings blackout, concentration); the premium trial waived the fair-value floor and "
+                "the IV/RV minimum on purpose for this small trial lot, so a credit under the floor "
+                "(F4) or a low IV/RV (F6) is how a trial lot is meant to look, not a rule "
+                "breach"
+                + (
+                    "; it also opened on a bottoming signal"
+                    if c.sizing is not None and c.sizing.vrp_waived
+                    else ""
+                )
+            )
+        elif c.sizing is not None and c.sizing.vrp_waived:
             # A name-level bottoming-signal lot is exempt from the fair-value floor (and only
             # that): F4 shows the credit is under it, so F7 must not claim the floor was met.
             facts.append(
