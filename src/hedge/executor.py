@@ -16,7 +16,10 @@
    to close; a BAG combo for a vertical), chased with ``reprice_limit`` toward the ask, never above
    the approved debit x 1.05 (a sale toward the bid, never below the approved credit x 0.95);
 6. after ``execution.fill_timeout_minutes`` it is cancelled. What filled stands (``partial``) and is
-   written to ``hedge_fills``. A cancel the broker has not confirmed is **not** recorded as
+   written to ``hedge_fills``. A not-completely-filled order is never recorded cancelled on
+   ib_async's word (a refused chase step also reads Cancelled while the order is live, audit
+   2026-12-15 A4-F04): ``src/ibkr/order_state.py::settle_terminal`` cancels what is working and asks
+   the broker's open orders. A cancel the broker has not confirmed is **not** recorded as
    cancelled: the row stays ``working`` (no second order goes out on that position) and
    ``resolve_working`` books any late fill from the broker's executions on a later cycle (the
    Nov 10 spreads lesson).
@@ -40,6 +43,7 @@ from src.common.config import get_config, get_hedge_cfg
 from src.common.schemas import HedgeCandidate, HedgeLeg, RiskVerdict, Verdict
 from src.hedge import store
 from src.ibkr.market_data import req_fresh_mkt_data
+from src.ibkr.order_state import Settled, settle_terminal
 
 log = logging.getLogger(__name__)
 _ET = ZoneInfo("America/New_York")
@@ -329,7 +333,7 @@ async def execute_hedge(
             store.update_order(
                 order_id, ib_order_id=int(getattr(trade.order, "orderId", 0) or 0) or None
             )
-            await _work(
+            settled = await _work(
                 ib,
                 trade,
                 contract,
@@ -342,7 +346,15 @@ async def execute_hedge(
                 approved=abs(cand.debit),
                 max_debit=max_debit,
             )
-            return _record(trade, fresh, order_id, result)
+            return _record(
+                trade,
+                fresh,
+                order_id,
+                result,
+                # complete fill: the library's word; otherwise the broker's (settle_terminal)
+                over=bool(trade.isDone()) if settled is None else settled.confirmed_done,
+                detail=None if settled is None or settled.confirmed_done else settled.detail,
+            )
         except Exception:
             log.exception("hedge order %s: error after placement", cand.order_ref)
             # IBKR holds the order: never mark it rejected (a second order could double it).
@@ -379,9 +391,11 @@ async def _work(
     *,
     approved: float,
     max_debit: float | None = None,
-) -> None:
-    """Wait for the fill, chasing within the ceiling (a buy) or the floor (a sale); cancel at the
-    timeout and wait *cancel_confirm* for the broker to confirm it."""
+) -> Settled | None:
+    """Wait for the fill, chasing within the ceiling (a buy) or the floor (a sale); at the timeout
+    (or when the library says the order is over) hand it to ``settle_terminal``, which cancels what
+    is working and asks the broker (*cancel_confirm* seconds for the library, then the broker's
+    open orders). Returns what the broker said, or None when the order filled completely."""
     ex = get_config().execution
     wait = timeout if timeout is not None else ex.fill_timeout_minutes * 60
     loop = asyncio.get_running_loop()
@@ -427,16 +441,26 @@ async def _work(
             if new is not None:
                 order.lmtPrice = new
                 ib.placeOrder(contract, order)  # modify the working order in place
-    if not trade.isDone():
-        ib.cancelOrder(trade.order)
-        confirm = loop.time() + cancel_confirm
-        while not trade.isDone() and loop.time() < confirm:
-            await asyncio.sleep(0.5)
+    if float(getattr(trade.orderStatus, "filled", 0.0) or 0.0) >= cand.contracts - 1e-9:
+        return None
+    return await settle_terminal(ib, trade, cancel_wait_s=cancel_confirm)
 
 
 def _record(
-    trade: Any, cand: HedgeCandidate, order_id: int, result: HedgeOrderResult
+    trade: Any,
+    cand: HedgeCandidate,
+    order_id: int,
+    result: HedgeOrderResult,
+    *,
+    over: bool | None = None,
+    detail: str | None = None,
 ) -> HedgeOrderResult:
+    """Write the order row from the trade. *over* is whether the order has ended: the library's
+    word for a complete fill, the broker's (``settle_terminal``) otherwise. When it is False the
+    row stays ``working`` whatever the library's status says, and a lagging fill list is left to
+    ``resolve_working``. *detail* is what settle said about an unconfirmed cancel."""
+    if over is None:
+        over = bool(trade.isDone())
     filled = float(getattr(trade.orderStatus, "filled", 0.0) or 0.0)
     avg = float(getattr(trade.orderStatus, "avgFillPrice", 0.0) or 0.0) or None
     result.filled, result.avg_price = filled, avg
@@ -452,7 +476,7 @@ def _record(
             known=store.fill_exec_ids(order_id),
         )
         short = filled - store.order_booked_qty(order_id)
-        if short > 1e-9 and trade.isDone():
+        if short > 1e-9 and over:
             # the order is over and the trade's fill list lags its status: book the rest once, at
             # the average price. A still-working order is left to resolve_working (by execId).
             store.record_fill(
@@ -465,11 +489,13 @@ def _record(
     if filled >= cand.contracts - 1e-9:
         state, result.status = "filled", "filled"
         detail = f"filled {filled:g} @ {avg or 0:.2f}"
-    elif not trade.isDone():
+    elif not over:
         # The broker never confirmed the cancel: the DAY order may still fill. The row stays
         # working (no second order on this position) until resolve_working settles it.
         state, result.status = "working", "working"
-        detail = "cancel not confirmed; resolved from the broker's executions later"
+        detail = (
+            detail or "cancel not confirmed"
+        ) + "; resolved from the broker's executions later"
     elif filled > 0:
         state, result.status = "partial", "partial"
         detail = f"part-filled {filled:g} of {cand.contracts} @ {avg or 0:.2f}; the rest cancelled"

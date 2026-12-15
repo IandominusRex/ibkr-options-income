@@ -137,6 +137,11 @@ class FakeIB:
         self.cancelled = 0
         self.trade: FakeTrade | None = None
         self.wrapper = SimpleNamespace(tickers={}, ticker2ReqId={"mktData": {}})
+        # A refused modification (audit 2026-12-15, A4-F04): the library reads the trade done
+        # (Cancelled) while the broker still holds the order.
+        self.refuse_modify = False
+        self.hidden_live = False
+        self.cancel_kills_hidden = True
 
     async def qualifyContractsAsync(self, *contracts: Any) -> list[Any]:
         for c in contracts:
@@ -166,6 +171,9 @@ class FakeIB:
             self.trade = FakeTrade(order, self.fill, done_on_cancel=self.done_on_cancel)
             self.trade.done = self.fill > 0 and self.fill >= order.totalQuantity
             self.trade.fills = list(self.trade_fills)
+        elif self.refuse_modify:
+            self.trade.done = True
+            self.hidden_live = True
         return self.trade
 
     def cancelOrder(self, order: Any) -> None:
@@ -173,6 +181,14 @@ class FakeIB:
         assert self.trade is not None
         if self.trade.done_on_cancel:
             self.trade.done = True
+            if self.cancel_kills_hidden:
+                self.hidden_live = False
+
+    async def reqOpenOrdersAsync(self) -> list[Any]:
+        """The broker's open orders: the trade while it is working, or while the broker holds it
+        though the library has already called it done."""
+        t = self.trade
+        return [t] if t is not None and (not t.isDone() or self.hidden_live) else []
 
 
 async def passing_gate(c: HedgeCandidate) -> RiskVerdict:
@@ -478,3 +494,52 @@ async def test_an_opening_limit_that_rounds_above_the_cap_is_lowered(hedge_db) -
     c = cand(debit=3.03, max_loss=606.0).model_copy(update={"legs": [leg(bid=3.01, ask=3.05)]})
     await _execute(ib, c, max_debit=3.04)
     assert ib.prices[0] <= 3.04 + 1e-9
+
+
+# --------------------------------------------------------------------------- #
+# Audit 2026-12-15, Task 4 (A4-F04) — a refused chase step is not a cancel
+# --------------------------------------------------------------------------- #
+async def test_a_rejected_chase_is_recorded_working(hedge_db, monkeypatch) -> None:
+    """The chase's modification is refused: the library says done while the broker holds the
+    order and a real cancel does not end it. The row must read ``working`` so no second order goes
+    out on the position (it used to read ``cancelled``)."""
+    import src.storage.db as dbmod
+    from src.storage.models import HedgeOrderRow
+
+    _chasing(monkeypatch)
+    ib = PricedIB(fill=0.0)
+    ib.refuse_modify = True
+    ib.cancel_kills_hidden = False
+    res = await _execute(ib, cand())
+    assert res.status == "working"
+    assert ib.cancelled >= 1  # a real cancel went out once the broker was seen to hold it
+    with dbmod.session_scope() as s:
+        row = s.query(HedgeOrderRow).one()
+        assert row.state == "working" and row.detail.startswith("cancel not confirmed")
+
+
+async def test_a_rejected_chase_the_broker_then_cancels_is_cancelled(hedge_db, monkeypatch) -> None:
+    import src.storage.db as dbmod
+    from src.storage.models import HedgeOrderRow
+
+    _chasing(monkeypatch)
+    ib = PricedIB(fill=0.0)
+    ib.refuse_modify = True
+    ib.cancel_kills_hidden = True
+    res = await _execute(ib, cand())
+    assert res.status == "cancelled" and ib.cancelled >= 1
+    with dbmod.session_scope() as s:
+        assert s.query(HedgeOrderRow).one().state == "cancelled"
+
+
+async def test_an_unconfirmed_cancel_does_not_book_a_lagging_fill_as_final(hedge_db) -> None:
+    """The fill list lags the status only once the order is over; while the cancel is unconfirmed
+    the rest is left to ``resolve_working`` (by execId), not booked here at the average price."""
+    import src.storage.db as dbmod
+    from src.storage.models import HedgeFillRow
+
+    ib = FakeIB(fill=1.0, done_on_cancel=False)
+    res = await run(ib, cand())
+    assert res.status == "working" and res.filled == 1.0
+    with dbmod.session_scope() as s:
+        assert s.query(HedgeFillRow).count() == 0

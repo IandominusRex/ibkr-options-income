@@ -107,6 +107,11 @@ class FakeIB:
         self.drop_after: int | None = None  # raise ConnectionError on this many-th send
         self.report_sign = 1.0  # -1 makes IBKR report a credit as a positive average
         self.commission_each: float | None = None  # None: 0.65 per contract per leg
+        # A refused modification (audit 2026-12-15, A4-F01): from the send after this many, the
+        # library reads the trade Cancelled while the broker still holds the order.
+        self.reject_modify_after: int | None = None
+        self.hidden_live = False  # the broker lists the order though the library says it is done
+        self.cancel_kills_hidden = True  # a real cancel ends the order the broker still holds
 
     def placeOrder(self, contract, order):
         if self.drop_after is not None and len(self.placed) >= self.drop_after:
@@ -115,6 +120,10 @@ class FakeIB:
         if self.trade is None:
             order.permId, order.orderId = 9001, 7
             self.trade = FakeTrade(order)
+        if self.reject_modify_after is not None and len(self.placed) > self.reject_modify_after:
+            self.trade.orderStatus.status = "Cancelled"
+            self.hidden_live = True
+            return self.trade
         if self.fill_at is not None and abs(order.lmtPrice - self.fill_at) < 1e-9:
             qty = self.fill_qty or int(order.totalQuantity)
             self.trade.orderStatus.filled = qty
@@ -143,6 +152,14 @@ class FakeIB:
         assert self.trade is not None
         if not self.ignore_cancel:
             self.trade.orderStatus.status = "Cancelled"
+            if self.cancel_kills_hidden:
+                self.hidden_live = False
+
+    async def reqOpenOrdersAsync(self) -> list[FakeTrade]:
+        """The broker's open orders: the trade while it is working, or while the broker holds it
+        though the library has already called it Cancelled."""
+        t = self.trade
+        return [t] if t is not None and (not t.isDone() or self.hidden_live) else []
 
 
 def approve(fresh: SpreadCandidate) -> SpreadVerdict:
@@ -239,13 +256,9 @@ async def test_an_unconfirmed_cancel_is_reported_unresolved() -> None:
     ib = FakeIB(fill_at=None)
     ib.ignore_cancel = True
     fresh = [q(679, 0.80, 0.86, 111), q(674, 0.20, 0.24, 222)]
-    ex = SpreadExecutor(ib, FakeBroker(fresh), PAPER, now=lambda: NOW, poll_seconds=0.01)
-    ex_wait = ex._wait_done
-
-    async def short_wait(trade, seconds):
-        return await ex_wait(trade, min(seconds, 0.05))
-
-    ex._wait_done = short_wait  # type: ignore[method-assign]
+    ex = SpreadExecutor(
+        ib, FakeBroker(fresh), PAPER, now=lambda: NOW, poll_seconds=0.01, cancel_wait_seconds=0.05
+    )
     r = await ex.open(cand(), 1, approve)
     assert ib.cancelled and r.filled_qty == 0 and r.reason == "cancel_unconfirmed"
 
@@ -354,13 +367,9 @@ async def test_the_bag_level_execution_never_holds_up_the_commission() -> None:
 async def test_an_unresolved_order_reports_its_late_fills_until_done() -> None:
     ib = FakeIB(fill_at=None)
     ib.ignore_cancel = True
-    ex = SpreadExecutor(ib, FakeBroker([]), PAPER, now=lambda: NOW, poll_seconds=0.01)
-    ex_wait = ex._wait_done
-
-    async def short_wait(trade, seconds):
-        return await ex_wait(trade, min(seconds, 0.05))
-
-    ex._wait_done = short_wait  # type: ignore[method-assign]
+    ex = SpreadExecutor(
+        ib, FakeBroker([]), PAPER, now=lambda: NOW, poll_seconds=0.01, cancel_wait_seconds=0.05
+    )
     r = await ex.close(position(3), q(679, 0.38, 0.42, 111), q(674, 0.08, 0.12, 222), urgent=False)
     assert r.reason == "cancel_unconfirmed" and r.filled_qty == 0
     assert ex.late_fills() == []  # nothing new yet, still live
@@ -382,3 +391,74 @@ async def test_a_resolved_order_is_not_watched() -> None:
     ex = SpreadExecutor(ib, FakeBroker(fresh), PAPER, now=lambda: NOW, poll_seconds=0.01)
     await ex.open(cand(), 1, approve)
     assert ex.late_fills() == []
+
+
+# --------------------------------------------------------------------------- #
+# Audit 2026-12-15, Task 4 (A4-F01) — a refused ladder step is not a cancel
+# --------------------------------------------------------------------------- #
+def _executor(ib: FakeIB, quotes: list[ChainOption] | None = None) -> SpreadExecutor:
+    fresh = quotes or [q(679, 0.80, 0.86, 111), q(674, 0.20, 0.24, 222)]
+    return SpreadExecutor(
+        ib, FakeBroker(fresh), PAPER, now=lambda: NOW, poll_seconds=0.01, cancel_wait_seconds=0.05
+    )
+
+
+async def test_a_rejected_ladder_step_is_watched_not_reported_unfilled() -> None:
+    """The ladder's re-price is refused: ib_async reads the trade Cancelled while the broker still
+    holds the combo, and a real cancel does not end it either. The order must come back
+    unresolved and watched (the service blocks entries), never as a plain ``not_filled`` that lets
+    the next tick send a second spread."""
+    ib = FakeIB(fill_at=None)
+    ib.reject_modify_after = 1  # the first modification is refused
+    ib.cancel_kills_hidden = False
+    ex = _executor(ib)
+    r = await ex.open(cand(), 1, approve)
+    assert r.filled_qty == 0 and r.reason == "modify_rejected_live"
+    assert "modify_rejected_live" in __import__("src.spreads.executor", fromlist=["x"]).UNRESOLVED
+    assert ib.cancelled  # a real cancel was sent once the broker was seen to hold the order
+    assert r.order_ref in ex._watch
+    # the library still says Cancelled, but the broker holds it: the watch is not dropped
+    assert ex.late_fills() == [] and r.order_ref in ex._watch
+    assert ib.trade is not None
+    ib.trade.orderStatus.filled, ib.trade.orderStatus.avgFillPrice = 1, 0.55
+    (f,) = ex.late_fills()  # a fill that lands later is still booked
+    assert f.filled_qty == 1 and f.price == pytest.approx(0.55) and not f.done
+    ib.trade.orderStatus.status = "Filled"
+    (g,) = ex.late_fills()
+    assert g.filled_qty == 0 and g.done
+    assert ex.late_fills() == []
+
+
+async def test_a_rejected_ladder_step_the_broker_then_cancels_is_a_plain_not_filled() -> None:
+    """Same refusal, but the broker ends the order on the real cancel: confirmed gone, so the
+    result is the ordinary ``not_filled`` and nothing is watched."""
+    ib = FakeIB(fill_at=None)
+    ib.reject_modify_after = 1
+    ib.cancel_kills_hidden = True
+    ex = _executor(ib)
+    r = await ex.open(cand(), 1, approve)
+    assert r.filled_qty == 0 and r.reason == "not_filled"
+    assert ib.cancelled and ex._watch == {}
+
+
+async def test_a_part_fill_then_a_rejected_ladder_step_keeps_the_fill_and_stays_unresolved() -> (
+    None
+):
+    ib = FakeIB(fill_at=-0.61, fill_qty=1)
+    ib.reject_modify_after = 1
+    ib.cancel_kills_hidden = False
+    ex = _executor(ib)
+    r = await ex.open(cand(), 2, approve)
+    assert r.filled_qty == 1 and r.price == pytest.approx(0.61)
+    assert r.reason == "modify_rejected_live" and r.order_ref in ex._watch
+
+
+async def test_a_close_whose_step_is_refused_is_unresolved_too() -> None:
+    ib = FakeIB(fill_at=None)
+    ib.reject_modify_after = 1
+    ib.cancel_kills_hidden = False
+    ex = SpreadExecutor(
+        ib, FakeBroker([]), PAPER, now=lambda: NOW, poll_seconds=0.01, cancel_wait_seconds=0.05
+    )
+    r = await ex.close(position(2), q(679, 0.38, 0.42, 111), q(674, 0.08, 0.12, 222), urgent=False)
+    assert r.filled_qty == 0 and r.reason == "modify_rejected_live"

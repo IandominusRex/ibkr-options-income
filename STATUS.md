@@ -384,6 +384,17 @@ A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit
   re-checks `trade.isDone()` after the awaited requote (A3-F02; the roll's walk has no await between its check
   and the modify). An exception after `placeOrder` keeps a roll `submitted` with the broker's order id (the close
   already did); only an exception before placement reads `rejected`.
+- **Task 4 — the spreads and hedge executors (`src/spreads/executor.py::_work`, `src/hedge/executor.py::_work` / `_record`).**
+  Same rule. A ladder step (spreads) or chase step (hedge) that the broker refuses reads Cancelled in ib_async while
+  the combo is live; both executors used to report it as a plain cancel (A4-F01, A4-F04), so the spreads service
+  could send a second spread and the hedge manager a second order on the same position. Each now hands a
+  not-completely-filled order to `settle_terminal`. Spreads: confirmed gone is the ordinary `not_filled` / part
+  fill; still listed (or unreadable) is the new `UNRESOLVED` reason `modify_rejected_live` when the library had
+  already read the order done, else `cancel_unconfirmed`, with the existing block on entries and the alert; its
+  watch keeps booking a later fill although ib_async reads the trade Cancelled. `SpreadExecutor` takes a
+  `cancel_wait_seconds` (5.0, the library wait; tests shorten it). Hedge: an unconfirmed order is recorded
+  `working` (detail `cancel not confirmed…`) and a lagging fill list is left to `resolve_working` until the broker
+  confirms the order over.
 
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
