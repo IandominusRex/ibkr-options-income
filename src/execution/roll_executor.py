@@ -49,6 +49,7 @@ from src.common.schemas import (
 from src.engine.risk_engine import validate_live_quote
 from src.execution.executor import (
     _GREEKS_WAIT_FRACTION,
+    _alert_unconfirmed,
     _as_float,
     _live_confirm_events,
     _quote_timeout,
@@ -59,6 +60,7 @@ from src.execution.executor import (
 from src.execution.order_builder import _round_combo_tick, build_combo_roll_order
 from src.ibkr.contracts import build_option
 from src.ibkr.market_data import req_fresh_mkt_data
+from src.ibkr.order_state import Settled, settle_terminal
 from src.ibkr.portfolio import get_positions
 from src.storage.db import session_scope
 from src.storage.models import CandidateRow, FillRow, OrderRow
@@ -224,6 +226,15 @@ def _mark_order(order_id: int, state: str, detail: str) -> None:
             row.detail = detail
 
 
+def _note_unconfirmed(order_id: int, detail: str) -> None:
+    """Say on the row that the broker could not confirm the cancel; the state stays as it is
+    (``submitted`` keeps blocking a second roll of the same short, ``partial`` keeps its fill)."""
+    with session_scope() as session:
+        row = session.get(OrderRow, order_id)
+        if row and row.state in (OrderState.SUBMITTED, OrderState.PARTIAL):
+            row.detail = detail
+
+
 def _leg_fill_summary(
     trade: object, conid: int, fallback_price: float
 ) -> tuple[float, float, float | None, str | None]:
@@ -283,6 +294,11 @@ async def execute_roll(
             bot, chat_id, f"Roll NOT placed — could not load positions for {candidate.underlying}."
         )
         return
+
+    # The broker's id once ``placeOrder`` has returned: from then on IBKR may hold the combo whatever
+    # happens locally, so no path may record the roll rejected or cancelled on its own word
+    # (audit 2026-12-15, A3-F11, O1-F02; the monitor would otherwise propose the same roll again).
+    placed_ib_order_id: int | None = None
 
     short = _resolve_short_to_close(positions, candidate)
     if short is None or short.expiry is None or short.strike is None or short.right is None:
@@ -436,6 +452,7 @@ async def execute_roll(
             live_net_credit,
         )
         trade = ib.placeOrder(combo, order)
+        placed_ib_order_id = int(trade.order.orderId)
         log.info(
             "roll combo placed — order_id=%s %s close %.0f @%.2f → open %s %.0f net=%.2f",
             order_id,
@@ -472,9 +489,8 @@ async def execute_roll(
             await asyncio.sleep(1)
             now = loop.time()
             if now > deadline:
+                # settle_terminal sends the cancel and asks the broker whether it took.
                 log.warning("roll: fill timeout order_id=%s — cancelling", order_id)
-                ib.cancelOrder(trade.order)
-                await asyncio.sleep(2)
                 break
             if walk and now >= next_reprice_at and not trade.isDone():
                 next_reprice_at = now + reprice_interval
@@ -493,8 +509,17 @@ async def execute_roll(
                         row.limit_price = float(order.lmtPrice)
 
         filled_qty = float(getattr(trade.orderStatus, "filled", 0.0) or 0.0)
+        settled: Settled | None = None
+        if filled_qty < candidate.contracts:
+            # Not completely filled and no longer working as far as the library knows. That is not
+            # proof: a refused walk step also reads Cancelled while the combo is live (HIMS
+            # 2026-10-23, Error 103). Cancel what is working and ask the broker (S-1, R-1); a fill
+            # that lands meanwhile counts.
+            settled = await settle_terminal(ib, trade)
+            filled_qty = settled.filled
         net_avg = float(getattr(trade.orderStatus, "avgFillPrice", 0.0) or 0.0)
-        ib_status = str(getattr(trade.orderStatus, "status", ""))
+        ib_status = settled.status if settled else str(getattr(trade.orderStatus, "status", ""))
+        unconfirmed = settled is not None and not settled.confirmed_done
 
         if filled_qty > 0:
             _record_roll_fills(
@@ -528,6 +553,26 @@ async def execute_roll(
                 ),
                 parse_mode="MarkdownV2",
             )
+            if unconfirmed and settled is not None:
+                _note_unconfirmed(order_id, settled.detail)  # the rest may still fill: R-1
+                await _alert_unconfirmed(
+                    bot, chat_id, candidate, order_id, settled, OrderState.PARTIAL
+                )
+
+        elif unconfirmed and settled is not None:
+            # R-1: the broker cannot confirm the combo is gone, so it stays working. The row keeps
+            # ``submitted`` (pending_roll_approval_for counts it, so the monitor proposes no second
+            # roll of this short) and the next fill reconciliation or the stale resolver settles it.
+            _note_unconfirmed(order_id, settled.detail)
+            log.warning(
+                "roll not confirmed gone — order_id=%s status=%s: %s",
+                order_id,
+                ib_status,
+                settled.detail,
+            )
+            await _alert_unconfirmed(
+                bot, chat_id, candidate, order_id, settled, OrderState.SUBMITTED
+            )
 
         elif ib_status in ("Inactive", "ApiCancelled", "Error"):
             _mark_order(order_id, OrderState.REJECTED, f"IB rejected: {ib_status}")
@@ -542,7 +587,21 @@ async def execute_roll(
         log.exception(
             "roll: unexpected error order_id=%s candidate=%s", order_id, candidate.candidate_id
         )
-        _mark_order(order_id, OrderState.REJECTED, "Roll execution exception")
+        if placed_ib_order_id is not None:
+            # IBKR holds the combo: REJECTED would be false and would let the monitor propose the
+            # same roll again. Keep it working; reconcile_orphan_fills books a fill and the stale
+            # resolver ends a DAY order that is gone.
+            with session_scope() as session:
+                row = session.get(OrderRow, order_id)
+                if row and row.state not in (OrderState.FILLED, OrderState.PARTIAL):
+                    row.state = OrderState.SUBMITTED
+                    row.ib_order_id = row.ib_order_id or placed_ib_order_id
+                    row.detail = (
+                        "exception after placement; the combo may still be working at IBKR "
+                        "(resolved from the broker later)"
+                    )
+        else:
+            _mark_order(order_id, OrderState.REJECTED, "Roll execution exception")
         # Do not re-raise — runs inside a background asyncio Task.
 
 

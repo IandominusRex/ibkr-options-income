@@ -76,6 +76,9 @@ def _make_close_ib(
 
     ib.placeOrder.return_value = trade
     ib.cancelOrder = MagicMock()
+    # The broker's open orders (read by settle_terminal before any non-fill terminal state is
+    # recorded): none, so a cancel is confirmed gone.
+    ib.reqOpenOrdersAsync = AsyncMock(return_value=[])
     return ib
 
 
@@ -180,12 +183,12 @@ async def test_close_reprice_steps_toward_ask(tmp_path, monkeypatch):
     monkeypatch.setattr(pm, "_refetch_bid_ask", AsyncMock(return_value=(0.38, 0.42)))
 
     ib = _make_close_ib(filled=True, fill_qty=2.0, avg_price=0.41)
-    # isDone: False×2 (enter loop + reprice guard), then True (exit).
+    # isDone: False×3 (enter loop, reprice guard, re-check after the awaited requote), then True.
     calls: dict[str, int] = {"n": 0}
 
     def _isdone() -> bool:
         calls["n"] += 1
-        return calls["n"] >= 3
+        return calls["n"] >= 4
 
     ib.placeOrder.return_value.isDone.side_effect = _isdone
 
@@ -265,3 +268,176 @@ def test_floor_to_tick_never_rounds_up() -> None:
     assert floor_to_tick(1.0) == 1.0
     assert floor_to_tick(3.04) == 3.0
     assert floor_to_tick(3.07) == 3.05
+
+
+# --------------------------------------------------------------------------- #
+# Audit 2026-12-15, Task 3 — a close is never recorded terminal without the broker
+# --------------------------------------------------------------------------- #
+def _steered_close_ib(*, listed: bool):
+    from tests.order_state_helpers import ScriptedTrade
+
+    ib = _make_close_ib(filled=False)
+    trade = ScriptedTrade("Submitted", order_id=77)
+    trade.order.action = "BUY"
+    ib.placeOrder.return_value = trade
+    ib.placeOrder.side_effect = None
+    ib.reqOpenOrdersAsync = AsyncMock(return_value=[trade] if listed else [])
+    return ib, trade
+
+
+def _chase_cfg(monkeypatch, *, timeout: float = 5.0) -> None:
+    import src.execution.position_manager as pm
+
+    cfg = MagicMock()
+    cfg.is_live = False
+    cfg.execution.fill_timeout_minutes = timeout
+    cfg.execution.reprice_enabled = True
+    cfg.execution.reprice_interval_seconds = 0.0
+    cfg.execution.max_reprices = 3
+    cfg.execution.reprice_step_pct = 0.5
+    monkeypatch.setattr(pm, "get_config", lambda: cfg)
+    monkeypatch.setattr(pm, "_refetch_bid_ask", AsyncMock(return_value=(0.38, 0.42)))
+
+
+async def test_close_rejected_modify_stays_submitted(tmp_path, monkeypatch):
+    """A refused re-price reads Cancelled in ib_async while the buy-to-close is live. The row stays
+    ``submitted`` so no second buy-to-close goes out and leaves the account long."""
+    from tests.order_state_helpers import fast_settle
+
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch)
+    _chase_cfg(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.position_manager")
+    alerts: list[str] = []
+
+    async def fake_notice(text, *, thread="account"):
+        alerts.append(text)
+        return True
+
+    monkeypatch.setattr("src.notify.notices.send_notice", fake_notice)
+    ib, trade = _steered_close_ib(listed=True)
+    sent: list[float] = []
+
+    def place(contract, order):
+        sent.append(order.lmtPrice)
+        if len(sent) > 1:
+            trade.set("Cancelled")
+        return trade
+
+    ib.placeOrder.side_effect = place
+
+    result = await close_short_position(
+        ib, _make_pos(), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+
+    assert result.status == "working" and result.detail == "cancel_not_confirmed"
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        (row,) = s.query(OrderRow).all()
+        assert row.state == OrderState.SUBMITTED
+        assert row.detail.startswith("cancel not confirmed")
+    assert len(alerts) == 1 and "not confirmed" in alerts[0]
+    # and the idempotency guard still sees it: a second close of the same short is skipped
+    again = await close_short_position(
+        ib, _make_pos(), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+    assert again.status == "skipped"
+
+
+async def test_close_unconfirmed_cancel_stays_submitted(tmp_path, monkeypatch):
+    """The timeout cancel is sent but the broker's list cannot be read (a Gateway flap)."""
+    from tests.order_state_helpers import fast_settle
+
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch, fill_timeout_minutes=0.0)
+    fast_settle(monkeypatch, "src.execution.position_manager")
+    monkeypatch.setattr("src.notify.notices.send_notice", AsyncMock(return_value=True))
+    ib, trade = _steered_close_ib(listed=False)
+    ib.cancelOrder.side_effect = lambda order: trade.set("Cancelled")
+    ib.reqOpenOrdersAsync = AsyncMock(side_effect=ConnectionError("gateway flap"))
+
+    result = await close_short_position(
+        ib, _make_pos(), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+
+    assert result.status == "working" and result.detail == "cancel_not_confirmed"
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        (row,) = s.query(OrderRow).all()
+        assert row.state == OrderState.SUBMITTED
+
+
+async def test_close_confirmed_cancel_records_cancelled(tmp_path, monkeypatch):
+    from tests.order_state_helpers import fast_settle
+
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch, fill_timeout_minutes=0.0)
+    fast_settle(monkeypatch, "src.execution.position_manager")
+    ib, trade = _steered_close_ib(listed=False)
+    ib.cancelOrder.side_effect = lambda order: trade.set("Cancelled")
+
+    result = await close_short_position(
+        ib, _make_pos(), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+
+    assert result.status == "working" and result.detail == "cancelled_no_fill"
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        (row,) = s.query(OrderRow).all()
+        assert row.state == OrderState.CANCELLED
+
+
+async def test_close_part_fill_with_an_unconfirmed_cancel_books_the_fill_and_stays_open(
+    tmp_path, monkeypatch
+):
+    from tests.order_state_helpers import fast_settle
+
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch, fill_timeout_minutes=0.0)
+    fast_settle(monkeypatch, "src.execution.position_manager")
+    monkeypatch.setattr("src.notify.notices.send_notice", AsyncMock(return_value=True))
+    ib, trade = _steered_close_ib(listed=True)
+    trade.set("Submitted", filled=1.0, avg=0.40)  # 1 of 2 filled, the rest still working
+
+    result = await close_short_position(
+        ib, _make_pos(), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+
+    assert result.status == "partial" and result.filled_qty == 1.0
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        (row,) = s.query(OrderRow).all()
+        assert row.state == OrderState.PARTIAL and row.filled_qty == 1.0
+        assert row.detail.startswith("cancel not confirmed")
+        (fill,) = s.query(FillRow).all()
+        assert fill.action == "BUY" and fill.filled_qty == 1.0
+
+
+async def test_a_fill_during_the_requote_is_not_modified(tmp_path, monkeypatch):
+    """``placeOrder`` on a done trade asserts (2026-11-23 NVDA, 2026-11-30 PLTR): after the awaited
+    requote the loop re-checks the trade and records the fill instead of modifying it."""
+    import src.execution.position_manager as pm
+    from tests.order_state_helpers import fast_settle
+
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch)
+    _chase_cfg(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.position_manager")
+    ib, trade = _steered_close_ib(listed=False)
+
+    async def requote(_ib, _contract):
+        trade.set("Filled", filled=2.0, avg=0.40)  # fills while the quote is fetched
+        return 0.38, 0.42
+
+    monkeypatch.setattr(pm, "_refetch_bid_ask", requote)
+
+    result = await close_short_position(
+        ib, _make_pos(), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+
+    assert result.status == "filled" and result.filled_qty == 2.0
+    assert ib.placeOrder.call_count == 1

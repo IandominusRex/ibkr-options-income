@@ -370,6 +370,20 @@ A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit
   read `rejected`, which let the next scan queue a duplicate). An exception before `placeOrder` is still `rejected`.
   *Still open (until Tasks 5-6):* a part fill whose rest stays live is not yet topped up by fill recovery, and a
   `submitted` row from an earlier session is not yet ended by the resolver.
+- **Task 3 — the roll and close executors (`roll_executor.execute_roll`, `position_manager.close_short_position`).**
+  Same rule as the entry path. The timeout and the walk/re-price no longer cancel-and-record on the library's word:
+  `settle_terminal` cancels what is working and asks the broker's open orders, and a roll or close that is not
+  completely filled is recorded `cancelled` / `rejected` only when the broker confirms it gone. Unconfirmed, the
+  row stays `submitted` (`partial` with a part fill, both roll legs still booked), its detail starts `cancel not
+  confirmed`, and one Telegram line goes out (the roll to its chat; a close, which has no chat, to the account
+  thread through `send_notice`). A `submitted` roll row keeps `pending_roll_approval_for` truthy, so the monitor
+  cannot propose a second roll of the same short, and `_close_blocked` keeps a second buy-to-close from going out
+  (the HIMS 2026-10-23 and `Error 103` shape). A close's `CloseResult` is `working` / `cancel_not_confirmed` in
+  that case (`partial` with the same detail when part filled); its callers already read `working` as "did not
+  fill, check IBKR", and the approval service was left untouched (Section C edits it). The close's re-price also
+  re-checks `trade.isDone()` after the awaited requote (A3-F02; the roll's walk has no await between its check
+  and the modify). An exception after `placeOrder` keeps a roll `submitted` with the broker's order id (the close
+  already did); only an exception before placement reads `rejected`.
 
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
@@ -2051,7 +2065,10 @@ From a review of the week's logs (Oct 20-27):
   `FILLED`/`PARTIAL` as "active" on purpose (an idempotency guard per candidate id), so a half-filled
   roll cannot be re-queued under the same candidate id. HIMS 2026-10-23 rolled 3 of 10 after a
   `Duplicate order id` error from IBKR and its Oct 30 $28 put shows as +10 in the account snapshot:
-  the operator should look at it by hand.
+  the operator should look at it by hand. **Qualified 2026-12-15 (audit fixes, Section A):** `partial` is final only
+  when the broker confirmed the rest gone. A part-filled order whose cancel the broker could not confirm stays
+  `partial` with a detail starting `cancel not confirmed`; it may still be working, the web's in-flight count
+  (`queued`/`submitted` only) does not show it, and the operator got one Telegram line.
 
 ## Built (2026-10-22 — market picture, regime sizing and the news expert)
 

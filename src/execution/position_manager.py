@@ -43,6 +43,7 @@ from src.common.schemas import CloseReason, OrderState, PositionSnapshot
 from src.execution.executor import _as_float, _refetch_bid_ask, _safe_float
 from src.execution.order_builder import reprice_limit
 from src.ibkr.contracts import build_option
+from src.ibkr.order_state import Settled, settle_terminal
 from src.storage.db import session_scope
 from src.storage.models import CandidateRow, FillRow, OrderRow
 from src.storage.orders import open_short_candidate_id
@@ -196,11 +197,10 @@ async def close_short_position(
             await asyncio.sleep(1)
             now = loop.time()
             if now > deadline:
+                # settle_terminal sends the cancel and asks the broker whether it took.
                 log.warning(
                     "close fill timeout for %s order_id=%s — cancelling", pos.symbol, order_id
                 )
-                ib_exec.cancelOrder(trade.order)
-                await asyncio.sleep(2)
                 break
             if (
                 reprice_enabled
@@ -211,6 +211,10 @@ async def close_short_position(
                 next_reprice_at = now + reprice_interval
                 cur_limit = _safe_float(order.lmtPrice)
                 fresh_bid, fresh_ask = await _refetch_bid_ask(ib_exec, qualified)
+                if trade.isDone():
+                    # It filled (or ended) while the quote was fetched: ``placeOrder`` on a done
+                    # trade asserts, and a "modify" of a filled order is an error at IBKR (A3-F02).
+                    break
                 new_price = (
                     reprice_limit("BUY", cur_limit, fresh_bid, fresh_ask, step_pct, ceiling=cap)
                     if cur_limit is not None and fresh_ask is not None
@@ -233,7 +237,16 @@ async def close_short_position(
                             row.limit_price = new_price
 
         filled_qty = float(getattr(trade.orderStatus, "filled", 0.0) or 0.0)
+        settled: Settled | None = None
+        if filled_qty < qty:
+            # Not completely filled and no longer working as far as the library knows. That is not
+            # proof: a refused re-price also reads Cancelled while the buy-to-close is live, and a
+            # second one would leave the account long (S-1, R-1). Cancel what is working and ask the
+            # broker; a fill that lands meanwhile counts.
+            settled = await settle_terminal(ib_exec, trade)
+            filled_qty = settled.filled
         avg_price = float(getattr(trade.orderStatus, "avgFillPrice", 0.0) or 0.0)
+        unconfirmed = settled is not None and not settled.confirmed_done
 
         # 3. Record the fill (action="BUY" → EOD cashflow debit; ledger sees the close).
         if filled_qty > 0:
@@ -282,6 +295,8 @@ async def close_short_position(
                     row.state = new_state
                     row.filled_qty = filled_qty
                     row.avg_fill_price = avg_price
+                    if unconfirmed and settled is not None:
+                        row.detail = settled.detail  # the rest may still fill: see R-1
             log.info(
                 "close filled: %s qty=%.0f @ %.2f state=%s",
                 pos.symbol,
@@ -290,9 +305,35 @@ async def close_short_position(
                 new_state,
             )
             status = "filled" if new_state == OrderState.FILLED else "partial"
-            return CloseResult(status, pos.symbol, qty, limit_price, filled_qty, avg_price)
+            if unconfirmed and settled is not None:
+                await _alert_unconfirmed(pos, order_id, settled, new_state)
+            return CloseResult(
+                status,
+                pos.symbol,
+                qty,
+                limit_price,
+                filled_qty,
+                avg_price,
+                detail="cancel_not_confirmed" if unconfirmed else None,
+            )
 
-        # No fill: order was cancelled on timeout (or never worked).
+        if unconfirmed and settled is not None:
+            # R-1: the broker cannot confirm the buy-to-close is gone, so it stays working. The row
+            # keeps ``submitted`` (``_close_blocked`` counts it, so no second close is sent) and the
+            # next fill reconciliation or the stale resolver settles it.
+            with session_scope() as session:
+                row = session.get(OrderRow, order_id)
+                if row and row.state == OrderState.SUBMITTED:
+                    row.detail = settled.detail
+            log.warning(
+                "close not confirmed gone: %s order_id=%s: %s", pos.symbol, order_id, settled.detail
+            )
+            await _alert_unconfirmed(pos, order_id, settled, OrderState.SUBMITTED)
+            return CloseResult(
+                "working", pos.symbol, qty, limit_price, detail="cancel_not_confirmed"
+            )
+
+        # No fill, and the broker no longer lists the order: it was cancelled on timeout.
         _mark_order(order_id, OrderState.CANCELLED, "no fill before timeout")
         return CloseResult("working", pos.symbol, qty, limit_price, detail="cancelled_no_fill")
 
@@ -313,6 +354,26 @@ async def close_short_position(
             )
         _mark_order(order_id, OrderState.REJECTED, "exception during close")
         return CloseResult("error", pos.symbol, qty, limit_price, detail="exception")
+
+
+async def _alert_unconfirmed(
+    pos: PositionSnapshot, order_id: int, settled: Settled, state: str
+) -> None:
+    """The one Telegram line R-1 asks for when the broker cannot confirm a close is gone.
+
+    A close has no bot or chat of its own (its callers report the result, and they read ``working``
+    as "check IBKR"), so the line goes to the account thread. Never raises: the row already says it.
+    """
+    try:
+        from src.notify.notices import send_notice
+
+        await send_notice(
+            f"⚠️ {pos.symbol} buy-to-close, order {order_id}: {settled.detail}. It may still be "
+            f"working at IBKR, so the row stays {state}. Check IBKR.",
+            thread="account",
+        )
+    except Exception:
+        log.exception("Failed to send the unconfirmed-cancel alert for order_id=%s", order_id)
 
 
 def _close_blocked(session: Session, cand_id: str, pos: PositionSnapshot) -> bool:
