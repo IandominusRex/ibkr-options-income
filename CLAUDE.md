@@ -52,7 +52,7 @@ row that matches:
 | **New storage model** (ORM class) added to `models.py` | `ARCHITECTURE.md` src/storage/ section |
 | Feature built / deferred, or a limitation changes | `STATUS.md` (what's built / not built / known limitations) |
 | Bug fix that changes behaviour users would notice | `SETUP.md` troubleshooting table if relevant |
-| **Ticker added/removed from `universe.yaml`** | `docs/archive/UNIVERSE_RESEARCH.md` — add/remove ticker section · `src/claude/prompts/strategist.py` `_UNIVERSE_CONTEXT` table |
+| **Ticker added/removed from `universe.yaml`** | `docs/archive/UNIVERSE_RESEARCH.md` — add/remove ticker section · `src/claude/prompts/strategist.py` `_NAME_PROSE` entry (hand-written tier and risk prose only: it may state no membership; would_own / actively_wheeling / CC-only is rendered from `effective_universe()` at build time by `universe_context`, so a membership change needs no prompt edit) |
 | **New command kind registered** in `command_drain.py` | `docs/web/commands.md` |
 | **New module under `src/reporting/`** | `ARCHITECTURE.md` folder guide · root `CLAUDE.md` analytics-tier section |
 | **New module under `src/news/`** or a new key in `config/examples/news.yaml` | `ARCHITECTURE.md` `src/news/` section · `SETUP.md` §17 News thread if operator-facing · root `CLAUDE.md` news-fence section if it changes what the package may import |

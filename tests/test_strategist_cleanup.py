@@ -26,14 +26,84 @@ from tests.test_scan_review_reuse import (
 VERSION = re.compile(r"^\d{4}-\d{2}-\d{2}\.\d+$")
 
 
-def test_the_universe_block_carries_no_stale_figures() -> None:
-    ctx = strat._UNIVERSE_CONTEXT
+def _universe(monkeypatch: pytest.MonkeyPatch, **lists: list[str]) -> None:
+    import src.common.universe as universe
+
+    base: dict[str, list[str]] = {
+        "would_own": [],
+        "actively_wheeling": [],
+        "watchlist": [],
+        "indexes": [],
+    }
+    base.update(lists)
+    monkeypatch.setattr(universe, "effective_universe", lambda: base)
+
+
+def test_the_universe_block_carries_no_stale_figures(monkeypatch: pytest.MonkeyPatch) -> None:
+    _universe(monkeypatch, would_own=["HACK", "IGV", "CRWD"], indexes=["HACK", "IGV"])
+    ctx = strat.universe_context(["HACK", "IGV", "CRWD", "MSFT"])
     assert not re.search(r"\$\d", ctx)
     assert "iv rank" not in ctx.lower()
     assert "Jun-2026" not in ctx
     assert "HACK" in ctx and "IGV" in ctx
     assert "overlaps CRWD and PANW-style names" in ctx
     assert "overlaps MSFT/ORCL/CRM" in ctx
+
+
+def test_membership_follows_the_universe(monkeypatch: pytest.MonkeyPatch) -> None:
+    _universe(monkeypatch, would_own=["ASTS"], actively_wheeling=["ASTS"], watchlist=["ASTS"])
+    line = next(
+        ln for ln in strat.universe_context(["ASTS"]).splitlines() if ln.strip().startswith("ASTS")
+    )
+    assert "CC ONLY" not in line and "CC-only" not in line
+    assert "in would_own" in line and "ACTIVELY_WHEELING" in line
+    # the same name taken out of would_own reads as CC-only, from the same code
+    _universe(monkeypatch, watchlist=["ASTS"])
+    line = next(
+        ln for ln in strat.universe_context(["ASTS"]).splitlines() if ln.strip().startswith("ASTS")
+    )
+    assert "NOT in would_own" in line and "CC only" in line
+    # dip-watch: in would_own, not actively wheeling
+    _universe(monkeypatch, would_own=["ASTS"], watchlist=["ASTS"])
+    line = next(
+        ln for ln in strat.universe_context(["ASTS"]).splitlines() if ln.strip().startswith("ASTS")
+    )
+    assert "DIP-WATCH" in line and "ACTIVELY_WHEELING" not in line
+
+
+def test_the_table_carries_only_the_reviewed_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    _universe(monkeypatch, would_own=["MARA", "NVDA", "ZZZZ"])
+    ctx = strat.universe_context(["MARA", "ZZZZ"])
+    assert "MARA" in ctx
+    for other in ("NVDA", "ASTS", "TQQQ", "HACK", "BABA"):
+        assert other not in ctx
+    # a name with no prose still gets its membership line
+    assert any(ln.strip().startswith("ZZZZ") and "in would_own" in ln for ln in ctx.splitlines())
+
+
+def test_prose_never_states_membership() -> None:
+    banned = (
+        "would_own",
+        "NOT in would_own",
+        "CC ONLY",
+        "CC-only",
+        "CC+CSP",
+        "watchlist",
+        "ACTIVELY_WHEELING",
+        "DIP-WATCH",
+    )
+    for name, prose in strat._NAME_PROSE.items():
+        for word in banned:
+            assert word.lower() not in prose.lower(), (name, word)
+
+
+def test_the_prompt_renders_membership_for_the_candidate_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _universe(monkeypatch, would_own=["AAPL"], watchlist=["AAPL"])
+    prompt = strat.build_prompt([_candidate()], _make_account())
+    assert "UNIVERSE CONTEXT" in prompt
+    assert "ASTS" not in prompt
 
 
 @pytest.mark.parametrize("single", [False, True])
