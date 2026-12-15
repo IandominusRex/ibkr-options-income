@@ -353,9 +353,11 @@ def test_the_loop_step_never_raises(world, provider, monkeypatch) -> None:
 def test_the_intraday_loop_detects_after_the_bridge_hedge_and_before_the_scan() -> None:
     src = inspect.getsource(approval_service._intraday_scan_loop)
     hedge = src.index("run_hedge_cycle(")
-    step = src.index("await asyncio.to_thread(detect, datetime.now(UTC))")
+    # Wrapped in the cycle's step ceiling (audit 2026-12-15 Task 15): alert only, never cancelled.
+    step = src.index("asyncio.to_thread(detect, datetime.now(UTC))")
     assert hedge < step < src.index("run_les_cycle(") < src.index("# 2. Fresh scan")
-    block = src[step - 200 : step + 200]
+    block = src[step - 300 : step + 400]
+    assert '"Mastermind triggers"' in block and "cancellable=False" in block
     assert "from src.storage.mastermind_triggers import detect" in block
     assert 'logger.exception("Intraday loop: Mastermind triggers failed")' in block
 

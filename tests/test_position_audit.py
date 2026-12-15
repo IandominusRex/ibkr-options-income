@@ -280,8 +280,10 @@ async def test_the_intraday_loop_and_the_eod_run_the_audit() -> None:
     from pathlib import Path
 
     svc = Path("src/notify/approval_service.py").read_text()
-    loop = svc[svc.index("await reconcile_external_closes(ib_exec, bot, chat_id)") :]
-    assert "run_position_audit(ib_exec, bot, chat_id)" in loop[:900]
+    # The cycle's steps run inside ``_run_step`` (audit 2026-12-15 Task 15); the audit is read-only.
+    loop = svc[svc.index("_reconcile_fills(recon_ib, bot, chat_id)") :]
+    assert "run_position_audit(recon_ib, bot, chat_id)" in loop[:1500]
+    assert "cancellable=True" in loop[loop.index("run_position_audit(recon_ib") :][:200]
     eod = Path("src/orchestrator/eod_report.py").read_text()
     assert "run_position_audit(ib, bot, chat_id)" in eod and "_run_position_audit_step(ib)" in eod
 

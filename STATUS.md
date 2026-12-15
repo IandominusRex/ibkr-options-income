@@ -510,6 +510,27 @@ stacked on `fix/audit-B`; not merged, not restarted.
   acts only when its own tap made the pending-to-approved move (`RepairTap.approved_now`). No repair proposal has ever
   been sent in production (0 rows), so nothing already live changes.
 
+## Built (2026-12-15 — full-system audit fixes, Section D: bounded IBKR awaits and a stuck intraday step)
+
+Plan Tasks 14-15 (O4-F05, A4-F05, O4-F10; ruling R-5), built on `fix/audit-D`, stacked on `fix/audit-C`; not merged, not
+restarted. **Restart needed: `./ibkr restart` of ALL services** (trading, value and spreads too: they all use the bounded
+requests).
+
+- **Task 14 — no bare IBKR await.** ib_async's `RequestTimeout` does not cover the `*Async` calls, so a Gateway that stayed
+  connected and stopped answering parked one intraday cycle for 2.5 trading hours (2026-12-11/14) and killed two EOD runs
+  at the IV step. `src/ibkr/contracts.py` gains `bounded()` and `qualify_one_async()` (20 s, module constants); every
+  `qualifyContractsAsync`, `reqSecDefOptParamsAsync` and `accountSummaryAsync` under `src/` now uses them or an
+  `asyncio.wait_for`, and a timeout takes the path an empty answer already takes (no order is sent, no unqualified contract
+  is carried on with). `tests/test_bounded_ibkr.py::test_no_bare_ibkr_awaits_remain` (an `ast` walk) keeps it so. The
+  per-fetch account line is DEBUG and carries no account id (O4-F10).
+- **Task 15 — a stuck intraday step cannot stop the rest (R-5).** `scheduler.intraday_step_timeout_minutes` (12). A read-only
+  step (hedge quote capture, fill reconciliation, the position audit, the pre-scan data-farm probe) past it is cancelled with
+  one alert and the cycle goes on; a step that may have an order in flight (profit-take, loss exit, the breaker check,
+  capital release, the hedge cycle, HP, LES, the Mastermind triggers) is never cancelled, it posts one "overdue" alert and is
+  awaited to its end. There is no automatic process restart. *Known limits:* an *overdue* step that really never returns
+  still holds its cycle (with Task 14 every IBKR await inside it is bounded, so this should need a hang outside IBKR);
+  the scan itself is spawned as a task and was never awaited by the loop; the watchdog's `scan_loop` alert is unchanged.
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the

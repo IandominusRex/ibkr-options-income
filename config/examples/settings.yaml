@@ -66,6 +66,13 @@ scheduler:
   # scripts.start supervisor loop. A run still alive past this is SIGTERMed, then SIGKILLed
   # after STOP_GRACE_SECONDS — see scripts/start.py's EOD scheduler docstring.
   eod_timeout_minutes: 60
+  # Ceiling (minutes) on one step of the intraday cycle (audit 2026-12-15, ruling R-5). A
+  # read-only step (hedge quote capture, fill reconciliation, the position audit, the
+  # data-farm probe) still running past it is cancelled and the cycle goes on; a step that may
+  # have an order in flight (profit-take, loss exit, breaker check, capital release, the hedge,
+  # HP, LES, the Mastermind triggers) is never cancelled mid-flight: it posts one "step
+  # overdue" alert to the scan thread instead. Keep it above the slowest legitimate step.
+  intraday_step_timeout_minutes: 12
 
 market_data:
   # Stay under the retail concurrent-line limit (~100). Chains are requested in

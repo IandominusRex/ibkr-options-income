@@ -148,6 +148,12 @@ class SchedulerCfg(BaseModel):
     # alive >11h after it started). Past this many minutes the launcher SIGTERMs, then
     # SIGKILLs after STOP_GRACE_SECONDS, and a new run may be scheduled the next trading day.
     eod_timeout_minutes: int = 60
+    # Ceiling (minutes) on one step of the intraday cycle (audit O4-F05, ruling R-5). A read-only
+    # step (hedge quote capture, fill reconciliation, the position audit, the data-farm probe) past
+    # it is cancelled and the cycle goes on; a step that may have an order in flight (profit-take,
+    # loss exit, the breaker check, capital release, the hedge, HP, LES, the Mastermind triggers)
+    # is never cancelled, only alerted once.
+    intraday_step_timeout_minutes: int = Field(default=12, ge=1)
 
     @field_validator("eod_report", "entry_cutoff")
     @classmethod
