@@ -526,6 +526,39 @@ def _is_roll_order() -> ColumnElement[bool]:
     return func.json_extract(OrderRow.snapshot, "$.strategy") == Strategy.ROLL.value
 
 
+def _aware(dt: datetime) -> datetime:
+    """SQLite strips tzinfo on read-back; treat a stored datetime as UTC."""
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def _earnings_for_queue(
+    now: datetime, *, rolls_only: bool, defer_all: bool
+) -> dict[str, date | None]:
+    """The fresh next-earnings date of every name the pass is about to re-validate.
+
+    ``get_fundamental_stats`` opens its own sessions (and may fetch over the network), so it is
+    read here, before the pass's write session opens, never inside it (audit A3-F04: a second
+    session's write waits out SQLite's 30 s busy timeout on the first's lock, on the event
+    loop). Only orders the pass will actually re-validate are looked at: a missing or expired
+    approval is cancelled, and every order is deferred outside regular trading hours.
+    """
+    if defer_all:
+        return {}
+    with session_scope() as s:
+        q = s.query(OrderRow).filter(OrderRow.state == OrderState.QUEUED)
+        if rolls_only:
+            q = q.filter(_is_roll_order())
+        names: set[str] = set()
+        for order_row in q.all():
+            approval = s.get(ApprovalRow, order_row.approval_id)
+            if approval is None or not approval.expires_at or _aware(approval.expires_at) < now:
+                continue
+            candidate = _load_candidate(s, order_row)
+            if candidate is not None:
+                names.add(candidate.underlying)
+    return {name: get_fundamental_stats(name).next_earnings for name in sorted(names)}
+
+
 async def run_breaker_check(
     ib: IB,
     bot: Bot,
@@ -694,6 +727,14 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
     # Phase 1: synchronous classification                                  #
     # ------------------------------------------------------------------ #
     to_execute: list[tuple[int, TradeCandidate]] = []
+    # Outcome records for the claude-memory ledger: each opens its own session, so they are
+    # collected here and written after the write session below has closed (audit A3-F04).
+    outcomes: list[tuple[str, str]] = []
+    earnings_by_name = _earnings_for_queue(
+        now,
+        rolls_only=rolls_only,
+        defer_all=bool(cfg.execution.transmit_only_in_rth and not is_rth()),
+    )
     # Notifications to send in Phase 2 (can't await inside the session block).
     notify_msgs: list[str] = []
     # Thread-58 failure notifications: (order_id, candidate, reason).
@@ -708,10 +749,6 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
             return
 
         log.info("Processing %d QUEUED order(s)", len(queued))
-
-        # SQLite strips tzinfo on read-back; treat stored datetimes as UTC.
-        def _aware(dt: datetime) -> datetime:
-            return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
         # First pass: expire/defer/load. Survivors go to a batch re-validation so the
         # cumulative budgets (per-ticker / sector / CSP collateral / buying power) are
@@ -746,7 +783,7 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
                 approval.status = ApprovalStatus.EXPIRED
                 order_row.state = OrderState.CANCELLED
                 order_row.detail = "TTL expired"
-                record_outcome(order_row.candidate_id, EXPIRED)
+                outcomes.append((order_row.candidate_id, EXPIRED))
                 tc: TradeCandidate | None = None
                 if order_row.snapshot:
                     try:
@@ -783,7 +820,12 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
             # date. `get_fundamental_stats` is TTL-cached with an earnings-aware window (1
             # day when a known date is within ±2 weeks, else 30), so this is a cheap DB read
             # in the common case, not a fresh network call on every ~30s poll.
-            fresh_earnings = get_fundamental_stats(candidate.underlying).next_earnings
+            if candidate.underlying not in earnings_by_name:
+                # Queued after the earnings were read: left QUEUED for the next poll (reading
+                # them now would open a second session inside this write session).
+                log.debug("order_id=%s queued after the earnings read — next poll", order_row.id)
+                continue
+            fresh_earnings = earnings_by_name[candidate.underlying]
             candidate = candidate.model_copy(
                 update={"dte": fresh_dte, "next_earnings": fresh_earnings}
             )
@@ -885,7 +927,7 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
                 )
                 order_row.state = OrderState.CANCELLED
                 order_row.detail = f"Re-validation failed: {reasons}{note}"
-                record_outcome(order_row.candidate_id, RISK_REJECTED)
+                outcomes.append((order_row.candidate_id, RISK_REJECTED))
                 thread58_failures.append(
                     (order_row.id, candidate, f"Re-validation failed: {', '.join(reasons)}{note}")
                 )
@@ -917,7 +959,7 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
                     )
                     order_row.state = OrderState.CANCELLED
                     order_row.detail = f"Re-validation failed: ['{reason}']"
-                    record_outcome(order_row.candidate_id, RISK_REJECTED)
+                    outcomes.append((order_row.candidate_id, RISK_REJECTED))
                     thread58_failures.append(
                         (order_row.id, candidate, f"Re-validation failed: {reason}")
                     )
@@ -989,6 +1031,9 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
     # ------------------------------------------------------------------ #
     # Phase 2: async execution (session already committed and closed)      #
     # ------------------------------------------------------------------ #
+    for outcome_candidate_id, outcome in outcomes:
+        record_outcome(outcome_candidate_id, outcome)
+
     for msg in notify_msgs:
         try:
             await bot.send_message(chat_id=chat_id, text=msg)

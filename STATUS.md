@@ -478,6 +478,13 @@ stacked on `fix/audit-B`; not merged, not restarted.
   (`stock_sell_uncovers_call`, LES sells included) and `uncovered_call_capacity` subtracts both. *Known limit:* the two
   checks are still read-then-act, not atomic; a tap landing in the same instant as the send can pass both.
 
+- **Task 11 — the order loop never waits on its own write lock (A3-F04).** `process_queued_orders` opened one write
+  session for its whole classification and, inside it, called `record_outcome` and `get_fundamental_stats`, each of which
+  opens its own session: after the first flush the second waited out SQLite's 30 s busy timeout on the event loop
+  (seen 2026-09-14 and 2026-10-15). Earnings dates are now read before the session opens
+  (`_earnings_for_queue`; an order queued after that read waits for the next poll) and the outcome records are
+  collected and written after it closes.
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the

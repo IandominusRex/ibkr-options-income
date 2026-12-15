@@ -2130,3 +2130,93 @@ async def test_a_covered_call_is_refused_while_another_one_is_working(monkeypatc
         extra_orders=[(OrderState.SUBMITTED, other)],
     )
     assert executed == []
+
+
+async def test_no_nested_session_inside_the_write_session(monkeypatch, tmp_path):
+    """A3-F04: `record_outcome` and `get_fundamental_stats` open their own sessions. Called from
+    inside the pass's write session, the second session's write waits out SQLite's 30 s busy
+    timeout on the first's lock, on the event loop. None of them may run while a scope is open."""
+    from contextlib import contextmanager
+
+    import src.execution.approval as approval
+    import src.storage.db as dbmod
+    from src.common.schemas import FundamentalStats, RiskVerdict
+
+    _db_setup(tmp_path, monkeypatch)
+    mock_cfg = MagicMock()
+    mock_cfg.secrets.ibkr_account = ""
+    mock_cfg.execution.transmit_only_in_rth = False
+    monkeypatch.setattr(approval, "get_config", lambda: mock_cfg)
+    monkeypatch.setattr(approval, "is_rth", lambda: True)
+    monkeypatch.setattr(
+        approval, "get_account_snapshot_async", AsyncMock(return_value=_make_account())
+    )
+    monkeypatch.setattr(
+        approval,
+        "get_positions",
+        lambda ib: [PositionSnapshot(symbol="AAPL", sec_type="STK", position=200.0, avg_cost=1.0)],
+    )
+
+    depth = {"open": 0}
+    real_scope = approval.session_scope
+
+    @contextmanager
+    def counted():
+        depth["open"] += 1
+        try:
+            with real_scope() as s:
+                yield s
+        finally:
+            depth["open"] -= 1
+
+    monkeypatch.setattr(approval, "session_scope", counted)
+    seen: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        approval,
+        "record_outcome",
+        lambda cid, outcome: seen.append((f"outcome:{outcome}", depth["open"])),
+    )
+
+    def earnings(symbol):
+        seen.append((f"earnings:{symbol}", depth["open"]))
+        return FundamentalStats(symbol=symbol)
+
+    monkeypatch.setattr(approval, "get_fundamental_stats", earnings)
+
+    def gate(candidates, account, positions, sizing=None, envelope=None):
+        return [
+            RiskVerdict(
+                candidate_id=c.candidate_id,
+                verdict=Verdict.REJECT if c.strategy == Strategy.CASH_SECURED_PUT else Verdict.PASS,
+                reasons=["max_ticker_risk"] if c.strategy == Strategy.CASH_SECURED_PUT else [],
+            )
+            for c in candidates
+        ]
+
+    monkeypatch.setattr(approval, "validate_candidates", gate)
+    executed: list[int] = []
+
+    async def mock_execute(ib, bot, chat_id, order_id, candidate, sizing=None, envelope=None):
+        executed.append(order_id)
+
+    monkeypatch.setattr(approval, "execute_candidate", mock_execute)
+
+    csp = _make_candidate("csp-1", strategy=Strategy.CASH_SECURED_PUT)
+    cc = _make_candidate("cc-1", strategy=Strategy.COVERED_CALL)
+    expired = _make_candidate("old-1", underlying="MSFT")
+    with dbmod.session_scope() as session:
+        for c in (csp, cc, expired):
+            _insert_candidate_row(session, c)
+        _insert_queued_order(session, "csp-1")
+        _, cc_order = _insert_queued_order(session, "cc-1")
+        _insert_queued_order(session, "old-1", expires_at=datetime.now(UTC) - timedelta(minutes=5))
+
+    mock_ib = MagicMock()
+    mock_ib.managedAccounts.return_value = ["DU123456"]
+    await approval.process_queued_orders(mock_ib, AsyncMock(), "99999")
+
+    names = [n for n, _ in seen]
+    assert "outcome:risk_rejected" in names and "outcome:expired" in names
+    assert any(n.startswith("earnings:") for n in names)
+    assert executed == [cc_order]
+    assert [(n, d) for n, d in seen if d != 0] == []
