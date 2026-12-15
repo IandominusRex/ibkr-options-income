@@ -41,6 +41,7 @@ from src.common.schemas import (
     StockOrderIntent,
     Verdict,
 )
+from src.ibkr.contracts import qualify_one_async
 from src.ibkr.market_data import req_fresh_mkt_data
 from src.storage.db import session_scope
 from src.storage.models import OrderRow
@@ -105,13 +106,13 @@ def stock_contract(symbol: str) -> Any:
 async def qualify_stock(ib: Any, symbol: str) -> Any | None:
     """The qualified stock contract, or None."""
     try:
-        qualified = await ib.qualifyContractsAsync(stock_contract(symbol))
+        first = await qualify_one_async(ib, stock_contract(symbol))  # bounded: None = no order
     except Exception:
         log.warning("stock order: qualify failed for %s", symbol, exc_info=True)
         return None
-    if not qualified or not getattr(qualified[0], "conId", 0):
+    if first is None or not getattr(first, "conId", 0):
         return None
-    return qualified[0]
+    return first
 
 
 async def fetch_stock_quote(

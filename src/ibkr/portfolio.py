@@ -17,6 +17,7 @@ from src.common.books import attribute, is_hedge_underlying, is_spreads_underlyi
 from src.common.config import get_config
 from src.common.logging import get_logger
 from src.common.schemas import AccountSnapshot, OptionRight, PositionSnapshot
+from src.ibkr.contracts import REQUEST_TIMEOUT_SECONDS
 
 log = get_logger(__name__)
 
@@ -351,9 +352,10 @@ def _build_account_snapshot(
         maintenance_margin=f("MaintMarginReq"),
         excess_liquidity=f("ExcessLiquidity"),
     )
-    log.info(
-        "Account %s — NetLiq=%.2f AvailFunds=%.2f ExcessLiq=%.2f USD%s",
-        account,
+    # DEBUG and no account id (audit O4-F10): this line ran on every fetch and was excerpted
+    # into the public run evidence.
+    log.debug(
+        "Account snapshot — NetLiq=%.2f AvailFunds=%.2f ExcessLiq=%.2f USD%s",
         snap.net_liquidation,
         snap.buying_power,
         snap.excess_liquidity,
@@ -364,7 +366,12 @@ def _build_account_snapshot(
 
 async def get_account_snapshot_async(ib: IB, account: str) -> AccountSnapshot:
     """Pull key account values into a typed USD snapshot (async — use inside an event loop)."""
-    return _build_account_snapshot(ib, account, await ib.accountSummaryAsync(account))
+    # Bounded (audit O4-F05): a Gateway that never answers raises like any other snapshot
+    # failure, which every caller already treats as "skip this pass".
+    summary = await asyncio.wait_for(
+        ib.accountSummaryAsync(account), timeout=REQUEST_TIMEOUT_SECONDS
+    )
+    return _build_account_snapshot(ib, account, summary)
 
 
 def get_account_snapshot(ib: IB, account: str) -> AccountSnapshot:

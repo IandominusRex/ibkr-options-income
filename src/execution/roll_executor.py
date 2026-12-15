@@ -58,7 +58,7 @@ from src.execution.executor import (
     register_live_confirm,
 )
 from src.execution.order_builder import _round_combo_tick, build_combo_roll_order
-from src.ibkr.contracts import build_option
+from src.ibkr.contracts import build_option, qualify_one_async
 from src.ibkr.market_data import req_fresh_mkt_data
 from src.ibkr.order_state import Settled, settle_terminal
 from src.ibkr.portfolio import get_positions
@@ -171,10 +171,10 @@ async def _fetch_leg(
     or when no live ask arrives within the quote timeout.
     """
     contract = build_option(underlying, expiry, strike, right.value)  # type: ignore[arg-type]
-    qualified_list = await ib.qualifyContractsAsync(contract)
-    if not qualified_list or not getattr(qualified_list[0], "conId", None):
+    first = await qualify_one_async(ib, contract)  # bounded; None = a failed qualify
+    if first is None or not getattr(first, "conId", None):
         raise ValueError(f"could not qualify {underlying} {right.value} {strike} {expiry}")
-    qualified = cast(Contract, qualified_list[0])
+    qualified = cast(Contract, first)
 
     timeout = _quote_timeout()
     loop = asyncio.get_running_loop()

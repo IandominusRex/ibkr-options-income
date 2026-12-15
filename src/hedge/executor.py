@@ -39,6 +39,7 @@ from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import src.ibkr.contracts as ibkr_contracts
 from src.common.config import get_config, get_hedge_cfg
 from src.common.schemas import HedgeCandidate, HedgeLeg, RiskVerdict, Verdict
 from src.hedge import store
@@ -99,9 +100,15 @@ async def qualify_legs(ib: Any, cand: HedgeCandidate) -> list[Any] | None:
     """Every leg qualified, in order; None when any leg does not resolve to a ``conId``."""
     contracts = [leg_contract(cand, leg) for leg in cand.legs]
     try:
-        await ib.qualifyContractsAsync(*contracts)
+        answered = await ibkr_contracts.bounded(
+            ib.qualifyContractsAsync(*contracts),
+            timeout=ibkr_contracts.QUALIFY_TIMEOUT_SECONDS,
+            what=f"hedge order {cand.order_ref}: qualify",
+        )
     except Exception:
         log.warning("hedge order %s: qualify failed", cand.order_ref, exc_info=True)
+        return None
+    if answered is None:  # no answer in time: no leg is trusted, nothing is sent
         return None
     if not contracts or any(not int(getattr(c, "conId", 0) or 0) for c in contracts):
         return None

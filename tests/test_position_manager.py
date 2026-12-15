@@ -88,6 +88,34 @@ def test_close_candidate_id_is_deterministic():
     assert close_candidate_id(pos).startswith("close:AAPL:")
 
 
+async def test_a_close_whose_qualify_never_answers_sends_nothing(tmp_path, monkeypatch):
+    """Audit O4-F05: a silent Gateway rejects the close row and places no order."""
+    import asyncio
+
+    import src.ibkr.contracts as contracts
+
+    monkeypatch.setattr(contracts, "QUALIFY_TIMEOUT_SECONDS", 0.05)
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch)
+    ib = _make_close_ib()
+
+    async def _never(*_a, **_k):
+        await asyncio.Event().wait()
+
+    ib.qualifyContractsAsync = _never
+    result = await asyncio.wait_for(
+        close_short_position(ib, _make_pos(), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE),
+        timeout=10,
+    )
+
+    assert result.status == "error" and result.detail == "qualify_failed"
+    ib.placeOrder.assert_not_called()
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        assert [o.state for o in s.query(OrderRow).all()] == [OrderState.REJECTED]
+
+
 async def test_close_writes_order_and_buy_fill(tmp_path, monkeypatch):
     _db_setup(tmp_path, monkeypatch)
     _mock_cfg(monkeypatch)

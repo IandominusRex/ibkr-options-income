@@ -189,10 +189,12 @@ class IbkrValueBroker:
     async def _contract(self, symbol: str) -> Any:
         from ib_async import Stock
 
-        qualified = await self.ib.qualifyContractsAsync(Stock(symbol, "SMART", "USD"))
-        if not qualified or not getattr(qualified[0], "conId", 0):
+        from src.ibkr.contracts import qualify_one_async
+
+        first = await qualify_one_async(self.ib, Stock(symbol, "SMART", "USD"))  # bounded
+        if first is None or not getattr(first, "conId", 0):
             raise RuntimeError(f"could not qualify {symbol}")
-        return qualified[0]
+        return first
 
     async def quote(self, symbol: str) -> Quote | None:
         from src.ibkr.market_data import req_fresh_mkt_data

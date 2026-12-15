@@ -47,6 +47,7 @@ from src.common import hedge_view
 from src.common.config import Config, HedgeCfg, get_config, get_envelope_cfg, get_hedge_cfg
 from src.common.schemas import HedgeCandidate, HedgeLeg, RiskVerdict, Verdict
 from src.hedge import executor, sizing, store
+from src.ibkr.contracts import qualify_one_async
 
 log = logging.getLogger(__name__)
 _ET = ZoneInfo("America/New_York")
@@ -663,12 +664,8 @@ async def _lapse_instruction(h: hedge_view.OpenHedge, qty: float, sh: _Shared) -
         close_candidate(h, qty, "lapse"),
         HedgeLeg(action="BUY", strike=long_leg.strike, expiry=long_leg.expiry),
     )
-    qualified = await sh.ib.qualifyContractsAsync(contract)
-    if (
-        not qualified
-        or any(c is None for c in qualified)
-        or not int(getattr(contract, "conId", 0) or 0)
-    ):
+    qualified = await qualify_one_async(sh.ib, contract)  # bounded: None sends no instruction
+    if qualified is None or not int(getattr(contract, "conId", 0) or 0):
         return (
             f"The {h.instrument} {long_leg.strike:g}P could not be qualified: no lapse instruction "
             "sent. Check the position by hand before expiry."

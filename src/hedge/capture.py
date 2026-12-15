@@ -56,7 +56,12 @@ from src.hedge.menu import (
     candidate_strikes,
     default_item,
 )
-from src.ibkr.contracts import qualify_options_async
+from src.ibkr.contracts import (
+    REQUEST_TIMEOUT_SECONDS,
+    bounded,
+    qualify_one_async,
+    qualify_options_async,
+)
 from src.ibkr.market_data import req_fresh_mkt_data
 from src.storage.system_settings import get_setting, set_setting
 
@@ -353,13 +358,19 @@ async def _underlying_chain(
     """The underlying qualified and its spot, the listed chain of the instrument's trading class
     and that chain's expiries. Raises when any of them cannot be had."""
     und = underlying_contract(name, icfg)
-    qualified = await ib.qualifyContractsAsync(und)
-    if not qualified or not getattr(und, "conId", 0):
+    qualified = await qualify_one_async(ib, und)  # bounded: no answer is "did not qualify"
+    if qualified is None or not getattr(und, "conId", 0):
         raise RuntimeError(f"{name}: the underlying did not qualify")
     spot = await _spot(ib, und)
     if spot is None:
         raise RuntimeError(f"{name}: no spot")
-    params = await ib.reqSecDefOptParamsAsync(name, "", icfg.sec_type, und.conId)
+    params = await bounded(
+        ib.reqSecDefOptParamsAsync(name, "", icfg.sec_type, und.conId),
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        what=f"{name} option chain parameters",
+    )
+    if params is None:
+        raise RuntimeError(f"{name}: the option chain parameters did not arrive")
     chain = _pick_chain(list(params), icfg.trading_class)
     if chain is None:
         raise RuntimeError(f"{name}: no option chain with tradingClass {icfg.trading_class}")

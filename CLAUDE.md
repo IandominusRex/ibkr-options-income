@@ -921,6 +921,7 @@ orchestrator → market data (ibkr/) → analytics → strategies → decision e
   poll passes instantly on stale data (2026-09-30: every approved order failed the send-time re-gate).
 - Respect the market-data line limit (~100): batch option-chain requests and cancel between
   batches (`config/settings.yaml → market_data`).
+- **No bare IBKR await.** Qualify and account requests go through `src/ibkr/contracts.py`'s `qualify_one_async` / `bounded` (or an `asyncio.wait_for`): ib_async's `RequestTimeout` does not cover the `*Async` calls, and a `None` result must take the path that sends nothing (`tests/test_bounded_ibkr.py`).
 
 ## Commands
 

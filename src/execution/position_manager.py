@@ -42,7 +42,7 @@ from src.common.config import get_config
 from src.common.schemas import CloseReason, OrderState, PositionSnapshot
 from src.execution.executor import _as_float, _refetch_bid_ask, _safe_float
 from src.execution.order_builder import reprice_limit
-from src.ibkr.contracts import build_option
+from src.ibkr.contracts import build_option, qualify_one_async
 from src.ibkr.order_state import Settled, settle_terminal
 from src.storage.db import session_scope
 from src.storage.models import CandidateRow, FillRow, OrderRow
@@ -162,11 +162,11 @@ async def close_short_position(
         contract = build_option(
             pos.underlying or pos.symbol, pos.expiry, pos.strike, pos.right.value
         )
-        qualified_list = await ib_exec.qualifyContractsAsync(contract)
-        if not qualified_list:
+        first = await qualify_one_async(ib_exec, contract)  # bounded; None = no close sent
+        if first is None:
             _mark_order(order_id, OrderState.REJECTED, "could not qualify contract")
             return CloseResult("error", pos.symbol, qty, limit_price, detail="qualify_failed")
-        qualified = cast(IBContract, qualified_list[0])
+        qualified = cast(IBContract, first)
 
         order = LimitOrder("BUY", qty, limit_price, tif="DAY")
         trade = ib_exec.placeOrder(qualified, order)

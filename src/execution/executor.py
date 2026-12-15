@@ -35,7 +35,7 @@ from src.common.schemas import (
 from src.engine.regime_limits import live_ladder_note
 from src.engine.risk_engine import validate_live_quote
 from src.execution.order_builder import build_limit_order, reprice_limit
-from src.ibkr.contracts import build_option
+from src.ibkr.contracts import build_option, qualify_one_async
 from src.ibkr.market_data import req_fresh_mkt_data
 from src.ibkr.order_state import Settled, settle_terminal
 from src.storage.db import session_scope
@@ -196,10 +196,11 @@ async def _fetch_quote(ib: IB, candidate: TradeCandidate) -> tuple[OptionQuote, 
         candidate.strike,
         candidate.right.value,
     )
-    qualified_list = await ib.qualifyContractsAsync(contract)
-    if not qualified_list or not getattr(qualified_list[0], "conId", None):
+    # Bounded (audit O4-F05): an IBKR that never answers is a failed qualify, so no order.
+    first = await qualify_one_async(ib, contract)
+    if first is None or not getattr(first, "conId", None):
         raise ValueError(f"Could not qualify option contract for {candidate.candidate_id}")
-    qualified = cast(Contract, qualified_list[0])
+    qualified = cast(Contract, first)
 
     timeout = _quote_timeout()
     loop = asyncio.get_running_loop()

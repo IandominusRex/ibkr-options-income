@@ -680,6 +680,47 @@ async def test_execute_candidate_marks_rejected_on_qualify_failure(monkeypatch, 
     assert row.state == OrderState.REJECTED
 
 
+async def test_a_qualify_that_never_answers_sends_no_order(monkeypatch, tmp_path):
+    """Audit O4-F05: the Gateway is up and silent. The qualify is bounded, the order is
+    REJECTED and nothing reaches ``placeOrder`` (a timeout never leads to an order)."""
+    import asyncio
+
+    import src.ibkr.contracts as contracts
+
+    monkeypatch.setattr(contracts, "QUALIFY_TIMEOUT_SECONDS", 0.05)
+    _db_setup(tmp_path, monkeypatch)
+
+    import src.storage.db as dbmod
+
+    mock_cfg = MagicMock()
+    mock_cfg.execution.fill_timeout_minutes = 1
+    mock_cfg.execution.quote_timeout_seconds = 5.0
+    mock_cfg.is_live = False
+    monkeypatch.setattr("src.execution.executor.get_config", lambda: mock_cfg)
+
+    with dbmod.session_scope() as session:
+        order = OrderRow(candidate_id="cand-001", state=OrderState.QUEUED)
+        session.add(order)
+        session.flush()
+        order_id = order.id
+
+    from src.execution.executor import execute_candidate
+
+    async def _never(*_a, **_k):
+        await asyncio.Event().wait()
+
+    mock_ib = _make_mock_ib()
+    mock_ib.qualifyContractsAsync = _never
+    await asyncio.wait_for(
+        execute_candidate(mock_ib, _make_mock_bot(), "99999", order_id, _make_candidate()),
+        timeout=10,
+    )
+
+    mock_ib.placeOrder.assert_not_called()
+    with dbmod.session_scope() as s:
+        assert s.get(OrderRow, order_id).state == OrderState.REJECTED
+
+
 # --------------------------------------------------------------------------- #
 # approval — process_queued_orders
 # --------------------------------------------------------------------------- #

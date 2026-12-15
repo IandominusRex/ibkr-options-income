@@ -22,7 +22,12 @@ from src.common.books import is_spreads_underlying
 from src.common.config import SpreadsCfg
 from src.common.market_hours import is_rth
 from src.common.schemas import ChainOption, ChainSnapshot, SessionSnapshot
-from src.ibkr.contracts import qualify_options_async
+from src.ibkr.contracts import (
+    REQUEST_TIMEOUT_SECONDS,
+    bounded,
+    qualify_one_async,
+    qualify_options_async,
+)
 from src.ibkr.market_data import req_fresh_mkt_data
 from src.spreads.pricing import ET
 
@@ -185,7 +190,7 @@ class IbkrSpreadsBroker:
                 else Index(symbol, exchange, "USD")
             )
             try:
-                await self.ib.qualifyContractsAsync(idx)
+                await qualify_one_async(self.ib, idx)  # bounded; the conId check follows
             except Exception:
                 log.exception("spreads: could not qualify %s", symbol)
             if not getattr(idx, "conId", 0):
@@ -351,7 +356,14 @@ class IbkrSpreadsBroker:
         if spot is None:
             log.warning("spreads: no %s index price (index-data subscription?) and no hint", symbol)
             return None
-        params = await self.ib.reqSecDefOptParamsAsync(symbol, "", sec_type, idx.conId)
+        params = await bounded(
+            self.ib.reqSecDefOptParamsAsync(symbol, "", sec_type, idx.conId),
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            what=f"{symbol} option chain parameters",
+        )
+        if params is None:
+            log.warning("spreads: no %s chain parameters this pass", symbol)
+            return None
         chain = pick_chain(params, trading_class)
         if chain is None:
             log.warning("spreads: no %s option chain with tradingClass %s", symbol, trading_class)
@@ -382,7 +394,13 @@ class IbkrSpreadsBroker:
         idx = await self._index(symbol, exchange, sec_type)
         if not getattr(idx, "conId", 0):
             return None
-        params = await self.ib.reqSecDefOptParamsAsync(symbol, "", sec_type, idx.conId)
+        params = await bounded(
+            self.ib.reqSecDefOptParamsAsync(symbol, "", sec_type, idx.conId),
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            what=f"{symbol} option chain parameters",
+        )
+        if params is None:
+            return None
         exp = f"{expiry:%Y%m%d}"
         listing = [c for c in params if exp in c.expirations and c.strikes]
         if not listing:

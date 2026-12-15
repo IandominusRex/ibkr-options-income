@@ -2554,7 +2554,7 @@ async def _fetch_pending_prices(
     from ib_async import Contract, Stock
 
     from src.execution.executor import _safe_float, _two_sided
-    from src.ibkr.contracts import build_option
+    from src.ibkr.contracts import build_option, qualify_one_async
     from src.ibkr.market_data import req_fresh_mkt_data
 
     timeout = 5.0
@@ -2581,9 +2581,9 @@ async def _fetch_pending_prices(
         contract = build_option(
             candidate.underlying, candidate.expiry, candidate.strike, candidate.right.value
         )
-        qualified_list = await ib.qualifyContractsAsync(contract)
-        if qualified_list and getattr(qualified_list[0], "conId", None):
-            qualified = cast(Contract, qualified_list[0])
+        first = await qualify_one_async(ib, contract)  # bounded (audit O4-F05)
+        if first is not None and getattr(first, "conId", None):
+            qualified = cast(Contract, first)
             ticker = req_fresh_mkt_data(
                 ib, qualified, genericTickList="", snapshot=False, regulatorySnapshot=False
             )

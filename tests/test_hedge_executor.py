@@ -203,6 +203,24 @@ async def run(ib: FakeIB, c: HedgeCandidate, **kw):
     )
 
 
+async def test_a_qualify_that_never_answers_sends_nothing(hedge_db, monkeypatch) -> None:
+    """Audit O4-F05: a silent Gateway means no leg is trusted and no order is placed."""
+    import asyncio
+
+    import src.ibkr.contracts as contracts
+
+    monkeypatch.setattr(contracts, "QUALIFY_TIMEOUT_SECONDS", 0.05)
+
+    class SilentIB(FakeIB):
+        async def qualifyContractsAsync(self, *contracts_: Any) -> list[Any]:
+            await asyncio.Event().wait()
+            return []
+
+    ib = SilentIB()
+    res = await asyncio.wait_for(run(ib, cand(vertical=True)), timeout=10)
+    assert res.reasons == ["hedge_qualify_failed"] and ib.placed == []
+
+
 async def test_every_leg_is_qualified(hedge_db) -> None:
     ib = FakeIB()
     await run(ib, cand(vertical=True))
