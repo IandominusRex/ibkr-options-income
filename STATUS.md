@@ -352,6 +352,16 @@ Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_
 
 ---
 
+## Built (2026-12-15 — full-system audit fixes, Section A: broker-confirmed order state)
+
+Plan `docs/superpowers/plans/2026-12-15-full-system-audit-fixes.md` Tasks 1-6 (audit findings S-1: A3-F01, A4-F01, A3-F03,
+A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit-A`; not merged, not restarted.
+
+- **Task 1 — `src/ibkr/order_state.py::settle_terminal`.** The one routine that confirms an order is gone with the
+  broker's own open-order list before any executor records it cancelled or rejected (ruling R-1: an order the broker cannot
+  confirm gone stays `submitted`, or `partial` with a fill, and the operator is told). Nothing calls it yet: Tasks 2-4 wire
+  it into the entry, roll, close, spreads and hedge executors.
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the
