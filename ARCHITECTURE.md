@@ -432,6 +432,9 @@ transmission — profit-taking closes still run, since closing risk should never
 queued **rolls** (a roll swaps one short for another of the same size) — until you send `/resume`.
 `/resume` is an acknowledgement: the breaker halts again only after a further full threshold of loss,
 or on the next trading day, rather than re-tripping on the same loss 30 seconds later.
+Both legs are evaluated **every intraday cycle** (`approval.run_breaker_check`, called by
+`_intraday_scan_loop` after the loss-exit step and by every order-processing pass), not only when an
+order happens to be queued, so a breach on a quiet day halts and alerts at once.
 
 **In plain English.** This is the seatbelt. Individual trades get closed automatically once they've
 made their money or once they've lost too much. And if the whole account has a genuinely bad day or a

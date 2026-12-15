@@ -525,6 +525,47 @@ def _is_roll_order() -> ColumnElement[bool]:
     return func.json_extract(OrderRow.snapshot, "$.strategy") == Strategy.ROLL.value
 
 
+async def run_breaker_check(
+    ib: IB,
+    bot: Bot,
+    chat_id: str,
+    *,
+    account: AccountSnapshot | None = None,
+    positions: list[PositionSnapshot] | None = None,
+) -> str | None:
+    """Evaluate the daily-loss and drawdown legs; trip the kill switch and say so on a breach.
+
+    Returns the breach reason (the halt is set and the operator told), or None. Called by every
+    order-processing pass **and once per intraday cycle** (audit A4-F06 / A3-F13): the legs used
+    to run only when an order was queued, so a breach on a quiet day raised no halt and no alert
+    until something happened to be queued. *account* and *positions* are passed by a caller that
+    has already fetched them (the order pass); otherwise they are read here from *ib*. Raises
+    when the fetch fails: a caller that must go on catches it.
+    """
+    if account is None or positions is None:
+        managed = ib.managedAccounts()
+        acct = get_config().secrets.ibkr_account or (managed[0] if managed else "")
+        account = await get_account_snapshot_async(ib, acct)
+        positions = get_positions(ib)
+    reason = evaluate_breakers(positions, account.net_liquidation)
+    if reason is None:
+        return None
+    set_halted(True, reason, source="breaker")
+    log.critical("Circuit breaker tripped — %s. Execution halted.", reason)
+    from src.notify.formatters import format_breaker_halt
+
+    text = format_breaker_halt(reason)
+    # The main chat, and the scan thread where every skipped cycle now shows (2026-10-12:
+    # the main-chat alert alone was missed and the scans stopped for the session).
+    scan_thread = get_config().secrets.telegram_thread_scan
+    for thread in [None, *([int(scan_thread)] if scan_thread else [])]:
+        try:
+            await bot.send_message(chat_id=chat_id, message_thread_id=thread, text=text)
+        except Exception:
+            log.exception("Failed to send circuit-breaker halt notification")
+    return reason
+
+
 async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
     """Pick up QUEUED orders, TTL-expire stale ones, re-validate, and execute.
 
@@ -586,8 +627,13 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
     # ------------------------------------------------------------------ #
     with session_scope() as _s:
         cap_remaining = remaining_entry_allowance(_s)
-    # Already halted (rolls-only pass): the breaker has nothing left to trip.
-    reason = None if rolls_only else evaluate_breakers(positions, account_snap.net_liquidation)
+    # Already halted (rolls-only pass): the breaker has nothing left to trip. A trip sets the
+    # halt and tells the operator inside `run_breaker_check` (the intraday loop calls it too).
+    reason = (
+        None
+        if rolls_only
+        else await run_breaker_check(ib, bot, chat_id, account=account_snap, positions=positions)
+    )
     # The slow drawdown breaker (Task 22) is not a halt: a trip shrinks the CSP budget and stops
     # the spreads book, and this pass goes on. It notifies once, on the call that trips it.
     slow_notice = evaluate_slow_breaker(account_snap.net_liquidation)
@@ -611,19 +657,6 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
             except Exception:
                 log.exception("Failed to send the slow-breaker notification")
     if reason is not None:
-        set_halted(True, reason, source="breaker")
-        log.critical("Circuit breaker tripped — %s. Execution halted.", reason)
-        from src.notify.formatters import format_breaker_halt
-
-        text = format_breaker_halt(reason)
-        # The main chat, and the scan thread where every skipped cycle now shows (2026-10-12:
-        # the main-chat alert alone was missed and the scans stopped for the session).
-        scan_thread = cfg.secrets.telegram_thread_scan
-        for thread in [None, *([int(scan_thread)] if scan_thread else [])]:
-            try:
-                await bot.send_message(chat_id=chat_id, message_thread_id=thread, text=text)
-            except Exception:
-                log.exception("Failed to send circuit-breaker halt notification")
         return
 
     # The send-time sizing context is built here, before the write session below opens (like the

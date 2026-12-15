@@ -457,6 +457,18 @@ merged, not restarted.
   the system never sold has no ledger to check a partial against, so it stays blocked after a part close. A part-closed
   leg's realised part is not in the month's pay or the calendar until the leg ends.
 
+## Built (2026-12-15 — full-system audit fixes, Section C: the order loop and the controls)
+
+Plan Tasks 9-13 (A4-F06, A3-F13; O1-F01; A3-F04; A3-F07, A3-F09, A3-F10; A7-F01, A3-F05, A7-F10), built on `fix/audit-C`,
+stacked on `fix/audit-B`; not merged, not restarted.
+
+- **Task 9 — the loss breakers run every cycle (`approval.run_breaker_check`).** `evaluate_breakers` used to run only
+  after the order pass found something QUEUED, so a daily-loss or drawdown breach on a quiet day set no halt and sent no
+  alert until an order was queued (entries were still protected: the check ran just before sending). The check is now a
+  function of its own, called by every order pass (unchanged behaviour) and once per intraday cycle after the loss-exit
+  step (`_intraday_scan_loop`; skipped while already halted, a failed read is logged and the cycle goes on). The slow
+  breaker and the escalation check are unchanged (the scan evaluates them).
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the

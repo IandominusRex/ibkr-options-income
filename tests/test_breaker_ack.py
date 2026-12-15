@@ -420,3 +420,76 @@ def test_a_drawdown_ack_carries_across_the_window_but_a_loss_ack_does_not(
     assert get_breaker_ack(date(2026, 11, 7), keep_days=3) is None  # past the window
     set_setting(BREAKER_ACK_KEY, json.dumps({**ack, "drawdown": None}))
     assert get_breaker_ack(today, keep_days=3) is None  # armed, never measured: do not carry
+
+
+# --------------------------------------------------------------------------- #
+# The loss legs are evaluated every intraday cycle, not only when an order is queued (A4-F06)
+# --------------------------------------------------------------------------- #
+
+
+async def _run_one_intraday_cycle(monkeypatch, *, positions, halted_after: bool = True):
+    """Drive `_intraday_scan_loop` until it has run one cycle (the halt state is what we read)."""
+    import asyncio
+    import contextlib
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import src.notify.approval_service as approval_service
+    from src.storage.system_settings import is_halted
+
+    monkeypatch.setattr("src.execution.approval.get_positions", lambda ib: positions)
+    monkeypatch.setattr(
+        "src.execution.approval.get_account_snapshot_async",
+        AsyncMock(return_value=MagicMock(net_liquidation=NLV)),
+    )
+    ib_scan = MagicMock()
+    ib_scan.isConnected.return_value = True
+    ib_scan.managedAccounts.return_value = ["DU1"]
+    bot = AsyncMock()
+    app = SimpleNamespace(bot=bot, bot_data={"scan_running": True})  # the scan itself is not run
+    healthy = MagicMock()
+    healthy.__bool__ = lambda self: True
+    with (
+        patch.object(approval_service, "is_rth", return_value=True),
+        patch.object(approval_service, "seconds_until_next_aligned_mark", return_value=0.01),
+        patch.object(approval_service, "_check_profit_takes", AsyncMock()),
+        patch.object(approval_service, "_check_loss_exits", AsyncMock()),
+        patch.object(approval_service, "_update_pending_order_notifications", AsyncMock()),
+        patch("src.execution.capital_release.run_capital_release", AsyncMock()),
+        patch("src.hedge.manager.run_hedge_cycle", AsyncMock()),
+        patch("src.hedge.hp.run_hp_cycle", AsyncMock()),
+        patch("src.hedge.capture.run_due_capture", AsyncMock()),
+        patch("src.ibkr.market_data.probe_market_data_health", AsyncMock(return_value=healthy)),
+        patch.object(approval_service, "_note_intraday_skip", AsyncMock()),
+    ):
+        task = asyncio.create_task(approval_service._intraday_scan_loop(app, ib_scan, None, "1"))
+        try:
+            for _ in range(200):
+                if is_halted() == halted_after:
+                    break
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+    return bot
+
+
+async def test_breakers_are_evaluated_with_an_empty_queue(monkeypatch) -> None:
+    from src.storage.system_settings import get_halt_source, is_halted
+
+    _baseline(_stock(0.0))
+    assert not is_halted()  # nothing is queued: the old path never reached the breaker
+    bot = await _run_one_intraday_cycle(monkeypatch, positions=[_stock(-12_000.0)])
+    assert is_halted()
+    assert get_halt_source() == "breaker"
+    assert any("Daily mark-to-market loss" in str(c) for c in bot.send_message.await_args_list)
+
+
+async def test_a_quiet_book_trips_nothing_in_the_intraday_cycle(monkeypatch) -> None:
+    from src.storage.system_settings import is_halted
+
+    _baseline(_stock(0.0))
+    await _run_one_intraday_cycle(monkeypatch, positions=[_stock(-1_000.0)], halted_after=False)
+    assert not is_halted()

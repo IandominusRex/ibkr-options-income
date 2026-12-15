@@ -57,7 +57,11 @@ from src.common.market_hours import (
     today_et,
 )
 from src.common.schemas import ApprovalStatus, AutonomyLevel, OrderState, TradeCandidate
-from src.execution.approval import check_sizing_config_at_startup, process_queued_orders
+from src.execution.approval import (
+    check_sizing_config_at_startup,
+    process_queued_orders,
+    run_breaker_check,
+)
 from src.execution.executor import resolve_live_confirm
 
 # Profit-take orchestration lives in src/execution/ (N23 — trading control flow is not the notify
@@ -2276,6 +2280,15 @@ async def _intraday_scan_loop(
                     await _check_loss_exits(ib_scan, ib_exec, bot, chat_id)
                 except Exception:
                     logger.exception("Intraday loop: loss-exit check failed")
+
+            # 1a-. The daily-loss and drawdown legs (audit A4-F06): evaluated every cycle, so a breach
+            #     on a day with nothing queued still halts and alerts. Skipped while already halted
+            #     (nothing left to trip); a failed read is logged and the cycle goes on.
+            if ib_scan.isConnected() and not is_halted():
+                try:
+                    await run_breaker_check(ib_scan, bot, chat_id)
+                except Exception:
+                    logger.exception("Intraday loop: breaker check failed")
 
             # 1a0. Claude's rungs (Mastermind B1 Task 24): a breaker halt or the slow breaker demotes
             #     every risk-changing lever to R0; the halt state is read as the breakers left it.
