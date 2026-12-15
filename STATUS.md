@@ -439,6 +439,23 @@ merged, not restarted.
   session (`storage.positions.latest_position_snapshot_date`). *Not changed:* the baseline is still the EOD
   position snapshot (the spec's alternative, the monitor's last portfolio snapshot, is not built); a roll's buy
   leg and an assignment stay neutral unless a BUY fill is on file.
+- **Task 8 — a part-closed short can be finished, and is booked as part closed
+  (`position_manager._close_blocked`, `reporting/legs.classify_outcome`, `reporting/pnl.build_legs`).** A buy-to-close
+  that filled part of a short and ended `partial` used to block every later close of the rest (profit-take, loss exit,
+  capital release, the Close button all answered "already working"). Now a `partial` close frees the remainder only when
+  the broker confirmed it done (its detail does not start `cancel not confirmed`, Section A's marker for an order that
+  may still fill) **and** the position passed in shows no more contracts than the fills say are still short; a stale
+  position list, an unconfirmed partial, a working roll of the same short (O1-F03: the roll's order row carries the new
+  leg's id, so the close's own id never saw it) and any QUEUED/SUBMITTED or FILLED close still block. The remainder is
+  closed for the position's own size, never more than the broker holds. Reporting (A11-F03, ruling R-3): a leg with
+  fewer contracts bought back than sold is `still_open` (it read `closed_early` with the whole premium realised: sell 7
+  at 1.00, buy 2 at 0.40 booked 620, not 120). `PnlLeg.contracts` is the part still open, `closed_contracts` /
+  `closed_realized_pnl` carry the closed part, and `net_pnl` stays `None`, so the closed-trade lists, the win rate and
+  the calendar do not count it until the whole leg ends; the verdict ledger row gets no realised figure meanwhile.
+  *Known limits:* a `partial` close whose cancel was never confirmed stays blocking until a later sale of the contract
+  (nothing re-reads the broker for it: `reconcile_orphan_fills` skips close rows that are not `submitted`), and a short
+  the system never sold has no ledger to check a partial against, so it stays blocked after a part close. A part-closed
+  leg's realised part is not in the month's pay or the calendar until the leg ends.
 
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 

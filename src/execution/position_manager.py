@@ -376,25 +376,102 @@ async def _alert_unconfirmed(
         log.exception("Failed to send the unconfirmed-cancel alert for order_id=%s", order_id)
 
 
+# The marker ``close_short_position`` leaves at the start of a row's detail when the broker could not
+# confirm the cancel (R-1): the rest of that order may still fill.
+_UNCONFIRMED = "cancel not confirmed"
+
+
+def _roll_of_short_working(session: Session, pos: PositionSnapshot) -> bool:
+    """True when a roll that buys back *pos* is QUEUED or SUBMITTED (audit O1-F03).
+
+    A roll's ``OrderRow`` carries the new leg's candidate id, so the close's own id never finds it;
+    the frozen snapshot's ``roll_from`` names the short it closes (by conId when both sides have one,
+    else by contract). Read here directly: ``roll_pipeline`` is not imported (it is a heavier layer).
+    """
+    assert pos.expiry is not None and pos.strike is not None and pos.right is not None
+    snapshots = session.execute(
+        select(OrderRow.snapshot).where(
+            OrderRow.state.in_([OrderState.QUEUED, OrderState.SUBMITTED]),
+            OrderRow.snapshot.is_not(None),
+        )
+    ).scalars()
+    for snap in snapshots:
+        if not isinstance(snap, dict) or snap.get("strategy") != "roll":
+            continue
+        origin = snap.get("roll_from") or {}
+        if pos.con_id is not None and origin.get("con_id") is not None:
+            if origin["con_id"] == pos.con_id:
+                return True
+            continue
+        if (
+            snap.get("underlying") == (pos.underlying or pos.symbol)
+            and origin.get("right") == pos.right.value
+            and abs(float(origin.get("strike") or 0.0) - pos.strike) < 1e-3
+            and origin.get("expiry") == pos.expiry.isoformat()
+        ):
+            return True
+    return False
+
+
+def _position_matches_ledger(session: Session, pos: PositionSnapshot) -> bool:
+    """True when *pos* shows no more contracts than the fills say are still short.
+
+    The ledger's net short on the contract is every SELL less every BUY filed under a candidate of
+    that contract. A position at or under it is the broker's fresh word after a part close; a
+    larger one is a portfolio snapshot taken before the buy-back, and sending a second close on it
+    would leave the account long. A contract the system never sold (a hand-opened short) has no
+    ledger to compare with, so it reads False.
+    """
+    assert pos.expiry is not None and pos.strike is not None and pos.right is not None
+    rows = session.execute(
+        select(FillRow.action, FillRow.filled_qty, CandidateRow.strike)
+        .join(CandidateRow, CandidateRow.candidate_id == FillRow.candidate_id)
+        .where(
+            CandidateRow.underlying == (pos.underlying or pos.symbol),
+            CandidateRow.right == pos.right.value,
+            CandidateRow.expiry == pos.expiry,
+        )
+    ).all()
+    sold = bought = 0.0
+    for action, qty, strike in rows:
+        if abs((strike or 0.0) - pos.strike) >= 1e-3:
+            continue
+        if (action or "SELL").upper() == "BUY":
+            bought += qty or 0.0
+        else:
+            sold += qty or 0.0
+    if sold <= 0:
+        return False
+    return abs(pos.position) <= sold - bought + 1e-6
+
+
 def _close_blocked(session: Session, cand_id: str, pos: PositionSnapshot) -> bool:
     """True when a close for this contract is working, or already filled for this sale.
 
-    A working (QUEUED/SUBMITTED) close always blocks. A FILLED/PARTIAL one blocks too (a
-    stale portfolio snapshot can still show the short right after its close fills, and a
-    second buy-to-close would leave the account net long), but only until the system sells
-    the contract again: ``cand_id`` is per contract, so counting every past filled close
-    would block a later re-sale of the same strike/expiry from ever being auto-closed.
+    A working (QUEUED/SUBMITTED) close always blocks, and so does a working roll of the same short
+    (O1-F03: the roll's row carries another candidate id). A FILLED close blocks too (a stale
+    portfolio snapshot can still show the short right after its close fills, and a second
+    buy-to-close would leave the account net long), but only until the system sells the contract
+    again: ``cand_id`` is per contract, so counting every past filled close would block a later
+    re-sale of the same strike/expiry from ever being auto-closed.
+
+    A PARTIAL close blocks unless the broker confirmed it done (A4-F03, A3-F08): one whose detail
+    starts ``cancel not confirmed`` may still fill, so it keeps blocking; one the broker confirmed
+    gone frees the remainder, but only when *pos* is consistent with the ledger's net short (a
+    position list that still shows the bought-back contracts is stale, and blocks).
     """
     assert pos.expiry is not None and pos.strike is not None and pos.right is not None
     closes = session.execute(
-        select(OrderRow.state, OrderRow.created_at).where(
+        select(OrderRow.state, OrderRow.created_at, OrderRow.detail).where(
             OrderRow.candidate_id == cand_id,
             OrderRow.state.in_(
                 [OrderState.QUEUED, OrderState.SUBMITTED, OrderState.FILLED, OrderState.PARTIAL]
             ),
         )
     ).all()
-    if any(state in (OrderState.QUEUED, OrderState.SUBMITTED) for state, _ in closes):
+    if any(state in (OrderState.QUEUED, OrderState.SUBMITTED) for state, _, _ in closes):
+        return True
+    if _roll_of_short_working(session, pos):
         return True
     last_sale = session.execute(
         select(func.max(FillRow.filled_at))
@@ -407,7 +484,19 @@ def _close_blocked(session: Session, cand_id: str, pos: PositionSnapshot) -> boo
             func.abs(CandidateRow.strike - pos.strike) < 1e-3,
         )
     ).scalar_one_or_none()
-    return any(last_sale is None or created_at > last_sale for _, created_at in closes)
+    since_sale = [
+        (state, detail)
+        for state, created_at, detail in closes
+        if last_sale is None or created_at > last_sale
+    ]
+    if any(state == OrderState.FILLED for state, _ in since_sale):
+        return True
+    partials = [detail for state, detail in since_sale if state == OrderState.PARTIAL]
+    if not partials:
+        return False
+    if any((detail or "").startswith(_UNCONFIRMED) for detail in partials):
+        return True  # the rest of that order may still fill at the broker
+    return not _position_matches_ledger(session, pos)
 
 
 def _mark_order(order_id: int, state: str, detail: str) -> None:

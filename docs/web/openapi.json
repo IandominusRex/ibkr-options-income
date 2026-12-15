@@ -14304,6 +14304,22 @@
             ],
             "title": "Net Pnl"
           },
+          "closed_contracts": {
+            "type": "integer",
+            "title": "Closed Contracts",
+            "default": 0
+          },
+          "closed_realized_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed Realized Pnl"
+          },
           "unrealized_pnl": {
             "anyOf": [
               {
@@ -14379,7 +14395,7 @@
           "is_live"
         ],
         "title": "PnlLeg",
-        "description": "One option contract position, from the fill that opened it to whatever closed it.\n\n`net_pnl` is None while the leg is open \u2014 never 0.0. An open leg has an unrealised\nmark, not a realised result, and a zero in a realised column is a claim."
+        "description": "One option contract position, from the fill that opened it to whatever closed it.\n\n`net_pnl` is None while the leg is open \u2014 never 0.0. An open leg has an unrealised\nmark, not a realised result, and a zero in a realised column is a claim.\n\nA leg with fewer contracts bought back than sold (audit 2026-12-15, A11-F03, ruling R-3) is\nopen: `contracts` is the part still open, `closed_contracts` the part bought back, and the\nclosed part's realised result sits in `closed_realized_pnl`, not in `net_pnl` (which stays\nNone, so no consumer reads the leg as a finished trade). `credit` and `debit` stay the leg's\nown fills."
       },
       "PnlSummary": {
         "properties": {

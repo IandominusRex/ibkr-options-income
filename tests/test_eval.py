@@ -289,6 +289,26 @@ def test_reconcile_assigned_when_flagged(tmp_path, monkeypatch) -> None:
     assert load_records()[0].outcome == VerdictOutcome.ASSIGNED
 
 
+def test_reconcile_part_closed_leg_stays_open_with_no_realized_figure(
+    tmp_path, monkeypatch
+) -> None:
+    """Audit 2026-12-15 Task 8 (R-3): 2 of 7 bought back is still open; the ledger row gets no
+    realised figure until the whole leg has ended."""
+    _db_setup(tmp_path, monkeypatch)
+    from src.claude.eval.ledger import load_records, record_verdicts
+    from src.claude.eval.reconcile import reconcile
+
+    record_verdicts([_record("a", expiry_days=30)])
+    _add_fill("a", "SELL", qty=7, price=1.0, commission=0.0)
+    _add_fill("a", "BUY", qty=2, price=0.4, commission=0.0)
+
+    assert reconcile() == {}
+    row = load_records()[0]
+    assert row.outcome == VerdictOutcome.STILL_OPEN
+    assert row.realized_pnl is None
+    assert row.contracts == 7
+
+
 def test_reconcile_still_open_stamps_fill(tmp_path, monkeypatch) -> None:
     _db_setup(tmp_path, monkeypatch)
     from src.claude.eval.ledger import load_records, record_verdicts

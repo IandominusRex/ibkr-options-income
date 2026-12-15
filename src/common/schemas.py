@@ -1478,6 +1478,12 @@ class PnlLeg(BaseModel):
 
     `net_pnl` is None while the leg is open — never 0.0. An open leg has an unrealised
     mark, not a realised result, and a zero in a realised column is a claim.
+
+    A leg with fewer contracts bought back than sold (audit 2026-12-15, A11-F03, ruling R-3) is
+    open: `contracts` is the part still open, `closed_contracts` the part bought back, and the
+    closed part's realised result sits in `closed_realized_pnl`, not in `net_pnl` (which stays
+    None, so no consumer reads the leg as a finished trade). `credit` and `debit` stay the leg's
+    own fills.
     """
 
     candidate_id: str
@@ -1499,6 +1505,9 @@ class PnlLeg(BaseModel):
     # the month it was paid; the rest belongs to the close. None when the split is not known.
     open_commissions: float | None = None
     net_pnl: float | None = None
+    # Contracts bought back / their realised result on a leg that is still open (see above).
+    closed_contracts: int = 0
+    closed_realized_pnl: float | None = None
     unrealized_pnl: float | None = None
     days_held: int
     roc_pct: float | None = None

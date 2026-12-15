@@ -441,3 +441,265 @@ async def test_a_fill_during_the_requote_is_not_modified(tmp_path, monkeypatch):
 
     assert result.status == "filled" and result.filled_qty == 2.0
     assert ib.placeOrder.call_count == 1
+
+
+# --------------------------------------------------------------------------- #
+# Audit 2026-12-15, Task 8 — a part-closed short can be finished (A4-F03, A3-F08, O1-F03)
+# --------------------------------------------------------------------------- #
+def _pos_of(contracts: float):
+    pos = _make_pos()
+    return pos.model_copy(update={"position": -float(contracts)})
+
+
+def _seed_sale(sold: float = 7.0) -> str:
+    """The system's own sale of the position `_make_pos` describes (an hour ago)."""
+    from datetime import UTC, datetime
+
+    from src.storage.db import session_scope
+    from src.storage.models import CandidateRow
+
+    pos = _make_pos()
+    cid = "cand-aapl-185p"
+    with session_scope() as s:
+        s.add(
+            CandidateRow(
+                candidate_id=cid,
+                run_id="r1",
+                strategy="csp",
+                underlying="AAPL",
+                right="P",
+                strike=pos.strike,
+                expiry=pos.expiry,
+                payload={},
+            )
+        )
+        s.add(
+            FillRow(
+                order_id=1,
+                candidate_id=cid,
+                action="SELL",
+                filled_qty=sold,
+                avg_price=1.0,
+                filled_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1),
+            )
+        )
+    return cid
+
+
+def _seed_partial_close(cid: str, *, filled: float, detail: str | None = None) -> None:
+    """A close that bought back *filled* contracts and ended ``partial``, as the executor books it."""
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        s.add(
+            OrderRow(
+                candidate_id=close_candidate_id(_make_pos()),
+                state=OrderState.PARTIAL,
+                filled_qty=filled,
+                avg_fill_price=0.4,
+                close_reason="profit_take",
+                detail=detail or "buy-to-close (profit_take)",
+            )
+        )
+        s.add(FillRow(order_id=2, candidate_id=cid, action="BUY", filled_qty=filled, avg_price=0.4))
+
+
+async def test_a_partial_close_does_not_block_the_remainder(tmp_path, monkeypatch):
+    """Two of seven bought back and the broker now holds five: the five are closed."""
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch)
+    cid = _seed_sale(7)
+    _seed_partial_close(cid, filled=2)
+    ib = _make_close_ib(filled=True, fill_qty=5.0, avg_price=0.40)
+
+    result = await close_short_position(
+        ib, _pos_of(5), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+
+    assert result.status == "filled" and result.filled_qty == 5.0
+    ib.placeOrder.assert_called_once()
+    assert ib.placeOrder.call_args[0][1].totalQuantity == 5
+
+
+async def test_the_remainder_close_never_exceeds_the_broker_position(tmp_path, monkeypatch):
+    """Review Focus 4: the remainder is closed once, for what the broker holds, never more."""
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch)
+    cid = _seed_sale(7)
+    _seed_partial_close(cid, filled=2)
+
+    ib1 = _make_close_ib(filled=True, fill_qty=5.0, avg_price=0.40)
+    first = await close_short_position(
+        ib1, _pos_of(5), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+    assert first.status == "filled"
+    sent = ib1.placeOrder.call_args[0][1].totalQuantity
+    assert sent == 5 and sent <= 5  # the broker's position
+
+    # A second pass on a stale position list that still shows the five: nothing more goes out.
+    ib2 = _make_close_ib(filled=True)
+    second = await close_short_position(
+        ib2, _pos_of(5), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+    assert second.status == "skipped" and second.detail == "already_working"
+    ib2.placeOrder.assert_not_called()
+
+
+async def test_a_partial_close_with_a_stale_position_still_blocks(tmp_path, monkeypatch):
+    """The snapshot still shows all seven right after two were bought back: not fresh, no close."""
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch)
+    cid = _seed_sale(7)
+    _seed_partial_close(cid, filled=2)
+    ib = _make_close_ib(filled=True)
+
+    result = await close_short_position(
+        ib, _pos_of(7), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+
+    assert result.status == "skipped" and result.detail == "already_working"
+    ib.placeOrder.assert_not_called()
+
+
+async def test_a_partial_close_with_an_unconfirmed_cancel_still_blocks(tmp_path, monkeypatch):
+    """The remainder of a part-filled close may STILL FILL at the broker (the cancel was not
+    confirmed): a second buy-to-close would leave the account long. Only a partial the broker
+    confirmed done frees the remainder."""
+    from tests.order_state_helpers import fast_settle
+
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch, fill_timeout_minutes=0.0)
+    fast_settle(monkeypatch, "src.execution.position_manager")
+    monkeypatch.setattr("src.notify.notices.send_notice", AsyncMock(return_value=True))
+    _seed_sale(2)
+    ib, trade = _steered_close_ib(listed=True)
+    trade.set("Submitted", filled=1.0, avg=0.40)  # 1 of 2 filled, the rest still working
+
+    first = await close_short_position(
+        ib, _pos_of(2), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+    assert first.status == "partial" and first.detail == "cancel_not_confirmed"
+
+    # The broker now holds one, consistent with the ledger, yet the order may still fill.
+    ib2, _ = _steered_close_ib(listed=True)
+    second = await close_short_position(
+        ib2, _pos_of(1), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+    assert second.status == "skipped" and second.detail == "already_working"
+    ib2.placeOrder.assert_not_called()
+
+
+async def test_a_confirmed_partial_close_lets_the_remainder_be_closed(tmp_path, monkeypatch):
+    """The production path: a part fill with a cancel the broker confirmed ends ``partial`` with an
+    ordinary detail; the next pass, on the fresh position, closes what is left."""
+    from tests.order_state_helpers import fast_settle
+
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch, fill_timeout_minutes=0.0)
+    fast_settle(monkeypatch, "src.execution.position_manager")
+    _seed_sale(2)
+    ib, trade = _steered_close_ib(listed=False)
+    trade.set("Submitted", filled=1.0, avg=0.40)
+    ib.cancelOrder.side_effect = lambda order: trade.set("Cancelled")
+
+    first = await close_short_position(
+        ib, _pos_of(2), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+    assert first.status == "partial" and first.detail is None
+
+    ib2 = _make_close_ib(filled=True, fill_qty=1.0, avg_price=0.40)
+    second = await close_short_position(
+        ib2, _pos_of(1), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+    assert second.status == "filled"
+    assert ib2.placeOrder.call_args[0][1].totalQuantity == 1
+
+
+@pytest.mark.parametrize("state", [OrderState.QUEUED, OrderState.SUBMITTED])
+async def test_a_working_close_blocks_whatever_the_fills(tmp_path, monkeypatch, state):
+    from src.storage.db import session_scope
+
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch)
+    _seed_sale(7)
+    with session_scope() as s:
+        s.add(OrderRow(candidate_id=close_candidate_id(_make_pos()), state=state))
+    ib = _make_close_ib(filled=True)
+
+    result = await close_short_position(
+        ib, _pos_of(5), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+
+    assert result.status == "skipped"
+    ib.placeOrder.assert_not_called()
+
+
+def _seed_roll(state: str, *, strike: float = 185.0, con_id: int | None = None) -> None:
+    from src.storage.db import session_scope
+
+    pos = _make_pos()
+    with session_scope() as s:
+        s.add(
+            OrderRow(
+                candidate_id="cand-roll-new-leg",
+                approval_id=None,
+                state=state,
+                snapshot={
+                    "strategy": "roll",
+                    "underlying": "AAPL",
+                    "roll_from": {
+                        "con_id": con_id,
+                        "right": "P",
+                        "strike": strike,
+                        "expiry": pos.expiry.isoformat(),
+                    },
+                },
+            )
+        )
+
+
+@pytest.mark.parametrize("state", [OrderState.QUEUED, OrderState.SUBMITTED])
+async def test_a_close_is_blocked_while_a_roll_of_the_short_is_working(
+    tmp_path, monkeypatch, state
+):
+    """O1-F03: the roll's order row carries the new leg's id, so the close's own id never sees it."""
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch)
+    _seed_sale(2)
+    _seed_roll(state)
+    ib = _make_close_ib(filled=True)
+
+    result = await close_short_position(
+        ib, _make_pos(), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+
+    assert result.status == "skipped" and result.detail == "already_working"
+    ib.placeOrder.assert_not_called()
+
+
+async def test_a_roll_is_matched_by_con_id_when_both_sides_have_one(tmp_path, monkeypatch):
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch)
+    _seed_sale(2)
+    _seed_roll(OrderState.SUBMITTED, strike=999.0, con_id=555)  # the strike text is wrong
+    pos = _make_pos().model_copy(update={"con_id": 555})
+    ib = _make_close_ib(filled=True)
+
+    result = await close_short_position(ib, pos, bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE)
+
+    assert result.status == "skipped"
+
+
+async def test_a_roll_of_another_strike_or_one_already_done_does_not_block(tmp_path, monkeypatch):
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch)
+    _seed_sale(2)
+    _seed_roll(OrderState.SUBMITTED, strike=180.0)  # a different short on the same name
+    _seed_roll(OrderState.FILLED)  # this short's roll, finished (the short is gone or re-sold)
+    ib = _make_close_ib(filled=True)
+
+    result = await close_short_position(
+        ib, _make_pos(), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+
+    assert result.status == "filled"
