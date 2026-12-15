@@ -34,7 +34,7 @@ import re
 import signal
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from zoneinfo import ZoneInfo
 
 from ib_async import IB
@@ -423,52 +423,67 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     logger.info("Button %s for approval_id=%s processed", action, approval_id)
 
 
-def _process_repair_button(proposal_id: int, action: str, decided_by: str = "telegram") -> str:
+class RepairTap(NamedTuple):
+    """What a tap on a repair card did: the card's new *text*, and *approved_now* (True only when
+    this very call moved the proposal from pending to approved). A trim or de-lever is executed
+    only on ``approved_now``: a second tap on the same card, or on a copy of it, finds the
+    proposal already decided and sends nothing (audit A7-F10)."""
+
+    text: str
+    approved_now: bool
+
+
+def _process_repair_button(
+    proposal_id: int, action: str, decided_by: str = "telegram"
+) -> RepairTap:
     """Synchronous DB work for a tap on a repair card (risk-envelope Task 30, P10).
 
     Reject records the decision. Approve acts by kind: a covered-call overlay raises an ordinary
-    approval for its call and runs ``_process_button`` on it unchanged (the order is re-gated by
-    the Rules Engine on a fresh quote at send time); a stop-adding writes a ``universe_overrides``
-    remove of the name from ``would_own``. A trim or de-lever is only marked approved here: the
-    caller sends it through the stock order path. Returns the card's new text (plain)."""
+    approval for its call (with an expiry, ``approval.ttl_minutes`` from the tap: the order poll
+    cancels an approval that has none) and runs ``_process_button`` on it unchanged (the order is
+    re-gated by the Rules Engine on a fresh quote at send time); a stop-adding writes a
+    ``universe_overrides`` remove of the name from ``would_own``. A trim or de-lever is only
+    marked approved here: the caller sends it through the stock order path, and only when the
+    returned ``approved_now`` is True. Returns the card's new text (plain) and that flag."""
     from src.storage.repair_proposals import decide, load_proposal
 
     loaded = load_proposal(proposal_id)
     if loaded is None:
-        return "Repair proposal not found."
+        return RepairTap("Repair proposal not found.", False)
     proposal, status = loaded
     label = f"{proposal.kind.replace('_', ' ')} {proposal.symbol}"
     if status != "pending":
-        return f"Already {status}: {label}"
+        return RepairTap(f"Already {status}: {label}", False)
     if action != "approve":
         decide(proposal_id, "rejected", by=decided_by)
-        return f"❌ Rejected: {label}"
+        return RepairTap(f"❌ Rejected: {label}", False)
     if proposal.kind == "cc_overlay":
         cand = proposal.candidate
         if cand is None:
             decide(proposal_id, "failed", by=decided_by, result="no covered call on the proposal")
-            return f"Nothing to approve: {label}"
+            return RepairTap(f"Nothing to approve: {label}", False)
         if not decide(proposal_id, "approved", by=decided_by):
-            return f"Already decided: {label}"
+            return RepairTap(f"Already decided: {label}", False)
         with session_scope() as s:
             approval = ApprovalRow(
                 candidate_id=cand.candidate_id,
                 status=ApprovalStatus.PENDING,
                 chat_id=str(get_config().secrets.telegram_chat_id or ""),
                 snapshot=cand.model_dump(mode="json"),
+                expires_at=datetime.now(UTC) + timedelta(minutes=get_config().approval.ttl_minutes),
             )
             s.add(approval)
             s.flush()
             approval_id = approval.id
         _found, text, _short = _process_button(approval_id, "approve", decided_by)
         decide(proposal_id, "sent", by=decided_by, result=f"approval {approval_id}")
-        return f"Repair overlay: {text}"
+        return RepairTap(f"Repair overlay: {text}", True)
     if proposal.kind == "stop_adding":
         from src.common.universe import invalidate_universe_cache
         from src.storage.universe_overrides import set_override
 
         if not decide(proposal_id, "approved", by=decided_by):
-            return f"Already decided: {label}"
+            return RepairTap(f"Already decided: {label}", False)
         with session_scope() as s:
             set_override(
                 s,
@@ -479,13 +494,14 @@ def _process_repair_button(proposal_id: int, action: str, decided_by: str = "tel
             )
         invalidate_universe_cache()
         decide(proposal_id, "sent", by=decided_by, result="would_own remove override")
-        return (
+        return RepairTap(
             f"✅ Stop adding {proposal.symbol}: removed from would_own (no new cash-secured put). "
-            "Undo it on the web Universe page."
+            "Undo it on the web Universe page.",
+            True,
         )
     if not decide(proposal_id, "approved", by=decided_by):
-        return f"Already decided: {label}"
-    return f"✅ Approved: {label}. Sending it through the stock order path."
+        return RepairTap(f"Already decided: {label}", False)
+    return RepairTap(f"✅ Approved: {label}. Sending it through the stock order path.", True)
 
 
 async def _handle_repair_button(query: Any, context: ContextTypes.DEFAULT_TYPE, data: str) -> None:
@@ -512,11 +528,12 @@ async def _handle_repair_button(query: Any, context: ContextTypes.DEFAULT_TYPE, 
             logger.warning("Sell only on a non-de-lever repair card: %r", data)
             return
     action = "reject" if parts[2] == "reject" else "approve"
-    text = await asyncio.to_thread(_process_repair_button, proposal_id, action)
+    tap = await asyncio.to_thread(_process_repair_button, proposal_id, action)
+    text = tap.text
     await query.edit_message_text(text)
     logger.info("Repair button %s for proposal %s processed", parts[2], proposal_id)
-    if action != "approve":
-        return
+    if action != "approve" or not tap.approved_now:
+        return  # a repeated tap (or a copy of the card) never sends a second order
     loaded = await asyncio.to_thread(load_proposal, proposal_id)
     if loaded is None or loaded[1] != "approved" or loaded[0].kind not in ("trim", "delever"):
         return

@@ -501,6 +501,15 @@ stacked on `fix/audit-B`; not merged, not restarted.
   flight when a halt lands are re-gated at send time, which now refuses a buy. *Known limit:* a `/halt` taken while a
   reprice loop is already working an order does not cancel that working order.
 
+- **Task 13 — repair cards can send, once (A7-F01, A3-F05, A7-F10).** The covered-call overlay's `ApprovalRow` was built
+  with no `expires_at`, and `process_queued_orders` cancels an approval with none as "Approval missing TTL": a tapped
+  overlay (the first repair tool for a book over its limit) was always cancelled, after the card had said "Approved -
+  queued for execution". It now carries `approval.ttl_minutes` from the tap, so **the overlay can send** (re-gated on a
+  fresh quote at send time, as any covered call; still never sent without the tap). A second Approve tap on a trim or
+  de-lever started a second execution (a de-lever's second sell could run while the twin buy waited); the handler now
+  acts only when its own tap made the pending-to-approved move (`RepairTap.approved_now`). No repair proposal has ever
+  been sent in production (0 rows), so nothing already live changes.
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the
