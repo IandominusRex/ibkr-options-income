@@ -368,8 +368,7 @@ A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit
   `trade.isDone()` after the awaited requote, so a fill that lands while the quote is fetched is never "modified" (A3-F02).
   An exception after `placeOrder` keeps the row `submitted` and writes the broker's order id (A3-F11, O1-F02: it used to
   read `rejected`, which let the next scan queue a duplicate). An exception before `placeOrder` is still `rejected`.
-  *Still open (until Tasks 5-6):* a part fill whose rest stays live is not yet topped up by fill recovery, and a
-  `submitted` row from an earlier session is not yet ended by the resolver.
+  A `submitted` row left this way is ended by Task 6's resolver and a part fill is topped up by Task 5's recovery.
 - **Task 5 — fill recovery that knows about rolls and part fills (`src/execution/reconciliation.py::reconcile_orphan_fills`).**
   A3-F03: a recovered roll used to book one blended `SELL` for its two executions (the sale of the new short and the
   buy-back of the old one are two contracts), and an order-id match skipped the contract check entirely. Now the
@@ -386,6 +385,17 @@ A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit
   `stock_orders.STOCK_REF_PREFIXES` does, so a manual stock order that died before `placeOrder` is rejected, not
   reset to `queued` for the option poll to read as a candidate. *Not done:* a `partial` **close** is not topped up
   here (Section B).
+- **Task 6 — stale `submitted` rows (`reconciliation.resolve_stale_submitted`, run at the end of `reconcile_orphan_fills`,
+  so after the recovery).** An entry or roll still `submitted` from an earlier ET day is moved to `cancelled` (detail
+  `not at broker (stale)`) only when it has no fill, none of the broker's executions carries its id and underlying
+  (an execution it could not place leaves it alone), and the broker's open orders (`order_state.broker_lists_order`)
+  were read and do not list it. A broker that lists it, or cannot be read (the pass stops at the first unreadable
+  answer), leaves it; so do today's rows, stock rows (`repair:` / `les:` / `manual:`, which keep
+  `resolve_stale_stock_orders`), closes (`_recover_close_fill`) and `partial` rows. Until now such a row, which the
+  executors now leave `submitted` when the cancel cannot be confirmed, would have blocked a second order on its
+  candidate for good. *Known limit* (the one the close path has): `reqExecutions` reaches back only a few sessions, so a
+  row that filled while the process was down the whole time ends `cancelled`; the trade ledger (Flex / CSV) holds the
+  true fill.
 - **Task 3 — the roll and close executors (`roll_executor.execute_roll`, `position_manager.close_short_position`).**
   Same rule as the entry path. The timeout and the walk/re-price no longer cancel-and-record on the library's word:
   `settle_terminal` cancels what is working and asks the broker's open orders, and a roll or close that is not

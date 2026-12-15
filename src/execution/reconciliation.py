@@ -17,6 +17,9 @@ resubmit, so they cannot cause a double trade):
   re-validation REJECT) carry no ``ib_order_id`` and are correctly ignored. Run at startup
   **and** periodically from the intraday loop (SYSTEM_REVIEW F7) so a fill that lands during a
   mid-session reconnect is recovered on the next cycle, not only on the next restart.
+* :func:`resolve_stale_submitted` — an entry or roll still SUBMITTED from an earlier ET day is
+  ended only when the broker's executions and open orders say it is gone (audit 2026-12-15,
+  R-1); it edits the local row and sends nothing to the broker.
 * :func:`reconcile_external_closes` — a *manual* buy-to-close in TWS (which the roll alerts
   explicitly invite, since rolls are alert-only) writes no FillRow, so the verdict-ledger
   reconciler would mislabel the position ``expired_worthless`` with the full premium as P&L,
@@ -42,6 +45,7 @@ from src.claude.memory import FILLED, record_outcome
 from src.common.books import VALUE_ORDER_PREFIX
 from src.common.config import get_config
 from src.common.schemas import CloseReason, OrderState, Strategy
+from src.ibkr.order_state import broker_lists_order
 from src.storage.db import session_scope
 from src.storage.models import CandidateRow, FillRow, OrderRow
 from src.storage.orders import open_short_candidate_id
@@ -549,6 +553,10 @@ async def reconcile_orphan_fills(ib: IB, bot: object, chat_id: str) -> None:
     if recovered:
         log.warning("Fill reconciliation: recovered %d missed fill(s)", recovered)
 
+    # After the recovery above (a row it moved is no longer ``submitted``): what the broker says is
+    # gone from an earlier session stops blocking its candidate.
+    await resolve_stale_submitted(ib, executions=fills)
+
 
 _CLOSE_PREFIX = "close:"
 _ET = ZoneInfo("America/New_York")
@@ -704,6 +712,108 @@ async def _recover_close_fill(
     except Exception:
         log.exception("Fill reconciliation: failed to notify for order_id=%s", order_id)
     return True
+
+
+async def resolve_stale_submitted(
+    ib: Any, *, today: date | None = None, executions: list[Any] | None = None
+) -> int:
+    """End an entry or roll still ``submitted`` from an earlier ET day, from the broker's word.
+
+    A DAY order cannot work past its session, but "it must be over" is a guess the executors no
+    longer make (audit 2026-12-15, R-1): a row an executor left ``submitted`` because the broker
+    could not confirm its cancel stays so, blocking a second order on its candidate, until the
+    broker is asked. A row is ``cancelled`` (detail ``not at broker (stale)``) only when it has no
+    fill, none of the broker's executions carries its id and underlying (it filled and could not
+    be placed: left alone), and the broker's open orders were read and do not list it. A broker
+    that cannot be read, or lists the order, leaves it. Stock orders (``repair:`` / ``les:`` /
+    ``manual:``, ``resolve_stale_stock_orders``) and closes (``_recover_close_fill``) are not
+    touched. Returns the rows moved. Never raises.
+
+    *executions* is what ``reqExecutions`` just returned (``reconcile_orphan_fills`` passes it);
+    when None they are requested here, and an unreadable answer leaves every row, since an order
+    that filled is not open either.
+
+    Known limit (the one ``_recover_close_fill`` has too): ``reqExecutions`` reaches back only a
+    few sessions, so a row that filled while this process was down the whole time ends ``cancelled``;
+    the trade ledger (Flex / CSV import) holds the true fill.
+    """
+    from src.common.market_hours import today_et
+
+    day = today or today_et()
+    start = datetime(day.year, day.month, day.day, tzinfo=_ET).astimezone(UTC).replace(tzinfo=None)
+    with session_scope() as s:
+        rows = (
+            s.query(OrderRow)
+            .filter(
+                OrderRow.state == OrderState.SUBMITTED,
+                OrderRow.ib_order_id.isnot(None),
+                OrderRow.created_at < start,
+            )
+            .all()
+        )
+        has_fill = {
+            fid
+            for (fid,) in s.query(FillRow.order_id).filter(
+                FillRow.order_id.in_([o.id for o in rows] or [-1])
+            )
+        }
+        stale = [
+            (o.id, o.candidate_id, int(o.ib_order_id), (o.snapshot or {}).get("underlying"))
+            for o in rows
+            if o.ib_order_id is not None
+            and o.id not in has_fill
+            and not _is_stock_order_id(o.candidate_id)
+            and not o.candidate_id.startswith(_CLOSE_PREFIX)
+        ]
+        known = {
+            c: u
+            for c, u in s.query(CandidateRow.candidate_id, CandidateRow.underlying).filter(
+                CandidateRow.candidate_id.in_([r[1] for r in stale] or [""])
+            )
+        }
+    if not stale:
+        return 0
+    fills = (
+        executions
+        if executions is not None
+        else await _req_executions_bounded(ib, "Stale-row resolution")
+    )
+    if fills is None:
+        return 0
+
+    moved = 0
+    for order_id, candidate_id, ib_order_id, snap_underlying in stale:
+        underlying = known.get(candidate_id) or snap_underlying
+        if any(
+            getattr(getattr(f, "execution", None), "orderId", None) == ib_order_id
+            and (
+                underlying is None
+                or getattr(getattr(f, "contract", None), "symbol", None) == underlying
+            )
+            for f in fills
+        ):
+            log.warning(
+                "Stale-row resolution: order_id=%s has a broker execution it could not place; left submitted",
+                order_id,
+            )
+            continue
+        listed = await broker_lists_order(ib, ib_order_id, None)
+        if listed is None:
+            break  # the broker cannot be read: leave this and the rest for the next pass
+        if listed:
+            continue  # still working at IBKR
+        with session_scope() as s:
+            row = s.get(OrderRow, order_id)
+            if row is not None and row.state == OrderState.SUBMITTED:
+                row.state = OrderState.CANCELLED
+                row.detail = "not at broker (stale)"
+                moved += 1
+        log.warning(
+            "Stale-row resolution: order_id=%s (%s) from an earlier day is not at the broker; cancelled",
+            order_id,
+            candidate_id,
+        )
+    return moved
 
 
 def _net_short_qty(session, candidate_id: str) -> float:

@@ -554,3 +554,179 @@ def test_a_manual_stock_order_that_never_reached_the_broker_is_not_requeued(
         by_id = {o.candidate_id: o for o in s.query(OrderRow).all()}
         assert by_id["manual:7"].state == "rejected"
         assert by_id["entry-9"].state == "queued"  # an option entry is still retried
+
+
+# --------------------------------------------------------------------------- #
+# Task 6 — a stale ``submitted`` entry or roll is ended from the broker's word
+# --------------------------------------------------------------------------- #
+_DAY = date(2026, 12, 15)
+_YESTERDAY = datetime(2026, 12, 14, 15, 0)  # naive UTC, an earlier ET day
+_TODAY_ROW = datetime(2026, 12, 15, 15, 0)  # the same ET day
+
+
+def _stale_ib(
+    *, listed: list[Any] | Exception | None = None, executions: list[Any] | None = None
+) -> MagicMock:
+    ib = MagicMock()
+    ib.reqExecutionsAsync = AsyncMock(return_value=executions or [])
+    if isinstance(listed, Exception):
+        ib.reqOpenOrdersAsync = AsyncMock(side_effect=listed)
+    else:
+        ib.reqOpenOrdersAsync = AsyncMock(return_value=listed or [])
+    return ib
+
+
+def _open_at_broker(order_id: int) -> Any:
+    return SimpleNamespace(order=SimpleNamespace(orderId=order_id, permId=0))
+
+
+def _stale_row(
+    candidate_id: str = "entry-1",
+    ib_order_id: int = 555,
+    created_at: datetime = _YESTERDAY,
+    state: str = "submitted",
+) -> int:
+    import src.storage.db as dbmod
+
+    with dbmod.session_scope() as s:
+        row = OrderRow(
+            candidate_id=candidate_id,
+            approval_id=None,
+            state=state,
+            ib_order_id=ib_order_id,
+            created_at=created_at,
+        )
+        s.add(row)
+        s.flush()
+        return int(row.id)
+
+
+def _state_of(order_id: int) -> tuple[str, str | None]:
+    import src.storage.db as dbmod
+
+    with dbmod.session_scope() as s:
+        row = s.get(OrderRow, order_id)
+        return str(row.state), row.detail
+
+
+async def test_a_stale_entry_row_with_no_execution_and_not_listed_is_cancelled(
+    tmp_path, monkeypatch
+) -> None:
+    _db_setup(tmp_path, monkeypatch)
+    from src.execution.reconciliation import resolve_stale_submitted
+
+    oid = _stale_row()
+    moved = await resolve_stale_submitted(_stale_ib(), today=_DAY)
+
+    assert moved == 1
+    assert _state_of(oid) == ("cancelled", "not at broker (stale)")
+
+
+async def test_a_stale_roll_row_is_resolved_the_same_way(tmp_path, monkeypatch) -> None:
+    _db_setup(tmp_path, monkeypatch)
+    from src.execution.reconciliation import resolve_stale_submitted
+
+    oid = _stale_row("roll:AAPL:P:180:x", 77)
+    assert await resolve_stale_submitted(_stale_ib(), today=_DAY) == 1
+    assert _state_of(oid)[0] == "cancelled"
+
+
+async def test_a_stale_row_the_broker_still_lists_stays_submitted(tmp_path, monkeypatch) -> None:
+    _db_setup(tmp_path, monkeypatch)
+    from src.execution.reconciliation import resolve_stale_submitted
+
+    oid = _stale_row()
+    moved = await resolve_stale_submitted(_stale_ib(listed=[_open_at_broker(555)]), today=_DAY)
+
+    assert moved == 0 and _state_of(oid)[0] == "submitted"
+
+
+async def test_a_stale_row_is_left_when_the_lookup_fails(tmp_path, monkeypatch) -> None:
+    _db_setup(tmp_path, monkeypatch)
+    from src.execution.reconciliation import resolve_stale_submitted
+
+    first, second = _stale_row("entry-1", 555), _stale_row("entry-2", 556)
+    ib = _stale_ib(listed=ConnectionError("gateway flap"))
+    moved = await resolve_stale_submitted(ib, today=_DAY)
+
+    assert moved == 0
+    assert _state_of(first)[0] == "submitted" and _state_of(second)[0] == "submitted"
+    assert ib.reqOpenOrdersAsync.await_count == 1  # it stops at the first unreadable answer
+
+
+async def test_a_stale_row_is_left_when_the_executions_cannot_be_read(
+    tmp_path, monkeypatch
+) -> None:
+    """Not listed is not enough: a filled order is not open either. Without the executions it
+    cannot be told from one that filled, so it is left."""
+    _db_setup(tmp_path, monkeypatch)
+    from src.execution.reconciliation import resolve_stale_submitted
+
+    oid = _stale_row()
+    ib = _stale_ib()
+    ib.reqExecutionsAsync = AsyncMock(side_effect=ConnectionError("down"))
+
+    assert await resolve_stale_submitted(ib, today=_DAY) == 0
+    assert _state_of(oid)[0] == "submitted"
+
+
+async def test_todays_rows_stock_rows_and_close_rows_are_not_touched(tmp_path, monkeypatch) -> None:
+    _db_setup(tmp_path, monkeypatch)
+    from src.execution.reconciliation import resolve_stale_submitted
+
+    today_row = _stale_row("entry-t", 601, _TODAY_ROW)  # a DAY order still inside its session
+    stock = [_stale_row(f"{p}:1", 600 + i) for i, p in enumerate(("repair", "les", "manual"))]
+    close = _stale_row("close:AAPL:20270219:180:P", 610)
+    partial = _stale_row("entry-p", 611, state="partial")
+
+    assert await resolve_stale_submitted(_stale_ib(), today=_DAY) == 0
+
+    assert _state_of(today_row)[0] == "submitted"
+    assert all(_state_of(i)[0] == "submitted" for i in stock)
+    assert _state_of(close)[0] == "submitted"
+    assert _state_of(partial)[0] == "partial"
+
+
+async def test_a_row_with_an_execution_the_recovery_could_not_place_is_left(
+    tmp_path, monkeypatch
+) -> None:
+    """An execution carries this order's id and underlying but was not booked (no candidate row to
+    place it on): the order did fill. It is not cancelled, and not called a fill either."""
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import resolve_stale_submitted
+
+    with dbmod.session_scope() as s:
+        _entry(s, contracts=2)
+    oid = _stale_row("entry-1", 555)
+    seen = _fill(555, "SLD", 2, 2.5, strike=180.0, expiry=_NEW_EXPIRY, exec_id="e1")
+
+    assert await resolve_stale_submitted(_stale_ib(executions=[seen]), today=_DAY) == 0
+    assert _state_of(oid)[0] == "submitted"
+
+    # another underlying with the same id (a spreads execution on clientId 30) does not hold it
+    other = _fill(555, "SLD", 1, 1.0, strike=600.0, expiry=_NEW_EXPIRY, exec_id="x", symbol="SPY")
+    assert await resolve_stale_submitted(_stale_ib(executions=[other]), today=_DAY) == 1
+    assert _state_of(oid)[0] == "cancelled"
+
+
+async def test_reconcile_orphan_fills_resolves_a_stale_row_after_recovery(
+    tmp_path, monkeypatch
+) -> None:
+    """The wiring: one pass recovers what filled and then ends what the broker says is gone, so a
+    recovered row is never cancelled and a gone one stops blocking its candidate."""
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import reconcile_orphan_fills
+
+    with dbmod.session_scope() as s:
+        _entry(s, contracts=2, candidate_id="entry-1")
+        _entry(s, contracts=2, candidate_id="entry-2")
+    filled = _stale_row("entry-1", 555, datetime.now(UTC).replace(tzinfo=None) - timedelta(days=2))
+    gone = _stale_row("entry-2", 556, datetime.now(UTC).replace(tzinfo=None) - timedelta(days=2))
+    seen = _fill(555, "SLD", 2, 2.5, strike=180.0, expiry=_NEW_EXPIRY, exec_id="e1")
+
+    await reconcile_orphan_fills(_stale_ib(executions=[seen]), AsyncMock(), "1")
+
+    assert _state_of(filled)[0] == "filled"
+    assert _state_of(gone) == ("cancelled", "not at broker (stale)")
