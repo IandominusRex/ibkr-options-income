@@ -38,19 +38,22 @@ def get_iv_stats(symbol: str, quotes: list[OptionQuote] | None = None) -> IVStat
     # rank reflects current conditions intraday, not yesterday's close. Falls back to the
     # stored value when no chain is supplied (e.g. analytics-only callers).
     # Two guards keep it comparable with the stored series (audit A1-F02, ruling R-9): only IBKR's
-    # own IVs enter it (`_atm_iv_at_30d` skips Yahoo's), and a value outside `iv.live_band_ratio`
-    # of the last stored IV is not used. An absent key means no band. The stored value is always
-    # there to compare against (an empty history returned above), unless it is not positive, where
-    # no ratio is meaningful and the band is skipped.
+    # own IVs enter it (`_atm_iv_at_30d` skips Yahoo's), and a value above `iv.live_band_ratio`
+    # times the last stored IV is not used. The band is ONE-SIDED (operator ruling 2026-12-16,
+    # Section K review): a live IV far below the stored one is a real IV crush, and falling back
+    # to the older, higher value would raise the rank and the IV/RV ratio the entry floors read.
+    # A wrong low reading can only make those floors stricter. An absent key means no band. The
+    # stored value is always there to compare against (an empty history returned above), unless it
+    # is not positive, where no ratio is meaningful and the band is skipped.
     iv_cfg = get_config().risk.get("iv", {})
     live_iv = _atm_iv_at_30d(quotes) if quotes else None
     band = iv_cfg.get("live_band_ratio")
     stored_iv = history[0]
     if live_iv is not None and band and float(band) > 1.0 and stored_iv > 0:
         ratio = float(band)
-        if not (stored_iv / ratio <= live_iv <= stored_iv * ratio):
+        if live_iv > stored_iv * ratio:
             log.warning(
-                "iv: %s live ATM IV %.4f is outside x%.2f of the stored %.4f; using the stored IV",
+                "iv: %s live ATM IV %.4f is above x%.2f of the stored %.4f; using the stored IV",
                 symbol,
                 live_iv,
                 ratio,

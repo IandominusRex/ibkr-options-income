@@ -320,9 +320,12 @@ def test_a_live_iv_outside_the_band_is_not_used(monkeypatch):
     assert stats.current_iv == pytest.approx(30.0)
 
 
-def test_a_collapsed_live_iv_outside_the_band_is_not_used(monkeypatch):
+def test_a_live_iv_below_the_band_is_used(monkeypatch):
+    """The band is one-sided (operator ruling 2026-12-16, Section K): only an upward spike falls
+    back to the stored IV. A live IV well below it (an IV crush) is real: using the older, higher
+    stored value would raise the rank and the IV/RV ratio the entry floors read."""
     stats = _stats_with_stored_iv(monkeypatch, _chain(0.15))  # 0.15 < 0.30 / 1.5
-    assert stats.current_iv == pytest.approx(30.0)
+    assert stats.current_iv == pytest.approx(15.0)
 
 
 def test_a_live_iv_inside_the_band_is_used(monkeypatch):

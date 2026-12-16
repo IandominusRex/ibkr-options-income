@@ -580,9 +580,11 @@ the merge are listed at the end of this block.
 
 - **Task 20 — live IV is compared like with like (R-9).** `OptionQuote.iv_source` (`"ibkr"` default, `"yahoo"` only where
   `_enrich_greeks_yf` filled an IV that was missing); `_atm_iv_at_30d` skips Yahoo's. `get_iv_stats` uses a live ATM IV only
-  inside `iv.live_band_ratio` (1.5; committed in `config/examples/risk_limits.yaml`, **absent from the operator's private
-  `risk_limits.yaml` until they add it, and an absent key means no band**) of the last stored IV; outside it the stored IV
-  stands and a warning is logged. *Still open (A1-F01):* the Yahoo share of Greeks and deltas is unchanged (38-62% of quotes);
+  below `stored x iv.live_band_ratio` (1.5; committed in `config/examples/risk_limits.yaml`, **absent from the operator's
+  private `risk_limits.yaml` until they add it, and an absent key means no band**) of the last stored IV; above it the
+  stored IV stands and a warning is logged. **The band is one-sided** (operator ruling 2026-12-16 in the Section K review,
+  changing R-9's symmetric text): a live IV far below the stored one is a real IV crush and is used, because falling back
+  to the older, higher stored IV would raise the IV rank and IV/RV ratio and could pass an entry floor the live IV fails. *Still open (A1-F01):* the Yahoo share of Greeks and deltas is unchanged (38-62% of quotes);
   whether a longer wait for IBKR greeks would help on this account is untested, and the delta gate, `prob_otm` and the
   assignment-safety score still read Yahoo deltas in paper (live refuses them at send, `live_greeks_required`). *Also
   unchanged:* the chain never reaches 30 days, so the interpolation still falls to the longest scanned expiry
@@ -716,6 +718,12 @@ Fixes from the Opus review of the integrated branch `fix/audit-integrated` (Sect
   `submitted` row that reconciliation finds part-filled keeps the marker on its new `partial` detail, so the rest still
   counts as working (O1-F01) until the resolver hears from the broker. *Known limit:* a part close's later fill of the
   rest is still not booked (closes are not topped up); the next close is sized from the broker's position.
+- **The live-IV band is one-sided (changes R-9; operator ruling 2026-12-16).** R-9 as first confirmed was symmetric
+  (`[stored / 1.5, stored x 1.5]`). The review found that a live IV more than a third below the stored one (an
+  earnings IV crush at the open) fell back to the older, higher stored IV, which raised both the IV rank and the
+  IV/RV ratio and could pass the two entry floors the live IV fails. Now only an upward spike (live above stored x
+  `iv.live_band_ratio`) falls back to the stored IV; a live IV below it is always used, so a wrong low reading can only
+  make those floors stricter. The premium, fair-value and return-on-capital gates were never affected.
 
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
