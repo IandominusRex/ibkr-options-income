@@ -64,8 +64,11 @@ def validated_call[M: BaseModel](
             return None, None
         payload = _parse_dict_payload(res.text, prefix)
         try:
-            return model.model_validate(payload or {}), res.backend
-        except ValidationError as exc:
+            if payload is None:
+                # No JSON object at all is a failed call, never an all-defaults answer.
+                raise ValueError("the reply was not a JSON object")
+            return model.model_validate(payload), res.backend
+        except (ValidationError, ValueError) as exc:
             if attempt == 1:
                 log.info("%s: invalid output after retry: %s", prefix, exc)
                 return None, res.backend

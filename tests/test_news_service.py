@@ -581,7 +581,42 @@ def test_econ_poll_never_sleeps_past_the_next_release_window(news_db) -> None:
     assert svc._econ_interval(datetime(2026, 10, 9, 13, 59, tzinfo=UTC)) == float(
         src_cfg.econ_fast_poll_seconds
     )
-    # Nothing pending ahead: the normal slow cadence.
-    assert svc._econ_interval(datetime(2026, 10, 9, 15, 0, tzinfo=UTC)) == float(
+    # Nothing pending ahead and the release is past its late window: the normal slow cadence.
+    late = timedelta(minutes=get_config().news.alerts.macro_max_late_minutes + 20)
+    assert svc._econ_interval(datetime(2026, 10, 9, 14, 0, tzinfo=UTC) + late) == float(
         src_cfg.econ_poll_minutes * 60
     )
+
+
+def _pending_release(now_offset_min: int):
+    """A release `now_offset_min` minutes before the returned `now`, with no actual."""
+    from src.common.config import get_config
+    from src.news import service as S
+    from src.news.store.models import EconEventRow
+    from src.news.store.session import news_session
+
+    release = datetime(2026, 12, 9, 15, 0)
+    with news_session() as s:
+        s.add(
+            EconEventRow(
+                event_key="2026-12-09T15:00|FOMC Statement",
+                title="FOMC Statement",
+                playbook_key="fomc",
+                scheduled_at=release,
+                impact="High",
+                forecast="3.75%",
+                alerted=False,
+            )
+        )
+    now = release.replace(tzinfo=UTC) + timedelta(minutes=now_offset_min)
+    return S.NewsService(get_config()), now
+
+
+def test_interval_stays_short_while_an_actual_is_pending(news_db) -> None:
+    svc, now = _pending_release(40)  # well past the 10-minute fast window
+    assert svc._econ_interval(now) == float(svc.ncfg.sources.econ_pending_poll_seconds) == 120.0
+
+
+def test_interval_returns_to_slow_once_past_max_late(news_db) -> None:
+    svc, now = _pending_release(200)  # past macro_max_late_minutes (180)
+    assert svc._econ_interval(now) == float(svc.ncfg.sources.econ_poll_minutes * 60)

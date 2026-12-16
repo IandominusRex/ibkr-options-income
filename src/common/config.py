@@ -1264,6 +1264,7 @@ class NewsSourcesCfg(BaseModel):
     ticker_round_robin_minutes: int = 30
     econ_poll_minutes: int = 60
     econ_fast_poll_seconds: int = 30
+    econ_pending_poll_seconds: int = 120
     econ_fast_window_before_min: int = 2
     econ_fast_window_after_min: int = 10
     earnings_poll_hours: int = 6
