@@ -443,7 +443,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    setup_logging()
+    setup_logging("community")
     out_dir = args.output_dir.resolve() if args.output_dir else None
     try:
         if args.paste:

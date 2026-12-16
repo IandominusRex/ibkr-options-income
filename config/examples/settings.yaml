@@ -400,6 +400,8 @@ storage:
 
 logging:
   level: "INFO"
+  # Each process writes system-<process>.log beside this name (system-approval.log, ...);
+  # a process that names none keeps this file. A test run writes logs/test.log.
   file: "logs/system.log"
 
 approval:

@@ -155,12 +155,34 @@ STALE_KILL_GRACE_SECONDS = 5.0
 sys.path.insert(0, str(PROJECT_ROOT))
 from src.common.logging import setup_logging  # noqa: E402
 
-setup_logging()
+setup_logging("launcher")
 log = logging.getLogger("launcher")
+
+
+LOG_ROTATE_BYTES = 10_000_000  # a service log over this is rotated when its child starts (R-14)
+LOG_KEEP = 5
+
+
+def _rotate_log(path: Path) -> None:
+    """Shift ``x.log`` to ``x.log.1`` (and ``.1`` to ``.2`` ...), keeping ``LOG_KEEP`` old files,
+    when it is over ``LOG_ROTATE_BYTES``. The launcher appended to these forever (A13-F02)."""
+    try:
+        if path.stat().st_size <= LOG_ROTATE_BYTES:
+            return
+        oldest = path.with_name(f"{path.name}.{LOG_KEEP}")
+        oldest.unlink(missing_ok=True)
+        for n in range(LOG_KEEP - 1, 0, -1):
+            src = path.with_name(f"{path.name}.{n}")
+            if src.exists():
+                src.rename(path.with_name(f"{path.name}.{n + 1}"))
+        path.rename(path.with_name(f"{path.name}.1"))
+    except OSError as exc:  # a log that cannot rotate must not stop a service starting
+        log.warning("Could not rotate %s: %s", path, exc)
 
 
 def _open_log(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
+    _rotate_log(path)
     return open(path, "a")  # noqa: SIM115  — intentionally kept open
 
 

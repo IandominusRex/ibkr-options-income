@@ -35,7 +35,7 @@ async def _main() -> None:
 
 def main() -> None:
     record_process_start("spreads_service")
-    setup_logging()
+    setup_logging("spreads")
     try:
         asyncio.run(_main())
     except KeyboardInterrupt:

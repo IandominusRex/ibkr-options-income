@@ -17,7 +17,7 @@ from src.storage.process_starts import record_process_start
 
 def main() -> None:
     record_process_start("intraday_monitor")
-    setup_logging()
+    setup_logging("monitor")
 
     try:
         asyncio.run(run())

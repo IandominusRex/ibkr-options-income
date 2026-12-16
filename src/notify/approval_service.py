@@ -828,7 +828,7 @@ async def _notify_manual_scan_outcome(
                     f"IBKR data farm stopped responding after "
                     f"{processed}/{result.total_symbols} symbols — results below are "
                     f"partial\\. Forcing a reconnect; try again in a moment\\. If it repeats, "
-                    f"check logs/system\\.log for Error 10197 \\(competing live session\\) or "
+                    f"check logs/system\\-approval\\.log for Error 10197 \\(competing live session\\) or "
                     f"Error 1100 \\(Gateway lost its IBKR link\\)\\."
                 ),
                 parse_mode="MarkdownV2",
@@ -2120,7 +2120,10 @@ async def _restart_gateway_for_competing_session(bot_data: dict) -> tuple[str, b
         return outcome.message, outcome.attempted
     except Exception:
         logger.exception("Intraday loop: automatic Gateway restart failed")
-        return "Automatic Gateway restart failed unexpectedly (see logs/system.log).", False
+        return (
+            "Automatic Gateway restart failed unexpectedly (see logs/system-approval.log).",
+            False,
+        )
 
 
 async def _force_scan_reconnect(ib_scan: IB) -> None:
@@ -2234,7 +2237,7 @@ async def _run_intraday_scan(
                     "IBKR data farm stopped responding mid-scan",
                     f"{threshold} option\\-chain fetches timed out back\\-to\\-back, so the "
                     f"run was aborted instead of grinding the rest of the universe\\. If this "
-                    f"keeps repeating, check logs/system\\.log for Error 10197 "
+                    f"keeps repeating, check logs/system\\-approval\\.log for Error 10197 "
                     f"\\(competing live session — close the other IBKR login\\) or Error 1100 "
                     f"\\(Gateway lost its link to IBKR — restart Gateway\\)\\.",
                     retry_symbols=result.unreached_symbols,
@@ -3275,7 +3278,7 @@ def main() -> None:
     """Entry point for `python -m scripts.run_approval_service`."""
     from src.common.logging import setup_logging
 
-    setup_logging()
+    setup_logging("approval")
     init_db()
 
     cfg = get_config()

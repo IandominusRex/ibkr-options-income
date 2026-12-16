@@ -10,7 +10,8 @@ Run:
     python -m scripts.claude_usage --since 2026-10-15 --by-day
     python -m scripts.claude_usage --logs /path/to/logs
 
-system.log aggregates events the per-process logs also hold, so an event seen in more than one
+The per-process system-<process>.log files (and the old shared system.log) hold events the
+launcher-captured <service>.log files also hold, so an event seen in more than one
 file is counted once. Read-only; touches nothing but the log files it is pointed at.
 """
 

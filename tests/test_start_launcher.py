@@ -141,3 +141,25 @@ def test_the_run_loop_notes_a_restart_after_starting_the_service():
     main = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main")
     calls = [ast.unparse(n.func) for n in ast.walk(main) if isinstance(n, ast.Call)]
     assert "_note_restart" in calls
+
+
+def test_open_log_rotates_a_large_service_log(tmp_path):
+    log = tmp_path / "approval.log"
+    log.write_bytes(b"x" * (start.LOG_ROTATE_BYTES + 1))
+    for n in range(1, start.LOG_KEEP + 1):  # an older set already there
+        (tmp_path / f"approval.log.{n}").write_text(f"old{n}")
+    fh = start._open_log(log)
+    fh.close()
+    assert log.stat().st_size == 0  # the new child starts a fresh file
+    assert (tmp_path / "approval.log.1").stat().st_size == start.LOG_ROTATE_BYTES + 1
+    assert (tmp_path / "approval.log.2").read_text() == "old1"
+    assert (tmp_path / f"approval.log.{start.LOG_KEEP}").read_text() == f"old{start.LOG_KEEP - 1}"
+    assert not (tmp_path / f"approval.log.{start.LOG_KEEP + 1}").exists()
+
+
+def test_open_log_leaves_a_small_log_alone(tmp_path):
+    log = tmp_path / "eod.log"
+    log.write_text("hello\n")
+    start._open_log(log).close()
+    assert log.read_text() == "hello\n"
+    assert not (tmp_path / "eod.log.1").exists()

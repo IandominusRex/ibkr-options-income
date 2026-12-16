@@ -19,7 +19,7 @@ from src.storage.process_starts import record_process_start
 
 def main() -> None:
     record_process_start("research_worker")
-    setup_logging()
+    setup_logging("research")
     init_research_db()
 
     # Populate the directory on first start so search works immediately.

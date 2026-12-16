@@ -10,10 +10,12 @@ import logging.handlers
 import os
 import re
 import sys
+from pathlib import Path
 
 from src.common.config import ROOT, get_config
 
 _CONFIGURED = False
+_CONFIGURED_PROCESS: str | None = None
 
 # ── ANSI colour codes ────────────────────────────────────────────────────────
 _RESET = "\033[0m"
@@ -153,10 +155,33 @@ class _ColourFormatter(logging.Formatter):
         )
 
 
-def setup_logging() -> None:
-    """Idempotent root-logger configuration driven by settings.yaml."""
-    global _CONFIGURED
-    if _CONFIGURED:
+def _under_test() -> bool:
+    # pytest imports the `pytest` package before collecting any test module, so this is set
+    # before any src module (and its module-level get_logger() call) is imported.
+    return "pytest" in sys.modules
+
+
+def _log_file_name(configured: str, process: str | None, under_test: bool) -> str:
+    """The log file for one process (audit A13-F01, R-14): ``logs/system.log`` becomes
+    ``logs/system-<process>.log`` when the process names itself, so five processes no longer
+    interleave one file. A test run always writes ``logs/test.log``."""
+    if under_test:
+        return "logs/test.log"
+    if not process:
+        return configured
+    path = Path(configured)
+    return str(path.with_name(f"{path.stem}-{process}{path.suffix}"))
+
+
+def setup_logging(process: str | None = None) -> None:
+    """Idempotent root-logger configuration driven by settings.yaml.
+
+    *process* names the calling process (``approval``, ``monitor`` ...). Module-level
+    ``get_logger()`` calls configure logging at import time, before a ``main()`` can pass its
+    name, so a later call with a name rebuilds the handlers once and writes the named file.
+    """
+    global _CONFIGURED, _CONFIGURED_PROCESS
+    if _CONFIGURED and (process is None or process == _CONFIGURED_PROCESS):
         return
 
     # Enable ANSI escape codes on Windows 10+
@@ -166,19 +191,18 @@ def setup_logging() -> None:
     cfg = get_config()
     level = getattr(logging, cfg.logging.level.upper(), logging.INFO)
 
-    # pytest imports the `pytest` package before collecting any test module, so this is set
-    # before any src module (and its module-level get_logger() call) is imported — reliably
-    # routing test runs to their own file. Without this, mocked failure-injection in the test
-    # suite (RuntimeError("boom") etc.) interleaves with real production incidents in
-    # logs/system.log, which made a past incident investigation briefly mistake a burst of
-    # synthetic test errors for a live crash loop.
-    log_file = "logs/test.log" if "pytest" in sys.modules else cfg.logging.file
+    # A test run is routed to its own file: mocked failure injection (RuntimeError("boom") etc.)
+    # would otherwise interleave with real production incidents in the production log, which
+    # once made an incident investigation mistake a burst of synthetic errors for a crash loop.
+    log_file = _log_file_name(cfg.logging.file, process, _under_test())
     log_path = ROOT / log_file
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
     root = logging.getLogger()
     root.setLevel(level)
-    root.handlers.clear()
+    for old in root.handlers[:]:
+        root.removeHandler(old)
+        old.close()
 
     noise_filter = _NoiseFilter()
 
@@ -209,6 +233,7 @@ def setup_logging() -> None:
         logging.getLogger(secret_bearing).setLevel(logging.WARNING)
 
     _CONFIGURED = True
+    _CONFIGURED_PROCESS = process
 
 
 def get_logger(name: str) -> logging.Logger:

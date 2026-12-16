@@ -1240,7 +1240,7 @@ async def run() -> None:
 def main() -> None:
     from src.common.logging import setup_logging
 
-    setup_logging()
+    setup_logging("eod")
     asyncio.run(run())
 
 
