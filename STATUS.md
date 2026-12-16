@@ -545,6 +545,15 @@ R-16), built on `fix/audit-I`, stacked on `fix/audit-D`; not merged, not restart
   before 20 minutes after it failed; a second failure is not retried (`data/eod_scheduler_state.json` gains `retried_on` and
   `failed_at`; an old file loads). *Known limits:* a gap longer than ten sessions is not fully back-filled (the IV request);
   a launcher restart that stops a running EOD is not counted as a failure and is not retried.
+- **Task 26 — a killed brief is retried; a killed run is closed (R-12).** `_supervise_oneshot` returns a third value (killed).
+  A brief that was killed, or whose `mm_runs` record reads `missing` once it exits, is spawned once more the same plan day
+  while that day's check time (the code's own `mastermind.check_time`, 08:45 ET) is still ahead; `brief_retry` in
+  `data/mastermind_scheduler_state.json` records the spent retry (a second failure, or a launcher restart, runs no third).
+  `governor.close_stale_runs` (called by `open_run`) closes a run still `running` past `run_timeout_minutes` as `missing`,
+  cause `killed`. `brief_view.run_status(day, kind)` is new. *Known limits:* a retry is a fresh governor budget
+  (`1 + brief_retries` calls, because `calls_left` does not subtract earlier attempts), so a brief that fails twice in one
+  process and is retried can make up to four calls that day; a killed run's row is closed by the next run, so it reads
+  `running` until then.
 
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 

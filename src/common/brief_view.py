@@ -639,6 +639,26 @@ def stances(day: date) -> list[StanceView]:
         return []
 
 
+def run_status(day: date, kind: str) -> str | None:
+    """How plan day *day*'s runs of *kind* stand: ``ok`` when any ended ``ok``, else the status of
+    the newest one (``missing`` or ``running``); None when there is no run, no store or it cannot
+    be read. The launcher reads it to decide a brief's retry and the watchdog to see a brief that
+    never completed (audit Tasks 26 and 27)."""
+    try:
+        rows = _rows(
+            "SELECT status FROM mm_runs WHERE kind = ? AND day = ? "
+            "ORDER BY started_at DESC, id DESC",
+            (kind, day.isoformat()),
+        )
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return None
+    if not rows:
+        return None
+    statuses = [str(r[0]) for r in rows]
+    return "ok" if "ok" in statuses else statuses[0]
+
+
 def runs(since: date) -> list[RunView]:
     """Every Mastermind run for a day on or after *since*, in day and start order."""
     try:

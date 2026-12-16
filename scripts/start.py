@@ -549,14 +549,15 @@ def _start_eod() -> subprocess.Popen:
 
 
 def _read_mastermind_state() -> dict[str, date]:
-    """The ET day each daily slot (``brief``, ``check``) was last spawned. Tolerant of a missing
-    or damaged file."""
+    """The ET day each daily slot (``brief``, ``check``) was last spawned, and ``brief_retry``,
+    the brief slot whose one retry is spent (R-12). Tolerant of a missing or damaged file, and of
+    one written before ``brief_retry`` existed."""
     try:
         raw = json.loads(MASTERMIND_STATE_FILE.read_text())
     except (OSError, ValueError):
         return {}
     out: dict[str, date] = {}
-    for kind in ("brief", "check"):
+    for kind in ("brief", "check", "brief_retry"):
         try:
             out[kind] = date.fromisoformat(raw[kind])
         except (KeyError, TypeError, ValueError):
@@ -617,22 +618,23 @@ def _supervise_oneshot(
     timeout_minutes: float,
     now: float,
     label: str,
-) -> tuple[subprocess.Popen | None, float | None]:
+) -> tuple[subprocess.Popen | None, float | None, bool]:
     """``_supervise_eod``'s logic for another one-shot: free the slot once it has exited, or once
-    it is killed for running past *timeout_minutes*."""
+    it is killed for running past *timeout_minutes*. The third value is True only when this call
+    killed it (the Mastermind's brief is then run once more, R-12)."""
     if proc is None:
-        return None, None
+        return None, None, False
     rc = proc.poll()
     if rc is not None:
         level = logging.DEBUG if rc == 0 else logging.WARNING
         log.log(level, "%s finished (rc=%d)", label, rc)
-        return None, None
+        return None, None, False
     started_at = start_time if start_time is not None else now
     if (now - started_at) / 60.0 > timeout_minutes:
         log.error("%s exceeded %d min — killed", label, timeout_minutes)
         _kill_hung_eod(proc, STOP_GRACE_SECONDS, label)
-        return None, None
-    return proc, start_time
+        return None, None, True
+    return proc, start_time, False
 
 
 def _supervise_mastermind(
@@ -640,8 +642,44 @@ def _supervise_mastermind(
     start_time: float | None,
     timeout_minutes: float,
     now: float,
-) -> tuple[subprocess.Popen | None, float | None]:
+) -> tuple[subprocess.Popen | None, float | None, bool]:
     return _supervise_oneshot(proc, start_time, timeout_minutes, now, MASTERMIND_LABEL)
+
+
+def _brief_status(plan_day: date) -> str | None:
+    """How the brief for *plan_day* stands in the Mastermind's store (``ok``, ``missing``,
+    ``running``), or None when there is no run or the store cannot be read. Read through
+    ``src.common.brief_view`` (``mode=ro``, plain SQL), lazily: the launcher loads no wheel layer
+    at import."""
+    try:
+        from src.common import brief_view
+
+        return brief_view.run_status(plan_day, "brief")
+    except Exception:
+        log.warning("%s: could not read the brief's run record", MASTERMIND_LABEL, exc_info=True)
+        return None
+
+
+def _brief_retry_due(now_et: datetime, state: dict[str, date], killed: bool, mcfg) -> bool:
+    """Pure-ish decision (R-12, 2026-12-16): run the brief once more the same plan day.
+
+    True iff the brief slot was used (``state["brief"]`` is the ET day it was spawned), that
+    slot's one retry is not spent, the check time of the plan day (the next session after the
+    brief's day) is still ahead, and the brief was killed or ended ``missing`` (the Mastermind's
+    run record says so: an ``ok`` run, no record and an unreadable store all read as no retry).
+    """
+    from src.common.market_hours import next_session
+
+    day = state.get("brief")
+    if day is None or state.get("brief_retry") == day:
+        return False
+    plan_day = next_session(day)
+    hh, mm = (int(p) for p in mcfg.check_time.split(":"))
+    if now_et >= datetime(
+        plan_day.year, plan_day.month, plan_day.day, hh, mm, tzinfo=now_et.tzinfo
+    ):
+        return False
+    return killed or _brief_status(plan_day) == "missing"
 
 
 def _mastermind_tick(
@@ -657,20 +695,37 @@ def _mastermind_tick(
 ) -> tuple[subprocess.Popen | None, float | None, dict[str, date], float | None]:
     """One scheduler-loop pass for the Mastermind: supervise a running run, then spawn at most
     one that is due. A brief or check slot is marked used when it is spawned, so neither a kill
-    nor a restart fires it twice that day."""
+    nor a restart fires it twice that day.
+
+    **The one brief retry (R-12, 2026-12-16).** A brief that was killed past its ceiling, or whose
+    run ended ``missing``, is spawned once more the same plan day while the plan day's check time
+    is still ahead (``_brief_retry_due``): a night's kill of the host's sleep used to leave the
+    next session with no plan. The spent retry is kept in the state file (``brief_retry``), so a
+    second failure, or a launcher restart, never runs it a third time.
+    """
     if start_fn is None:
         start_fn = _start_mastermind
-    proc, start_time = _supervise_mastermind(proc, start_time, mcfg.run_timeout_minutes, now)
+    ended = proc is not None
+    proc, start_time, killed = _supervise_mastermind(
+        proc, start_time, mcfg.run_timeout_minutes, now
+    )
     if proc is not None:
         return proc, start_time, state, last_poll
     kind = _mastermind_due(now_et, state, last_poll, now, mcfg)
+    retry = False
+    if kind is None and mcfg.enabled and ended and _brief_retry_due(now_et, state, killed, mcfg):
+        kind, retry = "brief", True
     if kind is None:
         return None, None, state, last_poll
     proc = start_fn(kind)
     if kind == "amend":
         last_poll = now
     else:
-        state = {**state, kind: now_et.date()}
+        state = (
+            {**state, kind: now_et.date()}
+            if not retry
+            else {**state, "brief_retry": state["brief"]}
+        )
         try:
             _write_mastermind_state(state)
         except OSError:
@@ -752,7 +807,7 @@ def _community_tick(
     marked used when it is spawned, so neither a kill nor a restart runs it twice."""
     if start_fn is None:
         start_fn = _start_community
-    proc, start_time = _supervise_oneshot(
+    proc, start_time, _killed = _supervise_oneshot(
         proc, start_time, ccfg.run_timeout_minutes, now, COMMUNITY_LABEL
     )
     if proc is not None:
