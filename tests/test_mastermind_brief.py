@@ -451,7 +451,7 @@ def test_the_governor_counts_the_days_calls(mm, monkeypatch) -> None:
 @pytest.fixture
 def quiet(monkeypatch: pytest.MonkeyPatch) -> None:
     """main() configures the root logger; a test keeps pytest's."""
-    monkeypatch.setattr(run_mastermind, "setup_logging", lambda: None)
+    monkeypatch.setattr(run_mastermind, "setup_logging", lambda *_a: None)
 
 
 def test_the_process_is_off_by_default_and_exits_zero(mm, quiet, monkeypatch, caplog) -> None:

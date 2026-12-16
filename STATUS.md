@@ -569,6 +569,36 @@ R-16), built on `fix/audit-I`, stacked on `fix/audit-D`; not merged, not restart
   (hourly) over a weekend until an EOD completes; the restart count sees only restarts by the launcher (not a launchd
   restart of the launcher itself).
 
+## Built (2026-12-16 — full-system audit fixes, Section J: logs, backups and reported numbers)
+
+Plan Tasks 28-31 (A13-F01, A13-F02, A13-F07, A11-F01, A12-F02, A11-F02; rulings R-13, R-14, R-15), built on `fix/audit-J`,
+stacked on `fix/audit-I`; not merged, not restarted. **Restart needed: `./ibkr restart`, then the API** (the API reads the logs).
+After this section the operator names an off-disk backup destination (R-13), or says there is none.
+
+- **One log file per process (Task 28).** `setup_logging(process)` writes `logs/system-<process>.log` (5 MB x 5) for the
+  names the entrypoints now pass: `approval`, `monitor`, `api`, `research`, `spreads`, `news`, `value`, `eod`, `mastermind`,
+  `community` and `launcher`. A process that names none (a one-off script) keeps `logs/system.log`; a test run `logs/test.log`.
+  Import-time `get_logger()` calls configure logging before `main()` can name itself, so a later named call rebuilds the
+  handlers once. The launcher rotates each service's captured `logs/<service>.log` when its child starts and the file is
+  over 10 MB, keeping five (`.1` to `.5`). The old shared `logs/system.log` is no longer written to; delete it when done.
+  `scripts/claude_usage.py` reads every `*.log*` and was unchanged apart from its docstring.
+- **Every store is backed up, early (Task 29).** `maintenance.backup_all_stores(keep=7)` snapshots `income_system.db`,
+  `spreads.db`, `value.db`, `mastermind.db` and `news.db` with SQLite's online backup API into `data/backups/<store>_<stamp>.db`.
+  The EOD run calls it before the IBKR connect and again at step 9, so **seven kept each means the newest seven snapshots
+  per store, about three and a half days at two a day.** A missing store is skipped; a failing one is logged and the others
+  still run (the EOD message does not mention a failed snapshot: it posts no warnings list for this). **Disk estimate to apply:
+  stores x 7 x each store's size = 5 x 7 x size, so 35 x the average store.** Read `du -sh data/*.db` and multiply; the data
+  volume has been tight before. **The off-disk copy waits for the operator:** no code copies off the disk until a destination
+  is named (R-13).
+- **Boundary sales are not Run 2 profit (Task 30).** `share_origin.stock_flows(since, until)` now covers `(since, until]`.
+  `open_lots(as_of=since)` already holds an execution at the boundary instant, so the flow counted it a second time.
+  The other time comparisons in the module (`_replay`'s `trade_time <= as_of`, `at <= as_of`, and `f.at <= until`) keep
+  the inclusive upper end, which is the consistent half.
+- **Live fills carry their real time (Task 31, traced).** `fill_to_execution` takes `Fill.time` (UTC, aware) when present
+  instead of `Execution.time`, the gateway's zoneless clock that ib_async reads in the host's zone. A Flex row for the same
+  exec id now overwrites `trade_time` and `trade_date` (`ingest._upsert_execution`); a CSV row does not; rows older than the
+  Flex window are left as they are. Rows already stored keep their old time until a Flex statement covers them.
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the

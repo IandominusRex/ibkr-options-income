@@ -110,6 +110,15 @@ def _upsert_execution(
         if not row.commission and e.commission:
             row.commission = e.commission
             changed = True
+        if source == "flex" and e.exec_id:
+            # The statement's time is the broker's own (R-15): it corrects a live row's time, which
+            # the gateway's zoneless clock may have put hours off. A row older than the Flex
+            # window is never in a Flex statement, so it keeps whatever it has.
+            true_time = e.trade_time.astimezone(UTC).replace(tzinfo=None)
+            if row.trade_time != true_time:
+                row.trade_time = true_time
+                row.trade_date = et_date(e.trade_time)
+                changed = True
         if row.perm_id is None and e.perm_id is not None:
             row.perm_id = e.perm_id
             changed = True

@@ -339,7 +339,9 @@ def test_outside_the_api_and_the_book_only_spreads_view_opens_the_spreads_file()
     """Risk envelope Task 6: the wheel's daily loss leg reads the spreads book's P&L through one
     neutral read-only module, ``src/common/spreads_view.py`` (``mode=ro``, plain SQL, the
     ``value_view`` pattern). It is the one allowance outside ``src/api/`` and ``src/spreads/``,
-    and it imports nothing from ``src.spreads``."""
+    and it imports nothing from ``src.spreads``. The other allowance is ``src/storage/maintenance.py``
+    (audit 2026-12-15, R-13): the EOD backup resolves the file's path to snapshot it with SQLite's
+    online backup API (the source is only read; nothing is written to it, nothing is queried)."""
     src = ROOT / "src"
     users = sorted(
         str(p.relative_to(ROOT))
@@ -349,7 +351,9 @@ def test_outside_the_api_and_the_book_only_spreads_view_opens_the_spreads_file()
         and (src / "spreads") not in p.parents
         and p != src / "common" / "config.py"  # where the resolver is defined
     )
-    assert users == ["src/common/spreads_view.py"]
+    assert users == ["src/common/spreads_view.py", "src/storage/maintenance.py"]
+    maintenance = (src / "storage" / "maintenance.py").read_text()
+    assert "src.spreads" not in maintenance and "ib_async" not in maintenance
     view = (src / "common" / "spreads_view.py").read_text()
     assert "mode=ro" in view
     assert "src.spreads" not in view

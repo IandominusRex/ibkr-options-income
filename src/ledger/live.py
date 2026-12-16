@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any
 
 from src.common.config import get_config
@@ -67,7 +67,15 @@ def fill_to_execution(fill: Any) -> ParsedExecution | None:
         multiplier = 1.0
         contract = stock_contract(c.symbol, currency)
     qty = float(ex.shares) * (1 if ex.side == "BOT" else -1)
-    ts = ex.time if ex.time.tzinfo else ex.time.replace(tzinfo=UTC)
+    # ``Fill.time`` is when ib_async received the fill, a timezone-aware UTC instant. The
+    # execution's own ``time`` is the gateway's zoneless clock, which ib_async reads in the host's
+    # zone: on a machine away from UTC it lands hours off (A11-F02, R-15). A later Flex row for the
+    # same exec id still corrects it (``ingest._upsert_execution``).
+    received = getattr(fill, "time", None)
+    if isinstance(received, datetime) and received.tzinfo is not None:
+        ts = received.astimezone(UTC)
+    else:
+        ts = ex.time if ex.time.tzinfo else ex.time.replace(tzinfo=UTC)
     commission = _value(getattr(rep, "commission", None)) if rep is not None else None
     return ParsedExecution(
         contract=contract,
