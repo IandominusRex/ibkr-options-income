@@ -409,11 +409,17 @@ def _recover_entry_order(
         else:
             order.avg_fill_price = sell_notional / sell_qty
             complete = sell_qty >= (contracts if contracts is not None else sell_qty) - 1e-9
+        was_working = order.state == OrderState.SUBMITTED
         order.state = OrderState.FILLED if complete else OrderState.PARTIAL
         if complete or not topup:
             order.detail = (
                 "Recovered roll from reqExecutions" if is_roll else "Recovered from reqExecutions"
             )
+            if not complete and was_working:
+                # A ``submitted`` row may still be working at IBKR for the rest (R-1): keep the
+                # marker, so the rest still counts as working (``storage.orders``) until the stale
+                # resolver hears from the broker that it is gone (Section K review).
+                order.detail = f"{_UNCONFIRMED}; {order.detail}"
         underlying = legs[0].underlying
         if is_roll:
             new_leg, old_leg = added.get("SELL"), added.get("BUY")
@@ -484,6 +490,9 @@ async def reconcile_orphan_fills(ib: IB, bot: object, chat_id: str) -> None:
 
     orphans = [o for o in orphans if _eligible(o)]
     if not orphans:
+        # Nothing to recover, but a row the executors left working (a ``partial`` close is never a
+        # recovery candidate) may still need the broker's word (Section K review).
+        await resolve_stale_submitted(ib)
         return
 
     fills = await _req_executions_bounded(ib, "Fill reconciliation")
@@ -560,6 +569,10 @@ async def reconcile_orphan_fills(ib: IB, bot: object, chat_id: str) -> None:
 
 _CLOSE_PREFIX = "close:"
 _ET = ZoneInfo("America/New_York")
+# The detail an executor writes when the broker could not confirm a cancel (R-1, settle_terminal):
+# the rest of that order may still fill, so ``storage.orders`` and ``_close_blocked`` count it.
+_UNCONFIRMED = "cancel not confirmed"
+_SETTLED_PARTIAL = "partial; the rest is not at the broker (stale)"
 
 
 def _parse_close_id(candidate_id: str) -> tuple[str, date, float, str] | None:
@@ -717,7 +730,8 @@ async def _recover_close_fill(
 async def resolve_stale_submitted(
     ib: Any, *, today: date | None = None, executions: list[Any] | None = None
 ) -> int:
-    """End an entry or roll still ``submitted`` from an earlier ET day, from the broker's word.
+    """End an entry or roll still ``submitted``, or any option row still ``partial`` with an
+    unconfirmed cancel, from an earlier ET day, from the broker's word.
 
     A DAY order cannot work past its session, but "it must be over" is a guess the executors no
     longer make (audit 2026-12-15, R-1): a row an executor left ``submitted`` because the broker
@@ -728,6 +742,16 @@ async def resolve_stale_submitted(
     that cannot be read, or lists the order, leaves it. Stock orders (``repair:`` / ``les:`` /
     ``manual:``, ``resolve_stale_stock_orders``) and closes (``_recover_close_fill``) are not
     touched. Returns the rows moved. Never raises.
+
+    A ``partial`` row whose detail starts ``cancel not confirmed`` (an entry, a roll **or a close**:
+    the executors leave it so when the rest may still fill) blocked for good: ``_close_blocked``
+    refused every later close of the rest of the short, and ``storage.orders`` held its unfilled
+    contracts against the name's shares (Section K review). The same rule settles it: no execution
+    of its id and underlying in the broker's list, and the broker's open orders read and not
+    listing it. The fill stands: the state stays ``partial`` and only the marker goes (detail
+    ``partial; the rest is not at the broker (stale)``). A part close's later fill of the rest is
+    not booked here (closes are not topped up); the next close is still sized from the broker's
+    position (``_position_matches_ledger``).
 
     *executions* is what ``reqExecutions`` just returned (``reconcile_orphan_fills`` passes it);
     when None they are requested here, and an unreadable answer leaves every row, since an order
@@ -751,6 +775,16 @@ async def resolve_stale_submitted(
             )
             .all()
         )
+        marked = (
+            s.query(OrderRow)
+            .filter(
+                OrderRow.state == OrderState.PARTIAL,
+                OrderRow.ib_order_id.isnot(None),
+                OrderRow.created_at < start,
+                OrderRow.detail.like(f"{_UNCONFIRMED}%"),
+            )
+            .all()
+        )
         has_fill = {
             fid
             for (fid,) in s.query(FillRow.order_id).filter(
@@ -764,6 +798,16 @@ async def resolve_stale_submitted(
             and o.id not in has_fill
             and not _is_stock_order_id(o.candidate_id)
             and not o.candidate_id.startswith(_CLOSE_PREFIX)
+        ] + [
+            (
+                o.id,
+                o.candidate_id,
+                int(o.ib_order_id),
+                (o.snapshot or {}).get("underlying")
+                or (_parse_close_id(o.candidate_id) or (None,))[0],
+            )
+            for o in marked
+            if o.ib_order_id is not None and not _is_stock_order_id(o.candidate_id)
         ]
         known = {
             c: u
@@ -808,8 +852,15 @@ async def resolve_stale_submitted(
                 row.state = OrderState.CANCELLED
                 row.detail = "not at broker (stale)"
                 moved += 1
+            elif (
+                row is not None
+                and row.state == OrderState.PARTIAL
+                and (row.detail or "").startswith(_UNCONFIRMED)
+            ):
+                row.detail = _SETTLED_PARTIAL  # the fill stands; nothing of it is working now
+                moved += 1
         log.warning(
-            "Stale-row resolution: order_id=%s (%s) from an earlier day is not at the broker; cancelled",
+            "Stale-row resolution: order_id=%s (%s) from an earlier day is not at the broker; settled",
             order_id,
             candidate_id,
         )

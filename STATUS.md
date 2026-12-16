@@ -391,7 +391,8 @@ A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit
   (an execution it could not place leaves it alone), and the broker's open orders (`order_state.broker_lists_order`)
   were read and do not list it. A broker that lists it, or cannot be read (the pass stops at the first unreadable
   answer), leaves it; so do today's rows, stock rows (`repair:` / `les:` / `manual:`, which keep
-  `resolve_stale_stock_orders`), closes (`_recover_close_fill`) and `partial` rows. Until now such a row, which the
+  `resolve_stale_stock_orders`), closes (`_recover_close_fill`) and `partial` rows (but see the Section K review below:
+  a `partial` row with an unconfirmed cancel is now settled the same way). Until now such a row, which the
   executors now leave `submitted` when the cancel cannot be confirmed, would have blocked a second order on its
   candidate for good. *Known limit* (the one the close path has): `reqExecutions` reaches back only a few sessions, so a
   row that filled while the process was down the whole time ends `cancelled`; the trade ledger (Flex / CSV) holds the
@@ -452,8 +453,8 @@ merged, not restarted.
   at 1.00, buy 2 at 0.40 booked 620, not 120). `PnlLeg.contracts` is the part still open, `closed_contracts` /
   `closed_realized_pnl` carry the closed part, and `net_pnl` stays `None`, so the closed-trade lists, the win rate and
   the calendar do not count it until the whole leg ends; the verdict ledger row gets no realised figure meanwhile.
-  *Known limits:* a `partial` close whose cancel was never confirmed stays blocking until a later sale of the contract
-  (nothing re-reads the broker for it: `reconcile_orphan_fills` skips close rows that are not `submitted`), and a short
+  *Known limits:* a `partial` close whose cancel was never confirmed blocks the rest of the short for the rest of its
+  ET day (from the next session the stale resolver settles it from the broker: Section K review), and a short
   the system never sold has no ledger to check a partial against, so it stays blocked after a part close. A part-closed
   leg's realised part is not in the month's pay or the calendar until the leg ends.
 
@@ -698,6 +699,23 @@ After this section the operator names an off-disk backup destination (R-13), or 
   instead of `Execution.time`, the gateway's zoneless clock that ib_async reads in the host's zone. A Flex row for the same
   exec id now overwrites `trade_time` and `trade_date` (`ingest._upsert_execution`); a CSV row does not; rows older than the
   Flex window are left as they are. Rows already stored keep their old time until a Flex statement covers them.
+
+## Built (2026-12-16 — full-system audit fixes, Section K: the whole-branch review's fixes)
+
+Fixes from the Opus review of the integrated branch `fix/audit-integrated` (Sections A to J merged; not merged to
+`main`, not restarted). **Restart needed: `./ibkr restart`** (it rides on the other sections' restarts).
+
+- **No row stays "cancel not confirmed" for good.** A `partial` row whose detail starts `cancel not confirmed` (an entry,
+  a roll or a close the executors left so because the rest may still fill, R-1) was never re-read: a part close kept
+  `_close_blocked` refusing every later close of the rest of the short (profit-take, loss exit, the Close button), and a
+  part-filled covered call kept its unfilled contracts in `working_short_call_contracts`, so a share sale of the name was
+  refused. `resolve_stale_submitted` now settles such a row from an earlier ET day by the same rule as a stale
+  `submitted` one (no execution of its id and underlying, the open orders read and not listing it): the fill stands, the
+  state stays `partial`, the detail becomes `partial; the rest is not at the broker (stale)`. `reconcile_orphan_fills`
+  reaches the resolver even when it has nothing to recover (a part close is never a recovery candidate). And a
+  `submitted` row that reconciliation finds part-filled keeps the marker on its new `partial` detail, so the rest still
+  counts as working (O1-F01) until the resolver hears from the broker. *Known limit:* a part close's later fill of the
+  rest is still not booked (closes are not topped up); the next close is sized from the broker's position.
 
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 

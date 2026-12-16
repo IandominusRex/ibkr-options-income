@@ -730,3 +730,174 @@ async def test_reconcile_orphan_fills_resolves_a_stale_row_after_recovery(
 
     assert _state_of(filled)[0] == "filled"
     assert _state_of(gone) == ("cancelled", "not at broker (stale)")
+
+
+# --------------------------------------------------------------------------- #
+# Section K review: a ``partial`` row whose cancel was never confirmed is settled too
+# --------------------------------------------------------------------------- #
+_UNCONFIRMED = "cancel not confirmed: the broker's open orders could not be read"
+_CLOSE_ID = "close:AAPL:20270219:180:P"
+
+
+def _marked_row(
+    candidate_id: str,
+    ib_order_id: int,
+    *,
+    state: str = "partial",
+    created_at: datetime = _YESTERDAY,
+    detail: str | None = _UNCONFIRMED,
+    snapshot: dict[str, Any] | None = None,
+    filled_qty: float = 1.0,
+) -> int:
+    import src.storage.db as dbmod
+
+    with dbmod.session_scope() as s:
+        row = OrderRow(
+            candidate_id=candidate_id,
+            approval_id=None,
+            state=state,
+            ib_order_id=ib_order_id,
+            created_at=created_at,
+            detail=detail,
+            snapshot=snapshot,
+            filled_qty=filled_qty,
+        )
+        s.add(row)
+        s.flush()
+        return int(row.id)
+
+
+def _cc_snapshot(contracts: int = 2) -> dict[str, Any]:
+    return {"underlying": "AAPL", "strategy": "covered_call", "contracts": contracts}
+
+
+def _working_calls() -> int:
+    import src.storage.db as dbmod
+    from src.storage.orders import working_short_call_contracts
+
+    with dbmod.session_scope() as s:
+        return working_short_call_contracts(s, "AAPL")
+
+
+async def test_a_stale_partial_close_whose_cancel_was_unconfirmed_is_settled(
+    tmp_path, monkeypatch
+) -> None:
+    """A part-filled buy-to-close whose cancel the broker never confirmed blocked every later close
+    of the rest of the short for good (``_close_blocked`` reads the marker, and nothing cleared it).
+    From an earlier ET day, with the broker no longer listing it, the marker goes: the fill stands
+    (``partial``) and the remainder can be closed."""
+    _db_setup(tmp_path, monkeypatch)
+    from src.execution.reconciliation import resolve_stale_submitted
+
+    oid = _marked_row(_CLOSE_ID, 701)
+    moved = await resolve_stale_submitted(_stale_ib(), today=_DAY)
+
+    state, detail = _state_of(oid)
+    assert moved == 1
+    assert state == "partial"
+    assert detail is not None and not detail.startswith("cancel not confirmed")
+
+
+async def test_a_stale_partial_covered_call_stops_counting_as_working(
+    tmp_path, monkeypatch
+) -> None:
+    """The same for an entry: a part-filled covered call whose rest the broker no longer lists no
+    longer holds its unfilled contracts against the name's shares (a share sale was refused for good)."""
+    _db_setup(tmp_path, monkeypatch)
+    from src.execution.reconciliation import resolve_stale_submitted
+
+    _marked_row("cc-1", 702, snapshot=_cc_snapshot(2))
+    assert _working_calls() == 1
+
+    assert await resolve_stale_submitted(_stale_ib(), today=_DAY) == 1
+    assert _working_calls() == 0
+
+
+async def test_a_stale_partial_the_broker_lists_or_cannot_answer_for_keeps_its_marker(
+    tmp_path, monkeypatch
+) -> None:
+    _db_setup(tmp_path, monkeypatch)
+    from src.execution.reconciliation import resolve_stale_submitted
+
+    oid = _marked_row(_CLOSE_ID, 703)
+    assert await resolve_stale_submitted(_stale_ib(listed=[_open_at_broker(703)]), today=_DAY) == 0
+    assert _state_of(oid) == ("partial", _UNCONFIRMED)
+
+    ib = _stale_ib(listed=ConnectionError("gateway flap"))
+    assert await resolve_stale_submitted(ib, today=_DAY) == 0
+    assert _state_of(oid) == ("partial", _UNCONFIRMED)
+
+
+async def test_a_partial_from_today_or_without_the_marker_is_not_touched(
+    tmp_path, monkeypatch
+) -> None:
+    _db_setup(tmp_path, monkeypatch)
+    from src.execution.reconciliation import resolve_stale_submitted
+
+    today_row = _marked_row(_CLOSE_ID, 704, created_at=_TODAY_ROW)
+    confirmed = _marked_row("cc-2", 705, detail="part-filled; the rest cancelled")
+    stock = _marked_row("manual:9", 706)
+
+    assert await resolve_stale_submitted(_stale_ib(), today=_DAY) == 0
+    assert _state_of(today_row) == ("partial", _UNCONFIRMED)
+    assert _state_of(confirmed) == ("partial", "part-filled; the rest cancelled")
+    assert _state_of(stock) == ("partial", _UNCONFIRMED)
+
+
+async def test_reconcile_orphan_fills_settles_a_marked_partial_with_nothing_to_recover(
+    tmp_path, monkeypatch
+) -> None:
+    """The wiring: a partial close is never a recovery candidate, so a pass with nothing to recover
+    must still reach the resolver."""
+    _db_setup(tmp_path, monkeypatch)
+    from src.execution.reconciliation import reconcile_orphan_fills
+
+    oid = _marked_row(
+        _CLOSE_ID, 707, created_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(days=2)
+    )
+    await reconcile_orphan_fills(_stale_ib(), AsyncMock(), "1")
+
+    detail = _state_of(oid)[1]
+    assert detail is not None and not detail.startswith("cancel not confirmed")
+
+
+async def test_a_recovered_part_fill_of_a_working_order_keeps_the_marker(
+    tmp_path, monkeypatch
+) -> None:
+    """A ``submitted`` covered call (its cancel unconfirmed, or an exception after placement) that
+    reconciliation finds part-filled may still be working for the rest: the recovered ``partial``
+    row keeps the marker, so the rest still counts against a share sale (O1-F01)."""
+    _db_setup(tmp_path, monkeypatch)
+    import src.storage.db as dbmod
+    from src.execution.reconciliation import reconcile_orphan_fills
+
+    with dbmod.session_scope() as s:
+        s.add(
+            CandidateRow(
+                candidate_id="cc-3",
+                run_id="r",
+                strategy="covered_call",
+                underlying="AAPL",
+                right="C",
+                strike=200.0,
+                expiry=_NEW_EXPIRY,
+                blended_score=60.0,
+                payload={"contracts": 2},
+            )
+        )
+    oid = _marked_row(
+        "cc-3",
+        708,
+        state="submitted",
+        created_at=datetime.now(UTC).replace(tzinfo=None),
+        snapshot=_cc_snapshot(2),
+        filled_qty=0.0,
+    )
+    seen = _fill(708, "SLD", 1, 1.5, strike=200.0, expiry=_NEW_EXPIRY, exec_id="e1", right="C")
+
+    await reconcile_orphan_fills(_stale_ib(executions=[seen]), AsyncMock(), "1")
+
+    state, detail = _state_of(oid)
+    assert state == "partial"
+    assert detail is not None and detail.startswith("cancel not confirmed")
+    assert _working_calls() == 1
