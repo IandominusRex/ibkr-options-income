@@ -75,6 +75,14 @@ def _path() -> Path | None:
     return Path(url[len("sqlite:///") :])
 
 
+def db_path() -> Path | None:
+    """The spreads book's database file (from the config), or None when it is not a SQLite file.
+    No connection is opened. The EOD backup (``src/storage/maintenance.py``) snapshots the file
+    through this accessor, so this module stays the one place outside ``src/api/`` and the book
+    that resolves the file's path (``tests/test_web_fence.py``)."""
+    return _path()
+
+
 def connect() -> sqlite3.Connection | None:
     """A read-only connection to spreads.db, or None when the file does not exist."""
     path = _path()

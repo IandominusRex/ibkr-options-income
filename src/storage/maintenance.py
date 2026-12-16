@@ -79,20 +79,17 @@ def store_paths_from_config() -> dict[str, Path]:
     Only file-backed SQLite stores are listed. The research database is not here: it is a cache
     of public filings the worker re-fetches.
     """
+    from src.common import spreads_view  # the spreads file's one resolver outside its book
+
     cfg = get_config()
     named = {
-        "income_system": cfg.db_url_abs(),
-        "spreads": cfg.spreads_db_url_abs(),
-        "value": cfg.value_db_url_abs(),
-        "mastermind": cfg.mastermind_db_url_abs(),
-        "news": cfg.news_db_url_abs(),
+        "income_system": _url_path(cfg.db_url_abs()),
+        "spreads": spreads_view.db_path(),
+        "value": _url_path(cfg.value_db_url_abs()),
+        "mastermind": _url_path(cfg.mastermind_db_url_abs()),
+        "news": _url_path(cfg.news_db_url_abs()),
     }
-    out: dict[str, Path] = {}
-    for name, url in named.items():
-        path = _url_path(url)
-        if path is not None:
-            out[name] = path
-    return out
+    return {name: path for name, path in named.items() if path is not None}
 
 
 def _store_paths() -> dict[str, Path]:
