@@ -237,6 +237,11 @@ def _isolate_checkout_data(_store_template):
     for target, name in _FILE_ATTRIBUTES.items():
         module, attribute = target.rsplit(".", 1)
         setattr(importlib.import_module(module), attribute, folder / name)
+    # the backup of every store reads its five paths from the config; here they are this folder's
+    importlib.import_module("src.storage.maintenance")._store_paths = lambda: {
+        name: _STORES.folder / f"{name}.db"
+        for name in ("income_system", "spreads", "value", "mastermind", "news")
+    }
     # two writers bind their folder as a parameter default, which no module attribute reaches
     episode_report.write_report.__defaults__ = (folder / "episode_reports",)
     claim_audits.sample_week.__kwdefaults__["out_dir"] = folder / "claim_audits"

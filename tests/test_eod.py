@@ -1154,6 +1154,7 @@ async def test_run_applies_account_summary_guard_and_writes_completion_key(
         patch("src.storage.risk_verdicts.purge_old_risk_verdicts", return_value=0),
         patch("src.storage.portfolio_snapshots.prune_portfolio_snapshots", return_value=0),
         patch("src.storage.maintenance.backup_database", return_value=None),
+        patch("src.storage.maintenance.backup_all_stores", return_value=[]),
     ):
         await eod_report.run()
 

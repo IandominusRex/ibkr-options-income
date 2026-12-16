@@ -140,6 +140,7 @@ def eod_env(db, monkeypatch):
     # backup_database resolves its own DB path from get_config() rather than the patched
     # engine above — left unpatched it would back up the real on-disk system of record.
     monkeypatch.setattr("src.storage.maintenance.backup_database", lambda *a, **k: None)
+    monkeypatch.setattr("src.storage.maintenance.backup_all_stores", lambda *a, **k: [])
     return eod_report
 
 

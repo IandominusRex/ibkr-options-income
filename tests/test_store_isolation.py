@@ -84,6 +84,7 @@ RESOLVERS: dict[str, Callable[[], object]] = {
     "trading db (mastermind reader)": _attr("src.mastermind.trading_read", "_path"),
     "trading db (hedge view)": _attr("src.common.hedge_view", "_path"),
     "trading db backups": _backups,
+    "every store backup": lambda: list(_attr("src.storage.maintenance", "_store_paths")().values()),
     "research db (worker)": _attr("src.research.store.session", "_resolve_url"),
     "research db (benchmark view)": _attr("src.common.benchmark_view", "_path"),
     "research db (value inputs)": _attr("src.common.value_inputs", "_resolve_path"),

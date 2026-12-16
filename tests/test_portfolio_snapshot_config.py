@@ -124,6 +124,7 @@ def eod_env(db, monkeypatch):
     monkeypatch.setattr(eod_report, "write_journal_narrative", lambda summary: "narrative")
     monkeypatch.setattr(eod_report, "_send_eod_telegram", AsyncMock(return_value=None))
     monkeypatch.setattr("src.storage.maintenance.backup_database", lambda *a, **k: None)
+    monkeypatch.setattr("src.storage.maintenance.backup_all_stores", lambda *a, **k: [])
     return eod_report
 
 

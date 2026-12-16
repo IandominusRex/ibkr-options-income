@@ -976,6 +976,12 @@ def _retention_step(today: date) -> None:
         logger.warning("EOD: roll_answers retention skipped", exc_info=True)
 
 
+def _backup_stores_first() -> None:
+    from src.storage.maintenance import backup_all_stores
+
+    backup_all_stores()
+
+
 async def run() -> None:
     init_db()
     cfg = get_config()
@@ -991,6 +997,10 @@ async def run() -> None:
         cfg.secrets.ibkr_account or "(not set)",
         cfg.is_live,
     )
+
+    # 0. Snapshot every store before anything else runs (audit A13-F07, R-13): a run that hangs or
+    #    is killed later still leaves tonight's starting state on disk.
+    await asyncio.to_thread(_backup_stores_first)
 
     # 1. Connect to IBKR (async — we're already inside asyncio.run) and fetch portfolio data.
     #    Enrich option positions with live greeks so net-delta exposure is real, not 0.
@@ -1223,12 +1233,12 @@ async def run() -> None:
     # production code reads it back, so a bounded window costs nothing operationally.
     # Also prune the intraday portfolio snapshots to the configured retention (P3-P4 M1)
     # — the web portfolio needs days of history, not years (a year needs a rollup).
-    from src.storage.maintenance import backup_database
+    from src.storage.maintenance import backup_all_stores
 
     _retention_step(today)
 
-    # 9. Nightly backup of the system of record (orders, fills, learning history).
-    backup_database()
+    # 9. Backup of every store again at the end (the first was taken before the IBKR connect).
+    await asyncio.to_thread(backup_all_stores)
 
     # 10. Completion heartbeat — an ISO-8601 UTC timestamp a later watchdog check can compare
     # against "today" (ET) to detect a run that silently never finished (Task 5).

@@ -1410,8 +1410,7 @@ These are wired into the code but **review the defaults before you flip the flag
       itself lives in the same DB for paper and live, so also do step 3 above (`./ibkr autonomy
       manual`) — don't rely on `approval_service`'s live-startup re-check (Task 12 fix round 1)
       to catch a rung you forgot to demote; it's the backstop, not the plan.
-- [ ] **DB backups:** the EOD run writes a rotated snapshot to `data/backups/` — confirm it is being
-      created after your first EOD cycle.
+- [ ] **DB backups:** the EOD run writes a rotated snapshot of each of the five stores (`income_system`, `spreads`, `value`, `mastermind`, `news`) to `data/backups/<store>_<stamp>.db` at its start and again at its end, keeping the newest seven of each (about three and a half days) — confirm they are being created after your first EOD cycle. Each is a consistent copy made with SQLite's backup API and opens with `sqlite3`. They sit on the same disk as the data: **an off-disk copy is yours to arrange** (an external drive or cloud folder) and the system does not make one. Disk use is about `5 stores x 7 x each store's size`; check `du -sh data/backups` now and then, since the data volume has been tight before.
 
 ---
 
