@@ -554,6 +554,23 @@ price or cut rule moved (R-8).
   measurement window and a new `plan_cap` window (R-7)**: merge Sections E's three commits as one change and record the
   merge date in the plan's Progress log. The pre-registration files are untouched (a change there is a new version file).
 
+## Built (2026-12-16 — full-system audit fixes, Section F: the cut breaker counts names)
+
+Plan Task 19 (A2-F01, A6-F01; ruling R-6, confirmed by the operator), built on `fix/audit-F` stacked on `fix/audit-C`;
+not merged, not restarted. **Section F needs `./ibkr restart`.**
+
+- **The daily breaker's unit is the name, not the strike (`src/notify/sender.py`).** Claude's cut breaker used to count
+  candidate ids, so one name re-proposed at four strikes and cut to zero each time tripped it, and the veto then went
+  off for every name for the rest of the day (the lot Claude rejected was sent). `_CutDay` now holds `reviewed_names`
+  (underlyings of the Claude-CLI-reviewed auto CSPs) and `zeroed_by_name` (underlying -> its zeroed candidate ids);
+  `_cut_may_apply` hands `cut_applies` the number of names other than the candidate's own with a zeroed candidate and
+  the number of reviewed names other than its own. Unchanged: the thresholds (`breaker_min` 4, `breaker_pct` 50), the
+  alert-once behaviour, a cut already counted not blocking itself, `regime_limits.cut_applies`, the rung and `apply_live`.
+- **State compatibility.** The `claude_cut_state` setting gains `reviewed_names`. A state saved by the old code the same
+  ET day (ids only) loads: each id maps to its underlying through today's `claude_cut` rows, any other id stands in as
+  its own name (the old count), so nothing raises and the breaker is never weaker than before on the upgrade day. A
+  state from another day resets as before; an unreadable record still means no cut applies.
+
 ## Built (2026-12-16 — full-system audit fixes, Section I: missed sessions and the watchdog)
 
 Plan Tasks 25-27 (O2-F01, A6-F02, A4-F05, A1-F03, A7-F03, O4-F03, A6-F03, O2-F05, A13-F04, A13-F03; rulings R-11, R-12,

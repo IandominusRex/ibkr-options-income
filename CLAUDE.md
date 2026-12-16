@@ -116,7 +116,7 @@ Claude may **lower, never raise,** the contract count of an **auto-opened openin
 one clamped integer function (`src/engine/regime_limits.py::claude_cut`). It is applied in paper
 and **record-only in live** (`claude_cut.apply_live: false`) until the operator has reviewed the
 record; a daily circuit breaker stops applying cuts when Claude zeroes most of the day's auto
-CSPs. A missing, malformed, out-of-range or Ollama-produced value means the deterministic size.
+CSPs, counted by name (distinct underlyings, not strikes: R-6, 2026-12-16). A missing, malformed, out-of-range or Ollama-produced value means the deterministic size.
 **It applies only while the `cut` lever's rung (`src/storage/claude_rungs.py`) reads R1** (Mastermind B1,
 2026-11-25): at R0 `cut_applies` returns `rung_r0`, the cut is recorded as `claude_cut_unapplied` and the
 deterministic size stands. Demotion to R0 is automatic and free (the live startup check without a signed
