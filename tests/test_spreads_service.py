@@ -1377,3 +1377,20 @@ async def test_paper_spreads_open_at_a_downgrade_are_still_closed(
     await svc.tick()  # profit-take quotes: the paper spread closes through the paper executor
     assert wind_down.closes == [1]
     assert spreads_db.open_positions("paper") == []
+
+
+async def test_a_tick_beats_the_heartbeat_the_watchdog_reads(tmp_path, spreads_db) -> None:
+    """Task 27 (audit A13-F04): every live tick beats ``spread_flags[heartbeat]`` (at most once a
+    minute), whatever else it does, so the watchdog can tell a hung service from a quiet one."""
+    clock = [T0945]
+    svc, _broker, _notifier = make(tmp_path, clock, ONE_A_DAY)
+    await svc.start()
+    assert spreads_db.heartbeat_get() is None
+    await svc.tick()
+    assert spreads_db.heartbeat_get() == T0945
+    clock[0] = T0945 + timedelta(seconds=20)
+    await svc.tick()
+    assert spreads_db.heartbeat_get() == T0945  # inside the minute: not written again
+    clock[0] = T0945 + timedelta(minutes=2)
+    await svc.tick()
+    assert spreads_db.heartbeat_get() == clock[0]

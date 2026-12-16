@@ -104,6 +104,7 @@ _FILE_ATTRIBUTES = {
     "src.news.posting.ROOT": "",
     "src.common.value_keep_fresh.FILING_READS_FILE": "value_filing_reads.json",
     "src.common.value_keep_fresh.KEEP_FRESH_FILE": "value_keep_fresh.json",
+    "src.common.launcher_restarts.RESTARTS_FILE": "launcher_restarts.json",
     "src.ops.watchdog.STATE_PATH": "watchdog_state.json",
     "src.reporting.replay.REPORTS_DIR": "envelope_reports",
     "src.storage.envelope_switches.REPORTS_DIR": "envelope_reports",

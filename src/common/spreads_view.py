@@ -89,6 +89,29 @@ def _et_day(raw: str | None) -> date | None:
     return datetime.fromisoformat(raw).replace(tzinfo=UTC).astimezone(_ET).date()
 
 
+def heartbeat_at() -> datetime | None:
+    """When the spreads service last beat (aware UTC), from ``spread_flags[heartbeat]``: the watchdog's
+    liveness read (audit A13-F04). None when the file or the row is missing, or on any read error."""
+    try:
+        con = connect()
+    except sqlite3.Error:
+        log.warning("spreads_view: spreads.db could not be opened", exc_info=True)
+        return None
+    if con is None:
+        return None
+    try:
+        row = con.execute("SELECT value FROM spread_flags WHERE key = 'heartbeat'").fetchone()
+        if row is None:
+            return None
+        at = datetime.fromisoformat(str(json.loads(row[0])["at"]))
+        return at if at.tzinfo else at.replace(tzinfo=UTC)
+    except (sqlite3.Error, ValueError, KeyError, TypeError):
+        log.warning("spreads_view: the spreads heartbeat could not be read", exc_info=True)
+        return None
+    finally:
+        con.close()
+
+
 def pnl_today(day: date) -> float | None:
     """The spreads book's P&L on ET *day* in its real modes: the realised P&L of spreads closed
     that day (and of the part already closed of one still open), plus (entry credit − latest

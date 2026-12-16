@@ -101,6 +101,7 @@ RESOLVERS: dict[str, Callable[[], object]] = {
     "value db (api)": _attr("src.api.value_db", "_resolve_path"),
     "value keep-fresh list": _attr("src.common.value_keep_fresh", "KEEP_FRESH_FILE", call=False),
     "value filing reads": _attr("src.common.value_keep_fresh", "FILING_READS_FILE", call=False),
+    "launcher restarts": _attr("src.common.launcher_restarts", "RESTARTS_FILE", call=False),
     "mastermind db (store)": _attr("src.mastermind.store", "_resolve_url"),
     "mastermind db (plan view)": _attr("src.common.plan_view", "_path"),
     "mastermind db (brief view)": _attr("src.common.brief_view", "_path"),
@@ -209,6 +210,7 @@ KNOWN_DATA_MODULES = {
     "src/api/routers/claude_context.py",
     "src/claude/eval/episode_report.py",
     "src/common/config.py",  # the settings' defaults, listed above
+    "src/common/launcher_restarts.py",
     "src/common/value_keep_fresh.py",
     "src/ops/watchdog.py",
     "src/reporting/replay.py",

@@ -117,3 +117,27 @@ def test_value_service_is_supervised_and_can_be_skipped():
     args = start._build_parser().parse_args(["--no-value"])
     active = start._active_services(args)
     assert "value" not in active and "news" in active
+
+
+def test_the_launcher_records_each_service_restart(monkeypatch):
+    """Task 27 (audit A13-F04): the watchdog's crash-loop check reads what the launcher records."""
+    from src.common import launcher_restarts
+
+    start._note_restart("spreads")
+    start._note_restart("spreads")
+    start._note_restart("api")
+    assert launcher_restarts.restarts_within(60) == {"spreads": 2, "api": 1}
+
+    def boom(name):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(launcher_restarts, "record_restart", boom)
+    start._note_restart("spreads")  # never raises into the supervisor loop
+
+
+def test_the_run_loop_notes_a_restart_after_starting_the_service():
+    source = Path(start.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    main = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main")
+    calls = [ast.unparse(n.func) for n in ast.walk(main) if isinstance(n, ast.Call)]
+    assert "_note_restart" in calls

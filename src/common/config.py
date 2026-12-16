@@ -844,6 +844,12 @@ class WatchdogCfg(BaseModel):
     # many hours of the newest session close (it runs the next morning). Checked only while the
     # private config/value.yaml exists (Part 6, ruling 15).
     value_grace_hours: int = 26
+    # One supervised service restarted this many times within an hour by the launcher is a crash
+    # loop (audit A13-F04, R-16); read from data/launcher_restarts.json.
+    restart_alert_count: int = Field(default=5, ge=2)
+    # A watchdog run starting more than this many minutes after the previous one posts "watchdog
+    # was not running from X to Y" (the host slept, or the job stopped); R-16.
+    gap_alert_minutes: int = Field(default=30, ge=5)
     realert_minutes: int = 60
     # Optional external dead-man switch (e.g. a healthchecks.io ping URL), GETed on every run
     # where every check passes — the only thing that can notice the Mac itself being off or

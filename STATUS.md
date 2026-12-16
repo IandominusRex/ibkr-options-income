@@ -554,6 +554,20 @@ R-16), built on `fix/audit-I`, stacked on `fix/audit-D`; not merged, not restart
   (`1 + brief_retries` calls, because `calls_left` does not subtract earlier attempts), so a brief that fails twice in one
   process and is retried can make up to four calls that day; a killed run's row is closed by the next run, so it reads
   `running` until then.
+- **Task 27 — the watchdog sees the rest (R-16; A13-F04, A13-F03 folded).** Four new checks (`api_port`, `spreads`,
+  `mastermind_brief`, `restarts`): the spreads service beats `spread_flags[heartbeat]` (at most once a minute, any tick of a
+  trading day) and the watchdog reads it through `spreads_view.heartbeat_at` in RTH while spreads is enabled and not live; the
+  brief check reads `brief_view.run_status`; the launcher appends each service restart to `data/launcher_restarts.json`
+  (`src/common/launcher_restarts.py`, new) and `restarts` alerts at `watchdog.restart_alert_count` (5) in an hour; a watchdog
+  run more than `watchdog.gap_alert_minutes` (30) after the previous posts "watchdog was not running from X to Y" once (the
+  previous run's time is kept in `data/watchdog_state.json`, the watchdog's existing state file). `eod_check` compares
+  `eod_completed` with the newest trading session whose report is due, not with today, so a missed session no longer turns
+  "ok" at midnight ET or on a weekend (the false "recovered: eod"). The two new `watchdog:` keys are in `WatchdogCfg` and
+  `config/examples/settings.yaml`; the private `config/settings.yaml` is untouched (code defaults apply). *Known limits:*
+  the 08:45 check, the amendments, the research worker, the community scan and the value command drain are still not
+  watched; `api_port` is always checked, so a fork run with `--no-api` would alert; a missed past session keeps `eod` failing
+  (hourly) over a weekend until an EOD completes; the restart count sees only restarts by the launcher (not a launchd
+  restart of the launcher itself).
 
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
@@ -796,8 +810,8 @@ The daemons run none of it until the merge and one `./ibkr restart`.
     to the parent only; no process group). *Cost:* the orphaned call finishes on its own and spends usage.
   - Trigger detection's yfinance 5-minute calls have no wall-clock limit inside the intraday cycle (a thread inside a try,
     a breaker, the provider's ~10 s timeout). *Cost:* a slow provider delays the rest of that cycle.
-  - No watchdog check watches for Mastermind failures. *Cost:* a failed brief shows only on the plan card, in the log and in
-    `mm_runs`.
+  - The watchdog watches the Mastermind's brief (`mastermind_brief`, 2026-12-16) but not its 08:45 check or its amendments.
+    *Cost:* a failed check or amendment shows only on the plan card, in the log and in `mm_runs`.
   - The B1 record effectively starts on 2026-12-01. *Cost:* the days before count toward no bar.
 - **After a volatility spike the two realised-volatility gates can block all opening premium for weeks.** The fair-value floor
   (Black-Scholes at HV30 plus the edge) and the IV/RV minimum compare today's implied volatility with realised volatility that

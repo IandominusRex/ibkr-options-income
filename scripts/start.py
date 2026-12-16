@@ -293,6 +293,18 @@ def _kill_stale_processes() -> None:
             os.kill(pid, signal.SIGKILL)
 
 
+def _note_restart(name: str) -> None:
+    """Record that the launcher restarted service *name*, for the watchdog's crash-loop check
+    (``data/launcher_restarts.json``, audit A13-F04). Never raises: a record that cannot be
+    written must not stop a restart."""
+    try:
+        from src.common import launcher_restarts
+
+        launcher_restarts.record_restart(name)
+    except Exception:
+        log.warning("could not record the restart of %s", name, exc_info=True)
+
+
 def _start(name: str) -> subprocess.Popen:
     cfg = SERVICES[name]
     log_fh = _open_log(cfg["log"])
@@ -996,6 +1008,7 @@ def main() -> None:
                 time.sleep(delay)
                 restart_delays[name] = min(delay * 2, 120)
                 procs[name] = _start(name)
+                _note_restart(name)
             else:
                 restart_delays[name] = 5.0
 
