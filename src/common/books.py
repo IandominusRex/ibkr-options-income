@@ -95,7 +95,10 @@ def is_hedge_order_ref(order_ref: str | None) -> bool:
 class Attribution:
     """One name's shares by book. ``wheel_view`` is what the wheel may write calls against and
     count as its own; ``unexplained`` is broker - (W + V filled + L): anything but zero is a
-    reconcile failure (spec §9.2). ``les`` is the LES share book's count L (Task 32a)."""
+    reconcile failure (spec §9.2). ``les`` is the LES share book's count L (Task 32a).
+    ``risk_only`` is what the wheel counts as RISK but may not sell or write a call against: the
+    positive ``unexplained`` shares (audit A10-F01, R-10); with value.db unreadable, every broker
+    share the wheel's view drops (its own ledger count included) that the LES book does not own."""
 
     broker: float
     wheel: float
@@ -104,6 +107,7 @@ class Attribution:
     wheel_view: float
     unexplained: float
     les: float = 0.0
+    risk_only: float = 0.0
 
 
 def attribute(
@@ -115,17 +119,30 @@ def attribute(
     the wheel never writes a call against, counts, or trims an LES share."""
     lesq = max(0.0, les)
     if holding is None:
-        view = wheel if abs(broker - lesq - wheel) < 1e-6 else 0.0
-        return Attribution(broker, wheel, 0.0, 0.0, max(0.0, view), broker - lesq - wheel, lesq)
+        view = max(0.0, wheel if abs(broker - lesq - wheel) < 1e-6 else 0.0)
+        # Every broker share the wheel's view does not carry (and the LES book does not own) still
+        # counts as risk, though none of it may be sold or written against (audit A10-F01).
+        return Attribution(
+            broker,
+            wheel,
+            0.0,
+            0.0,
+            view,
+            broker - lesq - wheel,
+            lesq,
+            risk_only=max(0.0, broker - lesq - view),
+        )
     view = max(0.0, min(wheel, broker - holding.claimed - lesq))
+    unexplained = broker - (wheel + holding.filled + lesq)
     return Attribution(
         broker=broker,
         wheel=wheel,
         value_filled=holding.filled,
         value_claimed=holding.claimed,
         wheel_view=view,
-        unexplained=broker - (wheel + holding.filled + lesq),
+        unexplained=unexplained,
         les=lesq,
+        risk_only=max(0.0, unexplained),
     )
 
 

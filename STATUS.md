@@ -553,6 +553,22 @@ the merge are listed at the end of this block.
   nothing. `python -m scripts.backfill_prices --refetch SYMBOL` does it by hand. *Limits:* a split is noticed only on a day
   that fetches a tail (a current store makes no fetch until the next session); other caches in a running process (technicals,
   beta inputs) keep the old series until the next day or a restart; the CRWD rows were not re-queried here (live database).
+- **Task 22 — shares the ledger cannot yet explain still count as risk (A10-F01, R-10).** On a name the value book also
+  holds, the broker's shares that no ledger row explains (a Friday assignment before Monday's Flex pull: broker 107, W 0,
+  value 7) used to leave the wheel's view and with it the envelope (S10_gross, U_ew), the ticker caps and the breakers.
+  `wheel_view` now adds one `PositionSnapshot(risk_only=True)` line for them (`Attribution.risk_only`). Readers that measure
+  risk see it; every reader that sells, trims or writes a call skips it (the classification is in `ARCHITECTURE.md`'s
+  `PositionSnapshot` row). *Limits:* a risk-only line also shows as an extra stock line on the Telegram portfolio cards and
+  is merged into one stock row on the web Portfolio page; the daily-loss leg's mark delta sums the two lines of a name, so
+  the shares moving to the wheel line when the ledger catches up change nothing. With value.db unreadable the fail-closed
+  rule is wider than the plan's text: the wheel's own ledger shares that the view drops (the broker disagrees with W) also
+  stay in risk as risk-only, so no held share disappears from a risk measure. `scripts/healthcheck.py` and the value process
+  read the account truth (`include_value=True`) and see no such line.
+- **Operator to-dos after the merge:** `./ibkr restart` (the trading and spreads services); add `live_band_ratio: 1.5` under
+  `iv:` in the private `config/risk_limits.yaml` (without it there is no band); then `python -m scripts.backfill_prices
+  --refetch CRWD` once, and read CRWD's split rows to confirm the old closes were on the pre-split basis
+  (`sqlite3 "file:data/income_system.db?mode=ro" "select obs_date, close from price_history where symbol='CRWD' and
+  obs_date between '2026-06-23' and '2026-06-26'"` should show the 4:1 jump before the re-fetch and none after).
 
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 

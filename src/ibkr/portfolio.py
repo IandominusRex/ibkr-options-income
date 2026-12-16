@@ -145,7 +145,10 @@ def wheel_view(positions: list[PositionSnapshot]) -> list[PositionSnapshot]:
     agrees (no covered call on unexplained shares); scope is every name while the book is on, and
     while it is off only the names in ``data/value_keep_fresh.json`` (the value process's held and
     shadow names; a missing file means the book never ran: none; an unreadable one: every name).
-    A name left with no wheel share is dropped. In live the value book does not run: untouched.
+    A name left with no wheel share is no longer a wheel line, but the shares the books cannot
+    explain (``Attribution.risk_only``) come back as one extra ``risk_only=True`` line at the
+    broker's own cost: they count in every risk measure and back no covered call and no sale
+    (audit A10-F01, ruling R-10). In live the value book does not run: untouched.
     """
     from src.common.value_keep_fresh import read_keep_fresh_checked
     from src.common.value_view import read_book
@@ -194,28 +197,45 @@ def wheel_view(positions: list[PositionSnapshot]) -> list[PositionSnapshot]:
         )
         if att.unexplained:
             log.warning(
-                "value attribution %s: broker %.0f, wheel %.0f, value %.0f: the wheel uses %.0f",
+                "value attribution %s: broker %.0f, wheel %.0f, value %.0f: the wheel uses %.0f, "
+                "%.0f count as risk only",
                 sym,
                 att.broker,
                 att.wheel,
                 att.value_filled,
                 att.wheel_view,
+                att.risk_only,
             )
-        if att.wheel_view <= 0:
-            continue
-        ratio = att.wheel_view / p.position
-        out.append(
-            p.model_copy(
-                update={
-                    "position": att.wheel_view,
-                    "avg_cost": w[sym].avg_cost if w[sym].avg_cost is not None else p.avg_cost,
-                    "market_value": None if p.market_value is None else p.market_value * ratio,
-                    "unrealized_pnl": None
-                    if p.unrealized_pnl is None
-                    else p.unrealized_pnl * ratio,
-                }
+        if att.wheel_view > 0:
+            ratio = att.wheel_view / p.position
+            out.append(
+                p.model_copy(
+                    update={
+                        "position": att.wheel_view,
+                        "avg_cost": w[sym].avg_cost if w[sym].avg_cost is not None else p.avg_cost,
+                        "market_value": None if p.market_value is None else p.market_value * ratio,
+                        "unrealized_pnl": None
+                        if p.unrealized_pnl is None
+                        else p.unrealized_pnl * ratio,
+                    }
+                )
             )
-        )
+        if att.risk_only > 0:
+            # Shares the broker holds and no book explains yet (audit A10-F01, R-10): they leave
+            # nothing out of the risk measures, and no seller or call writer may touch them.
+            ratio = min(1.0, att.risk_only / p.position)
+            out.append(
+                p.model_copy(
+                    update={
+                        "position": att.risk_only,
+                        "market_value": None if p.market_value is None else p.market_value * ratio,
+                        "unrealized_pnl": None
+                        if p.unrealized_pnl is None
+                        else p.unrealized_pnl * ratio,
+                        "risk_only": True,
+                    }
+                )
+            )
     return out
 
 

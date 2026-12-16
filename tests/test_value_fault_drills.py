@@ -203,4 +203,6 @@ def test_drill_7_value_db_unreadable(db, monkeypatch, tmp_path) -> None:
         for p in (100, 130)
     ]
     assert wheel_view(pos[:1])[0].position == 100  # broker agrees with W: kept
-    assert wheel_view(pos[1:]) == []  # 30 unexplained: no covered call at all
+    out = wheel_view(pos[1:])  # 30 unexplained: no covered call at all
+    assert [p for p in out if not p.risk_only] == []
+    assert [p.position for p in out if p.risk_only] == [130.0]  # but the shares still count as risk

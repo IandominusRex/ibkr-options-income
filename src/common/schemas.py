@@ -126,6 +126,12 @@ class PositionSnapshot(BaseModel):
     # IBKR contract id (2026-10-11): identifies the exact contract a roll buys back, so two
     # shorts on one underlying and right (GOOGL 330P + 335P) can never be confused.
     con_id: int | None = None
+    # Shares the wheel counts as RISK but may never sell, trim or write a call against (audit
+    # A10-F01, ruling R-10): the broker holds them on a name two books share and no ledger row
+    # explains them yet (a Friday assignment before Monday's Flex pull). Set only by
+    # ``ibkr.portfolio.wheel_view``. A reader that measures risk (the envelope, ticker caps, the
+    # breakers) counts them; a reader that sells, trims or writes a call skips them.
+    risk_only: bool = False
 
 
 class AccountSnapshot(BaseModel):
