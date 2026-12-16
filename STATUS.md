@@ -546,6 +546,13 @@ the merge are listed at the end of this block.
   assignment-safety score still read Yahoo deltas in paper (live refuses them at send, `live_greeks_required`). *Also
   unchanged:* the chain never reaches 30 days, so the interpolation still falls to the longest scanned expiry
   (`dte_max: 28`); `_chain_stats` (term slope, skew) still reads every quote's IV, Yahoo's included.
+- **Task 21 — a split re-fetches the history (A7-F02).** The daily tail fetch compares its closes with the stored ones on
+  the dates both hold (at least two; median relative difference over `_SPLIT_MISMATCH` = 2%); past it
+  `price_data.refetch_history` replaces the symbol's whole history with a fresh year in one transaction
+  (`price_history.replace_bars`, the only path that rewrites a settled bar), and a re-fetch under 30 settled bars changes
+  nothing. `python -m scripts.backfill_prices --refetch SYMBOL` does it by hand. *Limits:* a split is noticed only on a day
+  that fetches a tail (a current store makes no fetch until the next session); other caches in a running process (technicals,
+  beta inputs) keep the old series until the next day or a restart; the CRWD rows were not re-queried here (live database).
 
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 

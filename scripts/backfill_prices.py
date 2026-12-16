@@ -4,19 +4,26 @@ Warms the store so the first `/scan` of the day reads settled bars from SQLite i
 pulling a full 1y history per symbol from yfinance. Run once to bootstrap; safe to re-run —
 existing (symbol, date) bars are skipped and only the missing tail is fetched.
 
+A stock split leaves the stored closes on another basis from the provider's adjusted history, and
+the incremental append never rewrites a stored bar. `--refetch SYMBOL` replaces that one symbol's
+whole history with a fresh year (audit A7-F02); the daily append now does the same on its own when
+a tail fetch disagrees with the stored closes by more than 2%.
+
 Usage:
     source .venv/bin/activate
     python -m scripts.backfill_prices
+    python -m scripts.backfill_prices --refetch CRWD
 """
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.analytics.price_data import get_ohlcv
+from src.analytics.price_data import get_ohlcv, refetch_history
 from src.common.config import get_config
 from src.common.logging import get_logger
 from src.storage.db import init_db
@@ -56,5 +63,26 @@ def run_backfill() -> None:
     log.info("Price backfill complete.")
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Seed or repair the price_history store.")
+    parser.add_argument(
+        "--refetch",
+        metavar="SYMBOL",
+        help="replace this one symbol's whole stored history with a fresh year (after a split)",
+    )
+    args = parser.parse_args(argv)
+    if args.refetch:
+        symbol = args.refetch.strip().upper()
+        init_db()
+        stored = refetch_history(symbol)
+        if not stored:
+            log.error("%s: re-fetch failed; the stored bars are unchanged", symbol)
+            return 1
+        log.info("%s: history replaced with %d re-fetched bars", symbol, stored)
+        return 0
     run_backfill()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
