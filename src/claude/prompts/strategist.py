@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterable
+
 from src.analytics.market_conditions import render_macro_context
 from src.common.schemas import (
     AccountSnapshot,
@@ -14,6 +17,8 @@ from src.common.schemas import (
     TradeCandidate,
 )
 
+log = logging.getLogger(__name__)
+
 # Per-underlying analytics keyed by symbol — the raw technical/fundamental/IV-microstructure
 # signals that were previously collapsed into the opaque ScoreCard digits before reaching the
 # reasoning layer. Threaded through `review_candidates` from the scan's `analytics_map`.
@@ -21,101 +26,177 @@ AnalyticsMap = dict[str, tuple[IVStats, TechnicalStats, FundamentalStats]]
 
 # Prompt version, bumped by hand with any edit to the prompts in this module (a test pins the
 # format: ``YYYY-MM-DD.N``). Stored on every review row beside the model that produced it.
-PROMPT_VERSION = "2026-12-01.1"
+PROMPT_VERSION = "2026-12-16.1"
 
-# Compact universe knowledge injected into every review prompt: tiers and structural rules only
-# (no price, no IV rank, no dated research banner: a figure written once goes stale, and the
-# model quoted such figures as live). Current levels come from the SCAN-TIME SPOT PRICES block and
-# the per-candidate FACTS. Full research with sources lives in UNIVERSE_RESEARCH.md.
-_UNIVERSE_CONTEXT = """
+# Universe knowledge injected into every review prompt, only for the names under review. Two parts
+# with two owners (audit D-1, 2026-12): the hand-written prose below (a tier and the structural
+# risk of each name, never a price, an IV rank or a dated research figure: a figure written once
+# goes stale, and the model quoted such figures as live) and the membership line, which is NEVER
+# typed here: ``universe_context`` renders it from ``effective_universe()`` at build time, so the
+# prompt cannot say a name is CC-only while the universe lists it in ``would_own`` (the table
+# did, and Claude cut ASTS puts to zero on it). Current levels come from the SCAN-TIME SPOT
+# PRICES block and the per-candidate FACTS. Full research lives in UNIVERSE_RESEARCH.md.
+_NAME_PROSE: dict[str, str] = {
+    "QQQ": "SAFE_BETS; index; tech-heavy",
+    "SMH": "SAFE_BETS; semiconductor sector ETF; diversified",
+    "SOXX": "SAFE_BETS; semiconductor ETF, SOXL's unlevered twin; little option history here",
+    "MAGS": "SAFE_BETS; Roundhill Magnificent Seven ETF; equal-weight "
+    "AAPL/MSFT/GOOGL/AMZN/META/NVDA/TSLA, heavily overlaps the other tech names",
+    "AAPL": "SAFE_BETS; most liquid chain; structurally low IV",
+    "MSFT": "SAFE_BETS; structurally low IV",
+    "GOOGL": "SAFE_BETS; diversified revenue",
+    "NVDA": "SAFE_BETS; AI leader",
+    "AMZN": "SAFE_BETS; AWS + retail + ads",
+    "V": "SAFE_BETS; payments moat; structurally low IV; large collateral per share",
+    "AMD": "SAFE_BETS; semiconductors",
+    "BAC": "SAFE_BETS; money-centre bank",
+    "AVGO": "SAFE_BETS; Broadcom; AI networking/custom silicon + VMware; LARGE CSP collateral; "
+    "overlaps NVDA/SMH/SOXL semiconductor exposure",
+    "XLV": "DIVERSIFIER ETF; healthcare; defensive, low IV, thin premium even when it does fetch",
+    "XLP": "DIVERSIFIER ETF; consumer staples; very low IV, rarely clears the IV gate",
+    "TLT": "DIVERSIFIER ETF; long Treasuries; very low IV, hedge sleeve",
+    "HACK": "DIVERSIFIER ETF; cybersecurity ETF: diversified, liquid; overlaps CRWD and "
+    "PANW-style names, not independent of a held cyber name",
+    "IGV": "DIVERSIFIER ETF; software ETF: overlaps MSFT/ORCL/CRM and the AI-software trade; "
+    "correlated with QQQ",
+    "META": "MODERATE; strong free cash flow since 2023; large CSP collateral",
+    "PLTR": "MODERATE; AI/defence",
+    "SOFI": "MODERATE; fintech",
+    "HOOD": "MODERATE; retail brokerage; crypto-correlated IV",
+    "HIMS": "MODERATE; telehealth; large earnings moves; FDA binary risk",
+    "BABA": "MODERATE; ADR delisting/geopolitical risk, size small",
+    "NBIS": "MODERATE; Nebius Group; AI infrastructure/cloud; elevated IV",
+    "CRWD": "MODERATE; CrowdStrike; cybersecurity leader; LARGE CSP collateral; overlaps HACK",
+    "VST": "MODERATE; Vistra; power generation / AI-datacenter power demand; correlated with BE "
+    "(same AI-power thesis)",
+    "TEM": "MODERATE; Tempus AI; healthcare AI platform",
+    "TQQQ": "RISKY; 3x Nasdaq-100; leveraged, daily-reset decay on assignment accepted for this "
+    "name; since 2026-11-14 a put on it opens only through the drawdown sleeve",
+    "SOXL": "RISKY; 3x semiconductors; fell ~85% in 2022; decay accepted for this account; since "
+    "2026-11-14 a put on it opens only through the drawdown sleeve",
+    "LABU": "RISKY; 3x biotech + FDA binary risk; leveraged, never assign",
+    "TSLL": "RISKY; 2x TSLA; leverage decay",
+    "MARA": "RISKY; speculative; bitcoin proxy, can lose most of its value in a bear cycle",
+    "RGTI": "RISKY; speculative; quantum computing",
+    "RKLB": "RISKY; speculative; space launch; pre-profit; cap sizing",
+    "ASTS": "RISKY; speculative; satellite comms; pre-revenue",
+    "BE": "RISKY; speculative; Bloom Energy; fuel-cell datacenter power; violent momentum "
+    "swings; correlated with VST",
+    "IONQ": "RISKY; speculative; quantum (same thesis as RGTI)",
+}
+
+_UNIVERSE_HEADER = """
 === UNIVERSE CONTEXT (ticker knowledge — use when writing risks/tradeoffs) ===
 
-This block carries each name's tier, whether it suits covered calls (CC) or cash-secured puts
-(CSP), and its structural risks. It deliberately carries NO prices, IV levels or yields: for any
-current level use the SCAN-TIME SPOT PRICES block and the candidate's FACTS, never this block.
+Only the names under review are listed. Each line carries the name's tier and structural risk
+(written by hand) and, after the bar, its membership in the operator's universe (rendered from
+the universe file when this prompt was built: it is the source of truth for what the system may
+sell on the name). The block deliberately carries NO prices, IV levels or yields: for any current
+level use the SCAN-TIME SPOT PRICES block and the candidate's FACTS, never this block.
 
 Risk tiers: SAFE_BETS (core, fund-manager grade), MODERATE (elevated IV, real fundamentals),
-RISKY (speculative / high-IV, assignment is a risk event). Orthogonal to that: `would_own`
-names marked ACTIVELY_WHEELING below are the core rotation, scanned every intraday cycle;
-DIP-WATCH would_own names are only pulled into a scan on a genuine ≥3% drop — a rally is never
-a CSP entry signal for them, so don't treat a DIP-WATCH name's price rise as a reason to expect
-a CSP candidate on it.
-
-SAFE_BETS — Core income (fund-manager grade, stable assignment):
-  QQQ   CC+CSP  index; tech-heavy; ACTIVELY_WHEELING
-  SMH   CC+CSP  semiconductor sector ETF; diversified; DIP-WATCH
-  SOXX  CC+CSP  semiconductor ETF, SOXL's unlevered twin; little option history here; DIP-WATCH
-  MAGS  CC+CSP  Roundhill Magnificent Seven ETF; equal-weight AAPL/MSFT/GOOGL/AMZN/META/NVDA/TSLA —
-                heavily overlaps the other tech names below; ACTIVELY_WHEELING
-  AAPL  CC+CSP  most liquid chain; structurally low IV; DIP-WATCH
-  MSFT  CC+CSP  structurally low IV; DIP-WATCH
-  GOOGL CC+CSP  diversified revenue; ACTIVELY_WHEELING
-  NVDA  CC+CSP  AI leader; ACTIVELY_WHEELING
-  AMZN  CC+CSP  AWS + retail + ads; ACTIVELY_WHEELING
-  V     CC+CSP  payments moat; structurally low IV; large collateral per share; DIP-WATCH
-  AMD   CC      semiconductors; CC income on existing shares
-  BAC   CC+CSP  money-centre bank; CC income on existing shares; ACTIVELY_WHEELING
-  AVGO  CC+CSP  Broadcom; AI networking/custom silicon + VMware; LARGE CSP collateral; overlaps
-                NVDA/SMH/SOXL semiconductor exposure; ACTIVELY_WHEELING
-
-DIVERSIFIER ETFs (broaden away from the tech/crypto tilt; defensives are LOW-IV → few signals;
-NOT in would_own — never a CSP candidate; only reach a scan as a CC if shares are held):
-  XLV   healthcare; defensive, low IV — thin premium even when it does fetch
-  XLP   consumer staples; very low IV — rarely clears the IV gate
-  TLT   long Treasuries; very low IV — hedge sleeve
-  HACK  cybersecurity ETF: diversified, liquid; overlaps CRWD and PANW-style names — not
-        independent of a held cyber name
-  IGV   software ETF: overlaps MSFT/ORCL/CRM and the AI-software trade; correlated with QQQ
-
-MODERATE — Active income (elevated IV, real fundamentals):
-  META  CC+CSP  strong free cash flow since 2023; large CSP collateral; ACTIVELY_WHEELING
-  PLTR  CC+CSP  AI/defence; ACTIVELY_WHEELING
-  SOFI  CC+CSP  fintech; ACTIVELY_WHEELING
-  HOOD  CC+CSP  retail brokerage; crypto-correlated IV; ACTIVELY_WHEELING
-  HIMS  CC+CSP  telehealth; large earnings moves; FDA binary risk; ACTIVELY_WHEELING
-  BABA  CC+CSP* *ADR delisting/geopolitical risk — size small; DIP-WATCH
-  NBIS  CC+CSP  Nebius Group; AI infrastructure/cloud; elevated IV; ACTIVELY_WHEELING
-  CRWD  CC+CSP  CrowdStrike; cybersecurity leader; LARGE CSP collateral; overlaps HACK;
-                ACTIVELY_WHEELING
-  VST   CC+CSP  Vistra; power generation / AI-datacenter power demand; correlated with BE (same
-                AI-power thesis); ACTIVELY_WHEELING
-  TEM is watchlist/CC-only, not in would_own.
-
-RISKY — leveraged, would_own but DIP-WATCH (TQQQ/SOXL confirmed 2026-08-27 — decay risk on assignment is
-accepted for these two specifically). Since 2026-11-14 a CSP on either opens ONLY through the drawdown
-sleeve, so expect no leveraged CSP candidate outside it; UPRO and DPST were removed from the universe:
-  TQQQ  CC+CSP  3× Nasdaq-100
-  SOXL  CC+CSP  3× semiconductors; fell ~85% in 2022; decay accepted for this account
-
-RISKY — CC-only leveraged ETFs (NEVER would_own — no exception for these):
-  LABU  CC ONLY  3× biotech + FDA binary risk; never assign
-  TSLL  CC ONLY  2× TSLA; leverage decay
-
-RISKY — Speculative stocks (in would_own, ACTIVELY_WHEELING, hard position limits):
-  MARA  CC+CSP*  *bitcoin proxy; can lose most of its value in a bear cycle
-  RGTI  CC+CSP*  *quantum computing; speculative
-  RKLB  CC+CSP*  *space launch; pre-profit; cap sizing
-  ASTS  CC ONLY* *satellite comms; pre-revenue; ACTIVELY_WHEELING
-  BE    CC+CSP*  *Bloom Energy; fuel-cell datacenter power; violent momentum swings; correlated
-                 with VST; ACTIVELY_WHEELING
-  IONQ  CC ONLY  quantum (same thesis as RGTI); not in would_own
-
-KEY RULES FOR REVIEW:
-- Flag any candidate whose FACTS show IVR < 30 as "thin premium environment"
-- Ideal sell zone: IVR ≥ 50 (TastyTrade standard); IVR 30-49 = acceptable
-- AAPL/MSFT/V are structurally low-IV: sanity-check any yield claim for them
-- Defensive names (V and XLP/XLV/TLT) are LOW-IV — expect few signals; never inflate yield claims for them
-- Crypto cluster (MARA) is BTC-correlated
-- Leveraged ETFs: every review must note "assignment risk is NAV decay" — even for TQQQ/SOXL,
-  which are would_own despite this (a deliberate, accepted exception, not an oversight)
-- BABA: every review must note ADR/geopolitical risk
-- MARA/RGTI/RKLB/ASTS/BE and other RISKY names: every review must note speculative nature and cap sizing reminder
-- VST/BE: one AI-power thesis — flag the correlation if both are open or proposed together
-- AVGO/CRWD: large per-share price → large CSP collateral; check it against the per-ticker cap
-- HACK/CRWD and IGV/MSFT/QQQ: overlapping exposure, not independent — flag it when more than one is open or proposed
-- HIMS: flag FDA calendar risk near any earnings or regulatory announcement date
-- MAGS: flag the overlap with GOOGL/NVDA/AMZN when sizing — it's not independent exposure
+RISKY (speculative / high-IV, assignment is a risk event). Membership: `would_own` names are the
+ones a cash-secured put may be sold on; ACTIVELY_WHEELING ones are scanned every intraday cycle,
+DIP-WATCH ones only on a genuine >=3% drop (a rally is never a CSP entry signal for them, so a
+DIP-WATCH name's price rise is no reason to expect a CSP candidate on it). A name that is not in
+`would_own` is a covered-call (CC) name only.
 """.strip()
+
+# General rules plus, per name group, the rules that apply only when one of those names is under
+# review (so a prompt on one name does not carry another name's rules).
+_GENERAL_RULES = (
+    '- Flag any candidate whose FACTS show IVR < 30 as "thin premium environment"',
+    "- Ideal sell zone: IVR >= 50 (TastyTrade standard); IVR 30-49 = acceptable",
+)
+_NAME_RULES: tuple[tuple[frozenset[str], str], ...] = (
+    (
+        frozenset({"AAPL", "MSFT", "V"}),
+        "- AAPL/MSFT/V are structurally low-IV: sanity-check any yield claim for them",
+    ),
+    (
+        frozenset({"V", "XLP", "XLV", "TLT"}),
+        "- Defensive names (V and XLP/XLV/TLT) are LOW-IV: expect few signals; never inflate "
+        "yield claims for them",
+    ),
+    (frozenset({"MARA"}), "- Crypto cluster (MARA) is BTC-correlated"),
+    (
+        frozenset({"TQQQ", "SOXL", "LABU", "TSLL"}),
+        '- Leveraged ETFs: every review must note "assignment risk is NAV decay", even where '
+        "the leveraged name is a deliberate, accepted exception, not an oversight",
+    ),
+    (frozenset({"BABA"}), "- BABA: every review must note ADR/geopolitical risk"),
+    (
+        frozenset({"MARA", "RGTI", "RKLB", "ASTS", "BE", "IONQ"}),
+        "- Speculative RISKY names (tier on the line): every review must note speculative nature "
+        "and cap sizing reminder",
+    ),
+    (
+        frozenset({"VST", "BE"}),
+        "- VST/BE: one AI-power thesis; flag the correlation if both are open or proposed together",
+    ),
+    (
+        frozenset({"AVGO", "CRWD"}),
+        "- AVGO/CRWD: large per-share price means large CSP collateral; check it against the "
+        "per-ticker cap",
+    ),
+    (
+        frozenset({"HACK", "CRWD", "IGV", "MSFT", "QQQ"}),
+        "- HACK/CRWD and IGV/MSFT/QQQ: overlapping exposure, not independent; flag it when more "
+        "than one is open or proposed",
+    ),
+    (
+        frozenset({"HIMS"}),
+        "- HIMS: flag FDA calendar risk near any earnings or regulatory announcement date",
+    ),
+    (
+        frozenset({"MAGS"}),
+        "- MAGS: flag the overlap with GOOGL/NVDA/AMZN when sizing; it is not independent exposure",
+    ),
+)
+
+
+def _membership(name: str, uni: dict[str, object] | None) -> str:
+    """One name's membership, from the universe mapping (``None``: the universe was unreadable)."""
+    if uni is None:
+        return "membership unavailable"
+
+    def _has(key: str) -> bool:
+        listed = uni.get(key) or []
+        return isinstance(listed, (list, tuple, set, frozenset)) and name in listed
+
+    if _has("would_own"):
+        mode = "ACTIVELY_WHEELING" if _has("actively_wheeling") else "DIP-WATCH"
+        return f"in would_own (CSP and CC eligible); {mode}"
+    if _has("indexes") or _has("watchlist"):
+        return "NOT in would_own: CC only, never a CSP candidate"
+    return "not in the operator's universe lists"
+
+
+def universe_context(names: Iterable[str]) -> str:
+    """The UNIVERSE CONTEXT block for the *names* under review (audit D-1).
+
+    Hand-written tier/risk prose per name (``_NAME_PROSE``), membership rendered here from
+    ``effective_universe()``; a name with no prose gets its membership line only. Only the
+    reviewed names appear. An unreadable universe renders ``membership unavailable``, never a
+    guess.
+    """
+    reviewed = sorted({n for n in names if n})
+    uni: dict[str, object] | None
+    try:
+        from src.common.universe import effective_universe
+
+        uni = dict(effective_universe())
+    except Exception:
+        log.warning("universe_context: the effective universe could not be read", exc_info=True)
+        uni = None
+    lines = [_UNIVERSE_HEADER, ""]
+    for name in reviewed:
+        member = _membership(name, uni)
+        prose = _NAME_PROSE.get(name)
+        lines.append(f"  {name:<5} {prose} | {member}" if prose else f"  {name:<5} {member}")
+    rules = [*_GENERAL_RULES, *(r for group, r in _NAME_RULES if group & set(reviewed))]
+    lines += ["", "KEY RULES FOR REVIEW:", *rules]
+    return "\n".join(lines)
 
 
 def _backtest_line(cand: TradeCandidate) -> str:
@@ -388,7 +469,25 @@ def _candidate_facts(
         facts.append(f"F6 IV/RV {c.iv_rv_ratio:.2f} → {note}")
 
     if gate_passed:
-        if c.sizing is not None and c.sizing.vrp_waived:
+        if c.premium_trial:
+            # A premium-trial lot (paper; ``premium_trial:`` in risk_limits.yaml; audit D-2): a
+            # deliberate one-lot put the Rules Engine let through although its credit is under the
+            # fair-value floor and/or its IV/RV ratio under the minimum. F7 must not claim those
+            # gates passed (F4 and F6 show otherwise). It says what was waived and nothing about
+            # the size or the cut (R-8): it only tells the truth.
+            facts.append(
+                "F7 This is a premium trial lot: it passed the other deterministic gates (delta, liquidity, "
+                "earnings blackout, concentration); the premium trial waived the fair-value floor and "
+                "the IV/RV minimum on purpose for this small trial lot, so a credit under the floor "
+                "(F4) or a low IV/RV (F6) is how a trial lot is meant to look, not a rule "
+                "breach"
+                + (
+                    "; it also opened on a bottoming signal"
+                    if c.sizing is not None and c.sizing.vrp_waived
+                    else ""
+                )
+            )
+        elif c.sizing is not None and c.sizing.vrp_waived:
             # A name-level bottoming-signal lot is exempt from the fair-value floor (and only
             # that): F4 shows the credit is under it, so F7 must not claim the floor was met.
             facts.append(
@@ -539,7 +638,7 @@ def build_prompt(
         "",
         role,
         "",
-        _UNIVERSE_CONTEXT,
+        universe_context({c.underlying for c in candidates}),
         "",
     ]
 

@@ -4,6 +4,8 @@ Deep-research findings (June 2026) on every ticker in `config/universe.yaml`.
 Used by Claude Code when analysing the codebase and injected (in compact form) into the
 trade-review prompt in `src/claude/prompts/strategist.py`.
 
+**Note (2026-12-16):** the reviewer's compact table no longer carries membership (`would_own`, `actively_wheeling`, CC-only): `strategist.universe_context` renders it from `effective_universe()` and keeps only hand-written tier and risk prose per name, for the names under review. The membership statements in this file describe the research at its date; the universe file is the source of truth.
+
 **Last updated:** 2026-11-14 (risk-envelope plan, Task 9; operator rulings E7-E9) — UPRO and DPST
 removed from the universe's trading lists and `leveraged_etfs`; TQQQ and SOXL leave
 `actively_wheeling` and stay `would_own` (dip-watch), their CSPs only through the drawdown
@@ -396,7 +398,7 @@ short pointer per ticker:
   name in the prior list.
 
 To bring one back: reverse the process in `config/universe_archive.yaml`'s header comment, and
-update this file plus `src/claude/prompts/strategist.py`'s `_UNIVERSE_CONTEXT` per CLAUDE.md's
+update this file plus `src/claude/prompts/strategist.py`'s `_NAME_PROSE` entry (risk prose only; membership is rendered from the universe file) per CLAUDE.md's
 doc-update table.
 
 ---
@@ -413,7 +415,7 @@ A second trim, same reference-only treatment as above — moved to `config/unive
 - **NET, SNOW, TTD, DDOG** — were in the watchlist-only group above; user isn't familiar enough with these names to trade them.
 
 To bring one back: reverse the process in `config/universe_archive.yaml`'s header comment, and
-update this file plus `src/claude/prompts/strategist.py`'s `_UNIVERSE_CONTEXT` per CLAUDE.md's
+update this file plus `src/claude/prompts/strategist.py`'s `_NAME_PROSE` entry (risk prose only; membership is rendered from the universe file) per CLAUDE.md's
 doc-update table.
 
 ---
@@ -473,7 +475,7 @@ Dip-watch trim, same reference-only treatment as above — moved to
 - **UBER** — was a dip-watch mobility/delivery name in `watchlist:`.
 
 To bring one back: reverse the process in `config/universe_archive.yaml`'s header comment, and
-update this file plus `src/claude/prompts/strategist.py`'s `_UNIVERSE_CONTEXT` per CLAUDE.md's
+update this file plus `src/claude/prompts/strategist.py`'s `_NAME_PROSE` entry (risk prose only; membership is rendered from the universe file) per CLAUDE.md's
 doc-update table.
 
 ---
