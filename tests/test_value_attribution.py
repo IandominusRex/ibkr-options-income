@@ -148,6 +148,152 @@ def test_get_positions_gives_the_wheel_its_own_shares_at_its_own_cost(db, value_
     assert next(p for p in out if p.symbol == "MSFT").position == 50  # not shared: untouched
 
 
+# --------------------------------------------------------------------------- #
+# Shares the ledger cannot yet explain still count as risk (audit A10-F01, plan Task 22, R-10)
+# --------------------------------------------------------------------------- #
+
+
+def _risk_only(positions: list[PositionSnapshot]) -> list[PositionSnapshot]:
+    return [p for p in positions if p.risk_only]
+
+
+def test_unexplained_shares_on_a_shared_name_reach_the_envelope(db, value_book_db) -> None:
+    """Friday assignment on a name the value book also holds: the broker has 107, the ledger has
+    no assignment row yet (W 0), the value book filled 7. The 100 unexplained shares used to leave
+    every risk measure; they are now a risk-only line the shock engine counts."""
+    from src.analytics.shock_inputs import build_inputs
+    from src.ibkr.portfolio import wheel_view
+
+    order("META", shares=7, filled=7, avg=600.0)
+    positions = wheel_view([_pos("META", 107)])
+    inputs = build_inputs(
+        positions,
+        nlv=300_000.0,
+        value_by_name={},
+        les_by_name={},
+        ivs={},
+        spots={"META": 150.0},
+        beta_map={"META": 1.2, "SPY": 1.0},
+        beta_smh_map={},
+    )
+    shares = sum(
+        ln.qty
+        for ln in inputs.lines
+        if ln.symbol == "META" and ln.kind == "stock" and ln.book != "value"
+    )
+    assert shares == 100.0
+
+
+def test_the_risk_only_line_is_the_unexplained_shares_at_the_brokers_cost(
+    db, value_book_db
+) -> None:
+    from src.ibkr.portfolio import wheel_view
+
+    order("META", shares=7, filled=7, avg=600.0)
+    out = wheel_view([_pos("META", 107, avg=140.0)])
+    [only] = out
+    assert only.risk_only is True
+    assert (only.position, only.avg_cost) == (100.0, 140.0)
+    assert only.market_value == pytest.approx(100 * 150.0)  # the broker's mark, scaled
+
+
+def test_a_name_with_a_wheel_view_and_unexplained_shares_gets_both_lines(db, value_book_db) -> None:
+    from src.common.schemas import ParsedStatement
+    from src.ibkr.portfolio import wheel_view
+    from src.ledger.ingest import ingest
+
+    ingest(
+        ParsedStatement(
+            account="U0000001", executions=[_exec(100, 140.0, "2026-10-01T15:00:00", exec_id="w")]
+        ),
+        source="flex",
+    )
+    order("GOOGL", shares=30, filled=30, avg=150.0)
+    out = wheel_view([_pos("GOOGL", 150)])  # W 100, value 30, 20 unexplained
+    view = [p for p in out if not p.risk_only]
+    assert [p.position for p in view] == [100.0]
+    assert [p.position for p in _risk_only(out)] == [20.0]
+
+
+def test_a_fully_explained_name_gets_no_risk_only_line(db, value_book_db) -> None:
+    from src.common.schemas import ParsedStatement
+    from src.ibkr.portfolio import wheel_view
+    from src.ledger.ingest import ingest
+
+    ingest(
+        ParsedStatement(
+            account="U0000001", executions=[_exec(100, 140.0, "2026-10-01T15:00:00", exec_id="w")]
+        ),
+        source="flex",
+    )
+    order("GOOGL", shares=30, filled=30, avg=150.0)
+    assert _risk_only(wheel_view([_pos("GOOGL", 130)])) == []
+
+
+def test_risk_only_shares_back_no_covered_call() -> None:
+    from src.strategies.covered_call import uncovered_call_capacity
+
+    only = _pos("META", 100).model_copy(update={"risk_only": True})
+    assert uncovered_call_capacity([only], "META") == 0
+    own = _pos("META", 100)
+    assert uncovered_call_capacity([own, only], "META") == 1  # only the wheel's own 100 count
+
+
+def test_risk_only_shares_are_never_sold_or_trimmed() -> None:
+    from src.orchestrator.repair_cards import sellable_shares
+
+    only = _pos("META", 100).model_copy(update={"risk_only": True})
+    assert sellable_shares([only]) == {}
+    assert sellable_shares([_pos("META", 150), only]) == {"META": 150.0}
+
+
+def test_a_stock_sell_of_unexplained_shares_is_refused(db, value_book_db) -> None:
+    """The gate reads the attribution, not the snapshot's rows: the wheel's view is 0."""
+    from src.common.schemas import AccountSnapshot, StockOrderIntent
+    from src.engine.risk_engine import validate_stock_order
+
+    att = attribute(107, 0, ValueHolding("META", filled=7))
+    assert (att.wheel_view, att.unexplained) == (0.0, 100.0)
+    account = AccountSnapshot(
+        account="U1",
+        net_liquidation=300_000.0,
+        total_cash=100_000.0,
+        buying_power=200_000.0,
+        maintenance_margin=0.0,
+        excess_liquidity=100_000.0,
+    )
+    only = _pos("META", 100).model_copy(update={"risk_only": True})
+    sell = StockOrderIntent(
+        side="SELL", symbol="META", qty=100, source="repair", ref_id="9", tapped=True
+    )
+    v = validate_stock_order(sell, account, [only], envelope=None, mid=150.0, attribution=att)
+    assert "stock_sell_not_wheel_shares" in v.reasons
+
+
+def test_the_daily_leg_does_not_double_count_a_share_that_moves_between_the_lines(
+    db, monkeypatch
+) -> None:
+    """The risk-only line and the wheel's view share one holding key in the breaker's mark delta:
+    shares the ledger later explains (risk-only to view) change the P&L of neither."""
+    from src.execution import circuit_breakers as cb
+
+    base = _pos("META", 107).model_copy(update={"unrealized_pnl": -700.0})
+    monkeypatch.setattr(cb, "load_latest_position_snapshot", lambda before=None: [base])
+    view = _pos("META", 7).model_copy(update={"unrealized_pnl": -49.0})
+    only = _pos("META", 100).model_copy(update={"unrealized_pnl": -651.0, "risk_only": True})
+    assert cb._mark_delta([view, only]) == pytest.approx(0.0)
+
+
+def test_the_portfolio_page_shows_the_whole_holding_of_a_name_with_two_stock_lines() -> None:
+    from src.api.routers.portfolio import _group_positions
+
+    view = _pos("META", 7).model_copy(update={"unrealized_pnl": -49.0})
+    only = _pos("META", 100).model_copy(update={"unrealized_pnl": -651.0, "risk_only": True})
+    [group] = _group_positions([view, only])
+    assert group.stock is not None
+    assert (group.stock.position, group.stock.unrealized_pnl) == (107.0, -700.0)
+
+
 def _bad_value_db(monkeypatch, tmp_path) -> None:
     bad = tmp_path / "value.db"
     bad.write_bytes(b"garbage")
@@ -160,7 +306,9 @@ def test_unreadable_value_db_drops_unexplained_stock(db, monkeypatch, tmp_path) 
 
     _bad_value_db(monkeypatch, tmp_path)
     monkeypatch.setattr(get_config().value.book, "enabled", True)  # the book is on: every name
-    assert wheel_view([_pos("MSFT", 50)]) == []  # W is 0 in an empty ledger: 50 unexplained
+    out = wheel_view([_pos("MSFT", 50)])  # W is 0 in an empty ledger: 50 unexplained
+    assert [p.position for p in out if not p.risk_only] == []  # none is the wheel's own
+    assert [p.position for p in out if p.risk_only] == [50.0]  # but it still counts as risk
 
 
 def test_with_the_book_off_an_unreadable_value_db_checks_only_the_names_it_may_hold(
@@ -177,8 +325,10 @@ def test_with_the_book_off_an_unreadable_value_db_checks_only_the_names_it_may_h
     _bad_value_db(monkeypatch, tmp_path)
     write_keep_fresh(["GOOGL"])
     out = wheel_view([_pos("GOOGL", 130), _pos("MSFT", 50)])
-    assert [p.symbol for p in out] == ["MSFT"]  # GOOGL: 130 unexplained -> none; MSFT untouched
-    assert out[0].position == 50
+    own = [p for p in out if not p.risk_only]
+    assert [p.symbol for p in own] == ["MSFT"]  # GOOGL: 130 unexplained -> none; MSFT untouched
+    assert own[0].position == 50
+    assert [(p.symbol, p.position) for p in out if p.risk_only] == [("GOOGL", 130.0)]
 
 
 def test_with_the_book_off_no_keep_fresh_file_means_the_value_book_never_ran(
@@ -198,7 +348,9 @@ def test_with_the_book_off_an_unreadable_keep_fresh_file_keeps_the_all_names_rul
 
     _bad_value_db(monkeypatch, tmp_path)
     kf.KEEP_FRESH_FILE.write_text("not json at all", encoding="utf-8")
-    assert wheel_view([_pos("MSFT", 50)]) == []  # neither file readable: fail closed on everything
+    out = wheel_view([_pos("MSFT", 50)])  # neither file readable: fail closed on everything
+    assert [p for p in out if not p.risk_only] == []
+    assert [p.position for p in out if p.risk_only] == [50.0]
 
 
 def test_in_live_the_wheel_view_and_the_value_exposure_ignore_a_paper_value_db(
@@ -211,7 +363,9 @@ def test_in_live_the_wheel_view_and_the_value_exposure_ignore_a_paper_value_db(
 
     order("GOOGL", shares=30, filled=30, avg=150.0)
     monkeypatch.setattr(get_config().value.book, "enabled", True)
-    assert wheel_view([_pos("GOOGL", 130)]) == []  # paper: W is 0 in an empty ledger
+    paper = wheel_view([_pos("GOOGL", 130)])  # paper: W is 0 in an empty ledger
+    assert [p for p in paper if not p.risk_only] == []
+    assert [p.position for p in paper if p.risk_only] == [100.0]  # 130 less the value's 30
     assert value_exposure().active is True
     monkeypatch.setattr(get_config().secrets, "live_trading", True)
     assert wheel_view([_pos("GOOGL", 130)])[0].position == 130  # the wheel's own, untouched

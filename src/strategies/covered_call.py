@@ -93,10 +93,14 @@ def uncovered_call_capacity(
     and *working_calls* (covered calls queued or working, not yet in positions:
     ``working_short_call_contracts``) are what the broker's positions do not show yet (O1-F01).
     """
+    # ``risk_only`` shares (unexplained by any book, audit A10-F01) count as risk and back no call.
     shares = sum(
         p.position
         for p in positions
-        if (p.underlying or p.symbol) == underlying and p.sec_type == "STK" and p.position > 0
+        if (p.underlying or p.symbol) == underlying
+        and p.sec_type == "STK"
+        and p.position > 0
+        and not p.risk_only
     )
     existing_short_calls = sum(
         int(abs(p.position))

@@ -158,6 +158,32 @@ def _position_key(p: PositionSnapshot) -> tuple:
     return (p.sec_type, p.symbol, p.right, p.strike, p.expiry)
 
 
+def _by_key(positions: list[PositionSnapshot]) -> dict[tuple, PositionSnapshot]:
+    """Holdings keyed by ``_position_key``; lines that share a key are summed (audit A10-F01: a
+    name's wheel view and its ``risk_only`` line are one holding, so shares that move from one to
+    the other when the ledger catches up change nothing)."""
+    out: dict[tuple, PositionSnapshot] = {}
+    for p in positions:
+        key = _position_key(p)
+        seen = out.get(key)
+        if seen is None:
+            out[key] = p
+            continue
+
+        def _sum(a: float | None, b: float | None) -> float | None:
+            return None if a is None and b is None else (a or 0.0) + (b or 0.0)
+
+        out[key] = seen.model_copy(
+            update={
+                "position": seen.position + p.position,
+                "market_value": _sum(seen.market_value, p.market_value),
+                "unrealized_pnl": _sum(seen.unrealized_pnl, p.unrealized_pnl),
+                "risk_only": seen.risk_only and p.risk_only,
+            }
+        )
+    return out
+
+
 # A contract as the breaker keys it: (underlying, expiry, strike, right letter).
 _ContractKey = tuple[str, date, float, str]
 
@@ -239,8 +265,8 @@ def _mark_delta(positions: list[PositionSnapshot]) -> float | None:
         baseline = load_latest_position_snapshot()
     if not baseline:
         return None  # no baseline yet — cannot measure a delta
-    before = {_position_key(p): p for p in baseline}
-    now = {_position_key(p): p for p in positions}
+    before = _by_key(baseline)
+    now = _by_key(positions)
     delta = 0.0
     for key, p in now.items():
         b = before.get(key)

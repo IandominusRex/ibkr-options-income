@@ -460,7 +460,8 @@ def _round_lot_holdings(positions: list[PositionSnapshot]) -> list[str]:
     """Underlyings with at least 100 long shares (enough to write one covered call), sorted."""
     shares: dict[str, float] = {}
     for p in positions:
-        if p.sec_type == "STK" and p.position > 0:
+        # ``risk_only`` shares (unexplained by any book, audit A10-F01) back no covered call.
+        if p.sec_type == "STK" and p.position > 0 and not p.risk_only:
             name = (p.underlying or p.symbol).upper()
             shares[name] = shares.get(name, 0.0) + p.position
     return sorted(name for name, qty in shares.items() if qty >= 100)

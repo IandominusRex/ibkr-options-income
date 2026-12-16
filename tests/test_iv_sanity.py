@@ -246,6 +246,103 @@ def test_iv_rank_ignores_a_flagged_row(monkeypatch):
     assert after.iv_rank == before.iv_rank
 
 
+# --------------------------------------------------------------------------- #
+# Live IV compared like with like (audit A1-F02, plan Task 20, ruling R-9)
+# --------------------------------------------------------------------------- #
+
+
+def _chain(iv: float, *, source: str = "ibkr", spot: float = 100.0) -> list:
+    """A one-expiry chain: ATM-ish puts and calls all carrying *iv*."""
+    from src.common.schemas import OptionQuote, OptionRight
+
+    expiry = date.today() + timedelta(days=25)
+    quotes = []
+    for strike in (95.0, 97.5, 100.0, 102.5, 105.0):
+        for right in (OptionRight.PUT, OptionRight.CALL):
+            quotes.append(
+                OptionQuote(
+                    underlying="QQQ",
+                    right=right,
+                    strike=strike,
+                    expiry=expiry,
+                    bid=1.0,
+                    ask=1.1,
+                    iv=iv,
+                    iv_source=source,
+                )
+            )
+    return quotes
+
+
+def _stats_with_stored_iv(monkeypatch, quotes, *, band: float | None = 1.5):
+    """`get_iv_stats` over a stored IV of 0.30 (a flat history), with the band set to *band*."""
+    from src.analytics import iv as iv_mod
+    from src.common.config import get_config
+
+    monkeypatch.setattr(iv_mod, "_compute_hv30", lambda symbol: None)
+    monkeypatch.setattr(iv_mod, "compute_realized_vol", lambda symbol, window: None)
+    iv_cfg = get_config().risk.setdefault("iv", {})
+    if band is None:
+        monkeypatch.delitem(iv_cfg, "live_band_ratio", raising=False)
+    else:
+        monkeypatch.setitem(iv_cfg, "live_band_ratio", band)
+    seed_ratio_history("QQQ", "^VXN", ratio=1.0, vol_close=30.0)
+    return iv_mod.get_iv_stats("QQQ", quotes)
+
+
+def test_the_live_band_ships_in_the_example_config():
+    from src.common.config import get_config
+
+    assert get_config().risk["iv"]["live_band_ratio"] == 1.5
+
+
+def test_the_iv_source_defaults_to_ibkr():
+    from src.common.schemas import OptionQuote, OptionRight
+
+    q = OptionQuote(underlying="X", right=OptionRight.PUT, strike=1.0, expiry=date.today())
+    assert q.iv_source == "ibkr"
+
+
+def test_yahoo_iv_never_enters_the_live_atm_iv(monkeypatch):
+    # Yahoo says 0.34 (inside the band), the stored IV is 0.30: the stored one is used.
+    stats = _stats_with_stored_iv(monkeypatch, _chain(0.34, source="yahoo"))
+    assert stats.current_iv == pytest.approx(30.0)
+
+
+def test_a_mixed_chain_ranks_only_its_ibkr_ivs(monkeypatch):
+    chain = _chain(0.34, source="yahoo") + _chain(0.36, source="ibkr")
+    stats = _stats_with_stored_iv(monkeypatch, chain)
+    assert stats.current_iv == pytest.approx(36.0)
+
+
+def test_a_live_iv_outside_the_band_is_not_used(monkeypatch):
+    stats = _stats_with_stored_iv(monkeypatch, _chain(0.51))  # 0.51 > 0.30 x 1.5
+    assert stats.current_iv == pytest.approx(30.0)
+
+
+def test_a_collapsed_live_iv_outside_the_band_is_not_used(monkeypatch):
+    stats = _stats_with_stored_iv(monkeypatch, _chain(0.15))  # 0.15 < 0.30 / 1.5
+    assert stats.current_iv == pytest.approx(30.0)
+
+
+def test_a_live_iv_inside_the_band_is_used(monkeypatch):
+    stats = _stats_with_stored_iv(monkeypatch, _chain(0.36))
+    assert stats.current_iv == pytest.approx(36.0)
+
+
+def test_an_absent_band_key_means_no_band(monkeypatch):
+    """A private config without the key behaves as before the change."""
+    stats = _stats_with_stored_iv(monkeypatch, _chain(0.51), band=None)
+    assert stats.current_iv == pytest.approx(51.0)
+
+
+def test_no_stored_iv_still_returns_empty_stats(monkeypatch):
+    """With no stored history there is nothing to compare against (and, as before, no stats)."""
+    from src.analytics import iv as iv_mod
+
+    assert iv_mod.get_iv_stats("NOHISTORY", _chain(0.51)).current_iv is None
+
+
 # Writers that must SEE a flagged row: the existence check behind the unique (symbol, date)
 # constraint. Every other select over IVHistoryRow in `src/` must name `flagged`.
 _MAY_SEE_FLAGGED = {("src/storage/iv_history.py", "append_observation")}

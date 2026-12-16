@@ -816,6 +816,34 @@ class TestEnrichGreeksYf:
         assert quote.greeks_source == "black_scholes"
         assert quote.iv == pytest.approx(0.30, abs=1e-5)
 
+    def _enrich_one(self, monkeypatch, quote):
+        from types import SimpleNamespace
+
+        chain = SimpleNamespace(
+            calls=self._make_chain_df([200.0], 0.30),
+            puts=self._make_chain_df([], 0.30),
+        )
+        mock_ticker = MagicMock()
+        mock_ticker.options = [quote.expiry.strftime("%Y-%m-%d")]
+        mock_ticker.option_chain.return_value = chain
+        monkeypatch.setattr("src.ibkr.market_data.yf.Ticker", lambda _: mock_ticker)
+        _enrich_greeks_yf("AAPL", 195.0, [quote])
+
+    def test_an_iv_yahoo_fills_is_marked_yahoo(self, monkeypatch):
+        quote = _make_quote_no_greeks()
+        assert quote.iv_source == "ibkr"  # the default
+        self._enrich_one(monkeypatch, quote)
+        assert quote.iv == pytest.approx(0.30, abs=1e-5)
+        assert quote.iv_source == "yahoo"
+
+    def test_an_iv_the_feed_supplied_is_never_relabelled(self, monkeypatch):
+        quote = _make_quote_no_greeks()
+        quote.iv = 0.41  # IBKR gave an IV but no delta: Yahoo fills the delta only
+        self._enrich_one(monkeypatch, quote)
+        assert quote.greeks_source == "black_scholes"
+        assert quote.iv == 0.41
+        assert quote.iv_source == "ibkr"
+
     def test_put_delta_is_negative(self, monkeypatch):
         from types import SimpleNamespace
 

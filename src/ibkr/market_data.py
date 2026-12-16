@@ -268,6 +268,7 @@ def _enrich_greeks_yf(symbol: str, spot: float, quotes: list[OptionQuote]) -> No
                 q.delta = round(delta, 4)
                 if q.iv is None:
                     q.iv = round(iv, 6)
+                    q.iv_source = "yahoo"  # only where Yahoo supplied the IV (audit A1-F02)
                 # Compute remaining greeks via Black‑Scholes if missing.
                 if q.gamma is None:
                     gamma = bs_gamma(spot, q.strike, q.dte, iv, right_key)

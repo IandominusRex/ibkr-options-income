@@ -66,12 +66,13 @@ def addable_names() -> list[str]:
 
 def sellable_shares(positions: list[PositionSnapshot]) -> dict[str, float]:
     """The wheel's own long shares per name less 100 per open short call on it (*positions* is
-    the wheel's view, ``get_positions``: no value-book or LES share is in it)."""
+    the wheel's view, ``get_positions``: no value-book or LES share is in it; a ``risk_only`` line,
+    shares no book explains yet, is skipped: it counts as risk and is never sold)."""
     shares: dict[str, float] = {}
     calls: dict[str, float] = {}
     for p in positions:
         name = (p.underlying or p.symbol).upper()
-        if p.sec_type == "STK" and p.position > 0:
+        if p.sec_type == "STK" and p.position > 0 and not p.risk_only:  # A10-F01: never sold
             shares[name] = shares.get(name, 0.0) + p.position
         elif (
             p.sec_type == "OPT" and p.right is not None and p.right.value == "C" and p.position < 0

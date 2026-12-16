@@ -571,6 +571,45 @@ not merged, not restarted. **Section F needs `./ibkr restart`.**
   its own name (the old count), so nothing raises and the breaker is never weaker than before on the upgrade day. A
   state from another day resets as before; an unreadable record still means no cut applies.
 
+## Built (2026-12-16 — full-system audit fixes, Section G: data that drives decisions)
+
+Plan Tasks 20-22 (A1-F02, A1-F01 in part, A7-F02, A10-F01; rulings R-9, R-10), built on `fix/audit-G`, stacked on
+`fix/audit-D`; not merged, not restarted. **Restart needed: `./ibkr restart`** (trading and spreads). Operator to-dos after
+the merge are listed at the end of this block.
+
+- **Task 20 — live IV is compared like with like (R-9).** `OptionQuote.iv_source` (`"ibkr"` default, `"yahoo"` only where
+  `_enrich_greeks_yf` filled an IV that was missing); `_atm_iv_at_30d` skips Yahoo's. `get_iv_stats` uses a live ATM IV only
+  inside `iv.live_band_ratio` (1.5; committed in `config/examples/risk_limits.yaml`, **absent from the operator's private
+  `risk_limits.yaml` until they add it, and an absent key means no band**) of the last stored IV; outside it the stored IV
+  stands and a warning is logged. *Still open (A1-F01):* the Yahoo share of Greeks and deltas is unchanged (38-62% of quotes);
+  whether a longer wait for IBKR greeks would help on this account is untested, and the delta gate, `prob_otm` and the
+  assignment-safety score still read Yahoo deltas in paper (live refuses them at send, `live_greeks_required`). *Also
+  unchanged:* the chain never reaches 30 days, so the interpolation still falls to the longest scanned expiry
+  (`dte_max: 28`); `_chain_stats` (term slope, skew) still reads every quote's IV, Yahoo's included.
+- **Task 21 — a split re-fetches the history (A7-F02).** The daily tail fetch compares its closes with the stored ones on
+  the dates both hold (at least two; median relative difference over `_SPLIT_MISMATCH` = 2%); past it
+  `price_data.refetch_history` replaces the symbol's whole history with a fresh year in one transaction
+  (`price_history.replace_bars`, the only path that rewrites a settled bar), and a re-fetch under 30 settled bars changes
+  nothing. `python -m scripts.backfill_prices --refetch SYMBOL` does it by hand. *Limits:* a split is noticed only on a day
+  that fetches a tail (a current store makes no fetch until the next session); other caches in a running process (technicals,
+  beta inputs) keep the old series until the next day or a restart; the CRWD rows were not re-queried here (live database).
+- **Task 22 — shares the ledger cannot yet explain still count as risk (A10-F01, R-10).** On a name the value book also
+  holds, the broker's shares that no ledger row explains (a Friday assignment before Monday's Flex pull: broker 107, W 0,
+  value 7) used to leave the wheel's view and with it the envelope (S10_gross, U_ew), the ticker caps and the breakers.
+  `wheel_view` now adds one `PositionSnapshot(risk_only=True)` line for them (`Attribution.risk_only`). Readers that measure
+  risk see it; every reader that sells, trims or writes a call skips it (the classification is in `ARCHITECTURE.md`'s
+  `PositionSnapshot` row). *Limits:* a risk-only line also shows as an extra stock line on the Telegram portfolio cards and
+  is merged into one stock row on the web Portfolio page; the daily-loss leg's mark delta sums the two lines of a name, so
+  the shares moving to the wheel line when the ledger catches up change nothing. With value.db unreadable the fail-closed
+  rule is wider than the plan's text: the wheel's own ledger shares that the view drops (the broker disagrees with W) also
+  stay in risk as risk-only, so no held share disappears from a risk measure. `scripts/healthcheck.py` and the value process
+  read the account truth (`include_value=True`) and see no such line.
+- **Operator to-dos after the merge:** `./ibkr restart` (the trading and spreads services); add `live_band_ratio: 1.5` under
+  `iv:` in the private `config/risk_limits.yaml` (without it there is no band); then `python -m scripts.backfill_prices
+  --refetch CRWD` once, and read CRWD's split rows to confirm the old closes were on the pre-split basis
+  (`sqlite3 "file:data/income_system.db?mode=ro" "select obs_date, close from price_history where symbol='CRWD' and
+  obs_date between '2026-06-23' and '2026-06-26'"` should show the 4:1 jump before the re-fetch and none after).
+
 ## Built (2026-12-16 — full-system audit fixes, Section I: missed sessions and the watchdog)
 
 Plan Tasks 25-27 (O2-F01, A6-F02, A4-F05, A1-F03, A7-F03, O4-F03, A6-F03, O2-F05, A13-F04, A13-F03; rulings R-11, R-12,

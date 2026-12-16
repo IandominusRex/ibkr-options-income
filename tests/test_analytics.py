@@ -173,7 +173,8 @@ class TestLiveATMIVInterpolation:
         return quotes
 
     def test_current_iv_is_interpolated_to_a_constant_30_day_maturity(self):
-        history = [0.30, 0.25, 0.20, 0.15, 0.10]
+        # Stored 0.45: the 47.5% live IV is inside the live band (x1.5), so it is the one used.
+        history = [0.45, 0.25, 0.20, 0.15, 0.10]
         with (
             patch("src.analytics.iv.session_scope", _mock_session_scope(history)),
             patch("src.analytics.iv._compute_hv30", return_value=None),
@@ -182,7 +183,7 @@ class TestLiveATMIVInterpolation:
 
         # 30 DTE sits between the 21d (40%) and 45d (60%) expiries:
         # 40 + (30-21)/(45-21) x (60-40) = 47.5%. Not 40 (nearest expiry), not 60 (the mean
-        # of all three), not the stored history's 30% (which the live value must override).
+        # of all three), not the stored history's 45% (which the live value must override).
         assert stats.current_iv == pytest.approx(47.5, abs=0.25)
         # The live value, not the last stored observation, is what ranks.
         assert stats.iv_rank == 100.0
@@ -191,7 +192,8 @@ class TestLiveATMIVInterpolation:
         """The same number, consumed by the deterministic sizer it actually feeds."""
         from src.engine.capital import max_contracts, resolve_caps, risk_units
 
-        history = [0.30, 0.25, 0.20, 0.15, 0.10]
+        # Stored 0.45: the 47.5% live IV is inside the live band (x1.5), so it is the one used.
+        history = [0.45, 0.25, 0.20, 0.15, 0.10]
         with (
             patch("src.analytics.iv.session_scope", _mock_session_scope(history)),
             patch("src.analytics.iv._compute_hv30", return_value=None),

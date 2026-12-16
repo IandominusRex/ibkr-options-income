@@ -22,11 +22,35 @@ import pandas as pd
 from src.common.cache import daily_cached
 from src.common.market_hours import previous_session, today_et
 from src.data.factory import get_price_provider
-from src.storage.price_history import Bar, append_bars, load_bars
+from src.storage.price_history import Bar, append_bars, load_bars, replace_bars
 
 log = logging.getLogger(__name__)
 
 _COLUMNS = ["Open", "High", "Low", "Close", "Volume"]
+
+# A split leaves the stored closes a whole ratio away from the provider's adjusted ones; a dividend
+# (an adjusted-close revision) moves them by a fraction of a percent. Past this median relative
+# difference over the dates both hold, the stored history is replaced, not appended to.
+_SPLIT_MISMATCH = 0.02
+# Fewer overlapping dates than this cannot be compared: the tail is appended as before.
+_MIN_OVERLAP = 2
+# A whole-history re-fetch that returns fewer settled bars than this is a failed fetch: the
+# store is kept as it is.
+_MIN_REFETCH_BARS = 30
+
+
+def _split_mismatch(stored: list[Bar], fetched: list[Bar]) -> bool:
+    """True when *fetched* disagrees with *stored* on the dates both hold by more than
+    ``_SPLIT_MISMATCH`` (the median relative close difference, so one revised bar cannot trip it)."""
+    held = {b.obs_date: b.close for b in stored if b.close > 0}
+    diffs = sorted(
+        abs(b.close / held[b.obs_date] - 1.0) for b in fetched if b.obs_date in held and b.close > 0
+    )
+    if len(diffs) < _MIN_OVERLAP:
+        return False
+    mid = len(diffs) // 2
+    median = diffs[mid] if len(diffs) % 2 else (diffs[mid - 1] + diffs[mid]) / 2
+    return median > _SPLIT_MISMATCH
 
 
 def _period_for_gap(last: date | None, target: date) -> str:
@@ -125,6 +149,29 @@ def _to_frame(bars: list[Bar]) -> pd.DataFrame:
     return df
 
 
+def refetch_history(symbol: str) -> int:
+    """Replace *symbol*'s whole stored history with a fresh year from the provider.
+
+    Used when a split (or any restatement) leaves the stored bars on a different basis from the
+    provider's (audit A7-F02). Persists settled sessions only, in one transaction
+    (`replace_bars`). A fetch that returns too few settled bars is treated as failed and leaves
+    the store untouched. Returns the number of bars now stored for the symbol (0 = unchanged).
+    """
+    today = today_et()
+    settled = [b for b in _fetch_yf_bars(symbol, "1y") if b.obs_date < today]
+    if len(settled) < _MIN_REFETCH_BARS:
+        log.warning(
+            "price_data: %s history re-fetch returned %d settled bar(s); keeping the stored bars",
+            symbol,
+            len(settled),
+        )
+        return 0
+    written = replace_bars(symbol, settled)
+    if written:
+        log.warning("price_data: %s history replaced with %d re-fetched bar(s)", symbol, written)
+    return written
+
+
 @daily_cached
 def get_ohlcv(symbol: str) -> pd.DataFrame:
     """Return settled daily OHLCV for *symbol* as a DataFrame (ascending, today excluded).
@@ -144,6 +191,10 @@ def get_ohlcv(symbol: str) -> pd.DataFrame:
         fetched = _fetch_yf_bars(symbol, _period_for_gap(last, target))
         # Persist only settled sessions — the current day's bar is still forming.
         new_settled = [b for b in fetched if b.obs_date < today]
+        if bars and _split_mismatch(bars, new_settled) and refetch_history(symbol):
+            # The stored closes are on another basis from the provider's (a split): the whole
+            # history was replaced, so there is nothing left to append.
+            return _to_frame(load_bars(symbol))
         inserted = append_bars(symbol, new_settled)
         if inserted:
             log.debug("price_data: %s appended %d settled bar(s)", symbol, inserted)

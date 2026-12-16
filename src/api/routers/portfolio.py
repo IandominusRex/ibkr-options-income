@@ -504,6 +504,10 @@ class _Group:
     options: list[PositionSnapshot] = field(default_factory=list)
 
 
+def _add(a: float | None, b: float | None) -> float | None:
+    return None if a is None and b is None else (a or 0.0) + (b or 0.0)
+
+
 def _group_positions(positions: list[PositionSnapshot]) -> list[_Group]:
     """Group by underlying: `underlying` for options, `symbol` for stock.
 
@@ -518,7 +522,20 @@ def _group_positions(positions: list[PositionSnapshot]) -> list[_Group]:
             groups[key] = _Group(underlying=key)
             order.append(key)
         if p.sec_type == "STK":
-            groups[key].stock = p
+            held = groups[key].stock
+            # A name can carry a second, ``risk_only`` stock line (shares no book explains yet,
+            # audit A10-F01): the group shows the whole holding, not whichever line came last.
+            groups[key].stock = (
+                p
+                if held is None
+                else held.model_copy(
+                    update={
+                        "position": held.position + p.position,
+                        "market_value": _add(held.market_value, p.market_value),
+                        "unrealized_pnl": _add(held.unrealized_pnl, p.unrealized_pnl),
+                    }
+                )
+            )
         else:
             groups[key].options.append(p)
     return [groups[k] for k in order]

@@ -152,7 +152,9 @@ def roll_review_context(
                 (
                     p
                     for p in (snap.positions if snap else [])
-                    if p.sec_type == "STK" and (p.underlying or p.symbol) == underlying
+                    if p.sec_type == "STK"
+                    and (p.underlying or p.symbol) == underlying
+                    and not p.risk_only  # the basis of the shares a call is written on (A10-F01)
                 ),
                 None,
             )
