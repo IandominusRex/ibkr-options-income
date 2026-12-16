@@ -25,6 +25,7 @@ function aLeg(overrides: Partial<PnlLegData> = {}): PnlLegData {
     strike: 170,
     expiry: "2026-10-16",
     contracts: 1,
+    closed_contracts: 0,
     opened_at: ISO,
     closed_at: null,
     credit: 150,

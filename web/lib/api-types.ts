@@ -5456,7 +5456,7 @@ export interface components {
              * Closed Contracts
              * @default 0
              */
-            closed_contracts?: number;
+            closed_contracts: number;
             /** Closed Realized Pnl */
             closed_realized_pnl?: number | null;
             /** Unrealized Pnl */
