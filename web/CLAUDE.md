@@ -54,6 +54,15 @@ bundle). This works under `next start` behind Tailscale. It does **not** survive
 Vercel-hosted frontend, because a route handler running in Vercel's cloud cannot reach
 a private API at `127.0.0.1:8787`. The proxy fails closed when `API_TOKEN` is unset.
 
+**The console answers only on this computer (audit 2026-12-15, A12-F01).** The proxy adds the owner's token to whatever reaches it, so
+`lib/requestGuard.ts` (`refusal(req, method)`) runs first in `route.ts`, before the token is read, and refuses: a `Host` (or, with
+none, the URL's host) whose name is not `localhost`, `127.0.0.1` or `[::1]` or a name in `CONSOLE_ALLOWED_HOSTS` (403; names are
+compared without the port); for POST and DELETE an `Origin` that is not one of those names, including `null`, or a
+`Sec-Fetch-Site` other than `same-origin` and `none` (403); and a POST whose `Content-Type` is not `application/json` (415, so a
+body can no longer skip a browser's preflight and be labelled JSON by the proxy). The `detail` names no address and no secret.
+`dev` and `start` are also bound with `-H 127.0.0.1`. Never start `next` on `0.0.0.0`. Every web call goes through `apiFetch`,
+which always sends `Content-Type: application/json`, so the console's own page is never refused.
+
 **The proxy fails soft, never with an HTML 500, when the upstream API is unreachable
 or slow.** The bare `fetch()` to the upstream is wrapped in a `try`/`catch` with
 `AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)` (30s — generous, because
@@ -82,8 +91,9 @@ third name is a separate decision with its own reason.
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Dev server on `:3000` |
+| `npm run dev` | Dev server on `127.0.0.1:3000` (this computer only: `-H 127.0.0.1`, pinned by `package-scripts.test.ts`) |
 | `npm run build` | Production build |
+| `npm run start` | The production server on `127.0.0.1:3000` (same pin) |
 | `npm run lint` | ESLint (next/core-web-vitals) |
 | `npm run test` | Vitest (jsdom) |
 | `npm run gen:api` | Regenerate `lib/api-types.ts` from the live `/openapi.json` (API must be up) |
@@ -1015,6 +1025,7 @@ features/more/      TargetCard + target.ts (the income-target form's rules: text
                     `set_income_target` payload out, mirroring `IncomeTarget` and its bounds).
 lib/
   api.ts            apiFetch + ApiError
+  requestGuard.ts   `refusal(req, method)`: the proxy's network rule (Host, Origin, Sec-Fetch-Site, content type); see "API proxy" above
   api-types.ts      Generated from /openapi.json by `npm run gen:api`
   commands.ts       submitCommand / confirmCommand / useCommandStatus (polls
                     GET /commands/{id} every 2s while pending, stops at a

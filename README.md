@@ -237,7 +237,7 @@ The web console is a FastAPI JSON API + a Next.js frontend. Full setup lives in
 pip install -e ".[web,dev]"        # fastapi, uvicorn, and the dev tools
 # .env needs WEB_API_TOKEN (any random string) and SEC_CONTACT_EMAIL (SEC EDGAR requires it)
 ./ibkr start                       # API + research worker + the IBKR daemons, all supervised (background service)
-cd web && npm install && npm run dev    # Next.js on port 3000 (separate — not a Python script)
+cd web && npm install && npm run dev    # Next.js on 127.0.0.1:3000, this computer only (separate — not a Python script)
 ```
 
 `./ibkr start` (which runs `scripts.start` under launchd) is the single command for everything on the Python side — see

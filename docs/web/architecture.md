@@ -105,6 +105,13 @@ share), so `CampaignsView` reads neither.
 bundle. This works under `next start` behind Tailscale; it does not survive a
 Vercel-hosted frontend (a route handler in Vercel's cloud cannot reach a private API).
 
+Because the proxy signs whatever reaches it, the console answers only on this computer (audit 2026-12-15, A12-F01):
+`dev` and `start` bind to `127.0.0.1`, and `web/lib/requestGuard.ts` (called first in the route, before the token is read)
+refuses a `Host` that is not `localhost`, `127.0.0.1` or `[::1]` (plus the names in `CONSOLE_ALLOWED_HOSTS`) with 403, a
+POST or DELETE whose `Origin` or `Sec-Fetch-Site` says another site sent it with 403, and a POST that is not
+`application/json` with 415. Behind Tailscale, `tailscale serve` proxies to the loopback address and the Tailscale name goes in
+`CONSOLE_ALLOWED_HOSTS`.
+
 ## Databases
 
 | Database | Owner | API access |

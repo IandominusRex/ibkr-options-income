@@ -865,11 +865,19 @@ npm run dev                          # http://localhost:3000
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Dev server on `:3000` |
+| `npm run dev` | Dev server on `127.0.0.1:3000` (this computer only) |
 | `npm run build` | Production build |
+| `npm run start` | The production server, on `127.0.0.1:3000` (this computer only), after `npm run build` |
 | `npm run lint` | ESLint (next/core-web-vitals) |
 | `npm run test` | Vitest (jsdom) |
 | `npm run gen:api` | Regenerate `lib/api-types.ts` from the live `/openapi.json` (API must be up) |
+
+**The console answers only on this computer (audit 2026-12-15, A12-F01).** Its proxy adds your API token to every request it
+forwards, so `dev` and `start` bind to `127.0.0.1` (`-H 127.0.0.1` in `web/package.json`), and the proxy refuses a request
+whose `Host` is not `localhost`, `127.0.0.1` or `[::1]`, a write whose `Origin` or `Sec-Fetch-Site` says another site sent it,
+and a POST that is not JSON. To open the console from your phone, serve it through Tailscale (`tailscale serve --bg 3000`
+proxies to the loopback address) and put that machine name in `CONSOLE_ALLOWED_HOSTS` in `web/.env.local` (names only,
+comma-separated). Do not start `next` with `-H 0.0.0.0`: nothing in the console asks who is calling.
 
 Press `⌘K` (Mac) or `Ctrl+K` (Win/Linux) on any page to open the command palette and
 search the symbol directory.
@@ -3218,6 +3226,7 @@ What the top line says:
 | `ollama: output parsed to empty list` / `ollama roll: unparseable output` | The local model's JSON didn't match the `ClaudeReview`/`RollReview` schema — often a context-window overflow on a large full scan, which truncates the prompt or the JSON output | Fails soft (same as a `claude -p` failure) — the pipeline proceeds with the deterministic list. If it happens mainly on full `/scan` (not single-ticker), raise `ollama_num_ctx`; otherwise try a larger/different `ollama_model`. |
 | Web API returns 403 on `/research/search` | `SEC_CONTACT_EMAIL` missing in `.env` — SEC EDGAR rejects requests without a contact in the User-Agent | Set `SEC_CONTACT_EMAIL=you@example.com` in `.env` and restart `python -m scripts.run_research_worker` (the worker makes the EDGAR calls, not the API) |
 | Web API returns 401 on every request | `WEB_API_TOKEN` in `.env` doesn't match `API_TOKEN` in `web/.env.local` (or the proxy's `Authorization: Bearer <token>` header is missing) | Generate a token with `python -c "import secrets; print(secrets.token_urlsafe(32))"`, set it in both `.env` files, and restart both the API and `npm run dev` |
+| The console says "This console only answers on the computer it runs on" (403), or a phone or another computer cannot open it | Since 2026-12-15 the console listens on `127.0.0.1` only and its proxy refuses any other `Host` | Open it at `http://localhost:3000` on the Mac. To reach it under another name (a Tailscale name), serve it with `tailscale serve` and list that name in `CONSOLE_ALLOWED_HOSTS` in `web/.env.local`, then restart the console |
 | Search returns "No match" for everything in the web console (but works via `curl` against :8787) | An old build of the token proxy dropped the query string — `?q=…` never reached the backend | Rebuild the frontend (`cd web && npm run build && npm start`, or restart `npm run dev`); fixed 2026-09-08 |
 | A watchlist remove or live-mode confirm shows "the command could not be created" while the backend actually succeeded | An old proxy turned upstream 204s into 500s (a 204 must carry a null body) | Same fix — rebuild/restart the frontend; fixed 2026-09-08 |
 | Ticker page price chart is empty | **Fixed 2026-09-11:** `GET /research/{symbol}/bars` now does a one-time on-demand backfill the first time a symbol has zero `daily_bars` rows, instead of only ever being populated by the nightly warm-tier cron — a first-ever view of any symbol should now show a real chart immediately. If it's still empty: the on-demand fetch itself failed (check `logs/api.log` for "On-demand daily-bar backfill failed for \<SYMBOL\>", usually a yfinance outage) | Check `GET /health → worker_heartbeat` for the worker's own health; retry the page (the backfill is best-effort and re-attempts on every view with zero rows), or run one warm refresh manually: `python -c "from src.research.ingest.quotes import refresh_warm_tier; refresh_warm_tier()"` |

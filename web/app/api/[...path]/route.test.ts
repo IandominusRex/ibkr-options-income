@@ -146,6 +146,107 @@ describe("API proxy", () => {
     expect(await new Response((init as RequestInit).body).text()).toBe(body);
   });
 
+  // Audit 2026-12-15, A12-F01: the proxy signs whatever reaches it with the owner's token,
+  // so a request that is not from this computer's own page must stop before the token is read.
+  describe("the network rule", () => {
+    function armed() {
+      process.env.API_TOKEN = "secret-token";
+      process.env.API_URL = "http://upstream.test";
+      const fetchSpy = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }));
+      vi.stubGlobal("fetch", fetchSpy);
+      return fetchSpy;
+    }
+
+    it("refuses a read that arrives under the Mac's network address, and never calls the API", async () => {
+      const fetchSpy = armed();
+      const { GET } = await import("./route");
+      const res = await GET(
+        new Request("http://192.168.1.20:3000/api/portfolio/summary", {
+          headers: { Host: "192.168.1.20:3000" },
+        }),
+        ctx(["portfolio", "summary"]),
+      );
+      expect(res.status).toBe(403);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      const text = await res.text();
+      expect(text).not.toMatch(/secret-token|Bearer/);
+    });
+
+    it("refuses before it checks the token, so a stranger learns nothing about the setup", async () => {
+      delete process.env.API_TOKEN;
+      const { GET } = await import("./route");
+      const res = await GET(
+        new Request("http://192.168.1.20:3000/api/health", { headers: { Host: "192.168.1.20:3000" } }),
+        ctx(["health"]),
+      );
+      expect(res.status).toBe(403);
+    });
+
+    it("refuses a write sent from another site's page, and never calls the API", async () => {
+      const fetchSpy = armed();
+      const { POST } = await import("./route");
+      const res = await POST(
+        new Request("http://localhost:3000/api/commands", {
+          method: "POST",
+          body: JSON.stringify({ kind: "resume", payload: {} }),
+          headers: { Host: "localhost:3000", Origin: "https://evil.example", "Content-Type": "application/json" },
+        }),
+        ctx(["commands"]),
+      );
+      expect(res.status).toBe(403);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("refuses a write with no JSON content type instead of labelling it JSON", async () => {
+      const fetchSpy = armed();
+      const { POST } = await import("./route");
+      const res = await POST(
+        new Request("http://localhost:3000/api/commands", {
+          method: "POST",
+          body: JSON.stringify({ kind: "resume", payload: {} }),
+          headers: { Host: "localhost:3000", "Content-Type": "text/plain" },
+        }),
+        ctx(["commands"]),
+      );
+      expect(res.status).toBe(415);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("refuses a delete from another site's page, and never calls the API", async () => {
+      const fetchSpy = armed();
+      const { DELETE } = await import("./route");
+      const res = await DELETE(
+        new Request("http://localhost:3000/api/watchlist/AAPL", {
+          method: "DELETE",
+          headers: { Host: "localhost:3000", Origin: "https://evil.example" },
+        }),
+        ctx(["watchlist", "AAPL"]),
+      );
+      expect(res.status).toBe(403);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("still passes the console's own page through to the API", async () => {
+      const fetchSpy = armed();
+      const { POST } = await import("./route");
+      const res = await POST(
+        new Request("http://localhost:3000/api/commands", {
+          method: "POST",
+          body: JSON.stringify({ kind: "refresh", payload: {} }),
+          headers: {
+            Host: "localhost:3000",
+            Origin: "http://localhost:3000",
+            "Sec-Fetch-Site": "same-origin",
+            "Content-Type": "application/json",
+          },
+        }),
+        ctx(["commands"]),
+      );
+      expect(res.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledOnce();
+    });
+  });
+
   it("forwards the query string (search params survive the proxy)", async () => {
     process.env.API_TOKEN = "tok";
     process.env.API_URL = "http://upstream.test";

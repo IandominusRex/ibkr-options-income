@@ -3,6 +3,7 @@
 // See Web plan/P2-design.md §8.
 
 import { NextResponse } from "next/server";
+import { refusal } from "@/lib/requestGuard";
 
 const UPSTREAM = process.env.API_URL ?? "http://127.0.0.1:8787";
 const ALLOWED_METHODS = ["GET", "POST", "DELETE"] as const;
@@ -25,6 +26,13 @@ async function proxy(
   req: Request,
   ctx: { params: Promise<{ path: string[] }> },
 ): Promise<Response> {
+  // First, before the token is read: a request that is not from this computer's own page
+  // never gets the owner's token added to it (audit 2026-12-15, A12-F01).
+  const refused = refusal(req, method);
+  if (refused) {
+    return NextResponse.json({ detail: refused.detail }, { status: refused.status });
+  }
+
   const token = process.env.API_TOKEN;
   if (!token) {
     return NextResponse.json(

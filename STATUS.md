@@ -352,6 +352,17 @@ Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_
 
 ---
 
+## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
+
+Audit finding A12-F01 (`docs/superpowers/specs/2026-12-15-full-system-audit-design.md`, W-1, severity S1): `next dev` and `next start` listened on every
+interface and the proxy added the owner's API token to any caller's request, so anyone on the same network could read the account, approve
+proposals, send manual orders through the discretionary path or change autonomy. Fixed: `dev` and `start` bind to `127.0.0.1`
+(`web/package.json`, pinned by `web/package-scripts.test.ts`); `web/lib/requestGuard.ts` is called first in the proxy and refuses a foreign `Host`,
+a write from another site's page (`Origin`, `Sec-Fetch-Site`) and a non-JSON POST; `CONSOLE_ALLOWED_HOSTS` (in `web/.env.local`) is the only way
+to add a name. **A running console keeps the old bind until it is restarted** (a `next start` build also needs `npm run build`); a phone reaches it
+through `tailscale serve` plus that variable (`SETUP.md` "The web frontend"). Not covered: the API itself was already on `127.0.0.1:8787`; the page
+shells (no data) are still served to whoever can reach a console that was started another way.
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the
