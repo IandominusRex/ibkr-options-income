@@ -179,6 +179,10 @@ class OptionQuote(BaseModel):
     theta: float | None = None
     vega: float | None = None
     greeks_source: str = "ibkr"  # "ibkr" | "black_scholes"
+    # Where `iv` came from: "ibkr" (the feed's own model IV, or IBKR-derived) or "yahoo" (back-filled
+    # by `_enrich_greeks_yf`). A Yahoo IV is never averaged into the live ATM IV that IV rank reads
+    # (audit A1-F02): it is a different measurement from the stored IBKR 30-day index.
+    iv_source: str = "ibkr"  # "ibkr" | "yahoo"
     # IBKR's live underlying price from the same option computation (``undPrice``) — the spot
     # the Black-Scholes fallback uses for any sibling quote that lacks a delta. None when IBKR
     # sent no greeks for this contract.

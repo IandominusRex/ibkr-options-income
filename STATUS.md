@@ -531,6 +531,22 @@ requests).
   still holds its cycle (with Task 14 every IBKR await inside it is bounded, so this should need a hang outside IBKR);
   the scan itself is spawned as a task and was never awaited by the loop; the watchdog's `scan_loop` alert is unchanged.
 
+## Built (2026-12-16 — full-system audit fixes, Section G: data that drives decisions)
+
+Plan Tasks 20-22 (A1-F02, A1-F01 in part, A7-F02, A10-F01; rulings R-9, R-10), built on `fix/audit-G`, stacked on
+`fix/audit-D`; not merged, not restarted. **Restart needed: `./ibkr restart`** (trading and spreads). Operator to-dos after
+the merge are listed at the end of this block.
+
+- **Task 20 — live IV is compared like with like (R-9).** `OptionQuote.iv_source` (`"ibkr"` default, `"yahoo"` only where
+  `_enrich_greeks_yf` filled an IV that was missing); `_atm_iv_at_30d` skips Yahoo's. `get_iv_stats` uses a live ATM IV only
+  inside `iv.live_band_ratio` (1.5; committed in `config/examples/risk_limits.yaml`, **absent from the operator's private
+  `risk_limits.yaml` until they add it, and an absent key means no band**) of the last stored IV; outside it the stored IV
+  stands and a warning is logged. *Still open (A1-F01):* the Yahoo share of Greeks and deltas is unchanged (38-62% of quotes);
+  whether a longer wait for IBKR greeks would help on this account is untested, and the delta gate, `prob_otm` and the
+  assignment-safety score still read Yahoo deltas in paper (live refuses them at send, `live_greeks_required`). *Also
+  unchanged:* the chain never reaches 30 days, so the interpolation still falls to the longest scanned expiry
+  (`dte_max: 28`); `_chain_stats` (term slope, skew) still reads every quote's IV, Yahoo's included.
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the
