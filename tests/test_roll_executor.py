@@ -162,10 +162,13 @@ def _make_ib(
         trade.fills = []
     ib.placeOrder.return_value = trade
     ib.cancelOrder = MagicMock()
+    # The broker's open orders (read by settle_terminal before any non-fill terminal state is
+    # recorded): none, so a cancel or a rejection is confirmed gone.
+    ib.reqOpenOrdersAsync = AsyncMock(return_value=[])
     return ib
 
 
-def _seed_order(candidate: TradeCandidate) -> int:
+def _seed_order(candidate: TradeCandidate, *, with_snapshot: bool = False) -> int:
     from src.storage.db import session_scope
 
     with session_scope() as s:
@@ -175,6 +178,8 @@ def _seed_order(candidate: TradeCandidate) -> int:
             state=OrderState.SUBMITTED,
             is_live=False,
             detail="queued for roll",
+            # What process_queued_orders freezes: pending_roll_approval_for reads it
+            snapshot=candidate.model_dump(mode="json") if with_snapshot else None,
         )
         s.add(row)
         s.flush()
@@ -397,8 +402,14 @@ async def test_roll_rejected_when_no_matching_short(tmp_path, monkeypatch):
 
 
 async def test_roll_cancels_on_timeout(tmp_path, monkeypatch):
+    """The cancel is sent, but the broker still lists the combo afterwards: the roll is NOT
+    recorded cancelled. The row stays ``submitted`` (so the monitor cannot propose a second roll
+    of the same short) and says the cancel is unconfirmed (R-1)."""
+    from tests.order_state_helpers import fast_settle
+
     _db_setup(tmp_path, monkeypatch)
     _no_sleep(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.roll_executor")
     import src.execution.roll_executor as rx
 
     monkeypatch.setattr(rx, "get_positions", lambda ib: [_short()])
@@ -414,17 +425,22 @@ async def test_roll_cancels_on_timeout(tmp_path, monkeypatch):
     cand = _roll_candidate()
     order_id = _seed_order(cand)
     ib = _make_ib(new_mid=(1.78, 1.82), old_mid=(0.78, 0.82), filled=False)
+    ib.reqOpenOrdersAsync = AsyncMock(return_value=[ib.placeOrder.return_value])  # still live
     bot = MagicMock()
     bot.send_message = AsyncMock()
 
     await execute_roll(ib, bot, "chat", order_id, cand)
 
-    ib.cancelOrder.assert_called_once()
+    ib.cancelOrder.assert_called()
     from src.storage.db import session_scope
 
     with session_scope() as s:
-        assert s.get(OrderRow, order_id).state == OrderState.CANCELLED
+        row = s.get(OrderRow, order_id)
+        assert row.state == OrderState.SUBMITTED
+        assert row.detail.startswith("cancel not confirmed")
         assert s.query(FillRow).count() == 0
+    bot.send_message.assert_called_once()
+    assert "not confirmed" in bot.send_message.call_args.kwargs["text"]
 
 
 def _cfg(monkeypatch, *, steps: int = 3, ratio: float = 0.0, timeout: float = 1.0, **roll):
@@ -592,3 +608,217 @@ async def test_a_roll_is_refused_while_a_close_for_the_same_short_is_working(tmp
     state, detail, _ = await _run(monkeypatch, _roll_candidate(), ib, [_short()])
     assert state == OrderState.REJECTED and "close_working" in detail
     ib.placeOrder.assert_not_called()
+
+
+# --------------------------------------------------------------------------- #
+# Audit 2026-12-15, Task 3 — a roll is never recorded terminal without the broker
+# --------------------------------------------------------------------------- #
+def _steered(ib: MagicMock):
+    """Swap the mock's trade for one the test steers (status, fills) and return it."""
+    from tests.order_state_helpers import ScriptedTrade
+
+    trade = ScriptedTrade("Submitted", order_id=555)
+    ib.placeOrder.return_value = trade
+    ib.placeOrder.side_effect = None
+    return trade
+
+
+async def test_roll_rejected_modify_stays_submitted_and_blocks_a_second_roll(tmp_path, monkeypatch):
+    """HIMS 2026-10-23: the walk's re-price is refused, ib_async calls the combo Cancelled, the
+    order is live. The row must stay working so the monitor cannot propose a second roll."""
+    from tests.order_state_helpers import fast_settle
+
+    _db_setup(tmp_path, monkeypatch)
+    _no_sleep(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.roll_executor")
+    _cfg(monkeypatch, steps=3)
+    import src.execution.roll_executor as rx
+
+    monkeypatch.setattr(rx, "get_positions", lambda ib: [_short()])
+    cand = _roll_candidate()
+    order_id = _seed_order(cand, with_snapshot=True)
+    ib = _make_ib(new_mid=(1.60, 1.80), old_mid=(1.20, 1.40))
+    trade = _steered(ib)
+    ib.reqOpenOrdersAsync = AsyncMock(return_value=[trade])
+    sent = []
+
+    def place(contract, order):
+        sent.append(order.lmtPrice)
+        if len(sent) > 1:  # the walk's first step: refused
+            trade.set("Cancelled")
+        return trade
+
+    ib.placeOrder.side_effect = place
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+
+    await execute_roll(ib, bot, "chat", order_id, cand)
+
+    from src.execution.roll_pipeline import pending_roll_approval_for
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        row = s.get(OrderRow, order_id)
+        assert row.state == OrderState.SUBMITTED
+        assert row.detail.startswith("cancel not confirmed")
+    assert pending_roll_approval_for(_short()) is not None
+    assert len(sent) == 2  # the one walk step was sent; nothing after the refusal
+
+
+async def test_roll_confirmed_cancel_records_cancelled(tmp_path, monkeypatch):
+    from tests.order_state_helpers import fast_settle
+
+    _db_setup(tmp_path, monkeypatch)
+    _no_sleep(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.roll_executor")
+    _cfg(monkeypatch, steps=0, timeout=0.0)  # the deadline is already past
+    import src.execution.roll_executor as rx
+
+    monkeypatch.setattr(rx, "get_positions", lambda ib: [_short()])
+    cand = _roll_candidate()
+    order_id = _seed_order(cand)
+    ib = _make_ib(new_mid=(1.78, 1.82), old_mid=(0.78, 0.82))
+    trade = _steered(ib)
+    ib.cancelOrder.side_effect = lambda order: trade.set("Cancelled")
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+
+    await execute_roll(ib, bot, "chat", order_id, cand)
+
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        row = s.get(OrderRow, order_id)
+        assert row.state == OrderState.CANCELLED
+        assert row.detail.startswith("Cancelled/timeout")
+
+
+async def test_roll_ib_rejection_is_recorded_only_once_the_broker_confirms(tmp_path, monkeypatch):
+    from tests.order_state_helpers import fast_settle
+
+    _db_setup(tmp_path, monkeypatch)
+    _no_sleep(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.roll_executor")
+    _cfg(monkeypatch, steps=0)
+    import src.execution.roll_executor as rx
+
+    monkeypatch.setattr(rx, "get_positions", lambda ib: [_short()])
+    cand = _roll_candidate()
+
+    for listed, state in ((False, OrderState.REJECTED), (True, OrderState.SUBMITTED)):
+        order_id = _seed_order(cand)
+        ib = _make_ib(new_mid=(1.78, 1.82), old_mid=(0.78, 0.82))
+        trade = _steered(ib)
+        trade.set("Inactive")
+        ib.reqOpenOrdersAsync = AsyncMock(return_value=[trade] if listed else [])
+        bot = MagicMock()
+        bot.send_message = AsyncMock()
+        await execute_roll(ib, bot, "chat", order_id, cand)
+        from src.storage.db import session_scope
+
+        with session_scope() as s:
+            assert s.get(OrderRow, order_id).state == state
+
+
+async def test_roll_exception_after_placement_keeps_submitted(tmp_path, monkeypatch):
+    """The Gateway drops during the walk after the combo is placed: IBKR holds it, so the row must
+    not read rejected (the monitor would propose the same roll again)."""
+    _db_setup(tmp_path, monkeypatch)
+    _no_sleep(monkeypatch)
+    _cfg(monkeypatch, steps=3)
+    import src.execution.roll_executor as rx
+
+    monkeypatch.setattr(rx, "get_positions", lambda ib: [_short()])
+    cand = _roll_candidate()
+    order_id = _seed_order(cand)
+    ib = _make_ib(new_mid=(1.60, 1.80), old_mid=(1.20, 1.40))
+    trade = _steered(ib)
+    sent = []
+
+    def place(contract, order):
+        sent.append(order.lmtPrice)
+        if len(sent) > 1:
+            raise ConnectionError("socket dropped")
+        return trade
+
+    ib.placeOrder.side_effect = place
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+
+    await execute_roll(ib, bot, "chat", order_id, cand)
+
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        row = s.get(OrderRow, order_id)
+        assert row.state == OrderState.SUBMITTED
+        assert row.detail.startswith("exception after placement")
+        assert row.ib_order_id == 555
+
+
+async def test_roll_exception_before_placement_is_still_rejected(tmp_path, monkeypatch):
+    _db_setup(tmp_path, monkeypatch)
+    _no_sleep(monkeypatch)
+    _cfg(monkeypatch, steps=0)
+    import src.execution.roll_executor as rx
+
+    monkeypatch.setattr(rx, "get_positions", lambda ib: [_short()])
+    cand = _roll_candidate()
+    order_id = _seed_order(cand)
+    ib = _make_ib(new_mid=(1.78, 1.82), old_mid=(0.78, 0.82))
+    ib.qualifyContractsAsync = AsyncMock(side_effect=RuntimeError("boom"))
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+
+    await execute_roll(ib, bot, "chat", order_id, cand)
+
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        row = s.get(OrderRow, order_id)
+        assert row.state == OrderState.REJECTED
+        assert row.detail == "Roll execution exception"
+
+
+async def test_roll_part_fill_then_a_rejected_modify_ends_partial_and_says_so(
+    tmp_path, monkeypatch
+):
+    """The combo part-fills (1 of 2), then the next price is refused while the rest is live: both
+    legs of what filled are booked, the row is ``partial`` and its detail says the cancel is open."""
+    from tests.order_state_helpers import fast_settle
+
+    _db_setup(tmp_path, monkeypatch)
+    _no_sleep(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.roll_executor")
+    _cfg(monkeypatch, steps=3)
+    import src.execution.roll_executor as rx
+
+    monkeypatch.setattr(rx, "get_positions", lambda ib: [_short()])
+    cand = _roll_candidate()
+    order_id = _seed_order(cand)
+    ib = _make_ib(new_mid=(1.60, 1.80), old_mid=(1.20, 1.40))
+    trade = _steered(ib)
+    ib.reqOpenOrdersAsync = AsyncMock(return_value=[trade])
+    sent = []
+
+    def place(contract, order):
+        sent.append(order.lmtPrice)
+        if len(sent) > 1:
+            trade.set("Cancelled", filled=1.0, avg=-0.40)
+        return trade
+
+    ib.placeOrder.side_effect = place
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+
+    await execute_roll(ib, bot, "chat", order_id, cand)
+
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        row = s.get(OrderRow, order_id)
+        assert row.state == OrderState.PARTIAL and row.filled_qty == 1.0
+        assert row.detail.startswith("cancel not confirmed")
+        assert s.query(FillRow).count() == 2  # the sale and the buy-back of the one contract
+    texts = [c.kwargs["text"] for c in bot.send_message.call_args_list]
+    assert sum("not confirmed" in x for x in texts) == 1

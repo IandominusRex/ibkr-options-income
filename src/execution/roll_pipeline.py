@@ -361,7 +361,13 @@ async def evaluate_roll(
     with session_scope() as s:
         chain = chain_state(s, pos)
     stock = next(
-        (p for p in positions if p.sec_type == "STK" and (p.underlying or p.symbol) == underlying),
+        (
+            p
+            for p in positions
+            if p.sec_type == "STK"
+            and (p.underlying or p.symbol) == underlying
+            and not p.risk_only  # the basis of the shares a call is written on (A10-F01)
+        ),
         None,
     )
     cc_basis = (

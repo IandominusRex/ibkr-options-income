@@ -8,6 +8,7 @@ is the same `subprocess.Popen` pattern used for the supervised daemons.
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -400,3 +401,156 @@ def test_eod_tick_does_nothing_when_run_is_healthy_and_not_yet_due(tmp_path, mon
     assert result_start == 0.0
     assert result_last_run is None
     assert started == []
+
+
+# --------------------------------------------------------------------------- #
+# Task 25 (audit O2-F01, A6-F02, 2026-12-16): a killed or failed EOD is retried once the same ET
+# day, not before 20 minutes after the failure; a second failure is not retried; an old state
+# file with no ``retried_on`` loads.
+# --------------------------------------------------------------------------- #
+
+
+class _ExitedPopen(_FakePopen):
+    """A run that has already exited with *rc*."""
+
+    def __init__(self, rc: int) -> None:
+        super().__init__()
+        self._rc = rc
+        self._running = False
+
+    def poll(self):
+        return self._rc
+
+
+def _retry_tick(proc, start_time, now_s, *, now_et, started, state=None):
+    def fake_start():
+        new = _FakePopen(pid=2000 + len(started), alive_after_sigterm=False)
+        started.append(new)
+        return new
+
+    return start._eod_tick(
+        proc,
+        eod_start_time=start_time,
+        eod_last_run=_MON,
+        now_et=now_et,
+        now=now_s,
+        eod_hh=16,
+        eod_mm=15,
+        eod_timeout_minutes=60,
+        start_fn=fake_start,
+    )
+
+
+def test_a_killed_eod_is_retried_once_the_same_day(monkeypatch, tmp_path):
+    state = tmp_path / "eod_scheduler_state.json"
+    monkeypatch.setattr(start, "EOD_STATE_FILE", state)
+    monkeypatch.setattr(start, "STOP_GRACE_SECONDS", 0.01)
+    start._write_eod_last_run(_MON)
+    started: list[_FakePopen] = []
+    t0 = 1_000_000.0  # the wall-clock second the hung run started
+    hung = _FakePopen(alive_after_sigterm=True)
+
+    # 61 minutes in, the run is killed. Nothing respawns at once.
+    kill_at = t0 + 61 * 60
+    proc, st, last = _retry_tick(hung, t0, kill_at, now_et=_at(_MON, 17, 16), started=started)
+    assert hung.killed and proc is None and started == []
+
+    # 19 minutes after the kill: too soon.
+    proc, st, last = _retry_tick(
+        proc, st, kill_at + 19 * 60, now_et=_at(_MON, 17, 35), started=started
+    )
+    assert started == []
+
+    # 21 minutes after the kill, the same ET day: the one retry.
+    proc, st, last = _retry_tick(
+        proc, st, kill_at + 21 * 60, now_et=_at(_MON, 17, 37), started=started
+    )
+    assert len(started) == 1 and proc is started[0]
+    assert last == _MON
+    assert json.loads(state.read_text())["retried_on"] == _MON.isoformat()
+
+
+def test_a_second_kill_is_not_retried(monkeypatch, tmp_path):
+    state = tmp_path / "eod_scheduler_state.json"
+    monkeypatch.setattr(start, "EOD_STATE_FILE", state)
+    monkeypatch.setattr(start, "STOP_GRACE_SECONDS", 0.01)
+    start._write_eod_last_run(_MON)
+    started: list[_FakePopen] = []
+    t0 = 1_000_000.0
+    first = _FakePopen(alive_after_sigterm=True)
+    kill_at = t0 + 61 * 60
+    proc, st, _ = _retry_tick(first, t0, kill_at, now_et=_at(_MON, 17, 16), started=started)
+    retry_at = kill_at + 21 * 60
+    proc, st, _ = _retry_tick(proc, st, retry_at, now_et=_at(_MON, 17, 37), started=started)
+    assert len(started) == 1
+
+    # The retry hangs too and is killed after the ceiling.
+    retry = started[0]
+    retry._alive_after_sigterm = True
+    second_kill_at = retry_at + 61 * 60
+    proc, st, _ = _retry_tick(proc, st, second_kill_at, now_et=_at(_MON, 18, 40), started=started)
+    assert retry.killed and proc is None
+
+    # Neither soon after, nor an hour later (still the same ET day): nothing more.
+    for later in (second_kill_at + 25 * 60, second_kill_at + 3 * 3600):
+        proc, st, _ = _retry_tick(proc, st, later, now_et=_at(_MON, 19, 30), started=started)
+    assert len(started) == 1
+
+
+def test_a_nonzero_exit_is_retried_and_a_clean_exit_is_not(monkeypatch, tmp_path):
+    state = tmp_path / "eod_scheduler_state.json"
+    monkeypatch.setattr(start, "EOD_STATE_FILE", state)
+    start._write_eod_last_run(_MON)
+    started: list[_FakePopen] = []
+    t0 = 1_000_000.0
+
+    proc, st, _ = _retry_tick(
+        _ExitedPopen(1), t0, t0 + 60, now_et=_at(_MON, 16, 20), started=started
+    )
+    assert proc is None and started == []
+    proc, st, _ = _retry_tick(
+        proc, st, t0 + 60 + 21 * 60, now_et=_at(_MON, 16, 42), started=started
+    )
+    assert len(started) == 1  # retried after the failure
+
+    started.clear()
+    start._write_eod_last_run(_MON)  # a fresh day's state: no failure on record
+    proc, st, _ = _retry_tick(
+        _ExitedPopen(0), t0, t0 + 60, now_et=_at(_MON, 16, 20), started=started
+    )
+    proc, st, _ = _retry_tick(proc, st, t0 + 3 * 3600, now_et=_at(_MON, 19, 0), started=started)
+    assert started == []  # it finished cleanly: nothing to retry
+
+
+def test_the_retry_does_not_cross_into_another_et_day(monkeypatch, tmp_path):
+    state = tmp_path / "eod_scheduler_state.json"
+    monkeypatch.setattr(start, "EOD_STATE_FILE", state)
+    start._write_eod_last_run(_MON)
+    started: list[_FakePopen] = []
+    t0 = 1_000_000.0
+    proc, st, _ = _retry_tick(
+        _ExitedPopen(1), t0, t0 + 60, now_et=_at(_MON, 23, 50), started=started
+    )
+    # The next ET day the normal schedule applies (it fires at its own time, not as a retry).
+    proc, st, last = start._eod_tick(
+        proc,
+        eod_start_time=st,
+        eod_last_run=_MON,
+        now_et=_at(_TUE, 9, 0),
+        now=t0 + 3 * 3600,
+        eod_hh=16,
+        eod_mm=15,
+        eod_timeout_minutes=60,
+        start_fn=lambda: started.append(_FakePopen()) or started[-1],
+    )
+    assert started == [] and last == _MON
+
+
+def test_an_old_state_file_without_retried_on_loads(monkeypatch, tmp_path):
+    state = tmp_path / "eod_scheduler_state.json"
+    state.write_text(json.dumps({"last_run": _MON.isoformat()}))
+    monkeypatch.setattr(start, "EOD_STATE_FILE", state)
+    assert start._read_eod_last_run() == _MON
+    assert start._read_eod_retry() == (None, None)
+    state.write_text("not json{")
+    assert start._read_eod_retry() == (None, None)

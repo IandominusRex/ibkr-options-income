@@ -7,9 +7,13 @@ as what it is. Shadow fills pay the cost standard on each leg (``menu.slippage_p
 measured crossing plus its margin, and ``menu.cost_per_contract``: commission plus exchange fee)
 so shadow P&L is not flattered by mid-price fills.
 
-An order this module could not see to the end — the socket dropped while working it, or the
-cancel was not confirmed — is reported with an ``UNRESOLVED`` reason: it may still be live at
-IBKR, so the service blocks entries and the next close waits until the broker shows it gone.
+An order this module could not see to the end — the socket dropped while working it, the cancel
+was not confirmed, or a refused ladder step left the order live while ib_async called it
+cancelled — is reported with an ``UNRESOLVED`` reason: it may still be live at IBKR, so the
+service blocks entries and the next close waits until the broker shows it gone. A not-completely-
+filled order is never reported cancelled on the library's word: ``src/ibkr/order_state.py::
+settle_terminal`` cancels what is working and asks the broker's open orders (audit 2026-12-15,
+S-1, A4-F01).
 The combo fill price's sign is not trusted (plan Task 11 Step 9 is still unverified): the
 magnitude is used, and a sign or a price outside the ladder is flagged for the operator.
 """
@@ -26,6 +30,7 @@ from typing import Any, Protocol
 
 from src.common.config import SpreadsCfg
 from src.common.schemas import ChainOption, SpreadCandidate, SpreadPosition, SpreadVerdict
+from src.ibkr.order_state import settle_terminal
 from src.spreads.manager import debit_to_close
 from src.spreads.menu import cost_per_contract, slippage_per_leg
 from src.spreads.orders import (
@@ -56,7 +61,9 @@ class FillResult:
     order_ref: str = ""
 
 
-UNRESOLVED = ("connection_lost", "cancel_unconfirmed")
+# ``modify_rejected_live``: a ladder step was refused, ib_async read the trade Cancelled, and the
+# broker still lists the order after a real cancel (the library said done, the broker says live).
+UNRESOLVED = ("connection_lost", "cancel_unconfirmed", "modify_rejected_live")
 
 
 @dataclass(frozen=True)
@@ -79,6 +86,9 @@ class _Watch:
     reported: int
     reported_avg: float | None  # magnitude, per share
     since: datetime
+    # The broker held the order though the library called it done: ib_async's "done" is not the
+    # end of this watch, only a fill (or the day) is.
+    broker_live: bool = False
 
 
 def open_ref(cfg: SpreadsCfg, spread_id: str) -> str:
@@ -126,6 +136,7 @@ class SpreadExecutor:
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         poll_seconds: float = 0.25,
         commission_wait_seconds: float = 2.0,
+        cancel_wait_seconds: float = 5.0,
     ) -> None:
         self.ib = ib
         self.broker = broker
@@ -133,6 +144,7 @@ class SpreadExecutor:
         self.now = now
         self.poll = poll_seconds
         self.commission_wait = commission_wait_seconds
+        self.cancel_wait = cancel_wait_seconds
         self._watch: dict[str, _Watch] = {}  # order_ref -> an order that may still fill
 
     def late_fills(self) -> list[LateFill]:
@@ -147,6 +159,8 @@ class SpreadExecutor:
             st = w.trade.orderStatus
             filled = int(getattr(st, "filled", 0) or 0)
             done = bool(w.trade.isDone())
+            if done and w.broker_live and str(getattr(st, "status", "")) != "Filled":
+                done = False  # a refused re-price reads Cancelled while the order is live
             extra = filled - w.reported
             price: float | None = None
             if extra > 0:
@@ -323,10 +337,17 @@ class SpreadExecutor:
                     trade = self.ib.placeOrder(bag, order)
                 if await self._wait_done(trade, per_step):
                     break
-            if not trade.isDone():
-                self.ib.cancelOrder(order)
-                if not await self._wait_done(trade, 5.0):
-                    unresolved = "cancel_unconfirmed"
+            if int(trade.orderStatus.filled or 0) < int(getattr(order, "totalQuantity", 0) or 0):
+                # Not completely filled and no longer working as far as the library knows. That is
+                # not proof: a refused ladder step also reads Cancelled while the order is live
+                # (A4-F01). Cancel what is working and ask the broker's open orders.
+                library_done = bool(trade.isDone())
+                settled = await settle_terminal(
+                    self.ib, trade, cancel_wait_s=self.cancel_wait, poll_s=self.poll
+                )
+                if not settled.confirmed_done:
+                    unresolved = "modify_rejected_live" if library_done else "cancel_unconfirmed"
+                    log.warning("spreads order %s: %s", ref, settled.detail)
         except (ConnectionError, OSError):
             log.exception("spreads order %s: connection lost while working it", ref)
             unresolved = "connection_lost"
@@ -337,7 +358,11 @@ class SpreadExecutor:
         commission = await self._commission(trade, filled)
         if unresolved is not None:
             self._watch[ref] = _Watch(
-                trade, filled, abs(avg) if avg is not None else None, self.now()
+                trade,
+                filled,
+                abs(avg) if avg is not None else None,
+                self.now(),
+                broker_live=unresolved == "modify_rejected_live",
             )
         log.info("spreads order %s: filled %d @ %s (%s)", ref, filled, avg, unresolved or "done")
         return filled, avg, commission, perm, oid, unresolved

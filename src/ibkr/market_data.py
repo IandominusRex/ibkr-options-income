@@ -28,6 +28,8 @@ from src.common.logging import get_logger
 from src.common.market_hours import today_et
 from src.common.schemas import OptionQuote, OptionRight, PositionSnapshot
 from src.ibkr.contracts import (
+    REQUEST_TIMEOUT_SECONDS,
+    bounded,
     build_option,
     qualify_options,
     qualify_options_async,
@@ -266,6 +268,7 @@ def _enrich_greeks_yf(symbol: str, spot: float, quotes: list[OptionQuote]) -> No
                 q.delta = round(delta, 4)
                 if q.iv is None:
                     q.iv = round(iv, 6)
+                    q.iv_source = "yahoo"  # only where Yahoo supplied the IV (audit A1-F02)
                 # Compute remaining greeks via Black‑Scholes if missing.
                 if q.gamma is None:
                     gamma = bs_gamma(spot, q.strike, q.dte, iv, right_key)
@@ -1082,7 +1085,13 @@ async def get_option_chain_quotes_async(ib: IB, symbol: str) -> list[OptionQuote
     spot = await _resolve_spot_async(ib, stock, symbol)
     log.info("get_option_chain_quotes_async: symbol=%s spot=%.2f", symbol, spot)
 
-    chains = await ib.reqSecDefOptParamsAsync(stock.symbol, "", stock.secType, stock.conId)
+    chains = await bounded(
+        ib.reqSecDefOptParamsAsync(stock.symbol, "", stock.secType, stock.conId),
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        what=f"{symbol} option chain parameters",
+    )
+    if chains is None:  # no answer in time: the symbol is skipped this pass, like an empty chain
+        return []
     store = contract_cache.get_contract_cache()
     if store is not None:
         try:
@@ -1201,8 +1210,12 @@ async def get_roll_chain_quotes_async(
     md = get_config().market_data
     symbol = pos.underlying or pos.symbol
     stock = await qualify_stock_async(ib, symbol)
-    chains = await ib.reqSecDefOptParamsAsync(stock.symbol, "", stock.secType, stock.conId)
-    chain = _select_chain(chains, symbol)
+    chains = await bounded(
+        ib.reqSecDefOptParamsAsync(stock.symbol, "", stock.secType, stock.conId),
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        what=f"{symbol} option chain parameters (roll fetch)",
+    )
+    chain = _select_chain(chains, symbol) if chains is not None else None
     if chain is None:
         log.warning("roll fetch: no option chain params for %s", symbol)
         return []

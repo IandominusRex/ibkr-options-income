@@ -301,14 +301,16 @@ class _Harness:
     def texts(self) -> list[str]:
         return [str(m["text"]) for m in self.messages]
 
-    def seed_zero_cuts(self, n: int) -> None:
-        """n earlier applied cuts-to-zero today (the breaker counts these)."""
+    def seed_zero_cuts(self, n: int, underlyings: list[str] | None = None) -> None:
+        """n earlier applied cuts-to-zero today (the breaker counts these by name: one distinct
+        name each unless *underlyings* says which name each strike is on)."""
+        names = underlyings or [f"ZN{i}" for i in range(n)]
         with self.db() as s:
             for i in range(n):
                 s.add(
                     SizingActionRow(
                         candidate_id=f"zeroed-{i}",
-                        underlying="TQQQ",
+                        underlying=names[i],
                         strategy="cash_secured_put",
                         right="P",
                         strike=60.0,
@@ -324,14 +326,18 @@ class _Harness:
                     )
                 )
 
-    def seed_reviewed(self, n: int) -> None:
-        """n auto CSPs Claude has already reviewed today (the breaker's denominator)."""
+    def seed_reviewed(self, n: int, *, legacy: bool = False) -> None:
+        """n names Claude has already reviewed today (the breaker's denominator). *legacy* writes
+        the state the pre-2026-12-16 code saved: candidate ids only, no names."""
         from src.storage.system_settings import set_setting
 
-        set_setting(
-            "claude_cut_state",
-            json.dumps({"day": today_et().isoformat(), "reviewed": [f"rev-{i}" for i in range(n)]}),
-        )
+        state: dict[str, object] = {
+            "day": today_et().isoformat(),
+            "reviewed": [f"rev-{i}" for i in range(n)],
+        }
+        if not legacy:
+            state["reviewed_names"] = [f"RN{i}" for i in range(n)]
+        set_setting("claude_cut_state", json.dumps(state))
 
 
 @pytest.fixture()
@@ -522,6 +528,41 @@ async def test_breaker_ignores_further_cuts_and_alerts_once(h) -> None:
         if "further cuts today are recorded but not applied" in t.replace("\\", "")
     ]
     assert len(alerts) == 1  # no second alert the same day
+
+
+async def test_three_strikes_of_one_name_are_one_zeroed_name(h) -> None:
+    """A6-F01 / R-6: one name re-proposed at three strikes is one decision, not three."""
+    h.seed_zero_cuts(4, ["TQQQ"] * 4)  # four strikes of one name, all zeroed: one name
+    h.seed_reviewed(6)
+    cand = _csp("c9", "SOXL", contracts=3)
+    await h.queue([cand], [_review("c9", 0)])  # a second NAME: one other zeroed, no breaker
+    assert h.orders() == [] and h.actions("claude_cut_unapplied") == []
+    (row,) = [r for r in h.actions("claude_cut") if r.candidate_id == "c9"]
+    assert row.sent_contracts == 0
+
+
+async def test_an_old_format_state_without_names_still_loads(h) -> None:
+    """A state saved by the previous code the same day (ids only) loads: its ids stand in as
+    names, so the breaker counts what it can and never raises."""
+    h.seed_zero_cuts(4)
+    h.seed_reviewed(6, legacy=True)
+    day = sender._load_cut_day()
+    assert day is not None
+    assert len(day.reviewed_names) == 6 and len(day.zeroed_by_name) == 4
+    await h.queue([_csp("c7", "AMD", contracts=5)], [_review("c7", 0)])
+    (order,) = h.orders()
+    assert order.snapshot["contracts"] == 5  # 4 of 6 names zeroed: the breaker still holds
+
+
+async def test_a_stale_state_from_another_day_resets(h) -> None:
+    from src.storage.system_settings import set_setting
+
+    set_setting(
+        "claude_cut_state",
+        json.dumps({"day": "2000-01-01", "reviewed": ["x"], "reviewed_names": ["X"]}),
+    )
+    day = sender._load_cut_day()
+    assert day is not None and day.reviewed_names == set() and day.reviewed == set()
 
 
 async def test_a_zero_cut_already_counted_is_not_blocked_by_itself(h) -> None:

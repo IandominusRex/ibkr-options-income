@@ -658,3 +658,223 @@ def test_a_trip_is_not_a_halt(tmp_path, monkeypatch) -> None:
     assert slow_breaker.is_tripped()
     assert is_halted() is False
     assert evaluate_breakers([], net_liquidation=900_000.0) is None
+
+
+# --------------------------------------------------------------------------- #
+# Audit 2026-12-15, Task 7 — the daily leg counts realised closes (A4-F02, O2-F04)
+# --------------------------------------------------------------------------- #
+
+
+def _put_snapshot(position: float, mark: float, unrealized: float):
+    from datetime import date, timedelta
+
+    from src.common.schemas import OptionRight, PositionSnapshot
+
+    return PositionSnapshot(
+        symbol="AAPL  260117P00185000",
+        sec_type="OPT",
+        position=position,
+        avg_cost=100.0,
+        market_price=mark,
+        unrealized_pnl=unrealized,
+        right=OptionRight.PUT,
+        strike=185.0,
+        expiry=date.today() + timedelta(days=30),
+        underlying="AAPL",
+    )
+
+
+def _seed_short_sale(qty: float = 2.0, price: float = 1.0) -> str:
+    """The system's own sale of the AAPL 185 put: its candidate row and SELL fill."""
+    from datetime import date, timedelta
+
+    from src.storage.db import session_scope
+    from src.storage.models import CandidateRow
+
+    cid = "cand-aapl-185p"
+    with session_scope() as s:
+        s.add(
+            CandidateRow(
+                candidate_id=cid,
+                run_id="r1",
+                strategy="csp",
+                underlying="AAPL",
+                right="P",
+                strike=185.0,
+                expiry=date.today() + timedelta(days=30),
+                payload={},
+            )
+        )
+        s.add(
+            FillRow(
+                order_id=1,
+                candidate_id=cid,
+                action="SELL",
+                filled_qty=qty,
+                avg_price=price,
+            )
+        )
+    return cid
+
+
+def _buy_back(cid: str, qty: float, price: float) -> None:
+    """A buy-to-close fill the way ``close_short_position`` files it: under the short's id."""
+    from datetime import UTC, datetime
+
+    from src.storage.db import session_scope
+
+    with session_scope() as s:
+        s.add(
+            FillRow(
+                order_id=2,
+                candidate_id=cid,
+                action="BUY",
+                filled_qty=qty,
+                avg_price=price,
+                filled_at=datetime.now(UTC),
+            )
+        )
+
+
+def _baseline_of(*positions, days_ago: int = 1) -> None:
+    from datetime import date, timedelta
+
+    from src.storage.positions import save_position_snapshot
+
+    save_position_snapshot(date.today() - timedelta(days=days_ago), list(positions))
+
+
+async def test_a_close_filed_under_the_open_shorts_id_is_counted(tmp_path, monkeypatch) -> None:
+    """The production path: ``close_short_position`` files its BUY under the short's candidate id,
+    keeping the synthetic ``close:`` id only on the OrderRow, so a ``close:`` filter sees nothing."""
+    from datetime import date, timedelta
+
+    from src.common.schemas import CloseReason
+    from src.execution.circuit_breakers import _closing_fills_today
+    from src.execution.position_manager import close_short_position
+    from tests.test_position_manager import _make_close_ib, _make_pos, _mock_cfg
+
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch)
+    _seed_short_sale()
+    ib = _make_close_ib(filled=True, fill_qty=2.0, avg_price=0.40)
+
+    result = await close_short_position(
+        ib, _make_pos(), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+
+    assert result.status == "filled"
+    key = ("AAPL", date.today() + timedelta(days=30), 185.0, "P")
+    assert _closing_fills_today() == {key: (2.0, pytest.approx(0.40))}
+
+
+def test_a_hand_opened_shorts_close_is_counted_by_its_synthetic_id(tmp_path, monkeypatch) -> None:
+    """A short the system never sold has no candidate: its close keeps the ``close:`` id on the fill."""
+    from datetime import UTC, datetime, timedelta
+
+    from src.execution.circuit_breakers import _closing_fills_today
+    from src.execution.position_manager import close_candidate_id
+    from src.storage.db import session_scope
+
+    _db_setup(tmp_path, monkeypatch)
+    pos = _put_snapshot(-2, 1.0, 0.0)
+    with session_scope() as s:
+        s.add(
+            FillRow(
+                order_id=3,
+                candidate_id=close_candidate_id(pos),
+                action="BUY",
+                filled_qty=2.0,
+                avg_price=0.5,
+                filled_at=datetime.now(UTC) - timedelta(minutes=1),
+            )
+        )
+    assert _closing_fills_today() == {("AAPL", pos.expiry, 185.0, "P"): (2.0, pytest.approx(0.5))}
+
+
+def test_a_full_close_loss_reaches_the_daily_leg(tmp_path, monkeypatch) -> None:
+    from src.execution.circuit_breakers import _mark_delta
+
+    _db_setup(tmp_path, monkeypatch)
+    cid = _seed_short_sale(qty=2.0)
+    _baseline_of(_put_snapshot(-2, 1.00, 0.0))
+    _buy_back(cid, 2.0, 3.00)  # bought back $2.00 over the baseline mark, two contracts
+    assert _mark_delta([]) == pytest.approx(-400.0)
+
+
+def test_a_partial_close_splits_like_for_like_and_realised(tmp_path, monkeypatch) -> None:
+    """4 short at a 1.00 mark; 1 bought back at 2.50; 3 left, now marked 2.00."""
+    from src.execution.circuit_breakers import _mark_delta
+
+    _db_setup(tmp_path, monkeypatch)
+    cid = _seed_short_sale(qty=4.0)
+    _baseline_of(_put_snapshot(-4, 1.00, 0.0))
+    _buy_back(cid, 1.0, 2.50)
+    remaining = _put_snapshot(-3, 2.00, -300.0)  # (1.00 - 2.00) x 3 x 100
+    # realised (2.50 - 1.00) x 1 x 100 = -150, unrealised (2.00 - 1.00) x 3 x 100 = -300
+    assert _mark_delta([remaining]) == pytest.approx(-450.0)
+
+
+def test_a_partial_close_does_not_scale_a_baseline_gain_into_the_remainder(
+    tmp_path, monkeypatch
+) -> None:
+    """A baseline already up $400 on 4 contracts: 1 closed at the baseline mark, the 3 left still
+    carry $300 of that gain, so nothing changed today and the delta is zero."""
+    from src.execution.circuit_breakers import _mark_delta
+
+    _db_setup(tmp_path, monkeypatch)
+    cid = _seed_short_sale(qty=4.0, price=2.0)
+    _baseline_of(_put_snapshot(-4, 1.00, 400.0))
+    _buy_back(cid, 1.0, 1.00)
+    assert _mark_delta([_put_snapshot(-3, 1.00, 300.0)]) == pytest.approx(0.0)
+
+
+def test_a_fully_closed_short_is_not_double_counted_when_it_is_still_listed(
+    tmp_path, monkeypatch
+) -> None:
+    """A stale position list that still shows the closed short: the realised part counts once."""
+    from src.execution.circuit_breakers import _mark_delta
+
+    _db_setup(tmp_path, monkeypatch)
+    cid = _seed_short_sale(qty=2.0)
+    _baseline_of(_put_snapshot(-2, 1.00, 0.0))
+    _buy_back(cid, 2.0, 3.00)
+    assert _mark_delta([_put_snapshot(-2, 3.00, -400.0)]) == pytest.approx(-400.0)
+
+
+def _only_baseline(when, positions) -> None:
+    """Replace every stored snapshot with one taken on *when*."""
+    from src.storage.db import session_scope
+    from src.storage.models import PositionSnapshotRow
+    from src.storage.positions import save_position_snapshot
+
+    with session_scope() as s:
+        s.query(PositionSnapshotRow).delete()
+    save_position_snapshot(when, positions)
+
+
+def test_the_halt_text_names_a_stale_base_date(tmp_path, monkeypatch) -> None:
+    """After a missed EOD the 'daily' leg measures from an older snapshot: the reason says which."""
+    from datetime import date, timedelta
+
+    from src.execution.circuit_breakers import evaluate_breakers
+
+    today = _wheel_loss_today(tmp_path, monkeypatch, -16_000.0, None)
+    old = date.today() - timedelta(days=9)
+    _only_baseline(old, [today[0].model_copy(update={"unrealized_pnl": 0.0})])
+    reason = evaluate_breakers(today, net_liquidation=300_000.0)
+    assert reason is not None and old.isoformat() in reason
+
+
+def test_the_halt_text_is_unchanged_for_the_previous_sessions_baseline(
+    tmp_path, monkeypatch
+) -> None:
+    from src.common.market_hours import previous_session, today_et
+    from src.execution.circuit_breakers import evaluate_breakers
+
+    today = _wheel_loss_today(tmp_path, monkeypatch, -16_000.0, None)
+    _only_baseline(
+        previous_session(today_et()), [today[0].model_copy(update={"unrealized_pnl": 0.0})]
+    )
+    reason = evaluate_breakers(today, net_liquidation=300_000.0)
+    assert reason == "Daily mark-to-market loss $16,000 (wheel -$16,000, spreads $0, hedge $0)"

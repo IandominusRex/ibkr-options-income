@@ -7,6 +7,7 @@ never needs to know the raw ib_async constructor signatures.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable
 from datetime import date
 from typing import Any, Final, cast
 
@@ -18,6 +19,40 @@ from src.common.logging import get_logger
 from src.ibkr.contract_cache import ContractCache, Key, confirmed_missing, contract_key
 
 log = get_logger(__name__)
+
+# Bounds one request to the Gateway. ib_async's ``RequestTimeout`` does not apply to the
+# ``*Async`` calls, so a Gateway that stays connected and never answers would park the awaiting
+# cycle forever (the 2026-12-12 intraday stall, audit O4-F05). Module constants, not config:
+# they bound a call, they size nothing.
+QUALIFY_TIMEOUT_SECONDS: Final = 20.0
+REQUEST_TIMEOUT_SECONDS: Final = 20.0
+
+
+async def bounded[T](awaitable: Awaitable[T], *, timeout: float, what: str) -> T | None:
+    """Await *awaitable* for at most *timeout* seconds. A request that is still out then is
+    cancelled, a warning names *what* and the result is ``None``: the caller takes the path it
+    already takes for an empty answer (skip, refuse, fail the item), never one that goes on
+    without the answer. Any other error propagates as before."""
+    try:
+        return await asyncio.wait_for(awaitable, timeout=timeout)
+    except TimeoutError:
+        log.warning("%s: no answer from IBKR within %.0fs", what, timeout)
+        return None
+
+
+async def qualify_one_async(ib: Any, contract: Any, *, timeout: float | None = None) -> Any | None:
+    """``qualifyContractsAsync(contract)`` bounded by *timeout* (default
+    ``QUALIFY_TIMEOUT_SECONDS``). Returns the qualified contract (the argument itself, filled in
+    place) or ``None`` when IBKR answered with nothing, or did not answer in time. The caller still
+    checks ``conId`` where it did before; a ``None`` must lead to no order."""
+    wait = QUALIFY_TIMEOUT_SECONDS if timeout is None else timeout
+    result = await bounded(
+        ib.qualifyContractsAsync(contract),
+        timeout=wait,
+        what=f"qualify {getattr(contract, 'symbol', contract)!s}",
+    )
+    items = result if isinstance(result, list) else [result]
+    return items[0] if items and items[0] is not None else None
 
 
 def build_stock(symbol: str) -> Stock:
@@ -53,12 +88,11 @@ def qualify_options(ib: IB, contracts: list[Option]) -> list[Option]:
     return ok
 
 
-async def qualify_stock_async(ib: IB, symbol: str) -> Stock:
-    """Async variant of qualify_stock — runs on the ib_async loop thread."""
+async def qualify_stock_async(ib: IB, symbol: str, *, timeout: float | None = None) -> Stock:
+    """Async variant of qualify_stock — runs on the ib_async loop thread. Bounded: an IBKR that
+    never answers raises the same ``ValueError`` as one that has no such contract."""
     contract = build_stock(symbol)
-    result = await ib.qualifyContractsAsync(contract)
-    qualified = result if isinstance(result, list) else [result]
-    first = qualified[0] if qualified else None
+    first = await qualify_one_async(ib, contract, timeout=timeout)
     if first is None or not getattr(first, "conId", None):
         raise ValueError(f"Could not qualify stock contract for {symbol!r}")
     return cast(Stock, first)

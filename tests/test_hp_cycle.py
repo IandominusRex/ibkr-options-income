@@ -643,9 +643,11 @@ def test_the_intraday_loop_runs_hp_after_the_bridge_on_the_scan_flag() -> None:
 
     text = Path("src/notify/approval_service.py").read_text()
     loop = text[text.index("async def _intraday_scan_loop") :]
-    bridge = loop.index("await run_hedge_cycle(")
-    hp_call = loop.index("await run_hp_cycle(")
+    # Each cycle step runs inside ``_run_step`` (audit 2026-12-15 Task 15): never cancelled for HP.
+    bridge = loop.index("run_hedge_cycle(scan_running")
+    hp_call = loop.index("run_hp_cycle(scan_running")
     triggers = loop.index("src.storage.mastermind_triggers import detect")
     assert bridge < hp_call < triggers
     assert 'scan_running=bool(bot_data.get("scan_running"))' in loop[hp_call : hp_call + 120]
-    assert "HP cycle failed" in loop[hp_call : hp_call + 300]
+    assert "cancellable=False" in loop[hp_call : hp_call + 200]
+    assert "HP cycle failed" in loop[hp_call : hp_call + 500]

@@ -140,6 +140,7 @@ def eod_env(db, monkeypatch):
     # backup_database resolves its own DB path from get_config() rather than the patched
     # engine above — left unpatched it would back up the real on-disk system of record.
     monkeypatch.setattr("src.storage.maintenance.backup_database", lambda *a, **k: None)
+    monkeypatch.setattr("src.storage.maintenance.backup_all_stores", lambda *a, **k: [])
     return eod_report
 
 
@@ -228,3 +229,62 @@ def test_eod_swallows_a_flex_pull_failure(db, eod_env, caplog) -> None:
         await_eod_run(eod_env)  # must not raise
 
     assert "trade-ledger Flex pull failed" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Task 25 (audit O2-F01, A6-F02): the sessions a killed or skipped EOD missed get their decision
+# episodes recorded by the next run, and the EOD message names them.
+# ---------------------------------------------------------------------------
+
+
+def _complete_on(stamp: str) -> None:
+    from src.storage.system_settings import EOD_COMPLETED_KEY, set_setting
+
+    set_setting(EOD_COMPLETED_KEY, stamp)
+
+
+def test_missed_sessions_get_their_episodes_recorded(db, eod_env, monkeypatch) -> None:
+    monkeypatch.setattr(eod_env, "_today_et", lambda: date(2026, 12, 14))  # a Monday
+    _complete_on("2026-12-09T21:16:00+00:00")  # Wednesday's run was the last to finish
+    with patch("src.orchestrator.eod_report.record_episodes") as record:
+        await_eod_run(eod_env)
+
+    # Thursday and Friday were missed (the weekend is not), then today.
+    assert [c.args[0] for c in record.call_args_list] == [
+        date(2026, 12, 10),
+        date(2026, 12, 11),
+        date(2026, 12, 14),
+    ]
+
+
+def test_a_failed_catch_up_day_does_not_stop_the_rest(db, eod_env, monkeypatch) -> None:
+    monkeypatch.setattr(eod_env, "_today_et", lambda: date(2026, 12, 14))
+    _complete_on("2026-12-09T21:16:00+00:00")
+    with patch(
+        "src.orchestrator.eod_report.record_episodes",
+        side_effect=[RuntimeError("boom"), 0, 0],
+    ) as record:
+        await_eod_run(eod_env)
+    assert record.call_count == 3
+
+
+def test_the_eod_message_names_the_missed_sessions(db, eod_env, monkeypatch) -> None:
+    monkeypatch.setattr(eod_env, "_today_et", lambda: date(2026, 12, 14))
+    _complete_on("2026-12-09T21:16:00+00:00")
+    with patch("src.orchestrator.eod_report.record_episodes"):
+        await_eod_run(eod_env)
+
+    gate_lines = eod_env._send_eod_telegram.call_args.args[2]
+    line = next(x for x in gate_lines if "Missed session" in x)
+    assert "Thu 10 Dec" in line and "Fri 11 Dec" in line
+    assert "not reconstructed" in line
+
+
+def test_a_clean_run_adds_no_missed_line(db, eod_env, monkeypatch) -> None:
+    monkeypatch.setattr(eod_env, "_today_et", lambda: date(2026, 12, 14))
+    _complete_on("2026-12-11T21:16:00+00:00")  # Friday finished: the weekend is no miss
+    with patch("src.orchestrator.eod_report.record_episodes") as record:
+        await_eod_run(eod_env)
+    assert [c.args[0] for c in record.call_args_list] == [date(2026, 12, 14)]
+    gate_lines = eod_env._send_eod_telegram.call_args.args[2]
+    assert not any("Missed session" in x for x in gate_lines)

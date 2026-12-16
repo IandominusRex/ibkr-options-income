@@ -37,8 +37,30 @@ def get_iv_stats(symbol: str, quotes: list[OptionQuote] | None = None) -> IVStat
     # Prefer the LIVE ATM IV (from the chain) over the last stored daily observation so the
     # rank reflects current conditions intraday, not yesterday's close. Falls back to the
     # stored value when no chain is supplied (e.g. analytics-only callers).
+    # Two guards keep it comparable with the stored series (audit A1-F02, ruling R-9): only IBKR's
+    # own IVs enter it (`_atm_iv_at_30d` skips Yahoo's), and a value above `iv.live_band_ratio`
+    # times the last stored IV is not used. The band is ONE-SIDED (operator ruling 2026-12-16,
+    # Section K review): a live IV far below the stored one is a real IV crush, and falling back
+    # to the older, higher value would raise the rank and the IV/RV ratio the entry floors read.
+    # A wrong low reading can only make those floors stricter. An absent key means no band. The
+    # stored value is always there to compare against (an empty history returned above), unless it
+    # is not positive, where no ratio is meaningful and the band is skipped.
+    iv_cfg = get_config().risk.get("iv", {})
     live_iv = _atm_iv_at_30d(quotes) if quotes else None
-    current_iv = live_iv if live_iv is not None else history[0]
+    band = iv_cfg.get("live_band_ratio")
+    stored_iv = history[0]
+    if live_iv is not None and band and float(band) > 1.0 and stored_iv > 0:
+        ratio = float(band)
+        if live_iv > stored_iv * ratio:
+            log.warning(
+                "iv: %s live ATM IV %.4f is above x%.2f of the stored %.4f; using the stored IV",
+                symbol,
+                live_iv,
+                ratio,
+                stored_iv,
+            )
+            live_iv = None
+    current_iv = live_iv if live_iv is not None else stored_iv
 
     sorted_hist = sorted(history)
     min_iv = sorted_hist[0]
@@ -62,7 +84,6 @@ def get_iv_stats(symbol: str, quotes: list[OptionQuote] | None = None) -> IVStat
     current_iv_pct = round(current_iv * 100, 4)
     vrp = round(current_iv_pct - hv_30, 4) if hv_30 is not None else None
 
-    iv_cfg = get_config().risk.get("iv", {})
     rv_window = int(iv_cfg.get("realized_vol_window", 20))
     realized_vol = compute_realized_vol(symbol, rv_window)
     iv_rv_ratio = (
@@ -228,7 +249,8 @@ def _atm_iv_at_30d(quotes: list[OptionQuote]) -> float | None:
 
     by_dte: dict[int, list[tuple[float, float]]] = defaultdict(list)
     for q in quotes:
-        if q.dte > 0 and q.iv is not None and q.iv > 0:
+        # A Yahoo IV is a different measurement from the IBKR series IV rank is read against.
+        if q.dte > 0 and q.iv is not None and q.iv > 0 and q.iv_source != "yahoo":
             by_dte[q.dte].append((abs(q.strike - spot), q.iv))
 
     atm_by_dte: dict[int, float] = {}

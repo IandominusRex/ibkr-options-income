@@ -66,7 +66,9 @@ from src.regime.refresh import refresh_regime_cached
 from src.storage import plan_caps
 from src.storage.db import session_scope
 from src.storage.models import ApprovalRow, CandidateRow, OrderRow
+from src.storage.orders import working_short_call_contracts, working_stock_sell_shares
 from src.storage.system_settings import (
+    HaltNotStored,
     get_halt_source,
     get_setting,
     is_halted,
@@ -525,6 +527,93 @@ def _is_roll_order() -> ColumnElement[bool]:
     return func.json_extract(OrderRow.snapshot, "$.strategy") == Strategy.ROLL.value
 
 
+def _aware(dt: datetime) -> datetime:
+    """SQLite strips tzinfo on read-back; treat a stored datetime as UTC."""
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def _earnings_for_queue(
+    now: datetime, *, rolls_only: bool, defer_all: bool
+) -> dict[str, date | None]:
+    """The fresh next-earnings date of every name the pass is about to re-validate.
+
+    ``get_fundamental_stats`` opens its own sessions (and may fetch over the network), so it is
+    read here, before the pass's write session opens, never inside it (audit A3-F04: a second
+    session's write waits out SQLite's 30 s busy timeout on the first's lock, on the event
+    loop). Only orders the pass will actually re-validate are looked at: a missing or expired
+    approval is cancelled, and every order is deferred outside regular trading hours.
+    """
+    if defer_all:
+        return {}
+    with session_scope() as s:
+        q = s.query(OrderRow).filter(OrderRow.state == OrderState.QUEUED)
+        if rolls_only:
+            q = q.filter(_is_roll_order())
+        names: set[str] = set()
+        for order_row in q.all():
+            approval = s.get(ApprovalRow, order_row.approval_id)
+            if approval is None or not approval.expires_at or _aware(approval.expires_at) < now:
+                continue
+            candidate = _load_candidate(s, order_row)
+            if candidate is not None:
+                names.add(candidate.underlying)
+    return {name: get_fundamental_stats(name).next_earnings for name in sorted(names)}
+
+
+async def run_breaker_check(
+    ib: IB,
+    bot: Bot,
+    chat_id: str,
+    *,
+    account: AccountSnapshot | None = None,
+    positions: list[PositionSnapshot] | None = None,
+) -> str | None:
+    """Evaluate the daily-loss and drawdown legs; trip the kill switch and say so on a breach.
+
+    Returns the breach reason (the halt is set and the operator told), or None. Called by every
+    order-processing pass **and once per intraday cycle** (audit A4-F06 / A3-F13): the legs used
+    to run only when an order was queued, so a breach on a quiet day raised no halt and no alert
+    until something happened to be queued. *account* and *positions* are passed by a caller that
+    has already fetched them (the order pass); otherwise they are read here from *ib*. Raises
+    when the fetch fails: a caller that must go on catches it.
+    """
+    if account is None or positions is None:
+        managed = ib.managedAccounts()
+        acct = get_config().secrets.ibkr_account or (managed[0] if managed else "")
+        account = await get_account_snapshot_async(ib, acct)
+        positions = get_positions(ib)
+    reason = evaluate_breakers(positions, account.net_liquidation)
+    if reason is None:
+        return None
+    stored = True
+    try:
+        set_halted(True, reason, source="breaker")
+    except HaltNotStored:
+        # The breach stands and this pass still stops (the caller returns on a reason), but the
+        # halt is not in the store: the next poll re-measures and tries again. Say so loudly.
+        stored = False
+        log.critical("Circuit breaker tripped — %s — but the halt was NOT stored.", reason)
+    else:
+        log.critical("Circuit breaker tripped — %s. Execution halted.", reason)
+    from src.notify.formatters import format_breaker_halt
+
+    text = format_breaker_halt(reason)
+    if not stored:
+        text += (
+            "\n\n⚠️ The halt was NOT stored (the database write failed): other processes are not "
+            "halted. It is retried on the next poll; send /halt to be sure."
+        )
+    # The main chat, and the scan thread where every skipped cycle now shows (2026-10-12:
+    # the main-chat alert alone was missed and the scans stopped for the session).
+    scan_thread = get_config().secrets.telegram_thread_scan
+    for thread in [None, *([int(scan_thread)] if scan_thread else [])]:
+        try:
+            await bot.send_message(chat_id=chat_id, message_thread_id=thread, text=text)
+        except Exception:
+            log.exception("Failed to send circuit-breaker halt notification")
+    return reason
+
+
 async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
     """Pick up QUEUED orders, TTL-expire stale ones, re-validate, and execute.
 
@@ -586,8 +675,13 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
     # ------------------------------------------------------------------ #
     with session_scope() as _s:
         cap_remaining = remaining_entry_allowance(_s)
-    # Already halted (rolls-only pass): the breaker has nothing left to trip.
-    reason = None if rolls_only else evaluate_breakers(positions, account_snap.net_liquidation)
+    # Already halted (rolls-only pass): the breaker has nothing left to trip. A trip sets the
+    # halt and tells the operator inside `run_breaker_check` (the intraday loop calls it too).
+    reason = (
+        None
+        if rolls_only
+        else await run_breaker_check(ib, bot, chat_id, account=account_snap, positions=positions)
+    )
     # The slow drawdown breaker (Task 22) is not a halt: a trip shrinks the CSP budget and stops
     # the spreads book, and this pass goes on. It notifies once, on the call that trips it.
     slow_notice = evaluate_slow_breaker(account_snap.net_liquidation)
@@ -611,19 +705,6 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
             except Exception:
                 log.exception("Failed to send the slow-breaker notification")
     if reason is not None:
-        set_halted(True, reason, source="breaker")
-        log.critical("Circuit breaker tripped — %s. Execution halted.", reason)
-        from src.notify.formatters import format_breaker_halt
-
-        text = format_breaker_halt(reason)
-        # The main chat, and the scan thread where every skipped cycle now shows (2026-10-12:
-        # the main-chat alert alone was missed and the scans stopped for the session).
-        scan_thread = cfg.secrets.telegram_thread_scan
-        for thread in [None, *([int(scan_thread)] if scan_thread else [])]:
-            try:
-                await bot.send_message(chat_id=chat_id, message_thread_id=thread, text=text)
-            except Exception:
-                log.exception("Failed to send circuit-breaker halt notification")
         return
 
     # The send-time sizing context is built here, before the write session below opens (like the
@@ -660,6 +741,14 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
     # Phase 1: synchronous classification                                  #
     # ------------------------------------------------------------------ #
     to_execute: list[tuple[int, TradeCandidate]] = []
+    # Outcome records for the claude-memory ledger: each opens its own session, so they are
+    # collected here and written after the write session below has closed (audit A3-F04).
+    outcomes: list[tuple[str, str]] = []
+    earnings_by_name = _earnings_for_queue(
+        now,
+        rolls_only=rolls_only,
+        defer_all=bool(cfg.execution.transmit_only_in_rth and not is_rth()),
+    )
     # Notifications to send in Phase 2 (can't await inside the session block).
     notify_msgs: list[str] = []
     # Thread-58 failure notifications: (order_id, candidate, reason).
@@ -674,10 +763,6 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
             return
 
         log.info("Processing %d QUEUED order(s)", len(queued))
-
-        # SQLite strips tzinfo on read-back; treat stored datetimes as UTC.
-        def _aware(dt: datetime) -> datetime:
-            return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
         # First pass: expire/defer/load. Survivors go to a batch re-validation so the
         # cumulative budgets (per-ticker / sector / CSP collateral / buying power) are
@@ -712,7 +797,7 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
                 approval.status = ApprovalStatus.EXPIRED
                 order_row.state = OrderState.CANCELLED
                 order_row.detail = "TTL expired"
-                record_outcome(order_row.candidate_id, EXPIRED)
+                outcomes.append((order_row.candidate_id, EXPIRED))
                 tc: TradeCandidate | None = None
                 if order_row.snapshot:
                     try:
@@ -749,7 +834,12 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
             # date. `get_fundamental_stats` is TTL-cached with an earnings-aware window (1
             # day when a known date is within ±2 weeks, else 30), so this is a cheap DB read
             # in the common case, not a fresh network call on every ~30s poll.
-            fresh_earnings = get_fundamental_stats(candidate.underlying).next_earnings
+            if candidate.underlying not in earnings_by_name:
+                # Queued after the earnings were read: left QUEUED for the next poll (reading
+                # them now would open a second session inside this write session).
+                log.debug("order_id=%s queued after the earnings read — next poll", order_row.id)
+                continue
+            fresh_earnings = earnings_by_name[candidate.underlying]
             candidate = candidate.model_copy(
                 update={"dte": fresh_dte, "next_earnings": fresh_earnings}
             )
@@ -825,6 +915,7 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
         # `cc_shares_committed` tracks contracts claimed so far THIS PASS so the second one is
         # checked against what the first has already taken, not just the static snapshot.
         cc_shares_committed: dict[str, int] = {}
+        batch_order_ids = {o.id for o, _ in ordered}
 
         for order_row, candidate in ordered:
             verdict = verdict_map.get(candidate.candidate_id)
@@ -850,14 +941,24 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
                 )
                 order_row.state = OrderState.CANCELLED
                 order_row.detail = f"Re-validation failed: {reasons}{note}"
-                record_outcome(order_row.candidate_id, RISK_REJECTED)
+                outcomes.append((order_row.candidate_id, RISK_REJECTED))
                 thread58_failures.append(
                     (order_row.id, candidate, f"Re-validation failed: {', '.join(reasons)}{note}")
                 )
                 continue
 
             if candidate.strategy == Strategy.COVERED_CALL:
-                capacity = uncovered_call_capacity(positions, candidate.underlying)
+                # The shares a stock sale still working is taking, and the calls still working
+                # elsewhere (this pass's own batch is counted by `cc_shares_committed`), are not
+                # in the positions yet (O1-F01).
+                capacity = uncovered_call_capacity(
+                    positions,
+                    candidate.underlying,
+                    pending_sell_shares=working_stock_sell_shares(session, candidate.underlying),
+                    working_calls=working_short_call_contracts(
+                        session, candidate.underlying, exclude_order_ids=batch_order_ids
+                    ),
+                )
                 committed = cc_shares_committed.get(candidate.underlying, 0)
                 if candidate.contracts > capacity - committed:
                     reason = "insufficient_shares_at_execution"
@@ -872,7 +973,7 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
                     )
                     order_row.state = OrderState.CANCELLED
                     order_row.detail = f"Re-validation failed: ['{reason}']"
-                    record_outcome(order_row.candidate_id, RISK_REJECTED)
+                    outcomes.append((order_row.candidate_id, RISK_REJECTED))
                     thread58_failures.append(
                         (order_row.id, candidate, f"Re-validation failed: {reason}")
                     )
@@ -944,6 +1045,9 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
     # ------------------------------------------------------------------ #
     # Phase 2: async execution (session already committed and closed)      #
     # ------------------------------------------------------------------ #
+    for outcome_candidate_id, outcome in outcomes:
+        record_outcome(outcome_candidate_id, outcome)
+
     for msg in notify_msgs:
         try:
             await bot.send_message(chat_id=chat_id, text=msg)
@@ -971,6 +1075,21 @@ async def process_queued_orders(ib: IB, bot: Bot, chat_id: str) -> None:
 
     env = send_envelope
     for order_id, candidate in to_execute:
+        # The kill switch is re-read before every send (audit A3-F07): a /halt, or a breaker, that
+        # lands after this pass claimed its orders must stop the rest. A breaker halt still lets a
+        # roll through (the 2026-10-15 ruling: it swaps one short for another of the same size);
+        # an operator /halt, or a halt of unknown source, stops everything. The order goes back to
+        # QUEUED and is classified again when the halt is lifted.
+        if is_halted() and not (
+            candidate.strategy == Strategy.ROLL and get_halt_source() == "breaker"
+        ):
+            log.warning("Execution halted before send — order_id=%s back to queued", order_id)
+            with session_scope() as session:
+                held = session.get(OrderRow, order_id)
+                if held is not None and held.state == OrderState.SUBMITTED:
+                    held.state = OrderState.QUEUED
+                    held.detail = "halted before send"
+            continue
         is_csp = candidate.strategy == Strategy.CASH_SECURED_PUT
         try:
             await execute_candidate(

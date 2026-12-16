@@ -303,6 +303,31 @@ class TestCoveredCall:
         ]
         assert uncovered_call_capacity(positions, "AAPL") == 1  # 3 coverable - 2 already written
 
+    def test_uncovered_call_capacity_subtracts_pending_sells_and_working_calls(self):
+        """O1-F01: 700 shares and 6 short calls leave 1 contract of room; a share sale in flight
+        or a covered call not yet filled each take it."""
+        positions = [
+            PositionSnapshot(symbol="AAPL", sec_type="STK", position=700.0, avg_cost=100.0),
+            PositionSnapshot(
+                symbol="AAPL C",
+                sec_type="OPT",
+                position=-6.0,
+                avg_cost=1.0,
+                right=OptionRight.CALL,
+                strike=120.0,
+                underlying="AAPL",
+            ),
+        ]
+        assert uncovered_call_capacity(positions, "AAPL") == 1
+        assert uncovered_call_capacity(positions, "AAPL", pending_sell_shares=100.0) == 0
+        assert uncovered_call_capacity(positions, "AAPL", working_calls=1) == 0
+        # a sale of part of a lot (50 shares) takes a whole contract's cover with it
+        assert uncovered_call_capacity(positions, "AAPL", pending_sell_shares=50.0) == 0
+        assert (
+            uncovered_call_capacity(positions, "AAPL", pending_sell_shares=0.0, working_calls=0)
+            == 1
+        )
+
     def test_uncovered_call_capacity_ignores_other_underlyings(self):
         positions = [
             PositionSnapshot(symbol="AAPL", sec_type="STK", position=300.0, avg_cost=175.0),

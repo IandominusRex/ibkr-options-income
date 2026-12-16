@@ -279,7 +279,10 @@ async def scan_symbol(
         (
             p
             for p in positions
-            if (p.underlying or p.symbol) == symbol and p.sec_type == "STK" and p.position > 0
+            if (p.underlying or p.symbol) == symbol
+            and p.sec_type == "STK"
+            and p.position > 0
+            and not p.risk_only  # shares no book explains yet back no covered call (A10-F01)
         ),
         None,
     )

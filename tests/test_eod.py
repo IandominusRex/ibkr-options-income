@@ -1154,6 +1154,7 @@ async def test_run_applies_account_summary_guard_and_writes_completion_key(
         patch("src.storage.risk_verdicts.purge_old_risk_verdicts", return_value=0),
         patch("src.storage.portfolio_snapshots.prune_portfolio_snapshots", return_value=0),
         patch("src.storage.maintenance.backup_database", return_value=None),
+        patch("src.storage.maintenance.backup_all_stores", return_value=[]),
     ):
         await eod_report.run()
 
@@ -1195,3 +1196,63 @@ async def test_reference_price_symbols_join_the_daily_price_append(monkeypatch):
     await eod_report._append_daily_prices(["AAA"])
     assert {"AAA", "SPY", "^VIX", "^VXN"} <= set(fetched)
     assert len(fetched) == len(set(fetched))  # each symbol once
+
+
+# ---------------------------------------------------------------------------
+# Task 25 (audit O2-F01, A1-F03): a killed or skipped EOD is caught up on the next run. The IV
+# request reaches back ten days and stores every bar not already stored; the sessions missed
+# since the last completed run are trading sessions, never calendar days.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_iv_append_backfills_every_missing_bar(isolated_db) -> None:
+    from src.orchestrator import eod_report
+    from src.storage.iv_history import append_observation
+    from src.storage.models import IVHistoryRow
+
+    ib = MagicMock()
+    bars = [
+        MagicMock(date=date(2026, 12, 9), close=0.41),
+        MagicMock(date=date(2026, 12, 10), close=0.42),
+        MagicMock(date=date(2026, 12, 11), close=0.43),
+    ]
+    ib.reqHistoricalDataAsync = AsyncMock(return_value=bars)
+    assert append_observation("AAPL", date(2026, 12, 9), 0.41) is True  # one already stored
+
+    with patch("src.ibkr.contracts.qualify_stock_async", new=AsyncMock(return_value=MagicMock())):
+        appended = await eod_report._append_one_iv(ib, "AAPL", 5.0)
+
+    assert appended == 2
+    assert ib.reqHistoricalDataAsync.call_args.kwargs["durationStr"] == "10 D"
+    with isolated_db() as session:
+        stored = sorted(
+            r.obs_date for r in session.query(IVHistoryRow).filter_by(symbol="AAPL").all()
+        )
+    assert stored == [date(2026, 12, 9), date(2026, 12, 10), date(2026, 12, 11)]
+    # A second call has nothing left to add.
+    with patch("src.ibkr.contracts.qualify_stock_async", new=AsyncMock(return_value=MagicMock())):
+        assert await eod_report._append_one_iv(ib, "AAPL", 5.0) == 0
+
+
+def test_catch_up_skips_weekends_and_holidays() -> None:
+    """Review Focus 5: a missed EOD followed by a weekend counts trading sessions only."""
+    from src.orchestrator.eod_report import missed_sessions
+
+    # Thu's run completed, Fri's was lost, Mon's is running: only Fri was missed.
+    assert missed_sessions(date(2026, 12, 10), date(2026, 12, 14)) == [date(2026, 12, 11)]
+    # Fri's run completed: the weekend is not a miss.
+    assert missed_sessions(date(2026, 12, 11), date(2026, 12, 14)) == []
+    # Wed completed, Thu and Fri lost, Mon running.
+    assert missed_sessions(date(2026, 12, 9), date(2026, 12, 14)) == [
+        date(2026, 12, 10),
+        date(2026, 12, 11),
+    ]
+    # Thanksgiving (Thu 26 Nov 2026) is a holiday, Fri 27 Nov is a trading day.
+    assert missed_sessions(date(2026, 11, 25), date(2026, 11, 30)) == [date(2026, 11, 27)]
+    # Christmas (Fri 25 Dec 2026): Thu 24 Dec trades, Fri 25 does not.
+    assert missed_sessions(date(2026, 12, 23), date(2026, 12, 28)) == [date(2026, 12, 24)]
+    # Nothing to compare with, or the same day re-run: nothing missed.
+    assert missed_sessions(None, date(2026, 12, 14)) == []
+    assert missed_sessions(date(2026, 12, 14), date(2026, 12, 14)) == []
+    assert missed_sessions(date(2026, 12, 15), date(2026, 12, 14)) == []

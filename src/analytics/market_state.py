@@ -20,7 +20,7 @@ from sqlalchemy import select
 
 from src.common import spreads_view
 from src.common.fact_types import DAILY, Fact, FactBlock
-from src.common.market_hours import session_close
+from src.common.market_hours import previous_session, session_close
 from src.common.schemas import IndexRegime
 from src.storage import les_state
 from src.storage.db import session_scope
@@ -128,7 +128,9 @@ def _month_day(d: date) -> str:
 # --- the facts --------------------------------------------------------------------------------
 
 
-def _regime_fact(name: str, reg: IndexRegime) -> Fact:
+def _regime_fact(name: str, reg: IndexRegime, *, stale_as_of: datetime | None = None) -> Fact:
+    """The regime line. *stale_as_of* is the record's own time when it predates the newest close
+    the block shows: the line then says so (audit A5-F03) instead of reading as current."""
     inp = reg.inputs
     shown: list[float] = []
     parts = [
@@ -144,6 +146,8 @@ def _regime_fact(name: str, reg: IndexRegime) -> Fact:
         parts.append(f"52-week drawdown {inp.drawdown_52w_pct:.1f}%")
         shown.append(inp.drawdown_52w_pct)
     head = parts[0] + (": " + ", ".join(parts[1:]) if len(parts) > 1 else "")
+    if stale_as_of is not None:
+        head += f" (regime record of {_month_day(stale_as_of.astimezone(_ET).date())}, stale)"
     return Fact(f"regime.{name}", head, tuple(shown))
 
 
@@ -159,10 +163,13 @@ def _vol_fact(label: str, closes: Mapping[date, float]) -> tuple[Fact | None, da
     return Fact(f"vol.{label}", text, vals), last_day
 
 
-def _rv_iv_fact(sym: str, closes: Mapping[date, float]) -> Fact | None:
+def _rv_iv_fact(sym: str, closes: Mapping[date, float]) -> tuple[Fact | None, bool]:
+    """``(fact, iv_is_stale)``. The stored IV's date is always printed; when it is more than one
+    session older than the newest close the ratio is left out, because it would set an old IV
+    against realised vol that includes the sessions since (audit A5-F03, A1-F03)."""
     ivs = _ivs(sym)
     if not closes or not ivs:
-        return None
+        return None, False
     days = sorted(closes)
     values = [closes[d] for d in days]
     ratios: list[float] = []
@@ -174,17 +181,24 @@ def _rv_iv_fact(sym: str, closes: Mapping[date, float]) -> Fact | None:
         if rv is not None:
             ratios.append(rv / iv)
     rv_now = realised_vol(values)
-    iv_now = ivs[max(ivs)]
+    iv_day = max(ivs)
+    iv_now = ivs[iv_day]
     if rv_now is None or iv_now <= 0:
-        return None
+        return None, False
+    if iv_day < previous_session(days[-1]):
+        text = (
+            f"{sym} realised {rv_now * 100:.1f}% (20 sessions) vs implied {iv_now * 100:.1f}% "
+            f"(stored IV of {_month_day(iv_day)}, older than the latest close: no ratio shown)"
+        )
+        return Fact(f"rv_iv.{sym}", text, (rv_now * 100, iv_now * 100)), True
     ratio = rv_now / iv_now
     pct = percentile_rank(ratios, ratio)
     text = (
         f"{sym} realised {rv_now * 100:.1f}% (20 sessions) vs implied {iv_now * 100:.1f}% "
-        f"(stored IV): RV/IV {ratio:.2f} (1y pct {_pct(pct)})"
+        f"(stored IV of {_month_day(iv_day)}): RV/IV {ratio:.2f} (1y pct {_pct(pct)})"
     )
     vals = (rv_now * 100, iv_now * 100, ratio) + (() if pct is None else (pct,))
-    return Fact(f"rv_iv.{sym}", text, vals)
+    return Fact(f"rv_iv.{sym}", text, vals), False
 
 
 def _rs_facts(spy: Mapping[date, float]) -> list[Fact]:
@@ -259,23 +273,21 @@ def _gex_facts() -> list[Fact]:
 def build_market_block(now: datetime) -> FactBlock:
     """The MARKET STATE block (prefix ``MK``). ``as_of`` is the session close of the newest daily
     close used; ``now`` is accepted for the caller's symmetry and is not read (every input is a
-    stored daily observation)."""
+    stored daily observation). A regime record taken before that close, and a stored IV more than
+    one session older than it, are dated in their lines and named in the note."""
     facts: list[Fact] = []
     missing: list[str] = []
     last_days: list[date] = []
+    vol_facts: list[Fact] = []
 
-    state = load_regime_state()
-    if state is None:
-        missing.append("regime record")
-    else:
-        facts += [_regime_fact("SPY", state.spy), _regime_fact("QQQ", state.qqq)]
-
+    # The newest daily close any vol or price series reaches: the reference both the regime
+    # record's time and the stored IV's date are held against.
     for label, sym in (("VIX", "^VIX"), ("VXN", "^VXN")):
         fact, day = _vol_fact(label, _closes(sym))
         if fact is None:
             missing.append(label)
         else:
-            facts.append(fact)
+            vol_facts.append(fact)
             if day:
                 last_days.append(day)
 
@@ -285,12 +297,31 @@ def build_market_block(now: datetime) -> FactBlock:
         last_days.append(max(spy))
     if qqq:
         last_days.append(max(qqq))
+
+    state = load_regime_state()
+    if state is None:
+        missing.append("regime record")
+    else:
+        # Stale: the record was taken before the close of the newest session the block shows
+        # (a naive stored time is read as UTC).
+        taken = state.as_of if state.as_of.tzinfo else state.as_of.replace(tzinfo=UTC)
+        stale = taken if last_days and taken < _close_instant(max(last_days)) else None
+        if stale is not None:
+            missing.append("regime record (stale)")
+        facts += [
+            _regime_fact("SPY", state.spy, stale_as_of=stale),
+            _regime_fact("QQQ", state.qqq, stale_as_of=stale),
+        ]
+    facts += vol_facts
+
     for sym, closes in (("SPY", spy), ("QQQ", qqq)):
-        rv = _rv_iv_fact(sym, closes)
+        rv, iv_stale = _rv_iv_fact(sym, closes)
         if rv is None:
             missing.append(f"{sym} realised vs implied")
         else:
             facts.append(rv)
+            if iv_stale:
+                missing.append(f"{sym} implied vol (stale)")
 
     rs = _rs_facts(spy) if spy else []
     if rs:

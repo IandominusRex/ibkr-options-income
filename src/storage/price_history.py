@@ -16,7 +16,7 @@ import logging
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from src.storage.db import session_scope
 from src.storage.models import PriceHistoryRow
@@ -71,6 +71,44 @@ def latest_bar_date(symbol: str) -> date | None:
     except Exception:
         log.debug("latest_bar_date failed for %s", symbol, exc_info=True)
         return None
+
+
+def replace_bars(symbol: str, bars: list[Bar], source: str = "yfinance") -> int:
+    """Replace *every* stored bar of *symbol* with *bars*, in one transaction.
+
+    The only way a settled bar is ever rewritten (audit A7-F02): after a split the stored
+    pre-split closes no longer match the provider's adjusted history, and `append_bars` would
+    never touch them. Delete and insert share one session, so a failure part-way rolls back to
+    the old rows instead of leaving a half-written history. Duplicate dates keep the last bar.
+    Returns the number of rows written; an empty *bars* writes nothing (it never empties the
+    store) and a storage error returns 0 with the old rows intact. Never raises.
+    """
+    if not bars:
+        return 0
+    by_date = {b.obs_date: b for b in bars}
+    try:
+        with session_scope() as sess:
+            sess.execute(delete(PriceHistoryRow).where(PriceHistoryRow.symbol == symbol))
+            rows = [
+                PriceHistoryRow(
+                    symbol=symbol,
+                    obs_date=b.obs_date,
+                    open=b.open,
+                    high=b.high,
+                    low=b.low,
+                    close=b.close,
+                    volume=b.volume,
+                    source=source,
+                )
+                for b in sorted(by_date.values(), key=lambda b: b.obs_date)
+            ]
+            sess.add_all(rows)
+            return len(rows)
+    except Exception:
+        log.warning(
+            "replace_bars failed for %s; the stored bars are unchanged", symbol, exc_info=True
+        )
+        return 0
 
 
 def append_bars(symbol: str, bars: list[Bar], source: str = "yfinance") -> int:

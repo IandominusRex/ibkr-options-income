@@ -128,3 +128,77 @@ def test_an_unfilled_past_expiry_candidate_is_not_filled() -> None:
         "c1", [], None, None, date(2026, 10, 16), date(2026, 10, 17), assigned=False
     )
     assert out.outcome is VerdictOutcome.NOT_FILLED
+
+
+# --------------------------------------------------------------------------- #
+# Audit 2026-12-15, Task 8 (A11-F03, ruling R-3): a part-closed leg is still open
+# --------------------------------------------------------------------------- #
+
+
+def test_classify_outcome_books_only_the_closed_part() -> None:
+    """Sell 7 at 1.00, buy 2 back at 0.40: realised 120 on the two, not 620 on all seven."""
+    out = classify_outcome(
+        "c1",
+        [_sell(7, 1.00, commission=0.0), _buy(2, 0.40, commission=0.0)],
+        None,
+        None,
+        date(2026, 10, 16),
+        date(2026, 10, 1),
+        assigned=False,
+    )
+    assert out.outcome is VerdictOutcome.STILL_OPEN
+    assert out.realized_pnl == pytest.approx(120.0)
+    assert out.closed_contracts == 2
+    assert out.contracts == 7  # sold; the open part is contracts - closed_contracts
+
+
+def test_a_part_close_carries_its_share_of_the_opening_commission() -> None:
+    out = classify_outcome(
+        "c1",
+        [_sell(4, 1.00, commission=4.0), _buy(1, 0.40, commission=0.5)],
+        None,
+        None,
+        date(2026, 10, 16),
+        date(2026, 10, 1),
+        assigned=False,
+    )
+    # (1.00 - 0.40) x 1 x 100 = 60, less the buy's 0.50 and a quarter of the sale's 4.00
+    assert out.realized_pnl == pytest.approx(60.0 - 0.5 - 1.0)
+    assert out.closed_contracts == 1
+
+
+def test_a_full_buy_back_is_still_closed_early_with_every_contract_closed() -> None:
+    out = classify_outcome(
+        "c1",
+        [_sell(2, 1.50), _buy(1, 0.40), _buy(1, 0.30)],
+        None,
+        None,
+        date(2026, 10, 16),
+        date(2026, 10, 1),
+        assigned=False,
+    )
+    assert out.outcome is VerdictOutcome.CLOSED_EARLY
+    assert out.closed_contracts == 2
+
+
+def test_no_buy_back_has_no_closed_contracts() -> None:
+    out = classify_outcome(
+        "c1", [_sell(2, 1.50)], None, None, date(2026, 10, 16), date(2026, 10, 1), assigned=False
+    )
+    assert out.closed_contracts == 0.0
+
+
+def test_a_part_closed_leg_past_expiry_resolves_the_rest_at_expiry() -> None:
+    """The five that were never bought back expired: premium kept on them, the buy-back netted."""
+    out = classify_outcome(
+        "c1",
+        [_sell(7, 1.00, commission=0.0), _buy(2, 0.40, commission=0.0)],
+        None,
+        None,
+        date(2026, 10, 16),
+        date(2026, 10, 17),
+        assigned=False,
+    )
+    assert out.outcome is VerdictOutcome.EXPIRED_WORTHLESS
+    assert out.realized_pnl == pytest.approx(700.0 - 80.0)
+    assert out.closed_contracts == 2

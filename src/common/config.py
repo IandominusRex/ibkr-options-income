@@ -148,6 +148,12 @@ class SchedulerCfg(BaseModel):
     # alive >11h after it started). Past this many minutes the launcher SIGTERMs, then
     # SIGKILLs after STOP_GRACE_SECONDS, and a new run may be scheduled the next trading day.
     eod_timeout_minutes: int = 60
+    # Ceiling (minutes) on one step of the intraday cycle (audit O4-F05, ruling R-5). A read-only
+    # step (hedge quote capture, fill reconciliation, the position audit, the data-farm probe) past
+    # it is cancelled and the cycle goes on; a step that may have an order in flight (profit-take,
+    # loss exit, the breaker check, capital release, the hedge, HP, LES, the Mastermind triggers)
+    # is never cancelled, only alerted once.
+    intraday_step_timeout_minutes: int = Field(default=12, ge=1)
 
     @field_validator("eod_report", "entry_cutoff")
     @classmethod
@@ -838,6 +844,12 @@ class WatchdogCfg(BaseModel):
     # many hours of the newest session close (it runs the next morning). Checked only while the
     # private config/value.yaml exists (Part 6, ruling 15).
     value_grace_hours: int = 26
+    # One supervised service restarted this many times within an hour by the launcher is a crash
+    # loop (audit A13-F04, R-16); read from data/launcher_restarts.json.
+    restart_alert_count: int = Field(default=5, ge=2)
+    # A watchdog run starting more than this many minutes after the previous one posts "watchdog
+    # was not running from X to Y" (the host slept, or the job stopped); R-16.
+    gap_alert_minutes: int = Field(default=30, ge=5)
     realert_minutes: int = 60
     # Optional external dead-man switch (e.g. a healthchecks.io ping URL), GETed on every run
     # where every check passes — the only thing that can notice the Mac itself being off or
@@ -1252,6 +1264,7 @@ class NewsSourcesCfg(BaseModel):
     ticker_round_robin_minutes: int = 30
     econ_poll_minutes: int = 60
     econ_fast_poll_seconds: int = 30
+    econ_pending_poll_seconds: int = 120
     econ_fast_window_before_min: int = 2
     econ_fast_window_after_min: int = 10
     earnings_poll_hours: int = 6

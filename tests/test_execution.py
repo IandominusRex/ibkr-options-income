@@ -269,6 +269,9 @@ def _make_mock_ib(filled: bool = True, fill_qty: float = 1.0, avg_price: float =
 
     mock_ib.placeOrder.return_value = mock_trade
     mock_ib.cancelOrder = MagicMock()
+    # The broker's open orders (``settle_terminal`` reads them before any non-fill terminal state is
+    # recorded): none by default, so a cancel or a rejection is confirmed gone.
+    mock_ib.reqOpenOrdersAsync = AsyncMock(return_value=[])
 
     return mock_ib
 
@@ -342,12 +345,13 @@ async def test_execute_candidate_chases_fill_by_repricing(monkeypatch, tmp_path)
         order_id = order.id
 
     mock_ib = _make_mock_ib(filled=True, fill_qty=1.0, avg_price=1.49)
-    # Not done for the first two isDone() checks (while-guard + reprice-guard), done after.
+    # Not done for the first three isDone() checks (while-guard, reprice-guard, and the re-check
+    # after the awaited requote), done after.
     calls = {"n": 0}
 
     def _isdone() -> bool:
         calls["n"] += 1
-        return calls["n"] >= 3
+        return calls["n"] >= 4
 
     mock_ib.placeOrder.return_value.isDone.side_effect = _isdone
     mock_bot = _make_mock_bot()
@@ -674,6 +678,47 @@ async def test_execute_candidate_marks_rejected_on_qualify_failure(monkeypatch, 
     with dbmod.session_scope() as s:
         row = s.get(OrderRow, order_id)
     assert row.state == OrderState.REJECTED
+
+
+async def test_a_qualify_that_never_answers_sends_no_order(monkeypatch, tmp_path):
+    """Audit O4-F05: the Gateway is up and silent. The qualify is bounded, the order is
+    REJECTED and nothing reaches ``placeOrder`` (a timeout never leads to an order)."""
+    import asyncio
+
+    import src.ibkr.contracts as contracts
+
+    monkeypatch.setattr(contracts, "QUALIFY_TIMEOUT_SECONDS", 0.05)
+    _db_setup(tmp_path, monkeypatch)
+
+    import src.storage.db as dbmod
+
+    mock_cfg = MagicMock()
+    mock_cfg.execution.fill_timeout_minutes = 1
+    mock_cfg.execution.quote_timeout_seconds = 5.0
+    mock_cfg.is_live = False
+    monkeypatch.setattr("src.execution.executor.get_config", lambda: mock_cfg)
+
+    with dbmod.session_scope() as session:
+        order = OrderRow(candidate_id="cand-001", state=OrderState.QUEUED)
+        session.add(order)
+        session.flush()
+        order_id = order.id
+
+    from src.execution.executor import execute_candidate
+
+    async def _never(*_a, **_k):
+        await asyncio.Event().wait()
+
+    mock_ib = _make_mock_ib()
+    mock_ib.qualifyContractsAsync = _never
+    await asyncio.wait_for(
+        execute_candidate(mock_ib, _make_mock_bot(), "99999", order_id, _make_candidate()),
+        timeout=10,
+    )
+
+    mock_ib.placeOrder.assert_not_called()
+    with dbmod.session_scope() as s:
+        assert s.get(OrderRow, order_id).state == OrderState.REJECTED
 
 
 # --------------------------------------------------------------------------- #
@@ -1771,3 +1816,448 @@ def test_process_button_stamps_the_order_with_the_process_mode(monkeypatch, tmp_
 
         order = s.execute(select(OrderRow).where(OrderRow.approval_id == approval_id)).scalar_one()
         assert order.is_live is is_live
+
+
+# --------------------------------------------------------------------------- #
+# Audit 2026-12-15, Task 2 — an entry order is never recorded terminal without the broker
+# --------------------------------------------------------------------------- #
+
+
+def _entry_cfg(monkeypatch, *, fill_timeout_minutes: float = 1.0, chase: bool = False) -> None:
+    import src.execution.executor as ex_mod
+
+    cfg = MagicMock()
+    cfg.is_live = False
+    cfg.execution.fill_timeout_minutes = fill_timeout_minutes
+    cfg.execution.quote_timeout_seconds = 5.0
+    cfg.execution.reprice_enabled = chase
+    cfg.execution.reprice_interval_seconds = 0.0
+    cfg.execution.max_reprices = 1 if chase else 0
+    cfg.execution.reprice_step_pct = 0.34
+    cfg.risk = {"live_execution": {"min_live_premium_ratio": 0.80}}
+    monkeypatch.setattr(ex_mod, "get_config", lambda: cfg)
+
+
+def _queued_order() -> int:
+    import src.storage.db as dbmod
+
+    with dbmod.session_scope() as session:
+        order = OrderRow(candidate_id="cand-001", state=OrderState.QUEUED)
+        session.add(order)
+        session.flush()
+        return order.id
+
+
+def _order_row(order_id: int) -> OrderRow:
+    import src.storage.db as dbmod
+
+    with dbmod.session_scope() as s:
+        row = s.get(OrderRow, order_id)
+        s.expunge(row)
+        return row
+
+
+def _scripted_ib(trade, *, listed: bool) -> MagicMock:
+    """The shared fake IB with a steerable trade; the broker lists it (or not) in its open orders."""
+    ib = _make_mock_ib(filled=False)
+    ib.placeOrder.side_effect = None
+    ib.placeOrder.return_value = trade
+    ib.reqOpenOrdersAsync = AsyncMock(return_value=[trade] if listed else [])
+    return ib
+
+
+async def test_rejected_modify_keeps_the_entry_row_submitted(monkeypatch, tmp_path):
+    """HIMS 2026-10-23: IBKR refuses the re-price, ib_async marks the trade Cancelled, the order is
+    still live. The row must stay working (so it keeps blocking a second order) and say why."""
+    from tests.order_state_helpers import ScriptedTrade, fast_settle, fast_sleep
+
+    _db_setup(tmp_path, monkeypatch)
+    _entry_cfg(monkeypatch, chase=True)
+    fast_sleep(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.executor")
+    order_id = _queued_order()
+    trade = ScriptedTrade("Submitted")
+    ib = _scripted_ib(trade, listed=True)
+    sent: list[float] = []
+
+    def place(contract, order):
+        sent.append(order.lmtPrice)
+        if len(sent) > 1:  # the re-price: IBKR refuses it, the library calls the trade cancelled
+            trade.set("Cancelled")
+        return trade
+
+    ib.placeOrder.side_effect = place
+    bot = _make_mock_bot()
+
+    from src.execution.executor import execute_candidate
+
+    await execute_candidate(ib, bot, "99999", order_id, _make_candidate())
+
+    row = _order_row(order_id)
+    assert row.state == OrderState.SUBMITTED
+    assert row.detail.startswith("cancel not confirmed")
+    assert row.ib_order_id == 42
+    bot.send_message.assert_called_once()
+    assert "not confirmed" in bot.send_message.call_args.kwargs["text"]
+
+
+async def test_confirmed_cancel_records_cancelled(monkeypatch, tmp_path):
+    from tests.order_state_helpers import ScriptedTrade, fast_settle, fast_sleep
+
+    _db_setup(tmp_path, monkeypatch)
+    _entry_cfg(monkeypatch, fill_timeout_minutes=0.0)  # the fill deadline is already past
+    fast_sleep(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.executor")
+    order_id = _queued_order()
+    trade = ScriptedTrade("Submitted")
+    ib = _scripted_ib(trade, listed=False)
+    ib.cancelOrder.side_effect = lambda order: trade.set("Cancelled")
+    bot = _make_mock_bot()
+
+    from src.execution.executor import execute_candidate
+
+    await execute_candidate(ib, bot, "99999", order_id, _make_candidate())
+
+    row = _order_row(order_id)
+    assert row.state == OrderState.CANCELLED
+    assert row.detail.startswith("Cancelled/timeout")
+    ib.cancelOrder.assert_called()
+
+
+async def test_a_cancel_the_broker_cannot_confirm_keeps_the_row_submitted(monkeypatch, tmp_path):
+    """The lookup itself fails (Gateway flap mid-settle): never ``cancelled``."""
+    from tests.order_state_helpers import ScriptedTrade, fast_settle, fast_sleep
+
+    _db_setup(tmp_path, monkeypatch)
+    _entry_cfg(monkeypatch, fill_timeout_minutes=0.0)
+    fast_sleep(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.executor")
+    order_id = _queued_order()
+    trade = ScriptedTrade("Submitted")
+    ib = _scripted_ib(trade, listed=False)
+    ib.cancelOrder.side_effect = lambda order: trade.set("Cancelled")
+    ib.reqOpenOrdersAsync = AsyncMock(side_effect=ConnectionError("gateway flap"))
+    bot = _make_mock_bot()
+
+    from src.execution.executor import execute_candidate
+
+    await execute_candidate(ib, bot, "99999", order_id, _make_candidate())
+
+    row = _order_row(order_id)
+    assert row.state == OrderState.SUBMITTED
+    assert row.detail.startswith("cancel not confirmed")
+
+
+async def test_a_partial_fill_then_a_rejected_modify_ends_partial(monkeypatch, tmp_path):
+    """Review focus 1: the broker fills part, then refuses the next price. The row ends ``partial``
+    with the filled quantity, not ``submitted`` with zero, and still says the cancel is unconfirmed."""
+    from sqlalchemy import select
+
+    import src.storage.db as dbmod
+    from tests.order_state_helpers import ScriptedTrade, fast_settle, fast_sleep
+
+    _db_setup(tmp_path, monkeypatch)
+    _entry_cfg(monkeypatch, chase=True)
+    fast_sleep(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.executor")
+    order_id = _queued_order()
+    trade = ScriptedTrade("Submitted")
+    ib = _scripted_ib(trade, listed=True)
+    sent: list[float] = []
+
+    def place(contract, order):
+        sent.append(order.lmtPrice)
+        if len(sent) > 1:
+            trade.set("Cancelled", filled=2.0, avg=1.52)
+        return trade
+
+    ib.placeOrder.side_effect = place
+    bot = _make_mock_bot()
+
+    from src.execution.executor import execute_candidate
+
+    await execute_candidate(ib, bot, "99999", order_id, _make_candidate(contracts=3))
+
+    row = _order_row(order_id)
+    assert row.state == OrderState.PARTIAL
+    assert row.filled_qty == 2.0
+    assert row.detail.startswith("cancel not confirmed")
+    with dbmod.session_scope() as s:
+        fills = s.execute(select(FillRow).where(FillRow.order_id == order_id)).scalars().all()
+    assert [f.filled_qty for f in fills] == [2.0]
+    texts = [c.kwargs["text"] for c in bot.send_message.call_args_list]
+    assert sum("not confirmed" in x for x in texts) == 1
+
+
+async def test_a_fill_during_the_requote_is_not_modified(monkeypatch, tmp_path):
+    """``placeOrder`` on a done trade asserts. The re-price awaits a fresh quote, and the order can
+    fill meanwhile: it must not be modified, and the fill is recorded."""
+    import src.execution.executor as ex_mod
+    from tests.order_state_helpers import ScriptedTrade, fast_settle, fast_sleep
+
+    _db_setup(tmp_path, monkeypatch)
+    _entry_cfg(monkeypatch, chase=True)
+    fast_sleep(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.executor")
+    order_id = _queued_order()
+    trade = ScriptedTrade("Submitted")
+    ib = _scripted_ib(trade, listed=False)
+
+    async def requote(_ib, _contract):
+        trade.set("Filled", filled=1.0, avg=1.52)  # it fills while the quote is fetched
+        return 1.44, 1.60
+
+    monkeypatch.setattr(ex_mod, "_refetch_bid_ask", requote)
+    bot = _make_mock_bot()
+
+    await ex_mod.execute_candidate(ib, bot, "99999", order_id, _make_candidate())
+
+    assert ib.placeOrder.call_count == 1  # no modify of a filled order
+    row = _order_row(order_id)
+    assert row.state == OrderState.FILLED
+    assert row.filled_qty == 1.0
+
+
+async def test_an_exception_after_placement_keeps_the_row_submitted(monkeypatch, tmp_path):
+    """A dropped socket after ``placeOrder`` leaves the order at IBKR: REJECTED would be false and
+    would let the next scan send a duplicate (O1-F02, A3-F11)."""
+    import src.execution.executor as ex_mod
+    from tests.order_state_helpers import ScriptedTrade, fast_settle, fast_sleep
+
+    _db_setup(tmp_path, monkeypatch)
+    _entry_cfg(monkeypatch, chase=True)
+    fast_sleep(monkeypatch)
+    fast_settle(monkeypatch, "src.execution.executor")
+    order_id = _queued_order()
+    trade = ScriptedTrade("Submitted")
+    ib = _scripted_ib(trade, listed=True)
+
+    async def boom(_ib, _contract):
+        raise ConnectionError("socket dropped")
+
+    monkeypatch.setattr(ex_mod, "_refetch_bid_ask", boom)
+    bot = _make_mock_bot()
+
+    await ex_mod.execute_candidate(ib, bot, "99999", order_id, _make_candidate())
+
+    row = _order_row(order_id)
+    assert row.state == OrderState.SUBMITTED
+    assert row.detail.startswith("exception after placement")
+    assert row.ib_order_id == 42
+
+
+async def test_an_exception_before_placement_is_still_rejected(monkeypatch, tmp_path):
+    import src.execution.executor as ex_mod
+
+    _db_setup(tmp_path, monkeypatch)
+    _entry_cfg(monkeypatch)
+    order_id = _queued_order()
+    ib = _make_mock_ib(filled=True)
+    ib.qualifyContractsAsync = AsyncMock(side_effect=RuntimeError("boom"))
+    bot = _make_mock_bot()
+
+    await ex_mod.execute_candidate(ib, bot, "99999", order_id, _make_candidate())
+
+    row = _order_row(order_id)
+    assert row.state == OrderState.REJECTED
+    assert row.detail == "Execution exception"
+
+
+async def _run_cc_pass(monkeypatch, tmp_path, *, positions, extra_orders=()):
+    """One `process_queued_orders` pass with a queued covered call for 1 contract on AAPL; the
+    executor is a stub. Returns (executed ids, the CC's order id)."""
+    _db_setup(tmp_path, monkeypatch)
+
+    import src.storage.db as dbmod
+
+    mock_cfg = MagicMock()
+    mock_cfg.secrets.ibkr_account = ""
+    mock_cfg.execution.transmit_only_in_rth = False
+    monkeypatch.setattr("src.execution.approval.get_config", lambda: mock_cfg)
+    monkeypatch.setattr("src.execution.approval.is_rth", lambda: True)
+    monkeypatch.setattr(
+        "src.execution.approval.get_account_snapshot_async",
+        AsyncMock(return_value=_make_account()),
+    )
+    monkeypatch.setattr("src.execution.approval.get_positions", lambda ib: positions)
+
+    from src.common.schemas import RiskVerdict
+
+    monkeypatch.setattr(
+        "src.execution.approval.validate_candidates",
+        lambda candidates, account, positions, sizing=None, envelope=None: [
+            RiskVerdict(candidate_id=c.candidate_id, verdict=Verdict.PASS, reasons=[])
+            for c in candidates
+        ],
+    )
+    executed: list[int] = []
+
+    async def mock_execute(ib, bot, chat_id, order_id, candidate, sizing=None, envelope=None):
+        executed.append(order_id)
+
+    monkeypatch.setattr("src.execution.approval.execute_candidate", mock_execute)
+
+    candidate = _make_candidate(strategy=Strategy.COVERED_CALL, contracts=1)
+    with dbmod.session_scope() as session:
+        _insert_candidate_row(session, candidate)
+        _, order_id = _insert_queued_order(session, candidate.candidate_id)
+        session.get(OrderRow, order_id).snapshot = candidate.model_dump(mode="json")
+        for state, snapshot in extra_orders:
+            session.add(OrderRow(candidate_id="manual:x", state=state, snapshot=snapshot))
+
+    from src.execution.approval import process_queued_orders
+
+    mock_ib = MagicMock()
+    mock_ib.managedAccounts.return_value = ["DU123456"]
+    await process_queued_orders(mock_ib, AsyncMock(), "99999")
+    return executed, order_id
+
+
+def _book_700_with_6_short_calls():
+    return [
+        PositionSnapshot(symbol="AAPL", sec_type="STK", position=700.0, avg_cost=175.0),
+        PositionSnapshot(
+            symbol="AAPL C",
+            sec_type="OPT",
+            position=-6.0,
+            avg_cost=1.0,
+            right=OptionRight.CALL,
+            strike=200.0,
+            underlying="AAPL",
+        ),
+    ]
+
+
+async def test_a_covered_call_is_refused_while_a_share_sale_is_working(monkeypatch, tmp_path):
+    """O1-F01: 700 shares, 6 short calls (one contract spare), a `manual:` sale of 100 shares is
+    working at the broker. The call would be written over shares that are leaving."""
+    sale = {"strategy": "stock_sell", "underlying": "AAPL", "side": "SELL", "qty": 100}
+    executed, order_id = await _run_cc_pass(
+        monkeypatch,
+        tmp_path,
+        positions=_book_700_with_6_short_calls(),
+        extra_orders=[(OrderState.SUBMITTED, sale)],
+    )
+    assert executed == []
+    import src.storage.db as dbmod
+
+    with dbmod.session_scope() as s:
+        row = s.get(OrderRow, order_id)
+        assert row.state == OrderState.CANCELLED
+        assert "insufficient_shares_at_execution" in (row.detail or "")
+
+
+async def test_a_covered_call_passes_when_no_sale_is_working(monkeypatch, tmp_path):
+    """The control for the test above: the same book, no sale in flight, is not a false positive,
+    and neither is the order's own row (nor a BUY) counted against itself."""
+    buy = {"strategy": "stock_buy", "underlying": "AAPL", "side": "BUY", "qty": 100}
+    executed, order_id = await _run_cc_pass(
+        monkeypatch,
+        tmp_path,
+        positions=_book_700_with_6_short_calls(),
+        extra_orders=[(OrderState.SUBMITTED, buy)],
+    )
+    assert executed == [order_id]
+
+
+async def test_a_covered_call_is_refused_while_another_one_is_working(monkeypatch, tmp_path):
+    """The covered calls in flight (a SUBMITTED one the broker has not filled yet) take the spare
+    contract; this pass's own queued calls are not counted twice."""
+    other = {"strategy": "covered_call", "underlying": "AAPL", "contracts": 1}
+    executed, _ = await _run_cc_pass(
+        monkeypatch,
+        tmp_path,
+        positions=_book_700_with_6_short_calls(),
+        extra_orders=[(OrderState.SUBMITTED, other)],
+    )
+    assert executed == []
+
+
+async def test_no_nested_session_inside_the_write_session(monkeypatch, tmp_path):
+    """A3-F04: `record_outcome` and `get_fundamental_stats` open their own sessions. Called from
+    inside the pass's write session, the second session's write waits out SQLite's 30 s busy
+    timeout on the first's lock, on the event loop. None of them may run while a scope is open."""
+    from contextlib import contextmanager
+
+    import src.execution.approval as approval
+    import src.storage.db as dbmod
+    from src.common.schemas import FundamentalStats, RiskVerdict
+
+    _db_setup(tmp_path, monkeypatch)
+    mock_cfg = MagicMock()
+    mock_cfg.secrets.ibkr_account = ""
+    mock_cfg.execution.transmit_only_in_rth = False
+    monkeypatch.setattr(approval, "get_config", lambda: mock_cfg)
+    monkeypatch.setattr(approval, "is_rth", lambda: True)
+    monkeypatch.setattr(
+        approval, "get_account_snapshot_async", AsyncMock(return_value=_make_account())
+    )
+    monkeypatch.setattr(
+        approval,
+        "get_positions",
+        lambda ib: [PositionSnapshot(symbol="AAPL", sec_type="STK", position=200.0, avg_cost=1.0)],
+    )
+
+    depth = {"open": 0}
+    real_scope = approval.session_scope
+
+    @contextmanager
+    def counted():
+        depth["open"] += 1
+        try:
+            with real_scope() as s:
+                yield s
+        finally:
+            depth["open"] -= 1
+
+    monkeypatch.setattr(approval, "session_scope", counted)
+    seen: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        approval,
+        "record_outcome",
+        lambda cid, outcome: seen.append((f"outcome:{outcome}", depth["open"])),
+    )
+
+    def earnings(symbol):
+        seen.append((f"earnings:{symbol}", depth["open"]))
+        return FundamentalStats(symbol=symbol)
+
+    monkeypatch.setattr(approval, "get_fundamental_stats", earnings)
+
+    def gate(candidates, account, positions, sizing=None, envelope=None):
+        return [
+            RiskVerdict(
+                candidate_id=c.candidate_id,
+                verdict=Verdict.REJECT if c.strategy == Strategy.CASH_SECURED_PUT else Verdict.PASS,
+                reasons=["max_ticker_risk"] if c.strategy == Strategy.CASH_SECURED_PUT else [],
+            )
+            for c in candidates
+        ]
+
+    monkeypatch.setattr(approval, "validate_candidates", gate)
+    executed: list[int] = []
+
+    async def mock_execute(ib, bot, chat_id, order_id, candidate, sizing=None, envelope=None):
+        executed.append(order_id)
+
+    monkeypatch.setattr(approval, "execute_candidate", mock_execute)
+
+    csp = _make_candidate("csp-1", strategy=Strategy.CASH_SECURED_PUT)
+    cc = _make_candidate("cc-1", strategy=Strategy.COVERED_CALL)
+    expired = _make_candidate("old-1", underlying="MSFT")
+    with dbmod.session_scope() as session:
+        for c in (csp, cc, expired):
+            _insert_candidate_row(session, c)
+        _insert_queued_order(session, "csp-1")
+        _, cc_order = _insert_queued_order(session, "cc-1")
+        _insert_queued_order(session, "old-1", expires_at=datetime.now(UTC) - timedelta(minutes=5))
+
+    mock_ib = MagicMock()
+    mock_ib.managedAccounts.return_value = ["DU123456"]
+    await approval.process_queued_orders(mock_ib, AsyncMock(), "99999")
+
+    names = [n for n, _ in seen]
+    assert "outcome:risk_rejected" in names and "outcome:expired" in names
+    assert any(n.startswith("earnings:") for n in names)
+    assert executed == [cc_order]
+    assert [(n, d) for n, d in seen if d != 0] == []

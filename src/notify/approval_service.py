@@ -34,7 +34,7 @@ import re
 import signal
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from zoneinfo import ZoneInfo
 
 from ib_async import IB
@@ -57,7 +57,11 @@ from src.common.market_hours import (
     today_et,
 )
 from src.common.schemas import ApprovalStatus, AutonomyLevel, OrderState, TradeCandidate
-from src.execution.approval import check_sizing_config_at_startup, process_queued_orders
+from src.execution.approval import (
+    check_sizing_config_at_startup,
+    process_queued_orders,
+    run_breaker_check,
+)
 from src.execution.executor import resolve_live_confirm
 
 # Profit-take orchestration lives in src/execution/ (N23 — trading control flow is not the notify
@@ -92,6 +96,7 @@ from src.storage.orders import has_active_order
 from src.storage.regime_state import regime_suspended, resume_regime, suspend_regime
 from src.storage.system_settings import (
     SCAN_COMPLETED_KEY,
+    HaltNotStored,
     autonomy_progress,
     enforce_live_autonomy_evidence,
     get_autonomy_level,
@@ -418,52 +423,67 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     logger.info("Button %s for approval_id=%s processed", action, approval_id)
 
 
-def _process_repair_button(proposal_id: int, action: str, decided_by: str = "telegram") -> str:
+class RepairTap(NamedTuple):
+    """What a tap on a repair card did: the card's new *text*, and *approved_now* (True only when
+    this very call moved the proposal from pending to approved). A trim or de-lever is executed
+    only on ``approved_now``: a second tap on the same card, or on a copy of it, finds the
+    proposal already decided and sends nothing (audit A7-F10)."""
+
+    text: str
+    approved_now: bool
+
+
+def _process_repair_button(
+    proposal_id: int, action: str, decided_by: str = "telegram"
+) -> RepairTap:
     """Synchronous DB work for a tap on a repair card (risk-envelope Task 30, P10).
 
     Reject records the decision. Approve acts by kind: a covered-call overlay raises an ordinary
-    approval for its call and runs ``_process_button`` on it unchanged (the order is re-gated by
-    the Rules Engine on a fresh quote at send time); a stop-adding writes a ``universe_overrides``
-    remove of the name from ``would_own``. A trim or de-lever is only marked approved here: the
-    caller sends it through the stock order path. Returns the card's new text (plain)."""
+    approval for its call (with an expiry, ``approval.ttl_minutes`` from the tap: the order poll
+    cancels an approval that has none) and runs ``_process_button`` on it unchanged (the order is
+    re-gated by the Rules Engine on a fresh quote at send time); a stop-adding writes a
+    ``universe_overrides`` remove of the name from ``would_own``. A trim or de-lever is only
+    marked approved here: the caller sends it through the stock order path, and only when the
+    returned ``approved_now`` is True. Returns the card's new text (plain) and that flag."""
     from src.storage.repair_proposals import decide, load_proposal
 
     loaded = load_proposal(proposal_id)
     if loaded is None:
-        return "Repair proposal not found."
+        return RepairTap("Repair proposal not found.", False)
     proposal, status = loaded
     label = f"{proposal.kind.replace('_', ' ')} {proposal.symbol}"
     if status != "pending":
-        return f"Already {status}: {label}"
+        return RepairTap(f"Already {status}: {label}", False)
     if action != "approve":
         decide(proposal_id, "rejected", by=decided_by)
-        return f"❌ Rejected: {label}"
+        return RepairTap(f"❌ Rejected: {label}", False)
     if proposal.kind == "cc_overlay":
         cand = proposal.candidate
         if cand is None:
             decide(proposal_id, "failed", by=decided_by, result="no covered call on the proposal")
-            return f"Nothing to approve: {label}"
+            return RepairTap(f"Nothing to approve: {label}", False)
         if not decide(proposal_id, "approved", by=decided_by):
-            return f"Already decided: {label}"
+            return RepairTap(f"Already decided: {label}", False)
         with session_scope() as s:
             approval = ApprovalRow(
                 candidate_id=cand.candidate_id,
                 status=ApprovalStatus.PENDING,
                 chat_id=str(get_config().secrets.telegram_chat_id or ""),
                 snapshot=cand.model_dump(mode="json"),
+                expires_at=datetime.now(UTC) + timedelta(minutes=get_config().approval.ttl_minutes),
             )
             s.add(approval)
             s.flush()
             approval_id = approval.id
         _found, text, _short = _process_button(approval_id, "approve", decided_by)
         decide(proposal_id, "sent", by=decided_by, result=f"approval {approval_id}")
-        return f"Repair overlay: {text}"
+        return RepairTap(f"Repair overlay: {text}", True)
     if proposal.kind == "stop_adding":
         from src.common.universe import invalidate_universe_cache
         from src.storage.universe_overrides import set_override
 
         if not decide(proposal_id, "approved", by=decided_by):
-            return f"Already decided: {label}"
+            return RepairTap(f"Already decided: {label}", False)
         with session_scope() as s:
             set_override(
                 s,
@@ -474,13 +494,14 @@ def _process_repair_button(proposal_id: int, action: str, decided_by: str = "tel
             )
         invalidate_universe_cache()
         decide(proposal_id, "sent", by=decided_by, result="would_own remove override")
-        return (
+        return RepairTap(
             f"✅ Stop adding {proposal.symbol}: removed from would_own (no new cash-secured put). "
-            "Undo it on the web Universe page."
+            "Undo it on the web Universe page.",
+            True,
         )
     if not decide(proposal_id, "approved", by=decided_by):
-        return f"Already decided: {label}"
-    return f"✅ Approved: {label}. Sending it through the stock order path."
+        return RepairTap(f"Already decided: {label}", False)
+    return RepairTap(f"✅ Approved: {label}. Sending it through the stock order path.", True)
 
 
 async def _handle_repair_button(query: Any, context: ContextTypes.DEFAULT_TYPE, data: str) -> None:
@@ -507,11 +528,12 @@ async def _handle_repair_button(query: Any, context: ContextTypes.DEFAULT_TYPE, 
             logger.warning("Sell only on a non-de-lever repair card: %r", data)
             return
     action = "reject" if parts[2] == "reject" else "approve"
-    text = await asyncio.to_thread(_process_repair_button, proposal_id, action)
+    tap = await asyncio.to_thread(_process_repair_button, proposal_id, action)
+    text = tap.text
     await query.edit_message_text(text)
     logger.info("Repair button %s for proposal %s processed", parts[2], proposal_id)
-    if action != "approve":
-        return
+    if action != "approve" or not tap.approved_now:
+        return  # a repeated tap (or a copy of the card) never sends a second order
     loaded = await asyncio.to_thread(load_proposal, proposal_id)
     if loaded is None or loaded[1] != "approved" or loaded[0].kind not in ("trim", "delever"):
         return
@@ -655,26 +677,46 @@ async def handle_close_short(update: Update, context: ContextTypes.DEFAULT_TYPE)
         _tapped("no_quote")
         await query.edit_message_text("No live quote for that short — nothing was closed.")
         return
-    result = await position_manager.close_short_position(
-        ib_exec,
-        pos,
-        bid,
-        ask,
-        reason=CloseReason.DEFENSIVE,
-        note=f"x1:{x1_id}" if x1_id is not None else "",
-    )
-    _tapped(
-        result.status if result.status in ("filled", "partial", "working", "skipped") else "failed"
-    )
-    if result.status in ("filled", "partial"):
-        text = f"🛑 Closed {result.filled_qty:.0f} of {pos.symbol} @ {result.avg_price:.2f}."
-    elif result.status == "skipped":
-        text = "A close for that short is already working."
-    elif result.status == "working":
-        text = "Close order did not fill before the timeout — cancelled; check IBKR."
-    else:
-        text = "Close failed — check IBKR manually."
-    await query.edit_message_text(text)
+    note = f"x1:{x1_id}" if x1_id is not None else ""
+
+    async def _close() -> None:
+        # Its own task (audit A3-F10): a close waits up to the fill timeout, and the bot handles
+        # one update at a time, so awaiting it here queued /halt, Approve and Reject behind it.
+        try:
+            result = await position_manager.close_short_position(
+                ib_exec, pos, bid, ask, reason=CloseReason.DEFENSIVE, note=note
+            )
+        except Exception:
+            logger.exception("Close tap: the close of %s raised", pos.symbol)
+            _tapped("failed")
+            text = "Close failed — check IBKR manually."
+        else:
+            _tapped(
+                result.status
+                if result.status in ("filled", "partial", "working", "skipped")
+                else "failed"
+            )
+            if result.status in ("filled", "partial"):
+                text = (
+                    f"🛑 Closed {result.filled_qty:.0f} of {pos.symbol} @ {result.avg_price:.2f}."
+                )
+            elif result.status == "skipped":
+                text = "A close for that short is already working."
+            elif result.status == "working" and result.detail == "cancel_not_confirmed":
+                text = (
+                    "Close order did not fill before the timeout and the broker has not confirmed "
+                    "the cancel — it may still be working; check IBKR."
+                )
+            elif result.status == "working":
+                text = "Close order did not fill before the timeout — cancelled; check IBKR."
+            else:
+                text = "Close failed — check IBKR manually."
+        try:
+            await query.edit_message_text(text)
+        except Exception:
+            logger.warning("Close tap: the card was not updated", exc_info=True)
+
+    context.application.create_task(_close())
 
 
 # ---------------------------------------------------------------------------
@@ -786,7 +828,7 @@ async def _notify_manual_scan_outcome(
                     f"IBKR data farm stopped responding after "
                     f"{processed}/{result.total_symbols} symbols — results below are "
                     f"partial\\. Forcing a reconnect; try again in a moment\\. If it repeats, "
-                    f"check logs/system\\.log for Error 10197 \\(competing live session\\) or "
+                    f"check logs/system\\-approval\\.log for Error 10197 \\(competing live session\\) or "
                     f"Error 1100 \\(Gateway lost its IBKR link\\)\\."
                 ),
                 parse_mode="MarkdownV2",
@@ -1563,11 +1605,21 @@ async def handle_halt_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not _is_authorized(update) or update.message is None:
         return
     reason = " ".join(context.args) if context.args else "manual /halt"
-    set_halted(True, reason)
+    try:
+        set_halted(True, reason)
+    except HaltNotStored as exc:
+        # The reply must never say "halted" for a halt that was not stored (audit A3-F09).
+        logger.critical("/halt could not be stored — %s", exc)
+        await update.message.reply_text(
+            "⚠️ The halt was NOT stored (the database write failed), so execution is NOT halted.\n"
+            "Send /halt again; if it keeps failing, stop the trading service from the terminal."
+        )
+        return
     logger.warning("Kill switch ENGAGED via /halt — %s", reason)
     await update.message.reply_text(
         f"🛑 Execution HALTED — {reason}.\n"
-        "No new orders will be queued or transmitted (profit-take closes still run). "
+        "No new orders will be queued or transmitted: option entries and rolls wait, and a stock "
+        "buy is refused (profit-take closes, loss exits and stock sells still run). "
         "Send /resume to re-enable."
     )
 
@@ -1580,7 +1632,15 @@ async def handle_resume_command(update: Update, context: ContextTypes.DEFAULT_TY
         await update.message.reply_text("Execution is not halted — nothing to resume.")
         return
     prior = get_halt_reason()
-    set_halted(False)
+    try:
+        set_halted(False)
+    except HaltNotStored as exc:
+        logger.critical("/resume could not be stored — %s", exc)
+        await update.message.reply_text(
+            "⚠️ The resume was NOT stored (the database write failed): execution is still halted. "
+            "Send /resume again."
+        )
+        return
     logger.warning("Kill switch RELEASED via /resume (was: %s)", prior or "—")
     await update.message.reply_text(
         f"✅ Execution RESUMED (was halted: {prior or 'manual'}). "
@@ -2060,7 +2120,10 @@ async def _restart_gateway_for_competing_session(bot_data: dict) -> tuple[str, b
         return outcome.message, outcome.attempted
     except Exception:
         logger.exception("Intraday loop: automatic Gateway restart failed")
-        return "Automatic Gateway restart failed unexpectedly (see logs/system.log).", False
+        return (
+            "Automatic Gateway restart failed unexpectedly (see logs/system-approval.log).",
+            False,
+        )
 
 
 async def _force_scan_reconnect(ib_scan: IB) -> None:
@@ -2174,7 +2237,7 @@ async def _run_intraday_scan(
                     "IBKR data farm stopped responding mid-scan",
                     f"{threshold} option\\-chain fetches timed out back\\-to\\-back, so the "
                     f"run was aborted instead of grinding the rest of the universe\\. If this "
-                    f"keeps repeating, check logs/system\\.log for Error 10197 "
+                    f"keeps repeating, check logs/system\\-approval\\.log for Error 10197 "
                     f"\\(competing live session — close the other IBKR login\\) or Error 1100 "
                     f"\\(Gateway lost its link to IBKR — restart Gateway\\)\\.",
                     retry_symbols=result.unreached_symbols,
@@ -2215,6 +2278,95 @@ async def _run_intraday_scan(
             logger.exception("Intraday loop: pending order price update failed")
 
 
+def _intraday_step_timeout_s() -> float:
+    """``scheduler.intraday_step_timeout_minutes`` in seconds: the ceiling on one intraday step."""
+    return get_config().scheduler.intraday_step_timeout_minutes * 60.0
+
+
+async def _step_alert(bot: Any, chat_id: str, text: str) -> None:
+    """One plain message to the scan thread about a step; a failed send never breaks the cycle."""
+    try:
+        await bot.send_message(
+            chat_id=chat_id,
+            message_thread_id=thread_id(get_config().secrets.telegram_thread_scan),
+            text=text,
+        )
+    except Exception:
+        logger.exception("Intraday loop: failed to send the step alert")
+
+
+async def _overdue_alert(name: str, timeout_s: float, bot: Any, chat_id: str) -> None:
+    """Sleep out *timeout_s*, then post one "overdue" line: the step is still running."""
+    await asyncio.sleep(timeout_s)
+    logger.warning(
+        "Intraday loop: step %r still running after %.0fs (not cancelled)", name, timeout_s
+    )
+    await _step_alert(
+        bot,
+        chat_id,
+        f"\u23f1 Intraday step overdue \u00b7 {name} has run more than {timeout_s / 60:g} min and "
+        "is still working. It is not cancelled (it may have an order in flight), so this cycle "
+        "waits for it. If it never finishes, restart the service (./ibkr restart).",
+    )
+
+
+async def _run_step(
+    name: str,
+    coro: Awaitable[Any],
+    *,
+    cancellable: bool,
+    timeout_s: float,
+    bot: Any,
+    chat_id: str,
+) -> bool:
+    """Run one step of the intraday cycle with a ceiling (audit 2026-12-15 O4-F05, ruling R-5).
+
+    One hung IBKR await in a step the cycle awaits inline parked the whole loop for 2.5 trading
+    hours. A **read-only** step (*cancellable*: hedge quote capture, fill reconciliation, the
+    position audit, the data-farm probe) still running at *timeout_s* is cancelled, one alert is
+    posted and ``False`` is returned, so the cycle goes on to its next step. Any other step (it
+    may have called ``placeOrder``) is never cancelled mid-flight: a timer posts one "overdue"
+    alert at *timeout_s* and the step is awaited to its end. Returns ``True`` when the step ran to
+    its end. The step's own exceptions propagate to the caller's per-step handler, unchanged.
+    """
+    if not cancellable:
+        timer = asyncio.create_task(_overdue_alert(name, timeout_s, bot, chat_id))
+        try:
+            await coro
+        finally:
+            # Not awaited: a cancel aimed at the loop while it waited here would be swallowed.
+            timer.cancel()
+        return True
+    try:
+        async with asyncio.timeout(timeout_s) as scope:
+            await coro
+        return True
+    except TimeoutError:
+        if not scope.expired():
+            raise  # the step's own TimeoutError, not our ceiling
+        logger.warning("Intraday loop: step %r cancelled after %.0fs", name, timeout_s)
+        await _step_alert(
+            bot,
+            chat_id,
+            f"\u23f1 Intraday step cancelled \u00b7 {name} ran past {timeout_s / 60:g} min and was "
+            "cancelled (it only reads). The rest of the cycle continues.",
+        )
+        return False
+
+
+async def _reconcile_fills(ib_exec: IB, bot: Any, chat_id: str) -> None:
+    """The cycle's two reconciliation passes as one cancellable step (see ``_run_step``)."""
+    await reconcile_orphan_fills(ib_exec, bot, chat_id)
+    await reconcile_external_closes(ib_exec, bot, chat_id)
+
+
+async def _probe_into(box: list[Any], ib_scan: IB) -> None:
+    """Run the pre-scan data-farm probe and leave its answer in *box* (see ``_run_step``)."""
+    from src.ibkr.market_data import probe_market_data_health
+
+    box.append(await probe_market_data_health(ib_scan))
+
+
 async def _intraday_scan_loop(
     app: Application,
     ib_scan: IB,
@@ -2244,6 +2396,7 @@ async def _intraday_scan_loop(
                 continue
 
             logger.info("Intraday loop: RTH cycle starting")
+            step_s = _intraday_step_timeout_s()
             # A halted cycle says so instead of promising a scan the halt check below skips
             # (2026-10-12: a breaker halt hid behind 25 "Scan started" posts for a session).
             if is_halted():
@@ -2266,16 +2419,47 @@ async def _intraday_scan_loop(
             # 1. Profit-take check (uses ib_scan for quotes, ib_exec for auto-closes)
             if ib_scan.isConnected():
                 try:
-                    await _check_profit_takes(ib_scan, ib_exec, bot, chat_id)
+                    await _run_step(
+                        "profit-take check",
+                        _check_profit_takes(ib_scan, ib_exec, bot, chat_id),
+                        cancellable=False,
+                        timeout_s=step_s,
+                        bot=bot,
+                        chat_id=chat_id,
+                    )
                 except Exception:
                     logger.exception("Intraday loop: profit-take check failed")
 
             # 1a. Loss-exit check (closes shorts that reach max_loss_multiple x entry credit)
             if ib_scan.isConnected():
                 try:
-                    await _check_loss_exits(ib_scan, ib_exec, bot, chat_id)
+                    await _run_step(
+                        "loss-exit check",
+                        _check_loss_exits(ib_scan, ib_exec, bot, chat_id),
+                        cancellable=False,
+                        timeout_s=step_s,
+                        bot=bot,
+                        chat_id=chat_id,
+                    )
                 except Exception:
                     logger.exception("Intraday loop: loss-exit check failed")
+
+            # 1a-. The daily-loss and drawdown legs (audit A4-F06): evaluated every cycle, so a breach
+            #     on a day with nothing queued still halts and alerts. Skipped while already halted
+            #     (nothing left to trip); a failed read is logged and the cycle goes on.
+            if ib_scan.isConnected() and not is_halted():
+                try:
+                    # Not cancelled: it can set the kill switch (alert only).
+                    await _run_step(
+                        "breaker check",
+                        run_breaker_check(ib_scan, bot, chat_id),
+                        cancellable=False,
+                        timeout_s=step_s,
+                        bot=bot,
+                        chat_id=chat_id,
+                    )
+                except Exception:
+                    logger.exception("Intraday loop: breaker check failed")
 
             # 1a0. Claude's rungs (Mastermind B1 Task 24): a breaker halt or the slow breaker demotes
             #     every risk-changing lever to R0; the halt state is read as the breakers left it.
@@ -2288,7 +2472,14 @@ async def _intraday_scan_loop(
                 try:
                     from src.execution.capital_release import run_capital_release
 
-                    await run_capital_release(ib_scan, ib_exec, bot, chat_id)
+                    await _run_step(
+                        "capital release",
+                        run_capital_release(ib_scan, ib_exec, bot, chat_id),
+                        cancellable=False,
+                        timeout_s=step_s,
+                        bot=bot,
+                        chat_id=chat_id,
+                    )
                 except Exception:
                     logger.exception("Intraday loop: capital release failed")
 
@@ -2298,7 +2489,14 @@ async def _intraday_scan_loop(
             try:
                 from src.hedge.manager import run_hedge_cycle
 
-                await run_hedge_cycle(scan_running=bool(bot_data.get("scan_running")))
+                await _run_step(
+                    "hedge cycle",
+                    run_hedge_cycle(scan_running=bool(bot_data.get("scan_running"))),
+                    cancellable=False,
+                    timeout_s=step_s,
+                    bot=bot,
+                    chat_id=chat_id,
+                )
             except Exception:
                 logger.exception("Intraday loop: hedge cycle failed")
 
@@ -2308,7 +2506,14 @@ async def _intraday_scan_loop(
             try:
                 from src.hedge.hp import run_hp_cycle
 
-                await run_hp_cycle(scan_running=bool(bot_data.get("scan_running")))
+                await _run_step(
+                    "HP cycle",
+                    run_hp_cycle(scan_running=bool(bot_data.get("scan_running"))),
+                    cancellable=False,
+                    timeout_s=step_s,
+                    bot=bot,
+                    chat_id=chat_id,
+                )
             except Exception:
                 logger.exception("Intraday loop: HP cycle failed")
 
@@ -2318,7 +2523,14 @@ async def _intraday_scan_loop(
             try:
                 from src.storage.mastermind_triggers import detect
 
-                await asyncio.to_thread(detect, datetime.now(UTC))
+                await _run_step(
+                    "Mastermind triggers",
+                    asyncio.to_thread(detect, datetime.now(UTC)),
+                    cancellable=False,
+                    timeout_s=step_s,
+                    bot=bot,
+                    chat_id=chat_id,
+                )
             except Exception:
                 logger.exception("Intraday loop: Mastermind triggers failed")
 
@@ -2329,7 +2541,14 @@ async def _intraday_scan_loop(
                 try:
                     from src.execution.les import run_les_cycle
 
-                    await run_les_cycle(ib_exec)
+                    await _run_step(
+                        "LES cycle",
+                        run_les_cycle(ib_exec),
+                        cancellable=False,
+                        timeout_s=step_s,
+                        bot=bot,
+                        chat_id=chat_id,
+                    )
                 except Exception:
                     logger.exception("Intraday loop: LES cycle failed")
 
@@ -2340,16 +2559,30 @@ async def _intraday_scan_loop(
                 try:
                     from src.hedge.capture import run_due_capture
 
-                    await run_due_capture(ib_scan, scan_running=bool(bot_data.get("scan_running")))
+                    await _run_step(
+                        "hedge quote capture",
+                        run_due_capture(ib_scan, scan_running=bool(bot_data.get("scan_running"))),
+                        cancellable=True,
+                        timeout_s=step_s,
+                        bot=bot,
+                        chat_id=chat_id,
+                    )
                 except Exception:
                     logger.exception("Intraday loop: hedge quote capture failed")
 
             # 1b. Periodic reconciliation (SYSTEM_REVIEW F7): recover entry fills missed during a
             #     mid-session reconnect, and record manual buy-to-closes done in TWS.
             if ib_exec is not None and ib_exec.isConnected():
+                recon_ib: IB = ib_exec
                 try:
-                    await reconcile_orphan_fills(ib_exec, bot, chat_id)
-                    await reconcile_external_closes(ib_exec, bot, chat_id)
+                    await _run_step(
+                        "fill reconciliation",
+                        _reconcile_fills(recon_ib, bot, chat_id),
+                        cancellable=True,
+                        timeout_s=step_s,
+                        bot=bot,
+                        chat_id=chat_id,
+                    )
                 except Exception:
                     logger.exception("Intraday loop: periodic fill reconciliation failed")
                 # 1b'. The unintended-position alarm (P8, Run 2 foundations Task 20): what the broker
@@ -2358,7 +2591,14 @@ async def _intraday_scan_loop(
                 try:
                     from src.execution.position_audit import run_position_audit
 
-                    await run_position_audit(ib_exec, bot, chat_id)
+                    await _run_step(
+                        "position audit",
+                        run_position_audit(recon_ib, bot, chat_id),
+                        cancellable=True,
+                        timeout_s=step_s,
+                        bot=bot,
+                        chat_id=chat_id,
+                    )
                 except Exception:
                     logger.exception("Intraday loop: position audit failed")
 
@@ -2386,10 +2626,23 @@ async def _intraday_scan_loop(
             # the operator with the diagnosed root cause (not just "half-dead" — the probe
             # classifies Error 1100 vs 10197 competing-session vs no-subscription vs generic,
             # since their fixes differ), force a reconnect, and skip this cycle so the loop
-            # stays free.
-            from src.ibkr.market_data import probe_market_data_health
-
-            probe = await probe_market_data_health(ib_scan)
+            # stays free. (A probe that never answers is cancelled at the step ceiling, below.)
+            probe_box: list[Any] = []
+            if not await _run_step(
+                "data-farm health probe",
+                _probe_into(probe_box, ib_scan),
+                cancellable=True,
+                timeout_s=step_s,
+                bot=bot,
+                chat_id=chat_id,
+            ):
+                # Read-only and past its ceiling: skip this cycle's scan (nothing is spawned) and
+                # let the loop reach the next mark.
+                await _note_intraday_skip(
+                    bot_data, bot, chat_id, "data-farm health probe did not answer in time"
+                )
+                continue
+            probe = probe_box[0]
             if not probe:
                 code_line = (
                     f"IBKR error code\\(s\\) observed: "
@@ -2485,7 +2738,7 @@ async def _fetch_pending_prices(
     from ib_async import Contract, Stock
 
     from src.execution.executor import _safe_float, _two_sided
-    from src.ibkr.contracts import build_option
+    from src.ibkr.contracts import build_option, qualify_one_async
     from src.ibkr.market_data import req_fresh_mkt_data
 
     timeout = 5.0
@@ -2512,9 +2765,9 @@ async def _fetch_pending_prices(
         contract = build_option(
             candidate.underlying, candidate.expiry, candidate.strike, candidate.right.value
         )
-        qualified_list = await ib.qualifyContractsAsync(contract)
-        if qualified_list and getattr(qualified_list[0], "conId", None):
-            qualified = cast(Contract, qualified_list[0])
+        first = await qualify_one_async(ib, contract)  # bounded (audit O4-F05)
+        if first is not None and getattr(first, "conId", None):
+            qualified = cast(Contract, first)
             ticker = req_fresh_mkt_data(
                 ib, qualified, genericTickList="", snapshot=False, regulatorySnapshot=False
             )
@@ -3025,7 +3278,7 @@ def main() -> None:
     """Entry point for `python -m scripts.run_approval_service`."""
     from src.common.logging import setup_logging
 
-    setup_logging()
+    setup_logging("approval")
     init_db()
 
     cfg = get_config()

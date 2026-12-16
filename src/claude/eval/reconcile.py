@@ -184,4 +184,7 @@ def _reconcile_one(
     out = classify_outcome(
         candidate_id, fills_snapshot, approval_stub, order_stub, expiry, today, assigned
     )
-    return out.outcome, out.realized_pnl, out.filled, out.entry_premium, out.contracts
+    # A part-closed leg is still open (R-3): its closed part's realised figure is not the ledger
+    # row's result, which is written once the whole leg has ended.
+    realized = None if out.outcome == VerdictOutcome.STILL_OPEN else out.realized_pnl
+    return out.outcome, realized, out.filled, out.entry_premium, out.contracts

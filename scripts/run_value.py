@@ -341,7 +341,7 @@ def main() -> None:
     from src.storage.process_starts import record_process_start
 
     record_process_start("value_service")
-    setup_logging()
+    setup_logging("value")
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())

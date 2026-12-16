@@ -87,6 +87,10 @@ def _unwrap_cli(raw: str, prefix: str) -> str | None:
     if not isinstance(envelope, dict):
         log.warning("%s: outer envelope is not a dict", prefix)
         return None
+    if envelope.get("is_error") is True:
+        # An error envelope's "result" is the CLI's message, not the model's answer.
+        log.warning("%s: CLI reported an error: %.120s", prefix, envelope.get("result"))
+        return None
     inner = envelope.get("result")
     if inner is None:
         log.warning("%s: envelope missing 'result' key; keys=%s", prefix, list(envelope.keys()))

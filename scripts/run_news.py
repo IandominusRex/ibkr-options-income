@@ -25,7 +25,7 @@ async def _main() -> None:
 
 def main() -> None:
     record_process_start("news_service")
-    setup_logging()
+    setup_logging("news")
     try:
         asyncio.run(_main())
     except KeyboardInterrupt:

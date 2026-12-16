@@ -126,6 +126,12 @@ class PositionSnapshot(BaseModel):
     # IBKR contract id (2026-10-11): identifies the exact contract a roll buys back, so two
     # shorts on one underlying and right (GOOGL 330P + 335P) can never be confused.
     con_id: int | None = None
+    # Shares the wheel counts as RISK but may never sell, trim or write a call against (audit
+    # A10-F01, ruling R-10): the broker holds them on a name two books share and no ledger row
+    # explains them yet (a Friday assignment before Monday's Flex pull). Set only by
+    # ``ibkr.portfolio.wheel_view``. A reader that measures risk (the envelope, ticker caps, the
+    # breakers) counts them; a reader that sells, trims or writes a call skips them.
+    risk_only: bool = False
 
 
 class AccountSnapshot(BaseModel):
@@ -179,6 +185,10 @@ class OptionQuote(BaseModel):
     theta: float | None = None
     vega: float | None = None
     greeks_source: str = "ibkr"  # "ibkr" | "black_scholes"
+    # Where `iv` came from: "ibkr" (the feed's own model IV, or IBKR-derived) or "yahoo" (back-filled
+    # by `_enrich_greeks_yf`). A Yahoo IV is never averaged into the live ATM IV that IV rank reads
+    # (audit A1-F02): it is a different measurement from the stored IBKR 30-day index.
+    iv_source: str = "ibkr"  # "ibkr" | "yahoo"
     # IBKR's live underlying price from the same option computation (``undPrice``) — the spot
     # the Black-Scholes fallback uses for any sibling quote that lacks a delta. None when IBKR
     # sent no greeks for this contract.
@@ -1478,6 +1488,12 @@ class PnlLeg(BaseModel):
 
     `net_pnl` is None while the leg is open — never 0.0. An open leg has an unrealised
     mark, not a realised result, and a zero in a realised column is a claim.
+
+    A leg with fewer contracts bought back than sold (audit 2026-12-15, A11-F03, ruling R-3) is
+    open: `contracts` is the part still open, `closed_contracts` the part bought back, and the
+    closed part's realised result sits in `closed_realized_pnl`, not in `net_pnl` (which stays
+    None, so no consumer reads the leg as a finished trade). `credit` and `debit` stay the leg's
+    own fills.
     """
 
     candidate_id: str
@@ -1499,6 +1515,9 @@ class PnlLeg(BaseModel):
     # the month it was paid; the rest belongs to the close. None when the split is not known.
     open_commissions: float | None = None
     net_pnl: float | None = None
+    # Contracts bought back / their realised result on a leg that is still open (see above).
+    closed_contracts: int = 0
+    closed_realized_pnl: float | None = None
     unrealized_pnl: float | None = None
     days_held: int
     roc_pct: float | None = None

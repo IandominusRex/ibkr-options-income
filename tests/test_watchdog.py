@@ -239,6 +239,7 @@ def test_run_checks_composes_every_check_and_gates_monitor_outside_rth(monkeypat
 
     monkeypatch.setattr(watchdog, "supervisor_check", lambda: Check("supervisor", True, ""))
     monkeypatch.setattr(watchdog, "port_check", lambda port: Check("gateway_port", True, ""))
+    monkeypatch.setattr(watchdog, "api_port_check", lambda port: Check("api_port", True, ""))
     monkeypatch.setattr(watchdog, "get_setting", lambda key, default="": "")
     monkeypatch.setattr(watchdog, "is_rth", lambda now: False)
     monkeypatch.setattr(watchdog, "iv_history_check", lambda now, n: Check("iv_history", True, ""))
@@ -267,6 +268,8 @@ def test_run_checks_composes_every_check_and_gates_monitor_outside_rth(monkeypat
         "scan_loop",
         "eod",
         "iv_history",
+        "api_port",
+        "restarts",
     ]
     monitor = next(c for c in checks if c.name == "monitor")
     assert monitor.ok is True  # outside RTH the monitor heartbeat is never checked
@@ -427,6 +430,7 @@ def _run_checks_in_rth(monkeypatch, *, et_hour: int, et_minute: int, halted: boo
     stale = (NOW - timedelta(hours=5)).isoformat()
     monkeypatch.setattr(watchdog, "supervisor_check", lambda: Check("supervisor", True, ""))
     monkeypatch.setattr(watchdog, "port_check", lambda port: Check("gateway_port", True, ""))
+    monkeypatch.setattr(watchdog, "api_port_check", lambda port: Check("api_port", True, ""))
     monkeypatch.setattr(watchdog, "get_setting", lambda key, default="": stale)
     monkeypatch.setattr(watchdog, "is_rth", lambda now: True)
     monkeypatch.setattr(watchdog, "is_halted", lambda: halted)
@@ -585,3 +589,233 @@ def test_decide_alerts_econ_actuals_once_per_et_day_not_hourly():
     assert alerts == []
     alerts, _ = decide_alerts(fail, state, NOW + timedelta(days=1), realert_minutes=60)
     assert len(alerts) == 1
+
+
+# ---------------------------------------------------------------------------
+# Task 27 (audit A13-F03, A13-F04; ruling R-16, 2026-12-16)
+# ---------------------------------------------------------------------------
+
+# 2026-12-10 is a Thursday, 12-11 a Friday, 12-12 a Saturday; the EOD is due 16:15 + 90 min ET.
+
+
+def test_eod_check_fails_for_a_missed_past_session_after_midnight():
+    """A13-F03: the check used to read only today's ET date, so a session whose run was killed
+    turned "ok" at midnight ET and the operator got "recovered: eod" for a report that never ran."""
+    last = datetime(2026, 12, 9, 21, 16, tzinfo=UTC).isoformat()  # Wednesday's run was the last
+    just_after_midnight = datetime(2026, 12, 11, 0, 2, tzinfo=_ET)  # Thursday's report is missing
+    c = eod_check(last, just_after_midnight, "16:15", 90)
+    assert c.ok is False and "2026-12-10" in c.detail
+
+    saturday = datetime(2026, 12, 12, 13, 0, tzinfo=_ET)  # Friday's report is missing too
+    c = eod_check(last, saturday, "16:15", 90)
+    assert c.ok is False and "2026-12-11" in c.detail
+
+
+def test_eod_check_is_ok_when_the_last_due_session_ran():
+    thursday_run = datetime(2026, 12, 10, 21, 20, tzinfo=UTC).isoformat()
+    # Friday just after midnight and before Friday's report is due: Thursday's is the latest due.
+    assert eod_check(thursday_run, datetime(2026, 12, 11, 0, 2, tzinfo=_ET), "16:15", 90).ok
+    friday_run = datetime(2026, 12, 11, 21, 20, tzinfo=UTC).isoformat()
+    # The weekend asks for nothing more than Friday's.
+    assert eod_check(friday_run, datetime(2026, 12, 12, 13, 0, tzinfo=_ET), "16:15", 90).ok
+    assert eod_check(friday_run, datetime(2026, 12, 13, 22, 0, tzinfo=_ET), "16:15", 90).ok
+
+
+def test_spreads_heartbeat_check_in_rth():
+    from src.ops.watchdog import spreads_heartbeat_check
+
+    fresh = NOW - timedelta(minutes=2)
+    stale = NOW - timedelta(minutes=45)
+    assert spreads_heartbeat_check(fresh, NOW, in_rth=True, max_age_min=10).ok is True
+    down = spreads_heartbeat_check(stale, NOW, in_rth=True, max_age_min=10)
+    assert down.ok is False and "45 min" in down.detail and down.name == "spreads"
+    never = spreads_heartbeat_check(None, NOW, in_rth=True, max_age_min=10)
+    assert never.ok is False and "no heartbeat" in never.detail
+    # Outside RTH the service is not expected to beat.
+    assert spreads_heartbeat_check(stale, NOW, in_rth=False, max_age_min=10).ok is True
+    # A naive stored time is UTC.
+    assert spreads_heartbeat_check(fresh.replace(tzinfo=None), NOW, in_rth=True, max_age_min=10).ok
+
+
+def _run_checks_with(
+    monkeypatch, *, spreads_enabled: bool, live: bool = False, in_rth: bool = True
+):
+    from src.common import spreads_view
+    from src.common.config import get_config
+    from src.ops import watchdog
+
+    monkeypatch.setattr(watchdog, "supervisor_check", lambda: Check("supervisor", True, ""))
+    monkeypatch.setattr(watchdog, "port_check", lambda port: Check("gateway_port", True, ""))
+    monkeypatch.setattr(watchdog, "api_port_check", lambda port: Check("api_port", True, ""))
+    monkeypatch.setattr(watchdog, "get_setting", lambda key, default="": "")
+    monkeypatch.setattr(watchdog, "is_rth", lambda now: in_rth)
+    monkeypatch.setattr(watchdog, "iv_history_check", lambda now, n: Check("iv_history", True, ""))
+    monkeypatch.setattr(watchdog, "eod_check", lambda *a, **k: Check("eod", True, ""))
+    monkeypatch.setattr(spreads_view, "heartbeat_at", lambda: None)
+    full = get_config()
+    monkeypatch.setattr(full.spreads, "enabled", spreads_enabled)
+    monkeypatch.setattr(type(full), "is_live", property(lambda self: live))
+    return watchdog.run_checks(NOW, full.watchdog)
+
+
+def test_the_spreads_check_runs_only_in_rth_with_spreads_enabled_and_not_live(monkeypatch):
+    names = lambda checks: [c.name for c in checks]  # noqa: E731
+    assert "spreads" in names(_run_checks_with(monkeypatch, spreads_enabled=True))
+    assert "spreads" not in names(_run_checks_with(monkeypatch, spreads_enabled=False))
+    assert "spreads" not in names(_run_checks_with(monkeypatch, spreads_enabled=True, live=True))
+    # Outside RTH the check is present and quiet.
+    out = _run_checks_with(monkeypatch, spreads_enabled=True, in_rth=False)
+    assert next(c for c in out if c.name == "spreads").ok is True
+
+
+def test_api_port_check():
+    import socket
+
+    from src.ops.watchdog import api_port_check
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        assert api_port_check(port).ok is True
+    down = api_port_check(port)  # nobody listens any more
+    assert down.ok is False and down.name == "api_port" and str(port) in down.detail
+
+
+def test_mastermind_brief_missing_check():
+    from src.ops.watchdog import mastermind_brief_check
+
+    def check(now_et, status):
+        return mastermind_brief_check(
+            now_et,
+            brief_time="17:30",
+            run_timeout_minutes=20,
+            status=lambda plan_day: status(plan_day),
+        )
+
+    mon_evening = datetime(2026, 12, 7, 18, 30, tzinfo=_ET)  # Monday: the brief serves Tuesday
+    seen: list = []
+    c = check(mon_evening, lambda d: seen.append(d) or None)
+    assert c.ok is False and c.name == "mastermind_brief" and "Tue 08 Dec" in c.detail
+    assert seen == [datetime(2026, 12, 8).date()]
+    c = check(mon_evening, lambda d: "missing")
+    assert c.ok is False and "missing" in c.detail
+    assert check(mon_evening, lambda d: "ok").ok is True
+
+    # Inside the brief's own window (17:30 + two runs' timeouts) the day's brief is not yet due:
+    # the newest due one is the previous session's, for today.
+    early = datetime(2026, 12, 7, 17, 45, tzinfo=_ET)
+    plan_days: list = []
+    assert check(early, lambda d: plan_days.append(d) or "ok").ok is True
+    assert plan_days == [datetime(2026, 12, 7).date()]
+
+    # Over a weekend the newest brief due is Friday's, serving Monday.
+    sat = datetime(2026, 12, 12, 11, 0, tzinfo=_ET)
+    plan_days.clear()
+    check(sat, lambda d: plan_days.append(d) or "ok")
+    assert plan_days == [datetime(2026, 12, 14).date()]
+
+
+def test_the_mastermind_check_runs_only_while_the_mastermind_is_enabled(monkeypatch):
+    from src.common import brief_view
+    from src.common.config import get_config
+
+    monkeypatch.setattr(brief_view, "run_status", lambda day, kind: "ok")
+    monkeypatch.setattr(get_config().mastermind, "enabled", False)
+    assert "mastermind_brief" not in [
+        c.name for c in _run_checks_with(monkeypatch, spreads_enabled=False)
+    ]
+    monkeypatch.setattr(get_config().mastermind, "enabled", True)
+    assert "mastermind_brief" in [
+        c.name for c in _run_checks_with(monkeypatch, spreads_enabled=False)
+    ]
+
+
+def test_restart_count_check():
+    from src.common import launcher_restarts
+    from src.ops.watchdog import restart_count_check
+
+    now = NOW
+    # Nothing recorded, no file: not an alert.
+    assert restart_count_check(now, limit=5).ok is True
+
+    for minutes_ago in (50, 40, 30, 20):
+        launcher_restarts.record_restart("spreads", now - timedelta(minutes=minutes_ago))
+    assert restart_count_check(now, limit=5).ok is True  # four in the hour
+    launcher_restarts.record_restart("spreads", now - timedelta(minutes=5))
+    c = restart_count_check(now, limit=5)
+    assert c.ok is False and "spreads" in c.detail and "5" in c.detail and c.name == "restarts"
+
+    # Another service's restarts do not add up, and old ones age out of the hour.
+    assert restart_count_check(now + timedelta(minutes=45), limit=5).ok is True
+    for _ in range(3):
+        launcher_restarts.record_restart("monitor", now - timedelta(minutes=3))
+    assert "monitor" not in restart_count_check(now, limit=5).detail
+
+
+def test_restart_count_check_reads_a_damaged_file_as_no_alert():
+    from src.common import launcher_restarts
+    from src.ops.watchdog import restart_count_check
+
+    launcher_restarts.RESTARTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    launcher_restarts.RESTARTS_FILE.write_text("not json{")
+    assert restart_count_check(NOW, limit=5).ok is True
+    launcher_restarts.RESTARTS_FILE.write_text(json.dumps({"restarts": "nope"}))
+    assert restart_count_check(NOW, limit=5).ok is True
+
+
+def test_watchdog_gap_notice():
+    from src.ops.watchdog import gap_notice
+
+    last = NOW - timedelta(minutes=95)
+    state = {"_watchdog": {"last_run": last.isoformat()}}
+    text = gap_notice(state, NOW, gap_minutes=30)
+    assert text is not None and text.startswith("watchdog was not running from")
+    assert "to" in text and "ET" in text
+    # Within the allowance, on a first run, or with a damaged record: no notice.
+    assert gap_notice(state, NOW - timedelta(minutes=70), gap_minutes=30) is None
+    assert gap_notice({}, NOW, gap_minutes=30) is None
+    assert gap_notice({"_watchdog": {"last_run": "soon"}}, NOW, gap_minutes=30) is None
+
+
+def test_main_posts_the_gap_notice_once_and_records_the_run(monkeypatch, tmp_path):
+    from src.ops import watchdog
+
+    state_path = tmp_path / "watchdog_state.json"
+    last = datetime.now(UTC) - timedelta(hours=3)
+    state_path.write_text(json.dumps({"_watchdog": {"last_run": last.isoformat()}}))
+    monkeypatch.setattr(watchdog, "STATE_PATH", state_path)
+    monkeypatch.setattr(watchdog, "run_checks", lambda now, cfg: [Check("supervisor", True, "")])
+    sent: list[str] = []
+    monkeypatch.setattr(watchdog, "send_telegram", lambda text: sent.append(text) or True)
+
+    assert watchdog.main() == 0
+    assert len(sent) == 1 and "watchdog was not running" in sent[0]
+    recorded = datetime.fromisoformat(json.loads(state_path.read_text())["_watchdog"]["last_run"])
+    assert datetime.now(UTC) - recorded < timedelta(minutes=1)
+
+    sent.clear()
+    assert watchdog.main() == 0  # the next run is on time
+    assert sent == []
+
+
+def test_main_keeps_the_old_run_time_when_the_gap_notice_cannot_be_sent(monkeypatch, tmp_path):
+    from src.ops import watchdog
+
+    state_path = tmp_path / "watchdog_state.json"
+    last = datetime.now(UTC) - timedelta(hours=3)
+    state_path.write_text(json.dumps({"_watchdog": {"last_run": last.isoformat()}}))
+    monkeypatch.setattr(watchdog, "STATE_PATH", state_path)
+    monkeypatch.setattr(watchdog, "run_checks", lambda now, cfg: [Check("supervisor", True, "")])
+    monkeypatch.setattr(watchdog, "send_telegram", lambda text: False)
+
+    assert watchdog.main() == 0
+    # Not delivered: the next run still sees the gap and tries again.
+    assert json.loads(state_path.read_text())["_watchdog"]["last_run"] == last.isoformat()
+
+
+def test_the_new_watchdog_keys_ship_with_their_defaults():
+    from src.common.config import WatchdogCfg
+
+    cfg = WatchdogCfg()
+    assert cfg.restart_alert_count == 5 and cfg.gap_alert_minutes == 30

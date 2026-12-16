@@ -180,37 +180,61 @@ def _short_put(unrealized: float = -500.0) -> PositionSnapshot:
     )
 
 
-def _close_fill(price: float, qty: float = 10) -> None:
+async def _close_fill(monkeypatch, price: float, qty: float = 10) -> None:
+    """Close the short through ``close_short_position``, as production does: the BUY is filed under
+    the candidate that sold the contract, never under a synthetic ``close:`` id (audit A4-F02)."""
+    from src.common.schemas import CloseReason
+    from src.execution.position_manager import close_short_position
     from src.storage.db import session_scope
+    from src.storage.models import CandidateRow
+    from tests.test_position_manager import _make_close_ib, _mock_cfg
 
+    pos = _short_put()
     with session_scope() as s:
+        s.add(
+            CandidateRow(
+                candidate_id="cand-tqqq-78p",
+                run_id="r1",
+                strategy="csp",
+                underlying="TQQQ",
+                right="P",
+                strike=78.0,
+                expiry=date(2026, 10, 16),
+                payload={},
+            )
+        )
         s.add(
             FillRow(
                 order_id=1,
-                candidate_id="close:TQQQ:20261016:78:P",
-                action="BUY",
+                candidate_id="cand-tqqq-78p",
+                action="SELL",
                 filled_qty=qty,
-                avg_price=price,
-                filled_at=datetime.now(UTC),
+                avg_price=1.22,
             )
         )
+    _mock_cfg(monkeypatch)
+    ib = _make_close_ib(filled=True, fill_qty=qty, avg_price=price)
+    result = await close_short_position(
+        ib, pos, bid=price - 0.01, ask=price + 0.01, reason=CloseReason.LOSS_EXIT
+    )
+    assert result.status == "filled"
 
 
-def test_a_loss_exit_close_counts_as_the_loss_it_realized() -> None:
+async def test_a_loss_exit_close_counts_as_the_loss_it_realized(monkeypatch) -> None:
     from src.execution.circuit_breakers import _mark_delta
 
     _baseline(_short_put())
-    _close_fill(2.80)  # bought back $1.30 over the EOD mark, ten contracts
+    await _close_fill(monkeypatch, 2.80)  # bought back $1.30 over the EOD mark, ten contracts
     assert _mark_delta([]) == pytest.approx(-1_300.0)
 
 
-def test_a_profit_take_close_is_not_read_as_a_loss() -> None:
+async def test_a_profit_take_close_is_not_read_as_a_loss(monkeypatch) -> None:
     """The old sum dropped the closed short's unrealized from the book and read a winner as a
     loss of exactly that much."""
     from src.execution.circuit_breakers import _mark_delta
 
     _baseline(_short_put(unrealized=+800.0))
-    _close_fill(0.50)
+    await _close_fill(monkeypatch, 0.50)
     assert _mark_delta([]) == pytest.approx(+1_000.0)
 
 
@@ -396,3 +420,76 @@ def test_a_drawdown_ack_carries_across_the_window_but_a_loss_ack_does_not(
     assert get_breaker_ack(date(2026, 11, 7), keep_days=3) is None  # past the window
     set_setting(BREAKER_ACK_KEY, json.dumps({**ack, "drawdown": None}))
     assert get_breaker_ack(today, keep_days=3) is None  # armed, never measured: do not carry
+
+
+# --------------------------------------------------------------------------- #
+# The loss legs are evaluated every intraday cycle, not only when an order is queued (A4-F06)
+# --------------------------------------------------------------------------- #
+
+
+async def _run_one_intraday_cycle(monkeypatch, *, positions, halted_after: bool = True):
+    """Drive `_intraday_scan_loop` until it has run one cycle (the halt state is what we read)."""
+    import asyncio
+    import contextlib
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import src.notify.approval_service as approval_service
+    from src.storage.system_settings import is_halted
+
+    monkeypatch.setattr("src.execution.approval.get_positions", lambda ib: positions)
+    monkeypatch.setattr(
+        "src.execution.approval.get_account_snapshot_async",
+        AsyncMock(return_value=MagicMock(net_liquidation=NLV)),
+    )
+    ib_scan = MagicMock()
+    ib_scan.isConnected.return_value = True
+    ib_scan.managedAccounts.return_value = ["DU1"]
+    bot = AsyncMock()
+    app = SimpleNamespace(bot=bot, bot_data={"scan_running": True})  # the scan itself is not run
+    healthy = MagicMock()
+    healthy.__bool__ = lambda self: True
+    with (
+        patch.object(approval_service, "is_rth", return_value=True),
+        patch.object(approval_service, "seconds_until_next_aligned_mark", return_value=0.01),
+        patch.object(approval_service, "_check_profit_takes", AsyncMock()),
+        patch.object(approval_service, "_check_loss_exits", AsyncMock()),
+        patch.object(approval_service, "_update_pending_order_notifications", AsyncMock()),
+        patch("src.execution.capital_release.run_capital_release", AsyncMock()),
+        patch("src.hedge.manager.run_hedge_cycle", AsyncMock()),
+        patch("src.hedge.hp.run_hp_cycle", AsyncMock()),
+        patch("src.hedge.capture.run_due_capture", AsyncMock()),
+        patch("src.ibkr.market_data.probe_market_data_health", AsyncMock(return_value=healthy)),
+        patch.object(approval_service, "_note_intraday_skip", AsyncMock()),
+    ):
+        task = asyncio.create_task(approval_service._intraday_scan_loop(app, ib_scan, None, "1"))
+        try:
+            for _ in range(200):
+                if is_halted() == halted_after:
+                    break
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+    return bot
+
+
+async def test_breakers_are_evaluated_with_an_empty_queue(monkeypatch) -> None:
+    from src.storage.system_settings import get_halt_source, is_halted
+
+    _baseline(_stock(0.0))
+    assert not is_halted()  # nothing is queued: the old path never reached the breaker
+    bot = await _run_one_intraday_cycle(monkeypatch, positions=[_stock(-12_000.0)])
+    assert is_halted()
+    assert get_halt_source() == "breaker"
+    assert any("Daily mark-to-market loss" in str(c) for c in bot.send_message.await_args_list)
+
+
+async def test_a_quiet_book_trips_nothing_in_the_intraday_cycle(monkeypatch) -> None:
+    from src.storage.system_settings import is_halted
+
+    _baseline(_stock(0.0))
+    await _run_one_intraday_cycle(monkeypatch, positions=[_stock(-1_000.0)], halted_after=False)
+    assert not is_halted()

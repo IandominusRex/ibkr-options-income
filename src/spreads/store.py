@@ -678,6 +678,31 @@ def month_realized_pnl(year: int, month: int, mode: str) -> float:
         )
 
 
+HEARTBEAT_KEY = "heartbeat"
+
+
+def heartbeat_write(now: datetime) -> None:
+    """Record that the service is alive at *now* (``spread_flags[heartbeat]``, one row updated in
+    place). The watchdog reads it through ``src.common.spreads_view.heartbeat_at`` (audit A13-F04)."""
+    stamp = now.astimezone(UTC).isoformat()
+    with spreads_session() as s:
+        row = s.get(SpreadFlagRow, HEARTBEAT_KEY)
+        if row is None:
+            s.add(SpreadFlagRow(key=HEARTBEAT_KEY, value={"at": stamp}, updated_at=_naive(now)))
+        else:
+            row.value = {"at": stamp}
+            row.updated_at = _naive(now)
+
+
+def heartbeat_get() -> datetime | None:
+    """The service's last recorded beat (aware UTC), or None when it never beat."""
+    with spreads_session() as s:
+        row = s.get(SpreadFlagRow, HEARTBEAT_KEY)
+        if row is None:
+            return None
+        return datetime.fromisoformat(str(row.value["at"]))
+
+
 def month_stop_get() -> dict | None:
     """The month stop's record (``month``, ``pnl_usd``, ``nlv_usd``, ``set_at``), or None when it
     is not set. It stays set across months until a human clears it."""

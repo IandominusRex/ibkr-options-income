@@ -352,6 +352,379 @@ Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_
 
 ---
 
+## Built (2026-12-15 — full-system audit fixes, Section A: broker-confirmed order state)
+
+Plan `docs/superpowers/plans/2026-12-15-full-system-audit-fixes.md` Tasks 1-6 (audit findings S-1: A3-F01, A4-F01, A3-F03,
+A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit-A`; not merged, not restarted.
+
+- **Task 1 — `src/ibkr/order_state.py::settle_terminal`.** The one routine that confirms an order is gone with the
+  broker's own open-order list before any executor records it cancelled or rejected (ruling R-1: an order the broker cannot
+  confirm gone stays `submitted`, or `partial` with a fill, and the operator is told). Tasks 2-4 wire it into the entry,
+  roll, close, spreads and hedge executors.
+- **Task 2 — the entry executor (`src/execution/executor.py::execute_candidate`).** The timeout no longer cancels, sleeps
+  and records: it hands the trade to `settle_terminal`, and a not-completely-filled order is recorded `cancelled` or
+  `rejected` only when the broker confirms it gone. Unconfirmed: the row stays `submitted` (`partial` with a part fill, the
+  fill still booked), its detail starts `cancel not confirmed`, one Telegram line goes out. The re-price re-checks
+  `trade.isDone()` after the awaited requote, so a fill that lands while the quote is fetched is never "modified" (A3-F02).
+  An exception after `placeOrder` keeps the row `submitted` and writes the broker's order id (A3-F11, O1-F02: it used to
+  read `rejected`, which let the next scan queue a duplicate). An exception before `placeOrder` is still `rejected`.
+  A `submitted` row left this way is ended by Task 6's resolver and a part fill is topped up by Task 5's recovery.
+- **Task 5 — fill recovery that knows about rolls and part fills (`src/execution/reconciliation.py::reconcile_orphan_fills`).**
+  A3-F03: a recovered roll used to book one blended `SELL` for its two executions (the sale of the new short and the
+  buy-back of the old one are two contracts), and an order-id match skipped the contract check entirely. Now the
+  execution must be on the order's contract and side whatever its id says (`_exec_matches_candidate`), and a roll
+  (snapshot `roll_from`) is recovered leg by leg: a `SELL` under the roll candidate from the new leg's executions and
+  a `BUY` under the short it closed (`roll_from.candidate_id`, else the system short on that contract, else the
+  synthetic `roll-close:` id; `close_reason=roll`) from the old leg's. O4-F09 and R-1: a `partial` entry or roll is no
+  longer skipped. What its FillRows already hold is subtracted by quantity, oldest execution first (the executor books
+  one FillRow per fill and keeps only the last `execId` on it, so ids cannot say what is in), the rest is booked as new
+  FillRows from the executions' own prices, and the row becomes `filled` once its approved quantity (both legs, for a
+  roll) is in; a replay adds nothing. A top-up takes only executions of this very order id placed no earlier than the
+  order (a reused id after a Gateway restart is another order's) and only for rows from the last 7 days. A roll whose
+  other leg is not yet seen is `partial` until it is. Also: `reconciliation._STOCK_PREFIXES` now lists `manual:` as
+  `stock_orders.STOCK_REF_PREFIXES` does, so a manual stock order that died before `placeOrder` is rejected, not
+  reset to `queued` for the option poll to read as a candidate. *Not done:* a `partial` **close** is not topped up
+  here (Section B).
+- **Task 6 — stale `submitted` rows (`reconciliation.resolve_stale_submitted`, run at the end of `reconcile_orphan_fills`,
+  so after the recovery).** An entry or roll still `submitted` from an earlier ET day is moved to `cancelled` (detail
+  `not at broker (stale)`) only when it has no fill, none of the broker's executions carries its id and underlying
+  (an execution it could not place leaves it alone), and the broker's open orders (`order_state.broker_lists_order`)
+  were read and do not list it. A broker that lists it, or cannot be read (the pass stops at the first unreadable
+  answer), leaves it; so do today's rows, stock rows (`repair:` / `les:` / `manual:`, which keep
+  `resolve_stale_stock_orders`), closes (`_recover_close_fill`) and `partial` rows (but see the Section K review below:
+  a `partial` row with an unconfirmed cancel is now settled the same way). Until now such a row, which the
+  executors now leave `submitted` when the cancel cannot be confirmed, would have blocked a second order on its
+  candidate for good. *Known limit* (the one the close path has): `reqExecutions` reaches back only a few sessions, so a
+  row that filled while the process was down the whole time ends `cancelled`; the trade ledger (Flex / CSV) holds the
+  true fill.
+- **Task 3 — the roll and close executors (`roll_executor.execute_roll`, `position_manager.close_short_position`).**
+  Same rule as the entry path. The timeout and the walk/re-price no longer cancel-and-record on the library's word:
+  `settle_terminal` cancels what is working and asks the broker's open orders, and a roll or close that is not
+  completely filled is recorded `cancelled` / `rejected` only when the broker confirms it gone. Unconfirmed, the
+  row stays `submitted` (`partial` with a part fill, both roll legs still booked), its detail starts `cancel not
+  confirmed`, and one Telegram line goes out (the roll to its chat; a close, which has no chat, to the account
+  thread through `send_notice`). A `submitted` roll row keeps `pending_roll_approval_for` truthy, so the monitor
+  cannot propose a second roll of the same short, and `_close_blocked` keeps a second buy-to-close from going out
+  (the HIMS 2026-10-23 and `Error 103` shape). A close's `CloseResult` is `working` / `cancel_not_confirmed` in
+  that case (`partial` with the same detail when part filled); its callers already read `working` as "did not
+  fill, check IBKR", and the approval service was left untouched (Section C edits it). The close's re-price also
+  re-checks `trade.isDone()` after the awaited requote (A3-F02; the roll's walk has no await between its check
+  and the modify). An exception after `placeOrder` keeps a roll `submitted` with the broker's order id (the close
+  already did); only an exception before placement reads `rejected`.
+- **Task 4 — the spreads and hedge executors (`src/spreads/executor.py::_work`, `src/hedge/executor.py::_work` / `_record`).**
+  Same rule. A ladder step (spreads) or chase step (hedge) that the broker refuses reads Cancelled in ib_async while
+  the combo is live; both executors used to report it as a plain cancel (A4-F01, A4-F04), so the spreads service
+  could send a second spread and the hedge manager a second order on the same position. Each now hands a
+  not-completely-filled order to `settle_terminal`. Spreads: confirmed gone is the ordinary `not_filled` / part
+  fill; still listed (or unreadable) is the new `UNRESOLVED` reason `modify_rejected_live` when the library had
+  already read the order done, else `cancel_unconfirmed`, with the existing block on entries and the alert; its
+  watch keeps booking a later fill although ib_async reads the trade Cancelled. `SpreadExecutor` takes a
+  `cancel_wait_seconds` (5.0, the library wait; tests shorten it). Hedge: an unconfirmed order is recorded
+  `working` (detail `cancel not confirmed…`) and a lagging fill list is left to `resolve_working` until the broker
+  confirms the order over.
+
+## Built (2026-12-15 — full-system audit fixes, Section B: the breaker sees closes; a partial close can finish)
+
+Plan Tasks 7-8 (A4-F02, O2-F04; A4-F03, A3-F08, A11-F03, O1-F03), built on `fix/audit-B`, stacked on `fix/audit-A`; not
+merged, not restarted.
+
+- **Task 7 — the daily leg counts realised closes (`circuit_breakers._closing_fills_today`, `_mark_delta`).** A close's
+  BUY fill is filed under the open short's candidate id (the synthetic `close:` id stays on the `OrderRow`), so the
+  `close:` filter found no production close and a loss exit, a manual close or a capital release could never push the 3%
+  line (the drawdown leg, which reads net liquidation, still saw it). The fills are now found through the candidate's
+  contract (a `close:` id on a fill, for a short the system never sold, is read from the id), keyed by contract. A
+  holding still held but reduced contributes `unrealised now - baseline x share kept` and the part bought back
+  contributes `(fill - baseline mark) x contracts bought back`, so a part-close reads as the loss or gain it realised
+  and not as a gain. O2-F04: after a missed EOD the baseline can be several sessions old; the halt reason now ends
+  `; measured from the YYYY-MM-DD snapshot, not the last session` when the baseline is older than the previous
+  session (`storage.positions.latest_position_snapshot_date`). *Not changed:* the baseline is still the EOD
+  position snapshot (the spec's alternative, the monitor's last portfolio snapshot, is not built); a roll's buy
+  leg and an assignment stay neutral unless a BUY fill is on file.
+- **Task 8 — a part-closed short can be finished, and is booked as part closed
+  (`position_manager._close_blocked`, `reporting/legs.classify_outcome`, `reporting/pnl.build_legs`).** A buy-to-close
+  that filled part of a short and ended `partial` used to block every later close of the rest (profit-take, loss exit,
+  capital release, the Close button all answered "already working"). Now a `partial` close frees the remainder only when
+  the broker confirmed it done (its detail does not start `cancel not confirmed`, Section A's marker for an order that
+  may still fill) **and** the position passed in shows no more contracts than the fills say are still short; a stale
+  position list, an unconfirmed partial, a working roll of the same short (O1-F03: the roll's order row carries the new
+  leg's id, so the close's own id never saw it) and any QUEUED/SUBMITTED or FILLED close still block. The remainder is
+  closed for the position's own size, never more than the broker holds. Reporting (A11-F03, ruling R-3): a leg with
+  fewer contracts bought back than sold is `still_open` (it read `closed_early` with the whole premium realised: sell 7
+  at 1.00, buy 2 at 0.40 booked 620, not 120). `PnlLeg.contracts` is the part still open, `closed_contracts` /
+  `closed_realized_pnl` carry the closed part, and `net_pnl` stays `None`, so the closed-trade lists, the win rate and
+  the calendar do not count it until the whole leg ends; the verdict ledger row gets no realised figure meanwhile.
+  *Known limits:* a `partial` close whose cancel was never confirmed blocks the rest of the short for the rest of its
+  ET day (from the next session the stale resolver settles it from the broker: Section K review), and a short
+  the system never sold has no ledger to check a partial against, so it stays blocked after a part close. A part-closed
+  leg's realised part is not in the month's pay or the calendar until the leg ends.
+
+## Built (2026-12-15 — full-system audit fixes, Section C: the order loop and the controls)
+
+Plan Tasks 9-13 (A4-F06, A3-F13; O1-F01; A3-F04; A3-F07, A3-F09, A3-F10; A7-F01, A3-F05, A7-F10), built on `fix/audit-C`,
+stacked on `fix/audit-B`; not merged, not restarted.
+
+- **Task 9 — the loss breakers run every cycle (`approval.run_breaker_check`).** `evaluate_breakers` used to run only
+  after the order pass found something QUEUED, so a daily-loss or drawdown breach on a quiet day set no halt and sent no
+  alert until an order was queued (entries were still protected: the check ran just before sending). The check is now a
+  function of its own, called by every order pass (unchanged behaviour) and once per intraday cycle after the loss-exit
+  step (`_intraday_scan_loop`; skipped while already halted, a failed read is logged and the cycle goes on). The slow
+  breaker and the escalation check are unchanged (the scan evaluates them).
+
+- **Task 10 — a covered call and a share sale see each other (O1-F01).** The stock sell gate counted only the short calls
+  already in the broker's positions and the send-time covered-call re-check counted only positions and its own pass, so a
+  `/sell` (or a repair trim) sent while a covered call worked, or a call sent while a sale worked, could both pass and
+  leave a naked call. `storage/orders.py` gains `working_stock_sell_shares` and `working_short_call_contracts`
+  (QUEUED, SUBMITTED, or PARTIAL whose cancel is unconfirmed; a partial whose rest the broker confirmed cancelled has
+  nothing in flight and counts none); `validate_stock_order(..., working_calls=)` adds the calls to the open ones
+  (`stock_sell_uncovers_call`, LES sells included) and `uncovered_call_capacity` subtracts both. *Known limit:* the two
+  checks are still read-then-act, not atomic; a tap landing in the same instant as the send can pass both.
+
+- **Task 11 — the order loop never waits on its own write lock (A3-F04).** `process_queued_orders` opened one write
+  session for its whole classification and, inside it, called `record_outcome` and `get_fundamental_stats`, each of which
+  opens its own session: after the first flush the second waited out SQLite's 30 s busy timeout on the event loop
+  (seen 2026-09-14 and 2026-10-15). Earnings dates are now read before the session opens
+  (`_earnings_for_queue`; an order queued after that read waits for the next poll) and the outcome records are
+  collected and written after it closes.
+
+- **Task 12 — the kill switch binds, and `/halt` says whether it was stored (A3-F07, A3-F09, A3-F10; ruling R-4,
+  confirmed by the operator 2026-12-16).** (1) `process_queued_orders` re-reads the halt before **every** send: an order
+  claimed before a `/halt` or a breaker went back to `queued` (detail `halted before send`) instead of being sent minutes
+  later; a breaker halt still lets a queued **roll** through (the 2026-10-15 ruling), an operator `/halt` stops rolls too.
+  (2) `validate_stock_order(..., halted=)`: while halted every stock **buy** is refused (`halted`: `/buy`, repair buys, LES
+  buys) and every stock **sell** is let through (LES trend-break sells, repair trims, `/sell`); both stock gates pass
+  `is_halted()`. (3) `set_halted` writes its three keys in one transaction, reads them back and raises `HaltNotStored`;
+  `/halt` and `/resume` reply `NOT stored` on it, the web `halt`/`resume` commands fail instead of reading `applied`, and
+  a breaker trip that cannot be stored still stops its own pass and says so in the alert. `is_halted()` now fails
+  **closed**: an unreadable store reads as halted, with an error line (the web banner and the book-facts display also
+  read it, so an unreadable store shows as halted there). (4) The Close button runs its buy-to-close as a task, so
+  `/halt` is not queued behind a close that waits for its fill. *Not changed:* `execute_candidate` itself does not
+  re-read the halt (the pass's per-order check is the one before `placeOrder`); `/buy` and `/sell` confirmations in
+  flight when a halt lands are re-gated at send time, which now refuses a buy. *Known limit:* a `/halt` taken while a
+  reprice loop is already working an order does not cancel that working order.
+
+- **Task 13 — repair cards can send, once (A7-F01, A3-F05, A7-F10).** The covered-call overlay's `ApprovalRow` was built
+  with no `expires_at`, and `process_queued_orders` cancels an approval with none as "Approval missing TTL": a tapped
+  overlay (the first repair tool for a book over its limit) was always cancelled, after the card had said "Approved -
+  queued for execution". It now carries `approval.ttl_minutes` from the tap, so **the overlay can send** (re-gated on a
+  fresh quote at send time, as any covered call; still never sent without the tap). A second Approve tap on a trim or
+  de-lever started a second execution (a de-lever's second sell could run while the twin buy waited); the handler now
+  acts only when its own tap made the pending-to-approved move (`RepairTap.approved_now`). No repair proposal has ever
+  been sent in production (0 rows), so nothing already live changes.
+
+## Built (2026-12-15 — full-system audit fixes, Section D: bounded IBKR awaits and a stuck intraday step)
+
+Plan Tasks 14-15 (O4-F05, A4-F05, O4-F10; ruling R-5), built on `fix/audit-D`, stacked on `fix/audit-C`; not merged, not
+restarted. **Restart needed: `./ibkr restart` of ALL services** (trading, value and spreads too: they all use the bounded
+requests).
+
+- **Task 14 — no bare IBKR await.** ib_async's `RequestTimeout` does not cover the `*Async` calls, so a Gateway that stayed
+  connected and stopped answering parked one intraday cycle for 2.5 trading hours (2026-12-11/14) and killed two EOD runs
+  at the IV step. `src/ibkr/contracts.py` gains `bounded()` and `qualify_one_async()` (20 s, module constants); every
+  `qualifyContractsAsync`, `reqSecDefOptParamsAsync` and `accountSummaryAsync` under `src/` now uses them or an
+  `asyncio.wait_for`, and a timeout takes the path an empty answer already takes (no order is sent, no unqualified contract
+  is carried on with). `tests/test_bounded_ibkr.py::test_no_bare_ibkr_awaits_remain` (an `ast` walk) keeps it so. The
+  per-fetch account line is DEBUG and carries no account id (O4-F10).
+- **Task 15 — a stuck intraday step cannot stop the rest (R-5).** `scheduler.intraday_step_timeout_minutes` (12). A read-only
+  step (hedge quote capture, fill reconciliation, the position audit, the pre-scan data-farm probe) past it is cancelled with
+  one alert and the cycle goes on; a step that may have an order in flight (profit-take, loss exit, the breaker check,
+  capital release, the hedge cycle, HP, LES, the Mastermind triggers) is never cancelled, it posts one "overdue" alert and is
+  awaited to its end. There is no automatic process restart. *Known limits:* an *overdue* step that really never returns
+  still holds its cycle (with Task 14 every IBKR await inside it is bounded, so this should need a hang outside IBKR);
+  the scan itself is spawned as a task and was never awaited by the loop; the watchdog's `scan_loop` alert is unchanged.
+
+## Built (2026-12-16 — full-system audit fixes, Section E: what Claude is told)
+
+Tasks 16-18 of `docs/superpowers/plans/2026-12-15-full-system-audit-fixes.md` (audit findings A5-F01 and
+O3-F08, A5-F02 and A6-F04, A5-F03 and A1-F03's warning). Prompt text and one fact block only: no gate, size,
+price or cut rule moved (R-8).
+
+- **Universe table (D-1).** `strategist.universe_context(names)` replaces the hand-typed `_UNIVERSE_CONTEXT`. It lists
+  only the names under review: their hand-written tier and risk prose (`_NAME_PROSE`, which states no membership; a
+  test pins that) and a membership line rendered from `effective_universe()` at build time (`in would_own` and
+  ACTIVELY_WHEELING or DIP-WATCH, `NOT in would_own: CC only`, or `membership unavailable`). The old table called ASTS
+  "CC ONLY" while the universe held it in `would_own`, and Claude cut two ASTS puts to zero on it. Adding or removing a
+  ticker no longer needs a strategist edit for membership (the CLAUDE.md doc-update row says so).
+- **Trial lots (D-2).** A `premium_trial` candidate gets its own `F7` naming the waived fair-value floor and IV/RV
+  minimum instead of "passed ... fair value, IV". Whether the cut applies to trial lots is unchanged (R-8: Stage 4).
+- **Stale market state (D-4).** `market_state.build_market_block`: a regime record taken before the close of the newest
+  session the block shows is dated in its line and named `regime record (stale)` in the note; every `rv_iv.*` line
+  prints its stored IV's date, and when that IV is more than one session older than the newest close the ratio is left
+  out and the note names `<SYM> implied vol (stale)`. (Why IV history stopped on 2026-12-09 is Task 25's.)
+- **Operator:** needs `./ibkr restart` (trading service and the Mastermind run pick it up). `PROMPT_VERSION` is now
+  `2026-12-16.1` and `market_state.py` is in `fact_context.CONTEXT_MODULES`, so **merging this section opens a new B1
+  measurement window and a new `plan_cap` window (R-7)**: merge Sections E's three commits as one change and record the
+  merge date in the plan's Progress log. The pre-registration files are untouched (a change there is a new version file).
+
+## Built (2026-12-16 — full-system audit fixes, Section F: the cut breaker counts names)
+
+Plan Task 19 (A2-F01, A6-F01; ruling R-6, confirmed by the operator), built on `fix/audit-F` stacked on `fix/audit-C`;
+not merged, not restarted. **Section F needs `./ibkr restart`.**
+
+- **The daily breaker's unit is the name, not the strike (`src/notify/sender.py`).** Claude's cut breaker used to count
+  candidate ids, so one name re-proposed at four strikes and cut to zero each time tripped it, and the veto then went
+  off for every name for the rest of the day (the lot Claude rejected was sent). `_CutDay` now holds `reviewed_names`
+  (underlyings of the Claude-CLI-reviewed auto CSPs) and `zeroed_by_name` (underlying -> its zeroed candidate ids);
+  `_cut_may_apply` hands `cut_applies` the number of names other than the candidate's own with a zeroed candidate and
+  the number of reviewed names other than its own. Unchanged: the thresholds (`breaker_min` 4, `breaker_pct` 50), the
+  alert-once behaviour, a cut already counted not blocking itself, `regime_limits.cut_applies`, the rung and `apply_live`.
+- **State compatibility.** The `claude_cut_state` setting gains `reviewed_names`. A state saved by the old code the same
+  ET day (ids only) loads: each id maps to its underlying through today's `claude_cut` rows, any other id stands in as
+  its own name (the old count), so nothing raises and the breaker is never weaker than before on the upgrade day. A
+  state from another day resets as before; an unreadable record still means no cut applies.
+
+## Built (2026-12-16 — full-system audit fixes, Section G: data that drives decisions)
+
+Plan Tasks 20-22 (A1-F02, A1-F01 in part, A7-F02, A10-F01; rulings R-9, R-10), built on `fix/audit-G`, stacked on
+`fix/audit-D`; not merged, not restarted. **Restart needed: `./ibkr restart`** (trading and spreads). Operator to-dos after
+the merge are listed at the end of this block.
+
+- **Task 20 — live IV is compared like with like (R-9).** `OptionQuote.iv_source` (`"ibkr"` default, `"yahoo"` only where
+  `_enrich_greeks_yf` filled an IV that was missing); `_atm_iv_at_30d` skips Yahoo's. `get_iv_stats` uses a live ATM IV only
+  below `stored x iv.live_band_ratio` (1.5; committed in `config/examples/risk_limits.yaml`, **absent from the operator's
+  private `risk_limits.yaml` until they add it, and an absent key means no band**) of the last stored IV; above it the
+  stored IV stands and a warning is logged. **The band is one-sided** (operator ruling 2026-12-16 in the Section K review,
+  changing R-9's symmetric text): a live IV far below the stored one is a real IV crush and is used, because falling back
+  to the older, higher stored IV would raise the IV rank and IV/RV ratio and could pass an entry floor the live IV fails. *Still open (A1-F01):* the Yahoo share of Greeks and deltas is unchanged (38-62% of quotes);
+  whether a longer wait for IBKR greeks would help on this account is untested, and the delta gate, `prob_otm` and the
+  assignment-safety score still read Yahoo deltas in paper (live refuses them at send, `live_greeks_required`). *Also
+  unchanged:* the chain never reaches 30 days, so the interpolation still falls to the longest scanned expiry
+  (`dte_max: 28`); `_chain_stats` (term slope, skew) still reads every quote's IV, Yahoo's included.
+- **Task 21 — a split re-fetches the history (A7-F02).** The daily tail fetch compares its closes with the stored ones on
+  the dates both hold (at least two; median relative difference over `_SPLIT_MISMATCH` = 2%); past it
+  `price_data.refetch_history` replaces the symbol's whole history with a fresh year in one transaction
+  (`price_history.replace_bars`, the only path that rewrites a settled bar), and a re-fetch under 30 settled bars changes
+  nothing. `python -m scripts.backfill_prices --refetch SYMBOL` does it by hand. *Limits:* a split is noticed only on a day
+  that fetches a tail (a current store makes no fetch until the next session); other caches in a running process (technicals,
+  beta inputs) keep the old series until the next day or a restart; the CRWD rows were not re-queried here (live database).
+- **Task 22 — shares the ledger cannot yet explain still count as risk (A10-F01, R-10).** On a name the value book also
+  holds, the broker's shares that no ledger row explains (a Friday assignment before Monday's Flex pull: broker 107, W 0,
+  value 7) used to leave the wheel's view and with it the envelope (S10_gross, U_ew), the ticker caps and the breakers.
+  `wheel_view` now adds one `PositionSnapshot(risk_only=True)` line for them (`Attribution.risk_only`). Readers that measure
+  risk see it; every reader that sells, trims or writes a call skips it (the classification is in `ARCHITECTURE.md`'s
+  `PositionSnapshot` row). *Limits:* a risk-only line also shows as an extra stock line on the Telegram portfolio cards and
+  is merged into one stock row on the web Portfolio page; the daily-loss leg's mark delta sums the two lines of a name, so
+  the shares moving to the wheel line when the ledger catches up change nothing. With value.db unreadable the fail-closed
+  rule is wider than the plan's text: the wheel's own ledger shares that the view drops (the broker disagrees with W) also
+  stay in risk as risk-only, so no held share disappears from a risk measure. `scripts/healthcheck.py` and the value process
+  read the account truth (`include_value=True`) and see no such line.
+- **Operator to-dos after the merge:** `./ibkr restart` (the trading and spreads services); add `live_band_ratio: 1.5` under
+  `iv:` in the private `config/risk_limits.yaml` (without it there is no band); then `python -m scripts.backfill_prices
+  --refetch CRWD` once, and read CRWD's split rows to confirm the old closes were on the pre-split basis
+  (`sqlite3 "file:data/income_system.db?mode=ro" "select obs_date, close from price_history where symbol='CRWD' and
+  obs_date between '2026-06-23' and '2026-06-26'"` should show the 4:1 jump before the re-fetch and none after).
+
+## Built (2026-12-16 — full-system audit fixes, Section H: news failures are failures)
+
+**A CLI error reply is not an answer (Task 23, A8-F01).** `src/claude/parser.py::_unwrap_cli` returns None for an
+envelope with `is_error: true` (its `result` is the CLI's message, not the model's reply), so `_run_cli_outcome` reports
+`bad_envelope` and the news chain falls back to Ollama; the strategist review, the roll review and the EOD journal
+parsers read the same None as their existing "no review / no narrative" fallback. `news.explain.validated_call` no
+longer turns a reply with no JSON object into an all-defaults answer: it retries once with the problem shown, then
+fails. `TriageOutput.items`, `PictureDraft.stories` and `DigestReads.items` are required, so `{}` is a failure and
+only an explicit `[]` is "nothing found".
+
+**Keep polling until a release's actual arrives (Task 24, A8-F02; R-17).** New key `news.sources.econ_pending_poll_seconds`
+(120, in `config/examples/news.yaml`; the private `news.yaml` falls back to the code default). `Collector.has_pending_actual(now,
+max_late_minutes)` (pure, one local read) is true while a released event that carries a number lacks its actual and is
+younger than `alerts.macro_max_late_minutes`; `NewsService._econ_interval` then polls at that interval instead of the
+hourly one, and falls back to the slow interval after the late window, so a release that never prints does not poll
+every two minutes forever. FOMC on 28 October and 9 December first showed up 221 minutes after release and was dropped.
+
+**Restart.** Section H needs only the news service restarted.
+
+---
+
+## Built (2026-12-16 — full-system audit fixes, Section I: missed sessions and the watchdog)
+
+Plan Tasks 25-27 (O2-F01, A6-F02, A4-F05, A1-F03, A7-F03, O4-F03, A6-F03, O2-F05, A13-F04, A13-F03; rulings R-11, R-12,
+R-16), built on `fix/audit-I`, stacked on `fix/audit-D`; not merged, not restarted. **Restart needed: `./ibkr restart`
+(the launcher, so every service).**
+
+- **Task 25 — the EOD catches up and is retried once (R-11).** The daily IV request is `"10 D"` and stores every bar not
+  already stored (a killed run's hole is back-filled). The next run lists the *trading* sessions since the last completed
+  run (`eod_report.missed_sessions`: weekends and holidays are no miss), records each one's decision episodes before
+  today's, and names them in the EOD message. **Mandate, canary, gate and journal rows for a missed day are not
+  reconstructed** (they need that day's book). The launcher runs a killed or non-zero EOD once more the same ET day, not
+  before 20 minutes after it failed; a second failure is not retried (`data/eod_scheduler_state.json` gains `retried_on` and
+  `failed_at`; an old file loads). *Known limits:* a gap longer than ten sessions is not fully back-filled (the IV request);
+  a launcher restart that stops a running EOD is not counted as a failure and is not retried.
+- **Task 26 — a killed brief is retried; a killed run is closed (R-12).** `_supervise_oneshot` returns a third value (killed).
+  A brief that was killed, or whose `mm_runs` record reads `missing` once it exits, is spawned once more the same plan day
+  while that day's check time (the code's own `mastermind.check_time`, 08:45 ET) is still ahead; `brief_retry` in
+  `data/mastermind_scheduler_state.json` records the spent retry (a second failure, or a launcher restart, runs no third).
+  `governor.close_stale_runs` (called by `open_run`) closes a run still `running` past `run_timeout_minutes` as `missing`,
+  cause `killed`. `brief_view.run_status(day, kind)` is new. *Known limits:* a retry is a fresh governor budget
+  (`1 + brief_retries` calls, because `calls_left` does not subtract earlier attempts), so a brief that fails twice in one
+  process and is retried can make up to four calls that day; a killed run's row is closed by the next run, so it reads
+  `running` until then.
+- **Task 27 — the watchdog sees the rest (R-16; A13-F04, A13-F03 folded).** Four new checks (`api_port`, `spreads`,
+  `mastermind_brief`, `restarts`): the spreads service beats `spread_flags[heartbeat]` (at most once a minute, any tick of a
+  trading day) and the watchdog reads it through `spreads_view.heartbeat_at` in RTH while spreads is enabled and not live; the
+  brief check reads `brief_view.run_status`; the launcher appends each service restart to `data/launcher_restarts.json`
+  (`src/common/launcher_restarts.py`, new) and `restarts` alerts at `watchdog.restart_alert_count` (5) in an hour; a watchdog
+  run more than `watchdog.gap_alert_minutes` (30) after the previous posts "watchdog was not running from X to Y" once (the
+  previous run's time is kept in `data/watchdog_state.json`, the watchdog's existing state file). `eod_check` compares
+  `eod_completed` with the newest trading session whose report is due, not with today, so a missed session no longer turns
+  "ok" at midnight ET or on a weekend (the false "recovered: eod"). The two new `watchdog:` keys are in `WatchdogCfg` and
+  `config/examples/settings.yaml`; the private `config/settings.yaml` is untouched (code defaults apply). *Known limits:*
+  the 08:45 check, the amendments, the research worker, the community scan and the value command drain are still not
+  watched; `api_port` is always checked, so a fork run with `--no-api` would alert; a missed past session keeps `eod` failing
+  (hourly) over a weekend until an EOD completes; the restart count sees only restarts by the launcher (not a launchd
+  restart of the launcher itself).
+
+## Built (2026-12-16 — full-system audit fixes, Section J: logs, backups and reported numbers)
+
+Plan Tasks 28-31 (A13-F01, A13-F02, A13-F07, A11-F01, A12-F02, A11-F02; rulings R-13, R-14, R-15), built on `fix/audit-J`,
+stacked on `fix/audit-I`; not merged, not restarted. **Restart needed: `./ibkr restart`, then the API** (the API reads the logs).
+After this section the operator names an off-disk backup destination (R-13), or says there is none.
+
+- **One log file per process (Task 28).** `setup_logging(process)` writes `logs/system-<process>.log` (5 MB x 5) for the
+  names the entrypoints now pass: `approval`, `monitor`, `api`, `research`, `spreads`, `news`, `value`, `eod`, `mastermind`,
+  `community` and `launcher`. A process that names none (a one-off script) keeps `logs/system.log`; a test run `logs/test.log`.
+  Import-time `get_logger()` calls configure logging before `main()` can name itself, so a later named call rebuilds the
+  handlers once. The launcher rotates each service's captured `logs/<service>.log` when its child starts and the file is
+  over 10 MB, keeping five (`.1` to `.5`). The old shared `logs/system.log` is no longer written to; delete it when done.
+  `scripts/claude_usage.py` reads every `*.log*` and was unchanged apart from its docstring.
+- **Every store is backed up, early (Task 29).** `maintenance.backup_all_stores(keep=7)` snapshots `income_system.db`,
+  `spreads.db`, `value.db`, `mastermind.db` and `news.db` with SQLite's online backup API into `data/backups/<store>_<stamp>.db`.
+  The EOD run calls it before the IBKR connect and again at step 9, so **seven kept each means the newest seven snapshots
+  per store, about three and a half days at two a day.** A missing store is skipped; a failing one is logged and the others
+  still run (the EOD message does not mention a failed snapshot: it posts no warnings list for this). **Disk estimate to apply:
+  stores x 7 x each store's size = 5 x 7 x size, so 35 x the average store.** Read `du -sh data/*.db` and multiply; the data
+  volume has been tight before. **The off-disk copy waits for the operator:** no code copies off the disk until a destination
+  is named (R-13).
+- **Boundary sales are not Run 2 profit (Task 30).** `share_origin.stock_flows(since, until)` now covers `(since, until]`.
+  `open_lots(as_of=since)` already holds an execution at the boundary instant, so the flow counted it a second time.
+  The other time comparisons in the module (`_replay`'s `trade_time <= as_of`, `at <= as_of`, and `f.at <= until`) keep
+  the inclusive upper end, which is the consistent half.
+- **Live fills carry their real time (Task 31, traced).** `fill_to_execution` takes `Fill.time` (UTC, aware) when present
+  instead of `Execution.time`, the gateway's zoneless clock that ib_async reads in the host's zone. A Flex row for the same
+  exec id now overwrites `trade_time` and `trade_date` (`ingest._upsert_execution`); a CSV row does not; rows older than the
+  Flex window are left as they are. Rows already stored keep their old time until a Flex statement covers them.
+
+## Built (2026-12-16 — full-system audit fixes, Section K: the whole-branch review's fixes)
+
+Fixes from the Opus review of the integrated branch `fix/audit-integrated` (Sections A to J merged; not merged to
+`main`, not restarted). **Restart needed: `./ibkr restart`** (it rides on the other sections' restarts).
+
+- **No row stays "cancel not confirmed" for good.** A `partial` row whose detail starts `cancel not confirmed` (an entry,
+  a roll or a close the executors left so because the rest may still fill, R-1) was never re-read: a part close kept
+  `_close_blocked` refusing every later close of the rest of the short (profit-take, loss exit, the Close button), and a
+  part-filled covered call kept its unfilled contracts in `working_short_call_contracts`, so a share sale of the name was
+  refused. `resolve_stale_submitted` now settles such a row from an earlier ET day by the same rule as a stale
+  `submitted` one (no execution of its id and underlying, the open orders read and not listing it): the fill stands, the
+  state stays `partial`, the detail becomes `partial; the rest is not at the broker (stale)`. `reconcile_orphan_fills`
+  reaches the resolver even when it has nothing to recover (a part close is never a recovery candidate). And a
+  `submitted` row that reconciliation finds part-filled keeps the marker on its new `partial` detail, so the rest still
+  counts as working (O1-F01) until the resolver hears from the broker. *Known limit:* a part close's later fill of the
+  rest is still not booked (closes are not topped up); the next close is sized from the broker's position.
+- **The live-IV band is one-sided (changes R-9; operator ruling 2026-12-16).** R-9 as first confirmed was symmetric
+  (`[stored / 1.5, stored x 1.5]`). The review found that a live IV more than a third below the stored one (an
+  earnings IV crush at the open) fell back to the older, higher stored IV, which raised both the IV rank and the
+  IV/RV ratio and could pass the two entry floors the live IV fails. Now only an upward spike (live above stored x
+  `iv.live_band_ratio`) falls back to the stored IV; a live IV below it is always used, so a wrong low reading can only
+  make those floors stricter. The premium, fair-value and return-on-capital gates were never affected.
+
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
 Audit finding A12-F01 (`docs/superpowers/specs/2026-12-15-full-system-audit-design.md`, W-1, severity S1): `next dev` and `next start` listened on every
@@ -578,7 +951,7 @@ The daemons run none of it until the merge and one `./ibkr restart`.
 - **The launcher's kill deadlines stopped while the Mac slept (R-T4).** The EOD and Mastermind child timers used
   `time.monotonic()`, so a run that straddled a sleep was never killed on time. They, and the amendment-poll spacing, use the
   wall clock now; the stored scheduler state holds only dates, as before. A run that slept through its window is killed on
-  wake, and the EOD is still not re-run the same day after a kill.
+  wake. (Since 2026-12-16 the EOD is retried once the same day after a kill: audit Task 25.)
 - **No macro actual from 2026-11-10, and nothing said so (R-2).** Nasdaq's edge answered 403 ("Access Denied") to Python's
   HTTP clients (httpx and urllib) with the old browser-like headers, with plain ones and with none, while `curl` on the same
   URL got 200 with either set: the refusal keys on the client, not on the headers or the date. The calendar is now asked
@@ -604,10 +977,8 @@ The daemons run none of it until the merge and one `./ibkr restart`.
     to the parent only; no process group). *Cost:* the orphaned call finishes on its own and spends usage.
   - Trigger detection's yfinance 5-minute calls have no wall-clock limit inside the intraday cycle (a thread inside a try,
     a breaker, the provider's ~10 s timeout). *Cost:* a slow provider delays the rest of that cycle.
-  - An EOD killed for running past its timeout is not re-run the same day. *Cost:* that day's EOD rows are missing until it
-    is run by hand.
-  - No watchdog check watches for Mastermind failures. *Cost:* a failed brief shows only on the plan card, in the log and in
-    `mm_runs`.
+  - The watchdog watches the Mastermind's brief (`mastermind_brief`, 2026-12-16) but not its 08:45 check or its amendments.
+    *Cost:* a failed check or amendment shows only on the plan card, in the log and in `mm_runs`.
   - The B1 record effectively starts on 2026-12-01. *Cost:* the days before count toward no bar.
 - **After a volatility spike the two realised-volatility gates can block all opening premium for weeks.** The fair-value floor
   (Black-Scholes at HV30 plus the edge) and the IV/RV minimum compare today's implied volatility with realised volatility that
@@ -2043,7 +2414,10 @@ From a review of the week's logs (Oct 20-27):
   `FILLED`/`PARTIAL` as "active" on purpose (an idempotency guard per candidate id), so a half-filled
   roll cannot be re-queued under the same candidate id. HIMS 2026-10-23 rolled 3 of 10 after a
   `Duplicate order id` error from IBKR and its Oct 30 $28 put shows as +10 in the account snapshot:
-  the operator should look at it by hand.
+  the operator should look at it by hand. **Qualified 2026-12-15 (audit fixes, Section A):** `partial` is final only
+  when the broker confirmed the rest gone. A part-filled order whose cancel the broker could not confirm stays
+  `partial` with a detail starting `cancel not confirmed`; it may still be working, the web's in-flight count
+  (`queued`/`submitted` only) does not show it, and the operator got one Telegram line.
 
 ## Built (2026-10-22 — market picture, regime sizing and the news expert)
 
@@ -3198,7 +3572,8 @@ were wrong in two ways.
   the exec connection was down the whole time is marked CANCELLED, because `reqExecutions` only
   returns recent executions; the trade ledger (Flex/CSV) still shows the true fill. IBKR order
   ids restarting after a Gateway restart remain a hazard for the *entry* reconciliation's
-  order-id match; only the close path now also requires the contract.
+  order-id match; only the close path now also requires the contract. **Closed 2026-12-15 (audit fixes,
+  Section A, Task 5):** the entry path's id match now needs the contract and the side too.
 - Tests: `tests/test_close_fill_recovery.py`. The test suite also now resets `ledger.account` to
   `""` per test (`tests/conftest.py`), since an operator-set account broke the ledger tests.
 

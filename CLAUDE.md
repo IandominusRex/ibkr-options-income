@@ -52,7 +52,7 @@ row that matches:
 | **New storage model** (ORM class) added to `models.py` | `ARCHITECTURE.md` src/storage/ section |
 | Feature built / deferred, or a limitation changes | `STATUS.md` (what's built / not built / known limitations) |
 | Bug fix that changes behaviour users would notice | `SETUP.md` troubleshooting table if relevant |
-| **Ticker added/removed from `universe.yaml`** | `docs/archive/UNIVERSE_RESEARCH.md` — add/remove ticker section · `src/claude/prompts/strategist.py` `_UNIVERSE_CONTEXT` table |
+| **Ticker added/removed from `universe.yaml`** | `docs/archive/UNIVERSE_RESEARCH.md` — add/remove ticker section · `src/claude/prompts/strategist.py` `_NAME_PROSE` entry (hand-written tier and risk prose only: it may state no membership; would_own / actively_wheeling / CC-only is rendered from `effective_universe()` at build time by `universe_context`, so a membership change needs no prompt edit) |
 | **New command kind registered** in `command_drain.py` | `docs/web/commands.md` |
 | **New module under `src/reporting/`** | `ARCHITECTURE.md` folder guide · root `CLAUDE.md` analytics-tier section |
 | **New module under `src/news/`** or a new key in `config/examples/news.yaml` | `ARCHITECTURE.md` `src/news/` section · `SETUP.md` §17 News thread if operator-facing · root `CLAUDE.md` news-fence section if it changes what the package may import |
@@ -116,7 +116,7 @@ Claude may **lower, never raise,** the contract count of an **auto-opened openin
 one clamped integer function (`src/engine/regime_limits.py::claude_cut`). It is applied in paper
 and **record-only in live** (`claude_cut.apply_live: false`) until the operator has reviewed the
 record; a daily circuit breaker stops applying cuts when Claude zeroes most of the day's auto
-CSPs. A missing, malformed, out-of-range or Ollama-produced value means the deterministic size.
+CSPs, counted by name (distinct underlyings, not strikes: R-6, 2026-12-16). A missing, malformed, out-of-range or Ollama-produced value means the deterministic size.
 **It applies only while the `cut` lever's rung (`src/storage/claude_rungs.py`) reads R1** (Mastermind B1,
 2026-11-25): at R0 `cut_applies` returns `rung_r0`, the cut is recorded as `claude_cut_unapplied` and the
 deterministic size stands. Demotion to R0 is automatic and free (the live startup check without a signed
@@ -921,6 +921,7 @@ orchestrator → market data (ibkr/) → analytics → strategies → decision e
   poll passes instantly on stale data (2026-09-30: every approved order failed the send-time re-gate).
 - Respect the market-data line limit (~100): batch option-chain requests and cancel between
   batches (`config/settings.yaml → market_data`).
+- **No bare IBKR await.** Qualify and account requests go through `src/ibkr/contracts.py`'s `qualify_one_async` / `bounded` (or an `asyncio.wait_for`): ib_async's `RequestTimeout` does not cover the `*Async` calls, and a `None` result must take the path that sends nothing (`tests/test_bounded_ibkr.py`).
 
 ## Commands
 

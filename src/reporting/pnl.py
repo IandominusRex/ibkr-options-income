@@ -131,11 +131,16 @@ def build_legs(
         out = classify_outcome(cid, fills, approval, order, expiry, today, assigned)
         econ = fill_economics(fills)
 
+        still_open = out.outcome == VerdictOutcome.STILL_OPEN
         closed_at = (
             max(f.filled_at for f in fills if _is_buy(f))
-            if any(_is_buy(f) for f in fills)
+            if any(_is_buy(f) for f in fills) and not still_open
             else None
         )
+        # A part-closed leg is open (R-3): its realised part is reported beside, never as net_pnl.
+        net_pnl = None if still_open else out.realized_pnl
+        closed_contracts = int(round(out.closed_contracts))
+        open_contracts = max((out.contracts or 0) - closed_contracts, 0) if still_open else None
         if out.outcome in (VerdictOutcome.EXPIRED_WORTHLESS, VerdictOutcome.ASSIGNED):
             closed_at = datetime.combine(expiry, datetime.min.time())
 
@@ -157,8 +162,8 @@ def build_legs(
         annualized_pct = None
         if collateral:
             roc_pct = econ.credit / collateral * 100.0
-            if out.realized_pnl is not None:
-                annualized_pct = _annualize(out.realized_pnl, collateral, days_held)
+            if net_pnl is not None:
+                annualized_pct = _annualize(net_pnl, collateral, days_held)
 
         legs.append(
             PnlLeg(
@@ -176,7 +181,7 @@ def build_legs(
                 right=(OptionRight(cand.right) if cand is not None else OptionRight.PUT),
                 strike=strike if strike is not None else 0.0,
                 expiry=expiry,
-                contracts=out.contracts or 0,
+                contracts=open_contracts if open_contracts is not None else (out.contracts or 0),
                 opened_at=opened_at,
                 closed_at=closed_at,
                 credit=econ.credit,
@@ -185,7 +190,9 @@ def build_legs(
                 commissions_complete=econ.commissions_complete,
                 # Additive: the SELL fills' share, summed the way fill_economics sums them.
                 open_commissions=sum(f.commission or 0.0 for f in fills if not _is_buy(f)),
-                net_pnl=out.realized_pnl,
+                net_pnl=net_pnl,
+                closed_contracts=closed_contracts if still_open else 0,
+                closed_realized_pnl=out.realized_pnl if still_open and closed_contracts else None,
                 unrealized_pnl=None,
                 days_held=max(days_held, 0),
                 roc_pct=roc_pct,

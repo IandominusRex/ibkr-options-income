@@ -55,6 +55,11 @@ iv:
   min_iv_rv_ratio: 1.05
   # Lookback window (trading days) for the realized-vol computation used in the IV/RV ratio.
   realized_vol_window: 20
+  # Live ATM IV band (audit A1-F02): a live IV ABOVE stored x ratio (the last stored IV) is not used
+  # (the stored IV is), and Yahoo-sourced IVs never enter the live ATM IV. One-sided on purpose: a
+  # live IV far below the stored one is a real IV crush and is used (a lower IV only makes the
+  # IV-rank and IV/RV floors stricter). Absent key = no band.
+  live_band_ratio: 1.5
 
 # --- The risk envelope (risk-envelope plan Tasks 11-13, 2026-11-14; spec §3.4) ---
 # S10 = the book's loss, % of NLV, if SPY falls 10% in one step (every option fully revalued;

@@ -35,8 +35,9 @@ from src.common.schemas import (
 from src.engine.regime_limits import live_ladder_note
 from src.engine.risk_engine import validate_live_quote
 from src.execution.order_builder import build_limit_order, reprice_limit
-from src.ibkr.contracts import build_option
+from src.ibkr.contracts import build_option, qualify_one_async
 from src.ibkr.market_data import req_fresh_mkt_data
+from src.ibkr.order_state import Settled, settle_terminal
 from src.storage.db import session_scope
 from src.storage.models import FillRow, OrderRow
 
@@ -195,10 +196,11 @@ async def _fetch_quote(ib: IB, candidate: TradeCandidate) -> tuple[OptionQuote, 
         candidate.strike,
         candidate.right.value,
     )
-    qualified_list = await ib.qualifyContractsAsync(contract)
-    if not qualified_list or not getattr(qualified_list[0], "conId", None):
+    # Bounded (audit O4-F05): an IBKR that never answers is a failed qualify, so no order.
+    first = await qualify_one_async(ib, contract)
+    if first is None or not getattr(first, "conId", None):
         raise ValueError(f"Could not qualify option contract for {candidate.candidate_id}")
-    qualified = cast(Contract, qualified_list[0])
+    qualified = cast(Contract, first)
 
     timeout = _quote_timeout()
     loop = asyncio.get_running_loop()
@@ -279,6 +281,28 @@ async def _refetch_bid_ask(ib: IB, qualified: Contract) -> tuple[float | None, f
     return bid, (ask if ask is not None and ask > 0 else None)
 
 
+async def _alert_unconfirmed(
+    bot: Bot,
+    chat_id: str,
+    candidate: TradeCandidate,
+    order_id: int,
+    settled: Settled,
+    state: str,
+) -> None:
+    """The one Telegram line R-1 asks for when the broker cannot confirm an order is gone. Never
+    raises: the row already says it."""
+    try:
+        await bot.send_message(
+            chat_id=chat_id,
+            text=(
+                f"⚠️ {candidate.underlying} order {order_id}: {settled.detail}. It may still be "
+                f"working at IBKR, so the row stays {state}. Check IBKR."
+            ),
+        )
+    except Exception:
+        log.exception("Failed to send the unconfirmed-cancel alert for order_id=%s", order_id)
+
+
 async def execute_candidate(
     ib: IB,
     bot: Bot,
@@ -314,6 +338,10 @@ async def execute_candidate(
         await execute_roll(ib, bot, chat_id, order_id, candidate)
         return
 
+    # The broker's id once ``placeOrder`` has returned: from then on the order may be working at
+    # IBKR whatever happens locally, so no path below may record it rejected or cancelled on its own
+    # word (audit 2026-12-15, A3-F11, O1-F02).
+    placed_ib_order_id: int | None = None
     try:
         if cfg.is_live:
             # Live mode: send a pre-quote notice, wait for human confirmation,
@@ -428,6 +456,7 @@ async def execute_candidate(
         order = build_limit_order(candidate, quote)
 
         trade = ib.placeOrder(qualified, order)
+        placed_ib_order_id = int(trade.order.orderId)
         log.info(
             "Order placed — candidate=%s orderId=%s lmtPrice=%.2f",
             candidate.candidate_id,
@@ -495,9 +524,8 @@ async def execute_candidate(
             await asyncio.sleep(1)
             now = loop.time()
             if now > deadline:
+                # settle_terminal sends the cancel and asks the broker whether it took.
                 log.warning("Fill timeout for order_id=%s — cancelling", order_id)
-                ib.cancelOrder(trade.order)
-                await asyncio.sleep(2)
                 break
             if (
                 reprice_enabled
@@ -509,6 +537,10 @@ async def execute_candidate(
                 cur_limit = _safe_float(order.lmtPrice)
                 # N11: chase the CURRENT market, not the bid captured before placement.
                 fresh_bid, fresh_ask = await _refetch_bid_ask(ib, qualified)
+                if trade.isDone():
+                    # It filled (or ended) while the quote was fetched: ``placeOrder`` on a done
+                    # trade asserts, and a "modify" of a filled order is an error at IBKR (A3-F02).
+                    break
                 new_price = (
                     reprice_limit("SELL", cur_limit, fresh_bid, fresh_ask, step_pct, floor=floor)
                     if cur_limit is not None and fresh_bid is not None
@@ -531,8 +563,16 @@ async def execute_candidate(
                             row.limit_price = new_price
 
         filled_qty: float = getattr(trade.orderStatus, "filled", 0.0) or 0.0
+        settled: Settled | None = None
+        if filled_qty < candidate.contracts:
+            # Not completely filled and no longer working as far as the library knows. That is
+            # not proof: a refused re-price also reads Cancelled while the order is live. Cancel
+            # what is working and ask the broker (S-1, R-1); a fill that lands meanwhile counts.
+            settled = await settle_terminal(ib, trade)
+            filled_qty = settled.filled
         avg_price: float = getattr(trade.orderStatus, "avgFillPrice", 0.0) or 0.0
-        ib_status: str = getattr(trade.orderStatus, "status", "")
+        ib_status: str = settled.status if settled else getattr(trade.orderStatus, "status", "")
+        unconfirmed = settled is not None and not settled.confirmed_done
 
         if filled_qty > 0:
             # Collect exec id and commission from fills if available.
@@ -570,6 +610,8 @@ async def execute_candidate(
                     row.state = new_state
                     row.filled_qty = filled_qty
                     row.avg_fill_price = avg_price
+                    if unconfirmed and settled is not None:
+                        row.detail = settled.detail  # the rest may still fill: see R-1
 
             record_outcome(candidate.candidate_id, FILLED)
             log.info(
@@ -622,6 +664,25 @@ async def execute_candidate(
                 )
             except Exception:
                 log.exception("Failed to send filled notification for order_id=%s", order_id)
+            if unconfirmed and settled is not None:
+                await _alert_unconfirmed(bot, chat_id, candidate, order_id, settled, new_state)
+
+        elif unconfirmed and settled is not None:
+            # R-1: the broker cannot confirm the order is gone, so it stays working. The row keeps
+            # ``submitted`` (it blocks a second order on this contract) and a later cycle settles it.
+            with session_scope() as session:
+                row = session.get(OrderRow, order_id)
+                if row and row.state == OrderState.SUBMITTED:
+                    row.detail = settled.detail
+            log.warning(
+                "Order not confirmed gone — candidate=%s status=%s: %s",
+                candidate.candidate_id,
+                ib_status,
+                settled.detail,
+            )
+            await _alert_unconfirmed(
+                bot, chat_id, candidate, order_id, settled, OrderState.SUBMITTED
+            )
 
         elif ib_status in ("Inactive", "ApiCancelled", "Error"):
             with session_scope() as session:
@@ -676,7 +737,18 @@ async def execute_candidate(
         with session_scope() as session:
             row = session.get(OrderRow, order_id)
             if row and row.state not in (OrderState.FILLED, OrderState.PARTIAL):
-                row.state = OrderState.REJECTED
-                row.detail = "Execution exception"
+                if placed_ib_order_id is not None:
+                    # IBKR holds the order: REJECTED would be false and would let the next scan
+                    # queue a duplicate (``has_active_order`` does not count it). Keep it working;
+                    # ``reconcile_orphan_fills`` records a fill and Task 6's resolver ends a DAY order.
+                    row.state = OrderState.SUBMITTED
+                    row.ib_order_id = row.ib_order_id or placed_ib_order_id
+                    row.detail = (
+                        "exception after placement; the order may still be working at IBKR "
+                        "(resolved from the broker later)"
+                    )
+                else:
+                    row.state = OrderState.REJECTED
+                    row.detail = "Execution exception"
         # Do not re-raise — this runs inside a background asyncio Task; re-raising
         # would silently kill the task and stop all future order processing.

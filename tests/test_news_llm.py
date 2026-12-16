@@ -137,3 +137,26 @@ def test_a_cli_timeout_does_not_fall_back(news_db, monkeypatch) -> None:
     from src.news.store.state import llm_calls
 
     assert llm_calls(datetime(2026, 10, 14).date()) == 1
+
+
+def test_unwrap_cli_rejects_an_is_error_envelope() -> None:
+    import json
+
+    from src.claude.parser import _unwrap_cli
+
+    raw = json.dumps({"is_error": True, "result": "Usage limit reached"})
+    assert _unwrap_cli(raw, "t") is None
+    ok = json.dumps({"is_error": False, "result": '{"items": []}'})
+    assert _unwrap_cli(ok, "t") == '{"items": []}'
+
+
+def test_an_is_error_envelope_is_not_a_strategist_review() -> None:
+    """A non-news caller: the strategist parser lands on its documented empty fallback."""
+    import json
+
+    from src.claude.parser import parse_claude_output, parse_journal_output, parse_roll_output
+
+    raw = json.dumps({"is_error": True, "result": '[{"id": "x"}]'})
+    assert parse_claude_output(raw) == []
+    assert parse_roll_output(raw) is None
+    assert parse_journal_output(raw) is None

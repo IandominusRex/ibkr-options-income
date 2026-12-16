@@ -201,13 +201,14 @@ def test_stop_adding_proposal_sets_a_universe_override(db) -> None:
     assert [p.kind for p in proposals] == ["stop_adding"] and proposals[0].symbol == "NVDA"
     [stored] = save_proposals(proposals, TODAY)
     assert stored.id is not None
-    text = _process_repair_button(stored.id, "approve")
-    assert "Stop adding NVDA" in text
+    tap = _process_repair_button(stored.id, "approve")
+    assert "Stop adding NVDA" in tap.text and tap.approved_now
     with db() as s:
         row = s.query(UniverseOverrideRow).filter_by(symbol="NVDA", list_name="would_own").one()
         assert row.action == "remove"
         assert s.get(RepairProposalRow, stored.id).status == "sent"
-    assert "Already" in _process_repair_button(stored.id, "approve")  # a second tap acts never
+    again = _process_repair_button(stored.id, "approve")  # a second tap acts never
+    assert "Already" in again.text and not again.approved_now
 
 
 def test_a_cc_overlay_tap_raises_an_ordinary_approval(db) -> None:
@@ -280,3 +281,128 @@ async def test_a_tap_only_candidate_never_auto_queues(db, monkeypatch) -> None:
         assert approval.status == "pending"
     markup = instance.send_message.call_args.kwargs["reply_markup"]
     assert markup is not None  # the human gets Approve / Reject
+
+
+# --------------------------------------------------------------------------- #
+# A tapped overlay can send, and a repeated tap acts once (A7-F01, A3-F05, A7-F10)
+# --------------------------------------------------------------------------- #
+
+
+async def test_a_tapped_overlay_survives_process_queued_orders(db, monkeypatch) -> None:
+    """The overlay's approval had no `expires_at`, so the order poll cancelled the tapped order as
+    "Approval missing TTL" and nothing was ever sent. Tap Approve, run the poll: the order goes
+    to the executor."""
+    import src.execution.approval as approval
+    from src.common.config import get_config
+    from src.common.schemas import OrderState, RiskVerdict, Verdict
+    from src.notify.approval_service import _process_repair_button
+    from src.storage.models import ApprovalRow, OrderRow
+    from src.storage.repair_proposals import save_proposals
+    from tests.test_execution import _make_account
+
+    [p] = build_proposals(
+        inputs=_inputs(BookLine("AAPL", "stock", 200.0, 180.0)),
+        room=_room(4.4, 3.0),
+        cc_candidates=[_cc()],
+        addable=[],
+        now=NOW,
+    )
+    [stored] = save_proposals([p], TODAY)
+    assert stored.id is not None
+    tap = _process_repair_button(stored.id, "approve")
+    assert tap.approved_now
+    with db() as s:
+        row = s.query(ApprovalRow).filter_by(candidate_id="cc-AAPL-190").one()
+        assert row.expires_at is not None  # now + approval.ttl_minutes
+        ttl_left = row.expires_at.replace(tzinfo=UTC) - datetime.now(UTC)
+        assert (
+            timedelta(minutes=1) < ttl_left <= timedelta(minutes=get_config().approval.ttl_minutes)
+        )
+
+    cfg = MagicMock()
+    cfg.secrets.ibkr_account = ""
+    cfg.execution.transmit_only_in_rth = False
+    monkeypatch.setattr(approval, "get_config", lambda: cfg)
+    monkeypatch.setattr(approval, "is_rth", lambda: True)
+    monkeypatch.setattr(
+        approval, "get_account_snapshot_async", AsyncMock(return_value=_make_account())
+    )
+    monkeypatch.setattr(
+        approval,
+        "get_positions",
+        lambda ib: [PositionSnapshot(symbol="AAPL", sec_type="STK", position=200.0, avg_cost=1.0)],
+    )
+    monkeypatch.setattr(
+        approval,
+        "validate_candidates",
+        lambda cands, account, positions, sizing=None, envelope=None: [
+            RiskVerdict(candidate_id=c.candidate_id, verdict=Verdict.PASS, reasons=[])
+            for c in cands
+        ],
+    )
+    sent: list[int] = []
+
+    async def fake_execute(ib, bot, chat_id, order_id, candidate, sizing=None, envelope=None):
+        sent.append(order_id)
+
+    monkeypatch.setattr(approval, "execute_candidate", fake_execute)
+    ib = MagicMock()
+    ib.managedAccounts.return_value = ["DU1"]
+    await approval.process_queued_orders(ib, AsyncMock(), "1")
+    with db() as s:
+        order = s.query(OrderRow).filter_by(candidate_id="cc-AAPL-190").one()
+        assert "missing TTL" not in (order.detail or "")
+        assert order.state == OrderState.SUBMITTED
+        assert sent == [order.id]
+
+
+def _trim_proposal(db, symbol: str = "HOOD") -> int:
+    from src.storage.repair_proposals import save_proposals
+
+    base = dict(s10_before=5.0, s10_after=4.0, uew_before=1.2, uew_after=1.1, created_at=NOW)
+    [stored] = save_proposals(
+        [RepairProposal(kind="trim", symbol=symbol, detail="", shares=30.0, mark=120.0, **base)],
+        TODAY,
+    )
+    assert stored.id is not None
+    return stored.id
+
+
+async def test_a_second_approve_tap_does_not_execute_again(db) -> None:
+    """A7-F10: the second tap got "Already approved" but the handler then saw status `approved`
+    and a trim and started a second execution (a de-lever would have sold the shares twice)."""
+    import asyncio
+
+    from src.notify import approval_service as svc
+
+    pid = _trim_proposal(db)
+    ib = MagicMock()
+    ib.isConnected.return_value = True
+    ctx = MagicMock()
+    ctx.bot_data = {"ib_exec": ib}
+    query = MagicMock()
+    query.edit_message_text = AsyncMock()
+    execute = AsyncMock(return_value="sold 30")
+    with patch("src.execution.repair_orders.execute_repair", execute):
+        await svc._handle_repair_button(query, ctx, f"repair:{pid}:approve")
+        await asyncio.sleep(0.05)  # the first tap's task runs
+        await svc._handle_repair_button(query, ctx, f"repair:{pid}:approve")
+        await asyncio.sleep(0.05)
+    assert execute.await_count == 1
+    assert "Already" in query.edit_message_text.await_args.args[0]
+
+
+def test_the_tap_says_whether_this_call_made_the_decision(db) -> None:
+    from src.notify.approval_service import RepairTap, _process_repair_button
+
+    pid = _trim_proposal(db)
+    first = _process_repair_button(pid, "approve")
+    assert isinstance(first, RepairTap) and first.approved_now
+    assert "Approved" in first.text
+    again = _process_repair_button(pid, "approve")
+    assert not again.approved_now and again.text.startswith("Already approved")
+    missing = _process_repair_button(999_999, "approve")
+    assert not missing.approved_now and "not found" in missing.text
+    other = _trim_proposal(db, "NVDA")
+    rejected = _process_repair_button(other, "reject")
+    assert not rejected.approved_now and "Rejected" in rejected.text

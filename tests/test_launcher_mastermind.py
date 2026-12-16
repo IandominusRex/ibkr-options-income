@@ -100,7 +100,7 @@ def test_a_mastermind_run_past_its_timeout_in_wall_clock_is_killed() -> None:
     result = start._supervise_mastermind(
         hung, started, ON.run_timeout_minutes, now=started + 16 * 3600
     )
-    assert result == (None, None)
+    assert result == (None, None, True)  # the third value: it was killed
     assert hung.terminated and hung.killed
 
 
@@ -189,8 +189,9 @@ def test_a_finished_run_frees_the_slot_for_the_next_due_one() -> None:
 
 def test_a_hung_run_is_killed_and_the_slot_stays_used(caplog) -> None:
     spawn = _Spawner(ignores_sigterm=True)
+    # the day's one retry already spent (a killed brief is otherwise run once more: see below)
     proc, started, state, poll = _tick(
-        None, None, {"check": MON}, None, _at(MON, 17, 30), 0.0, spawn
+        None, None, {"check": MON, "brief_retry": MON}, None, _at(MON, 17, 30), 0.0, spawn
     )
     kept = _tick(proc, started, state, poll, _at(MON, 17, 50), 20 * 60, spawn)
     assert kept[0] is proc and proc.terminated is False  # exactly the limit is not past it
@@ -201,6 +202,7 @@ def test_a_hung_run_is_killed_and_the_slot_stays_used(caplog) -> None:
     assert proc.terminated and proc.killed
     assert (proc2, started2, len(spawn.started)) == (None, None, 1)  # no second brief today
     assert state["brief"] == MON == start._read_mastermind_state()["brief"]
+    assert state["brief_retry"] == MON
     assert any("mastermind exceeded 20 min" in r.message for r in caplog.records)
 
 
@@ -291,3 +293,107 @@ def test_no_mastermind_flag() -> None:
 def test_ibkr_logs_names_the_mastermind() -> None:
     text = (start.PROJECT_ROOT / "ibkr").read_text(encoding="utf-8")
     assert text.count("research|eod|spreads|news|value|mastermind|watchdog|supervisor") == 2
+
+
+# --------------------------------------------------------------------------- #
+# Task 26 (audit A6-F03, O2-F05; ruling R-12, 2026-12-16): a brief that was killed, or that ended
+# `missing`, is spawned once more the same plan day, only while the check time is still ahead.
+# --------------------------------------------------------------------------- #
+
+TUE = date(2026, 12, 8)
+
+
+def _brief_killed_at(spawn: _Spawner, d: date, killed_at: tuple[int, int], state=None):
+    """Spawn the brief at 17:30 ET of *d*, let it hang, and tick at *killed_at* past the limit."""
+    proc, started, state, poll = _tick(
+        None, None, dict(state or {"check": d}), None, _at(d, 17, 30), 0.0, spawn
+    )
+    return _tick(proc, started, state, poll, _at(d, *killed_at), 21 * 60, spawn)
+
+
+def test_a_killed_brief_is_spawned_again_before_the_check_time() -> None:
+    spawn = _Spawner(ignores_sigterm=True)
+    proc, started, state, poll = _brief_killed_at(spawn, MON, (17, 51))
+    first = spawn.started[0]
+    assert first.terminated and first.killed
+    assert spawn.kinds == ["brief", "brief"]  # the retry, in the tick that saw the kill
+    assert proc is spawn.started[1] and started == 21 * 60
+    assert state["brief"] == MON and state["brief_retry"] == MON
+    assert start._read_mastermind_state()["brief_retry"] == MON
+
+    # The retry hangs too: killed, and no third brief that day.
+    proc2, started2, state, _ = _tick(proc, started, state, poll, _at(MON, 18, 20), 43 * 60, spawn)
+    assert spawn.started[1].killed and (proc2, started2) == (None, None)
+    assert spawn.kinds == ["brief", "brief"]
+
+
+def test_a_killed_brief_is_retried_across_the_night_before_the_next_check() -> None:
+    """The real shape: the brief runs on a Friday evening, the plan day is Monday, and the
+    retry is allowed until Monday's check time."""
+    spawn = _Spawner(ignores_sigterm=True)
+    proc, started, state, poll = _tick(
+        None, None, {"check": FRI}, None, _at(FRI, 17, 30), 0.0, spawn
+    )
+    # The launcher only sees the kill on a late tick (a sleeping Mac): Saturday 10:00 ET.
+    sat = datetime(2026, 12, 5, 10, 0, tzinfo=_ET)
+    proc, started, state, poll = _tick(proc, started, state, poll, sat, 17 * 3600, spawn)
+    assert spawn.kinds == ["brief", "brief"]
+
+
+def test_no_brief_retry_after_the_check_time() -> None:
+    spawn = _Spawner(ignores_sigterm=True)
+    proc, started, state, poll = _tick(
+        None, None, {"check": TUE}, None, _at(MON, 17, 30), 0.0, spawn
+    )
+    # Killed at 08:46 on the plan day: the check time has passed, so nothing runs.
+    proc, started, state, poll = _tick(
+        proc, started, state, poll, _at(TUE, 8, 46), 15 * 3600, spawn
+    )
+    assert spawn.started[0].killed and proc is None
+    assert spawn.kinds == ["brief"]  # only the original: no retry once the check time has passed
+    assert "brief_retry" not in state
+
+
+def test_a_brief_that_ended_missing_is_run_again_once(monkeypatch) -> None:
+    spawn = _Spawner()
+    monkeypatch.setattr(start, "_brief_status", lambda plan_day: "missing")
+    proc, started, state, poll = _tick(
+        None, None, {"check": MON}, None, _at(MON, 17, 30), 0.0, spawn
+    )
+    proc.running = False  # exits 0, as the process always does, its run row `missing`
+    proc, started, state, poll = _tick(proc, started, state, poll, _at(MON, 17, 36), 360.0, spawn)
+    assert spawn.kinds == ["brief", "brief"] and state["brief_retry"] == MON
+    spawn.started[1].running = False
+    proc, *_ = _tick(proc, started, state, poll, _at(MON, 17, 42), 720.0, spawn)
+    assert spawn.kinds == ["brief", "brief"] and proc is None  # one retry only
+
+
+def test_a_brief_that_ended_ok_or_unreadable_is_not_run_again(monkeypatch) -> None:
+    for status in ("ok", None, "running"):
+        spawn = _Spawner()
+        monkeypatch.setattr(start, "_brief_status", lambda plan_day, s=status: s)
+        proc, started, state, poll = _tick(
+            None, None, {"check": MON}, None, _at(MON, 17, 30), 0.0, spawn
+        )
+        proc.running = False
+        proc, *_ = _tick(proc, started, state, poll, _at(MON, 17, 36), 360.0, spawn)
+        assert spawn.kinds == ["brief"] and proc is None, status
+
+
+def test_the_plan_day_is_the_next_session_after_the_briefs_day(monkeypatch) -> None:
+    asked: list[date] = []
+    monkeypatch.setattr(start, "_brief_status", lambda plan_day: asked.append(plan_day) or "ok")
+    spawn = _Spawner()
+    proc, started, state, poll = _tick(
+        None, None, {"check": FRI}, None, _at(FRI, 17, 30), 0.0, spawn
+    )
+    proc.running = False
+    _tick(proc, started, state, poll, _at(FRI, 17, 36), 360.0, spawn)
+    assert asked == [MON]  # Friday's brief serves Monday
+
+
+def test_the_state_file_keeps_the_spent_retry_and_an_old_file_loads(state_file) -> None:
+    start._write_mastermind_state({"brief": MON, "check": FRI, "brief_retry": MON})
+    assert start._read_mastermind_state() == {"brief": MON, "check": FRI, "brief_retry": MON}
+    state_file.write_text(json.dumps({"brief": "2026-12-07", "check": "2026-12-04"}))
+    assert start._read_mastermind_state() == {"brief": MON, "check": FRI}

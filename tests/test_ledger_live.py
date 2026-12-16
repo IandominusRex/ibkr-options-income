@@ -343,3 +343,76 @@ async def test_sweep_ingests_off_the_event_loop(monkeypatch) -> None:
     monkeypatch.setattr(live, "ingest_fills", spy)
     assert await live._sweep_once(SimpleNamespace(isConnected=lambda: True)) == 1
     assert seen[0] != main
+
+
+def _true_utc_fill(**kw):
+    """A fill whose ``execution.time`` is the zoneless gateway clock read as local (8 h early)
+    and whose ``time`` is the true UTC receive time (audit A11-F02, R-15)."""
+    f = fill(time=datetime(2025, 7, 11, 6, 0, tzinfo=UTC), **kw)
+    f.time = datetime(2025, 7, 11, 14, 0, tzinfo=UTC)
+    return f
+
+
+def test_live_fill_time_is_the_receive_time(db) -> None:
+    from src.ledger.live import fill_to_execution, ingest_fills
+    from src.ledger.state import lock_account
+    from src.storage.models import BrokerExecutionRow
+
+    f = _true_utc_fill()
+    e = fill_to_execution(f)
+    assert e is not None and e.trade_time == f.time
+    with db() as s:
+        lock_account(s, "U0000001")
+    assert ingest_fills([f]) == 1
+    with db() as s:
+        row = s.scalars(select(BrokerExecutionRow)).one()
+        assert row.trade_time == datetime(2025, 7, 11, 14, 0)  # naive UTC, as stored
+
+
+def test_a_fill_without_a_receive_time_keeps_the_execution_time() -> None:
+    from src.ledger.live import fill_to_execution
+
+    e = fill_to_execution(fill())  # the fake has no `time` attribute at all
+    assert e is not None and e.trade_time == datetime(2025, 7, 11, 14, 0, tzinfo=UTC)
+
+
+def test_a_flex_row_corrects_trade_time(db) -> None:
+    from src.common.schemas import ParsedStatement
+    from src.ledger.ingest import ingest
+    from src.ledger.live import fill_to_execution
+    from src.ledger.state import lock_account
+    from src.storage.models import BrokerExecutionRow
+
+    live = fill(time=datetime(2025, 7, 11, 6, 0, tzinfo=UTC))  # 8 h early, no receive time
+    with db() as s:
+        lock_account(s, "U0000001")
+    from src.ledger.live import ingest_fills
+
+    assert ingest_fills([live]) == 1
+    truth = fill_to_execution(fill(time=datetime(2025, 7, 11, 14, 0, tzinfo=UTC)))
+    assert truth is not None
+    result = ingest(ParsedStatement(account="U0000001", executions=[truth]), source="flex")
+    assert result.status == "ok"
+    with db() as s:
+        rows = list(s.scalars(select(BrokerExecutionRow)))
+        assert len(rows) == 1  # the same exec id: one row, corrected
+        assert rows[0].trade_time == datetime(2025, 7, 11, 14, 0)
+        assert rows[0].trade_date == date(2025, 7, 11)
+        assert rows[0].source == "live"  # provenance is left as it was
+
+
+def test_a_csv_row_does_not_rewrite_trade_time(db) -> None:
+    from src.common.schemas import ParsedStatement
+    from src.ledger.ingest import ingest
+    from src.ledger.live import fill_to_execution, ingest_fills
+    from src.ledger.state import lock_account
+    from src.storage.models import BrokerExecutionRow
+
+    with db() as s:
+        lock_account(s, "U0000001")
+    assert ingest_fills([fill(time=datetime(2025, 7, 11, 6, 0, tzinfo=UTC))]) == 1
+    other = fill_to_execution(fill(time=datetime(2025, 7, 11, 14, 0, tzinfo=UTC)))
+    assert other is not None
+    ingest(ParsedStatement(account="U0000001", executions=[other]), source="csv")
+    with db() as s:
+        assert s.scalars(select(BrokerExecutionRow)).one().trade_time == datetime(2025, 7, 11, 6, 0)

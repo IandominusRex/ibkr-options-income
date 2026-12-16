@@ -75,6 +75,14 @@ def _path() -> Path | None:
     return Path(url[len("sqlite:///") :])
 
 
+def db_path() -> Path | None:
+    """The spreads book's database file (from the config), or None when it is not a SQLite file.
+    No connection is opened. The EOD backup (``src/storage/maintenance.py``) snapshots the file
+    through this accessor, so this module stays the one place outside ``src/api/`` and the book
+    that resolves the file's path (``tests/test_web_fence.py``)."""
+    return _path()
+
+
 def connect() -> sqlite3.Connection | None:
     """A read-only connection to spreads.db, or None when the file does not exist."""
     path = _path()
@@ -87,6 +95,29 @@ def _et_day(raw: str | None) -> date | None:
     if not raw:
         return None
     return datetime.fromisoformat(raw).replace(tzinfo=UTC).astimezone(_ET).date()
+
+
+def heartbeat_at() -> datetime | None:
+    """When the spreads service last beat (aware UTC), from ``spread_flags[heartbeat]``: the watchdog's
+    liveness read (audit A13-F04). None when the file or the row is missing, or on any read error."""
+    try:
+        con = connect()
+    except sqlite3.Error:
+        log.warning("spreads_view: spreads.db could not be opened", exc_info=True)
+        return None
+    if con is None:
+        return None
+    try:
+        row = con.execute("SELECT value FROM spread_flags WHERE key = 'heartbeat'").fetchone()
+        if row is None:
+            return None
+        at = datetime.fromisoformat(str(json.loads(row[0])["at"]))
+        return at if at.tzinfo else at.replace(tzinfo=UTC)
+    except (sqlite3.Error, ValueError, KeyError, TypeError):
+        log.warning("spreads_view: the spreads heartbeat could not be read", exc_info=True)
+        return None
+    finally:
+        con.close()
 
 
 def pnl_today(day: date) -> float | None:

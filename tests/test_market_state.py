@@ -256,3 +256,78 @@ def test_latest_gex_map_reads_the_newest_row(tmp_path, monkeypatch) -> None:
 
 def test_latest_gex_map_is_none_without_the_file() -> None:
     assert spreads_view.latest_gex_map() is None  # conftest points the view at a missing file
+
+
+# --- stale regime and stale IV are dated, not shown as current (audit A5-F03) --------------------
+
+
+def _save_regime(as_of: datetime) -> None:
+    def _idx(name: str) -> IndexRegime:
+        return IndexRegime(
+            index=name,  # type: ignore[arg-type]
+            base=MarketRegime.NORMAL,
+            base_date=date(2026, 11, 17),
+            since=date(2026, 11, 2),
+            base_since=date(2026, 11, 2),
+            effective=MarketRegime.CRISIS,
+            inputs=RegimeInputs(vol=26.2, term_ratio=1.02, drawdown_52w_pct=6.2),
+        )
+
+    save_regime_state(RegimeState(as_of=as_of, spy=_idx("SPY"), qqq=_idx("QQQ")))
+
+
+def test_a_regime_record_older_than_the_last_close_is_dated(market) -> None:
+    # two sessions before the newest close (Nov 20): the Wed Nov 18 afternoon
+    _save_regime(datetime(2026, 11, 18, 21, 0, tzinfo=UTC))
+    block = build_market_block(NOW)
+    texts = {f.key: f.text for f in block.facts}
+    assert "Nov 18" in texts["regime.SPY"] and "Nov 18" in texts["regime.QQQ"]
+    assert "regime record (stale)" in block.note
+
+
+def test_a_current_regime_record_is_not_flagged(market) -> None:
+    block = build_market_block(NOW)  # the fixture's record is from NOW, after the close
+    texts = {f.key: f.text for f in block.facts}
+    assert "record" not in texts["regime.SPY"]
+    assert "stale" not in block.note
+
+
+def test_a_regime_record_taken_before_the_last_close_is_stale(market) -> None:
+    # the audit's case: a record from the middle of the session beside that session's close
+    _save_regime(datetime(2026, 11, 20, 16, 45, tzinfo=UTC))
+    block = build_market_block(NOW)
+    assert "regime record (stale)" in block.note
+    assert "Nov 20" in {f.key: f.text for f in block.facts}["regime.SPY"]
+
+
+def _stale_iv(db, sym: str, *, sessions_behind: int) -> None:
+    from sqlalchemy import delete
+
+    from src.common.market_hours import previous_session
+
+    cutoff = LAST
+    for _ in range(sessions_behind):
+        cutoff = previous_session(cutoff)
+    with db() as s:
+        s.execute(
+            delete(IVHistoryRow).where(IVHistoryRow.symbol == sym, IVHistoryRow.obs_date > cutoff)
+        )
+
+
+def test_rv_iv_prints_the_iv_date_and_drops_the_ratio_when_iv_is_stale(market) -> None:
+    _stale_iv(market, "SPY", sessions_behind=2)  # newest SPY IV: Nov 18, the close: Nov 20
+    block = build_market_block(NOW)
+    facts = {f.key: f for f in block.facts}
+    assert "Nov 18" in facts["rv_iv.SPY"].text
+    assert "RV/IV" not in facts["rv_iv.SPY"].text
+    assert len(facts["rv_iv.SPY"].values) == 2  # realised and implied only, no ratio
+    assert "SPY implied vol (stale)" in block.note
+    # QQQ's IV is current: dated, with its ratio
+    assert "RV/IV" in facts["rv_iv.QQQ"].text and "Nov 20" in facts["rv_iv.QQQ"].text
+    assert "QQQ implied vol" not in block.note
+
+
+def test_iv_one_session_behind_still_shows_the_ratio(market) -> None:
+    _stale_iv(market, "SPY", sessions_behind=1)
+    facts = {f.key: f for f in build_market_block(NOW).facts}
+    assert "Nov 19" in facts["rv_iv.SPY"].text and "RV/IV" in facts["rv_iv.SPY"].text

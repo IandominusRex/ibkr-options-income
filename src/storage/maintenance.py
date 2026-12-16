@@ -63,3 +63,81 @@ def backup_database(keep: int = _DEFAULT_BACKUP_KEEP) -> Path | None:
         log.exception("DB backup rotation failed")
 
     return dest
+
+
+# --- every store (audit 2026-12-15, A13-F07; ruling R-13) -----------------------------------------
+
+
+def _url_path(url: str) -> Path | None:
+    prefix = "sqlite:///"
+    return Path(url[len(prefix) :]) if url.startswith(prefix) else None
+
+
+def store_paths_from_config() -> dict[str, Path]:
+    """The five stores that hold positions or records nothing can rebuild, by backup name.
+
+    Only file-backed SQLite stores are listed. The research database is not here: it is a cache
+    of public filings the worker re-fetches.
+    """
+    from src.common import spreads_view  # the spreads file's one resolver outside its book
+
+    cfg = get_config()
+    named = {
+        "income_system": _url_path(cfg.db_url_abs()),
+        "spreads": spreads_view.db_path(),
+        "value": _url_path(cfg.value_db_url_abs()),
+        "mastermind": _url_path(cfg.mastermind_db_url_abs()),
+        "news": _url_path(cfg.news_db_url_abs()),
+    }
+    return {name: path for name, path in named.items() if path is not None}
+
+
+def _store_paths() -> dict[str, Path]:
+    """Seam for the tests' isolated data folder (``tests/conftest.py``)."""
+    return store_paths_from_config()
+
+
+def backup_all_stores(keep: int = _DEFAULT_BACKUP_KEEP) -> list[Path]:
+    """Snapshot every store into ``<store's folder>/backups/`` and rotate each to its newest *keep*.
+
+    Each snapshot is taken with SQLite's online backup API, never a file copy of a live database.
+    A store whose file does not exist (a book that never ran) is skipped quietly. One store failing
+    is logged and the others still run; this never raises, so the EOD run it sits in goes on.
+    Returns the snapshots written. *keep* counts snapshots per store: the EOD run takes two a day.
+    """
+    written: list[Path] = []
+    stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
+    try:
+        stores = _store_paths()
+    except Exception:
+        log.exception("Backup of every store: could not resolve the store paths")
+        return written
+    for name, src in stores.items():
+        try:
+            if not src.exists():
+                log.info("Backup skipped — %s has no file at %s", name, src)
+                continue
+            backup_dir = src.parent / "backups"
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            dest = backup_dir / f"{name}_{stamp}.db"
+            try:
+                source = sqlite3.connect(str(src))
+                try:
+                    target = sqlite3.connect(str(dest))
+                    try:
+                        source.backup(target)
+                    finally:
+                        target.close()
+                finally:
+                    source.close()
+            except Exception:
+                dest.unlink(missing_ok=True)
+                raise
+            written.append(dest)
+            if keep > 0:
+                for stale in sorted(backup_dir.glob(f"{name}_*.db"))[:-keep]:
+                    stale.unlink(missing_ok=True)
+        except Exception:
+            log.exception("Backup of %s failed — the other stores go on", name)
+    log.info("Backed up %d of %d stores", len(written), len(stores))
+    return written

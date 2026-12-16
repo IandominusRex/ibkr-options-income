@@ -42,7 +42,8 @@ from src.common.config import get_config
 from src.common.schemas import CloseReason, OrderState, PositionSnapshot
 from src.execution.executor import _as_float, _refetch_bid_ask, _safe_float
 from src.execution.order_builder import reprice_limit
-from src.ibkr.contracts import build_option
+from src.ibkr.contracts import build_option, qualify_one_async
+from src.ibkr.order_state import Settled, settle_terminal
 from src.storage.db import session_scope
 from src.storage.models import CandidateRow, FillRow, OrderRow
 from src.storage.orders import open_short_candidate_id
@@ -161,11 +162,11 @@ async def close_short_position(
         contract = build_option(
             pos.underlying or pos.symbol, pos.expiry, pos.strike, pos.right.value
         )
-        qualified_list = await ib_exec.qualifyContractsAsync(contract)
-        if not qualified_list:
+        first = await qualify_one_async(ib_exec, contract)  # bounded; None = no close sent
+        if first is None:
             _mark_order(order_id, OrderState.REJECTED, "could not qualify contract")
             return CloseResult("error", pos.symbol, qty, limit_price, detail="qualify_failed")
-        qualified = cast(IBContract, qualified_list[0])
+        qualified = cast(IBContract, first)
 
         order = LimitOrder("BUY", qty, limit_price, tif="DAY")
         trade = ib_exec.placeOrder(qualified, order)
@@ -196,11 +197,10 @@ async def close_short_position(
             await asyncio.sleep(1)
             now = loop.time()
             if now > deadline:
+                # settle_terminal sends the cancel and asks the broker whether it took.
                 log.warning(
                     "close fill timeout for %s order_id=%s — cancelling", pos.symbol, order_id
                 )
-                ib_exec.cancelOrder(trade.order)
-                await asyncio.sleep(2)
                 break
             if (
                 reprice_enabled
@@ -211,6 +211,10 @@ async def close_short_position(
                 next_reprice_at = now + reprice_interval
                 cur_limit = _safe_float(order.lmtPrice)
                 fresh_bid, fresh_ask = await _refetch_bid_ask(ib_exec, qualified)
+                if trade.isDone():
+                    # It filled (or ended) while the quote was fetched: ``placeOrder`` on a done
+                    # trade asserts, and a "modify" of a filled order is an error at IBKR (A3-F02).
+                    break
                 new_price = (
                     reprice_limit("BUY", cur_limit, fresh_bid, fresh_ask, step_pct, ceiling=cap)
                     if cur_limit is not None and fresh_ask is not None
@@ -233,7 +237,16 @@ async def close_short_position(
                             row.limit_price = new_price
 
         filled_qty = float(getattr(trade.orderStatus, "filled", 0.0) or 0.0)
+        settled: Settled | None = None
+        if filled_qty < qty:
+            # Not completely filled and no longer working as far as the library knows. That is not
+            # proof: a refused re-price also reads Cancelled while the buy-to-close is live, and a
+            # second one would leave the account long (S-1, R-1). Cancel what is working and ask the
+            # broker; a fill that lands meanwhile counts.
+            settled = await settle_terminal(ib_exec, trade)
+            filled_qty = settled.filled
         avg_price = float(getattr(trade.orderStatus, "avgFillPrice", 0.0) or 0.0)
+        unconfirmed = settled is not None and not settled.confirmed_done
 
         # 3. Record the fill (action="BUY" → EOD cashflow debit; ledger sees the close).
         if filled_qty > 0:
@@ -282,6 +295,8 @@ async def close_short_position(
                     row.state = new_state
                     row.filled_qty = filled_qty
                     row.avg_fill_price = avg_price
+                    if unconfirmed and settled is not None:
+                        row.detail = settled.detail  # the rest may still fill: see R-1
             log.info(
                 "close filled: %s qty=%.0f @ %.2f state=%s",
                 pos.symbol,
@@ -290,9 +305,35 @@ async def close_short_position(
                 new_state,
             )
             status = "filled" if new_state == OrderState.FILLED else "partial"
-            return CloseResult(status, pos.symbol, qty, limit_price, filled_qty, avg_price)
+            if unconfirmed and settled is not None:
+                await _alert_unconfirmed(pos, order_id, settled, new_state)
+            return CloseResult(
+                status,
+                pos.symbol,
+                qty,
+                limit_price,
+                filled_qty,
+                avg_price,
+                detail="cancel_not_confirmed" if unconfirmed else None,
+            )
 
-        # No fill: order was cancelled on timeout (or never worked).
+        if unconfirmed and settled is not None:
+            # R-1: the broker cannot confirm the buy-to-close is gone, so it stays working. The row
+            # keeps ``submitted`` (``_close_blocked`` counts it, so no second close is sent) and the
+            # next fill reconciliation or the stale resolver settles it.
+            with session_scope() as session:
+                row = session.get(OrderRow, order_id)
+                if row and row.state == OrderState.SUBMITTED:
+                    row.detail = settled.detail
+            log.warning(
+                "close not confirmed gone: %s order_id=%s: %s", pos.symbol, order_id, settled.detail
+            )
+            await _alert_unconfirmed(pos, order_id, settled, OrderState.SUBMITTED)
+            return CloseResult(
+                "working", pos.symbol, qty, limit_price, detail="cancel_not_confirmed"
+            )
+
+        # No fill, and the broker no longer lists the order: it was cancelled on timeout.
         _mark_order(order_id, OrderState.CANCELLED, "no fill before timeout")
         return CloseResult("working", pos.symbol, qty, limit_price, detail="cancelled_no_fill")
 
@@ -315,25 +356,122 @@ async def close_short_position(
         return CloseResult("error", pos.symbol, qty, limit_price, detail="exception")
 
 
+async def _alert_unconfirmed(
+    pos: PositionSnapshot, order_id: int, settled: Settled, state: str
+) -> None:
+    """The one Telegram line R-1 asks for when the broker cannot confirm a close is gone.
+
+    A close has no bot or chat of its own (its callers report the result, and they read ``working``
+    as "check IBKR"), so the line goes to the account thread. Never raises: the row already says it.
+    """
+    try:
+        from src.notify.notices import send_notice
+
+        await send_notice(
+            f"⚠️ {pos.symbol} buy-to-close, order {order_id}: {settled.detail}. It may still be "
+            f"working at IBKR, so the row stays {state}. Check IBKR.",
+            thread="account",
+        )
+    except Exception:
+        log.exception("Failed to send the unconfirmed-cancel alert for order_id=%s", order_id)
+
+
+# The marker ``close_short_position`` leaves at the start of a row's detail when the broker could not
+# confirm the cancel (R-1): the rest of that order may still fill.
+_UNCONFIRMED = "cancel not confirmed"
+
+
+def _roll_of_short_working(session: Session, pos: PositionSnapshot) -> bool:
+    """True when a roll that buys back *pos* is QUEUED or SUBMITTED (audit O1-F03).
+
+    A roll's ``OrderRow`` carries the new leg's candidate id, so the close's own id never finds it;
+    the frozen snapshot's ``roll_from`` names the short it closes (by conId when both sides have one,
+    else by contract). Read here directly: ``roll_pipeline`` is not imported (it is a heavier layer).
+    """
+    assert pos.expiry is not None and pos.strike is not None and pos.right is not None
+    snapshots = session.execute(
+        select(OrderRow.snapshot).where(
+            OrderRow.state.in_([OrderState.QUEUED, OrderState.SUBMITTED]),
+            OrderRow.snapshot.is_not(None),
+        )
+    ).scalars()
+    for snap in snapshots:
+        if not isinstance(snap, dict) or snap.get("strategy") != "roll":
+            continue
+        origin = snap.get("roll_from") or {}
+        if pos.con_id is not None and origin.get("con_id") is not None:
+            if origin["con_id"] == pos.con_id:
+                return True
+            continue
+        if (
+            snap.get("underlying") == (pos.underlying or pos.symbol)
+            and origin.get("right") == pos.right.value
+            and abs(float(origin.get("strike") or 0.0) - pos.strike) < 1e-3
+            and origin.get("expiry") == pos.expiry.isoformat()
+        ):
+            return True
+    return False
+
+
+def _position_matches_ledger(session: Session, pos: PositionSnapshot) -> bool:
+    """True when *pos* shows no more contracts than the fills say are still short.
+
+    The ledger's net short on the contract is every SELL less every BUY filed under a candidate of
+    that contract. A position at or under it is the broker's fresh word after a part close; a
+    larger one is a portfolio snapshot taken before the buy-back, and sending a second close on it
+    would leave the account long. A contract the system never sold (a hand-opened short) has no
+    ledger to compare with, so it reads False.
+    """
+    assert pos.expiry is not None and pos.strike is not None and pos.right is not None
+    rows = session.execute(
+        select(FillRow.action, FillRow.filled_qty, CandidateRow.strike)
+        .join(CandidateRow, CandidateRow.candidate_id == FillRow.candidate_id)
+        .where(
+            CandidateRow.underlying == (pos.underlying or pos.symbol),
+            CandidateRow.right == pos.right.value,
+            CandidateRow.expiry == pos.expiry,
+        )
+    ).all()
+    sold = bought = 0.0
+    for action, qty, strike in rows:
+        if abs((strike or 0.0) - pos.strike) >= 1e-3:
+            continue
+        if (action or "SELL").upper() == "BUY":
+            bought += qty or 0.0
+        else:
+            sold += qty or 0.0
+    if sold <= 0:
+        return False
+    return abs(pos.position) <= sold - bought + 1e-6
+
+
 def _close_blocked(session: Session, cand_id: str, pos: PositionSnapshot) -> bool:
     """True when a close for this contract is working, or already filled for this sale.
 
-    A working (QUEUED/SUBMITTED) close always blocks. A FILLED/PARTIAL one blocks too (a
-    stale portfolio snapshot can still show the short right after its close fills, and a
-    second buy-to-close would leave the account net long), but only until the system sells
-    the contract again: ``cand_id`` is per contract, so counting every past filled close
-    would block a later re-sale of the same strike/expiry from ever being auto-closed.
+    A working (QUEUED/SUBMITTED) close always blocks, and so does a working roll of the same short
+    (O1-F03: the roll's row carries another candidate id). A FILLED close blocks too (a stale
+    portfolio snapshot can still show the short right after its close fills, and a second
+    buy-to-close would leave the account net long), but only until the system sells the contract
+    again: ``cand_id`` is per contract, so counting every past filled close would block a later
+    re-sale of the same strike/expiry from ever being auto-closed.
+
+    A PARTIAL close blocks unless the broker confirmed it done (A4-F03, A3-F08): one whose detail
+    starts ``cancel not confirmed`` may still fill, so it keeps blocking; one the broker confirmed
+    gone frees the remainder, but only when *pos* is consistent with the ledger's net short (a
+    position list that still shows the bought-back contracts is stale, and blocks).
     """
     assert pos.expiry is not None and pos.strike is not None and pos.right is not None
     closes = session.execute(
-        select(OrderRow.state, OrderRow.created_at).where(
+        select(OrderRow.state, OrderRow.created_at, OrderRow.detail).where(
             OrderRow.candidate_id == cand_id,
             OrderRow.state.in_(
                 [OrderState.QUEUED, OrderState.SUBMITTED, OrderState.FILLED, OrderState.PARTIAL]
             ),
         )
     ).all()
-    if any(state in (OrderState.QUEUED, OrderState.SUBMITTED) for state, _ in closes):
+    if any(state in (OrderState.QUEUED, OrderState.SUBMITTED) for state, _, _ in closes):
+        return True
+    if _roll_of_short_working(session, pos):
         return True
     last_sale = session.execute(
         select(func.max(FillRow.filled_at))
@@ -346,7 +484,19 @@ def _close_blocked(session: Session, cand_id: str, pos: PositionSnapshot) -> boo
             func.abs(CandidateRow.strike - pos.strike) < 1e-3,
         )
     ).scalar_one_or_none()
-    return any(last_sale is None or created_at > last_sale for _, created_at in closes)
+    since_sale = [
+        (state, detail)
+        for state, created_at, detail in closes
+        if last_sale is None or created_at > last_sale
+    ]
+    if any(state == OrderState.FILLED for state, _ in since_sale):
+        return True
+    partials = [detail for state, detail in since_sale if state == OrderState.PARTIAL]
+    if not partials:
+        return False
+    if any((detail or "").startswith(_UNCONFIRMED) for detail in partials):
+        return True  # the rest of that order may still fill at the broker
+    return not _position_matches_ledger(session, pos)
 
 
 def _mark_order(order_id: int, state: str, detail: str) -> None:

@@ -212,3 +212,16 @@ def test_a_split_scales_the_open_lots(db) -> None:
         )
     (lot,) = so.open_lots(["XYZ"])["XYZ"]
     assert (lot.qty, lot.cost) == (20.0, 50.0)
+
+
+def test_a_sale_at_the_boundary_instant_is_not_a_flow(db) -> None:
+    """A11-F01: ``open_lots(as_of=since)`` already holds a sale at the boundary instant as sold, so a
+    flow window that also counted it would book its cash as Run 2 profit."""
+    boundary = datetime(2026, 11, 20, 14, 0)
+    with db() as s:
+        _stock(s, 1, boundary - timedelta(hours=1), 10, symbol="AAA")
+        _stock(s, 2, boundary, -10, symbol="AAA")  # sold at the boundary instant
+        _stock(s, 3, boundary + timedelta(minutes=5), 5, symbol="BBB")  # after it: a flow
+    assert so.open_lots(["AAA"], as_of=boundary) == {}  # the sale is already in the lots' state
+    flows = so.stock_flows(boundary, boundary + timedelta(hours=1))
+    assert [(f.symbol, f.qty) for f in flows] == [("BBB", 5.0)]

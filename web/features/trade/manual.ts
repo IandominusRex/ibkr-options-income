@@ -79,6 +79,7 @@ const REASON_WORDS: Record<string, string> = {
   stock_sell_uncovers_call: "would leave a short call uncovered",
   stock_book_unknown: "the name's share book could not be read",
   stock_no_quote: "no fresh two-sided quote",
+  halted: "execution is halted (the kill switch), so no shares are bought",
   no_shares: "the share count must be at least 1",
   reserved_for_spreads_book: "this underlying belongs to the spreads book",
 };

@@ -5406,6 +5406,12 @@ export interface components {
          *
          *     `net_pnl` is None while the leg is open — never 0.0. An open leg has an unrealised
          *     mark, not a realised result, and a zero in a realised column is a claim.
+         *
+         *     A leg with fewer contracts bought back than sold (audit 2026-12-15, A11-F03, ruling R-3) is
+         *     open: `contracts` is the part still open, `closed_contracts` the part bought back, and the
+         *     closed part's realised result sits in `closed_realized_pnl`, not in `net_pnl` (which stays
+         *     None, so no consumer reads the leg as a finished trade). `credit` and `debit` stay the leg's
+         *     own fills.
          */
         PnlLeg: {
             /** Candidate Id */
@@ -5446,6 +5452,13 @@ export interface components {
             open_commissions?: number | null;
             /** Net Pnl */
             net_pnl?: number | null;
+            /**
+             * Closed Contracts
+             * @default 0
+             */
+            closed_contracts?: number;
+            /** Closed Realized Pnl */
+            closed_realized_pnl?: number | null;
             /** Unrealized Pnl */
             unrealized_pnl?: number | null;
             /** Days Held */

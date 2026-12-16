@@ -1137,6 +1137,8 @@ def validate_stock_order(
     attribution: Attribution | None,
     les_shares: float = 0.0,
     manual_shares: Mapping[str, float] | None = None,
+    working_calls: int = 0,
+    halted: bool = False,
 ) -> RiskVerdict:
     """The Rules Engine's gate for a stock order (risk-envelope Tasks 31, 32a; rulings P10, L5-L7).
 
@@ -1153,13 +1155,19 @@ def validate_stock_order(
       ``stock_sell_uncovers_call`` into the shares under a call). An LES sell may take at most the
       LES shares held (``stock_sell_not_les_shares``) and never the broker's shares that back the
       wheel's calls once the value book's are set aside (``stock_sell_uncovers_call``). A sell
-      lowers risk, so the envelope never blocks one.
+      lowers risk, so the envelope never blocks one. The open short calls include
+      *working_calls*: the covered-call orders still in flight (not in *positions* yet), so a sale
+      cannot be gated against a book that is about to hold one more call (O1-F01).
     * A **manual** order (``source="manual"``, the operator's ``/buy`` and ``/sell``, Task 21) needs
       ``tapped`` (``stock_not_tapped``) and is allowed in live through these same gates. A manual
       sell is the repair sell rule (never a value or LES share, never into the shares under a call)
       and never meets the budget. A manual buy runs the envelope below (hard), then the budget:
       ``discretionary_budget_reason`` on the S10 points the manual-origin shares take after the buy
       (*manual_shares*: ``share_origin``'s manual counts per name; None is unmeasured).
+    * ``halted`` (audit A3-F07, ruling R-4): while the kill switch is engaged (*halted*, read by the
+      stock order path from ``system_settings.is_halted`` at both gates) every **buy** is refused,
+      whatever its source; a **sell** is let through, as an option close is, because it only
+      removes risk (an LES trend-break sell, a repair trim and the operator's ``/sell`` still go).
     * A **buy** must pass the envelope after it: *envelope* (the room and the book on live IV)
       ``admits`` the shares (``shock_budget``, ``gross_budget``, ``t20_budget``, ``s20_budget``), whatever
       ``envelope_enforce`` reads; no envelope, or an unmeasured one, is ``envelope_unmeasured``.
@@ -1181,8 +1189,10 @@ def validate_stock_order(
         reasons.append("reserved_for_spreads_book")
     if mid is None or not mid > 0:
         reasons.append("stock_no_quote")
+    if halted and order.side == "BUY":
+        reasons.append("halted")
     if order.side == "SELL":
-        calls = _short_calls(positions, sym)
+        calls = _short_calls(positions, sym) + max(0, working_calls)
         if attribution is None:
             reasons.append("stock_book_unknown")
         elif order.source in ("repair", "manual"):

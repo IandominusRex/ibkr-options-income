@@ -339,6 +339,21 @@ class Collector:
             views = [econ_view(r) for r in rows if f"actual_missing:{r.event_key}" not in seen]
             return [v for v in views if v.expects_actual]
 
+    def has_pending_actual(self, now: datetime, max_late_minutes: int) -> bool:
+        """True while a released event that carries a number still lacks its actual and is
+        younger than *max_late_minutes* (``alerts.macro_max_late_minutes``, after which a late
+        print is not alerted anyway). Pure: one local read, no network, no write."""
+        with news_session() as s:
+            rows = s.scalars(
+                select(EconEventRow).where(
+                    EconEventRow.actual.is_(None),
+                    EconEventRow.scheduled_at <= naive_utc(now),
+                    EconEventRow.scheduled_at
+                    >= naive_utc(now - timedelta(minutes=max_late_minutes)),
+                )
+            )
+            return any(econ_view(r).expects_actual for r in rows)
+
     def seconds_to_next_fast_window(self, now: datetime) -> float | None:
         """Seconds until the next pending release's fast window opens (0 if it already has),
         or None when nothing is pending ahead. The slow econ-actuals poll caps its sleep at this

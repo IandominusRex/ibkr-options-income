@@ -103,6 +103,8 @@ _MAP_RETRY = timedelta(minutes=5)
 # The slow drawdown breaker spanning books (risk-envelope spec §3.4.5, plan Task 22) writes this
 # system_settings key as JSON {"tripped": true, ...}; until then it is absent.
 SLOW_BREAKER_KEY = "slow_breaker_tripped"
+# the liveness row the watchdog reads is written at most this often
+_LIVE_BEAT = timedelta(seconds=60)
 _CARD_BEAT = timedelta(minutes=5)  # the day card's clock moves at least this often while live
 # One wing capture (both instruments), run after the entry has been decided (risk-envelope Task 17).
 _WING_TIMEOUT_SECONDS = 25.0
@@ -260,6 +262,7 @@ class SpreadsService:
         self.last_spot: float | None = None
         self.entries_blocked: str | None = None
         self.eod_sent_for: date | None = None
+        self._beat_at: datetime | None = None  # when the liveness row was last written
         self._alerted: set[tuple[date, str]] = set()
         self.map_down_since: datetime | None = None  # start of the current map outage
         self._mismatch_ticks = 0
@@ -595,7 +598,17 @@ class SpreadsService:
 
     async def _heartbeat(self, now: datetime, hhmm: str, s: Any) -> None:
         """Keep the day card's clock moving while the session is live: one edit per `_CARD_BEAT`,
-        so "is the map building, are trades being assessed" reads off the one message."""
+        so "is the map building, are trades being assessed" reads off the one message.
+
+        Also beats the service's own liveness row (``spread_flags[heartbeat]``, at most once per
+        `_LIVE_BEAT`) on every tick of a trading day, in or out of the live window: the watchdog
+        reads it to tell a hung or dead service from a quiet one (audit A13-F04)."""
+        if self._beat_at is None or now - self._beat_at >= _LIVE_BEAT:
+            try:
+                store.heartbeat_write(now)
+                self._beat_at = now
+            except Exception:  # a liveness row that cannot be written never stops the card
+                log.warning("spreads: the heartbeat row could not be written", exc_info=True)
         if not (s.map_time <= hhmm < s.force_close):
             return
         card = self._card_for(now)

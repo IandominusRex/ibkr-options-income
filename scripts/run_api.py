@@ -18,7 +18,7 @@ from src.storage.process_starts import record_process_start
 
 def main() -> None:
     record_process_start("web_api")
-    setup_logging()
+    setup_logging("api")
     init_research_db()
     cfg = get_config()
     uvicorn.run(

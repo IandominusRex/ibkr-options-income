@@ -391,3 +391,45 @@ def test_aliases_upsert_when_another_loop_wrote_the_row_first(news_db, monkeypat
     assert AL.load_aliases(["AAPL"], overrides={}, now=NOW) == {"AAPL": ["Apple"]}
     with news_session() as s:
         assert s.get(TickerAliasRow, "AAPL").aliases == ["Apple"]
+
+
+def _econ_row(key: str, at: datetime, *, actual=None, forecast="3.0%"):
+    from src.news.store.models import EconEventRow
+    from src.news.store.session import news_session
+
+    with news_session() as s:
+        s.add(
+            EconEventRow(
+                event_key=key,
+                title=key,
+                playbook_key="cpi",
+                scheduled_at=at.replace(tzinfo=None),
+                impact="High",
+                forecast=forecast,
+                actual=actual,
+                alerted=False,
+            )
+        )
+
+
+def test_has_pending_actual_is_true_only_inside_the_late_window(news_db) -> None:
+    from src.common.config import get_config
+    from src.news.collectors import Collector
+
+    col = Collector(get_config().news)
+    rel = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)  # 10:00 ET FOMC-time print
+    _econ_row("FOMC", rel)
+    assert col.has_pending_actual(datetime(2026, 12, 9, 14, 0, tzinfo=UTC), 180) is False  # not out
+    assert col.has_pending_actual(datetime(2026, 12, 9, 15, 40, tzinfo=UTC), 180) is True
+    assert (
+        col.has_pending_actual(datetime(2026, 12, 9, 18, 1, tzinfo=UTC), 180) is False
+    )  # too late
+
+
+def test_has_pending_actual_ignores_a_release_that_has_its_actual(news_db) -> None:
+    from src.common.config import get_config
+    from src.news.collectors import Collector
+
+    col = Collector(get_config().news)
+    _econ_row("CPI", datetime(2026, 12, 9, 13, 30, tzinfo=UTC), actual="3.1%")
+    assert col.has_pending_actual(datetime(2026, 12, 9, 14, 0, tzinfo=UTC), 180) is False

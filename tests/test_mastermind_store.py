@@ -115,3 +115,92 @@ def test_the_conftest_keeps_tests_off_the_operators_file(tmp_path_factory) -> No
 
     assert not store._resolve_url().endswith(f"{ROOT.as_posix()}/data/mastermind.db")
     assert Path(plan_view._path()).is_relative_to(tmp_path_factory.getbasetemp())
+
+
+# ---------------------------------------------------------------------------
+# Task 26 (audit O2-F05; ruling R-12): a run the launcher killed does not stay `running`.
+# ---------------------------------------------------------------------------
+
+
+def test_a_stale_running_row_is_closed_missing_killed(mm_path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.mastermind import governor
+
+    store.init_mastermind_db()
+    now = datetime(2026, 12, 8, 6, 0, tzinfo=UTC)
+    naive = now.replace(tzinfo=None)
+    with store.mastermind_session() as s:
+        s.add(
+            store.MmRunRow(
+                kind="brief", day=date(2026, 12, 8), started_at=naive - timedelta(hours=1)
+            )
+        )
+        s.add(
+            store.MmRunRow(
+                kind="amend", day=date(2026, 12, 8), started_at=naive - timedelta(minutes=5)
+            )
+        )
+        s.add(
+            store.MmRunRow(
+                kind="brief",
+                day=date(2026, 12, 7),
+                started_at=naive - timedelta(days=1),
+                status="ok",
+            )
+        )
+
+    closed = governor.close_stale_runs(now, 20)
+
+    assert closed == 1
+    with store.mastermind_session() as s:
+        old, fresh, finished = s.query(store.MmRunRow).order_by(store.MmRunRow.id).all()
+        assert (old.status, old.cause) == ("missing", "killed")
+        assert old.finished_at is not None
+        assert fresh.status == "running" and fresh.cause is None  # inside the timeout: alive
+        assert (finished.status, finished.cause) == ("ok", None)  # a finished run is untouched
+    assert governor.close_stale_runs(now, 20) == 0  # idempotent
+
+
+def test_opening_a_run_closes_the_ones_the_launcher_killed(mm_path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.mastermind import governor
+
+    store.init_mastermind_db()
+    now = datetime.now(UTC)
+    with store.mastermind_session() as s:
+        s.add(
+            store.MmRunRow(
+                kind="brief",
+                day=date(2026, 12, 8),
+                started_at=(now - timedelta(hours=3)).replace(tzinfo=None),
+            )
+        )
+    new_id = governor.open_run("brief", date(2026, 12, 8), now)
+    with store.mastermind_session() as s:
+        rows = {r.id: r for r in s.query(store.MmRunRow).all()}
+    assert rows[new_id].status == "running"
+    (stale,) = [r for i, r in rows.items() if i != new_id]
+    assert (stale.status, stale.cause) == ("missing", "killed")
+
+
+def test_run_status_reads_the_days_newest_run_of_a_kind(mm_path, monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    from src.common import brief_view
+    from src.mastermind import governor
+
+    monkeypatch.setattr(brief_view, "_path", lambda: mm_path)
+    day = date(2026, 12, 8)
+    assert brief_view.run_status(day, "brief") is None  # no file
+    store.init_mastermind_db()
+    assert brief_view.run_status(day, "brief") is None  # no run
+    run = governor.open_run("brief", day, datetime.now(UTC))
+    assert brief_view.run_status(day, "brief") == "running"
+    governor.close_run(run, "missing", "timeout")
+    assert brief_view.run_status(day, "brief") == "missing"
+    again = governor.open_run("brief", day, datetime.now(UTC))
+    governor.close_run(again, "ok")
+    assert brief_view.run_status(day, "brief") == "ok"
+    assert brief_view.run_status(day, "check") is None

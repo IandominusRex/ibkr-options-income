@@ -227,9 +227,21 @@ async def test_agreement_records_no_proposal(db) -> None:
 
 
 def _ctx():
+    """A tap context whose ``application.create_task`` really schedules the close (the Close tap
+    hands the close to a task, audit A3-F10); ``await _settle(ctx)`` waits for it."""
+    import asyncio
+
     ctx = MagicMock()
     ctx.bot_data = {"ib_exec": MagicMock(), "ib_scan": MagicMock()}
+    ctx.tasks = []
+    ctx.application.create_task = lambda coro, **kw: ctx.tasks.append(asyncio.ensure_future(coro))
     return ctx
+
+
+async def _settle(ctx) -> None:
+    import asyncio
+
+    await asyncio.gather(*ctx.tasks)
 
 
 def _seed(db, **over) -> int:
@@ -263,7 +275,9 @@ async def test_a_tap_closes_through_close_short_position(db) -> None:
             new=AsyncMock(return_value=result),
         ) as close,
     ):
-        await svc.handle_close_short(_update(f"close_short:4242:x1:{pid}"), _ctx())
+        ctx = _ctx()
+        await svc.handle_close_short(_update(f"close_short:4242:x1:{pid}"), ctx)
+        await _settle(ctx)
     assert close.await_args.kwargs["reason"] is CloseReason.DEFENSIVE
     assert close.await_args.kwargs["note"] == f"x1:{pid}"
     with db() as s:
@@ -319,7 +333,9 @@ async def test_an_old_callback_without_suffix_still_works(db) -> None:
             new=AsyncMock(return_value=result),
         ) as close,
     ):
-        await svc.handle_close_short(_update("close_short:4242"), _ctx())
+        ctx = _ctx()
+        await svc.handle_close_short(_update("close_short:4242"), ctx)
+        await _settle(ctx)
     assert close.await_args.kwargs["reason"] is CloseReason.DEFENSIVE
     assert close.await_args.kwargs["note"] == ""
     with db() as s:

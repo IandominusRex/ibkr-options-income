@@ -132,3 +132,23 @@ def test_the_view_imports_nothing_from_the_spreads_package() -> None:
     }
     assert not any(m == "src.spreads" or m.startswith("src.spreads.") for m in mods)
     assert {m for m in mods if m.startswith("src.")} <= {"src.common.config"}
+
+
+def test_the_heartbeat_is_the_services_last_beat(spreads_file) -> None:
+    """Task 27: the service writes ``SpreadFlagRow(key="heartbeat")``; the watchdog reads it
+    through the view (``mode=ro``, plain SQL), aware UTC, None when it never beat."""
+    st, _path = spreads_file
+    assert _view.heartbeat_at() is None  # nothing beat yet
+    st.heartbeat_write(T1000)
+    assert _view.heartbeat_at() == T1000
+    st.heartbeat_write(T1100)  # one row, updated in place
+    assert _view.heartbeat_at() == T1100
+
+
+def test_the_heartbeat_reads_as_none_without_a_file_and_never_raises(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(_view, "_path", lambda: tmp_path / "missing.db")
+    assert _view.heartbeat_at() is None
+    broken = tmp_path / "broken.db"
+    broken.write_text("not a database")
+    monkeypatch.setattr(_view, "_path", lambda: broken)
+    assert _view.heartbeat_at() is None

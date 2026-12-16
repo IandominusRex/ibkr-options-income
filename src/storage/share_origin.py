@@ -389,14 +389,18 @@ def shares_by_origin(symbols: list[str] | None = None) -> dict[str, dict[Origin,
 
 
 def stock_flows(since: datetime, until: datetime) -> list[OriginFlow]:
-    """Every stock execution's flow in ``[since, until]`` (naive UTC) split by the origin of the
-    lots it opened or closed, oldest first. Buys are negative cash, sells positive."""
+    """Every stock execution's flow in ``(since, until]`` (naive UTC) split by the origin of the
+    lots it opened or closed, oldest first. Buys are negative cash, sells positive.
+
+    The window opens after *since*: ``open_lots(as_of=since)`` already holds an execution at that
+    very instant (its lots are opened or sold), so a flow at *since* would be counted twice by the
+    scoreboard, once as cash and once in the lots held at the start (audit A11-F01)."""
     _, flows = _replay(None, until)
     return sorted(
         (
             OriginFlow(f.symbol, f.origin, f.qty, f.cash, f.at)
             for f in flows
-            if since <= f.at <= until and abs(f.qty) > 1e-9
+            if since < f.at <= until and abs(f.qty) > 1e-9
         ),
         key=lambda f: (f.at, f.symbol),
     )

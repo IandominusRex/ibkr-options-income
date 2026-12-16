@@ -395,7 +395,9 @@ async def _send_assessed_block(
 # ---------------------------------------------------------------------------
 
 # system_settings key holding today's bookkeeping for the cut (self-resetting each ET day):
-# {"day": ET date, "reviewed": [candidate ids Claude reviewed], "breaker_alerted": bool}.
+# {"day": ET date, "reviewed": [candidate ids Claude reviewed], "reviewed_names": [their
+# underlyings], "breaker_alerted": bool}. The breaker counts NAMES (R-6, 2026-12-16): one name
+# re-proposed at three strikes is one decision. A state saved before that has no names.
 _CUT_STATE_KEY = "claude_cut_state"
 
 
@@ -405,7 +407,11 @@ class _CutDay:
 
     day: str
     reviewed: set[str] = field(default_factory=set)  # auto CSPs the Claude CLI has reviewed today
-    zeroed: set[str] = field(default_factory=set)  # candidates whose cut to zero was applied today
+    reviewed_names: set[str] = field(
+        default_factory=set
+    )  # the underlyings of those (the breaker's)
+    # underlying -> its candidates whose cut to zero was applied today (a name counts once)
+    zeroed_by_name: dict[str, set[str]] = field(default_factory=dict)
     cut_rows: set[str] = field(default_factory=set)  # every candidate with a claude_cut row today
     breaker_alerted: bool = False
     tripped: tuple[int, int] | None = None  # (zeroed, reviewed) when the breaker first tripped here
@@ -440,14 +446,25 @@ def _load_cut_day() -> _CutDay | None:
             ids = raw.get("reviewed")
             if isinstance(ids, list):
                 out.reviewed = {str(i) for i in ids}
+            names = raw.get("reviewed_names")
+            if isinstance(names, list):
+                out.reviewed_names = {str(n) for n in names}
             out.breaker_alerted = bool(raw.get("breaker_alerted"))
         with session_scope() as s:
-            for cid, sent in s.query(
-                SizingActionRow.candidate_id, SizingActionRow.sent_contracts
+            name_of: dict[str, str] = {}
+            for cid, und, sent in s.query(
+                SizingActionRow.candidate_id,
+                SizingActionRow.underlying,
+                SizingActionRow.sent_contracts,
             ).filter(SizingActionRow.kind == "claude_cut", SizingActionRow.action_day == day):
                 out.cut_rows.add(cid)
+                name_of[cid] = und
                 if sent == 0:
-                    out.zeroed.add(cid)
+                    out.zeroed_by_name.setdefault(und, set()).add(cid)
+            # A state saved before the names existed holds ids only: an id whose row names its
+            # underlying maps to it, any other stands in as its own name (the old count).
+            if out.reviewed and not out.reviewed_names:
+                out.reviewed_names = {name_of.get(i, i) for i in out.reviewed}
     except Exception:
         logger.warning("Claude cut: today's record unreadable — no cut applied", exc_info=True)
         return None
@@ -461,11 +478,17 @@ def _save_cut_day(state: _CutDay, session: Session) -> None:
             {
                 "day": state.day,
                 "reviewed": sorted(state.reviewed),
+                "reviewed_names": sorted(state.reviewed_names),
                 "breaker_alerted": state.breaker_alerted,
             }
         ),
         session=session,
     )
+
+
+def _zeroed_names(day: _CutDay, own: str) -> int:
+    """Distinct names other than *own* with a candidate cut to zero today."""
+    return sum(1 for n, ids in day.zeroed_by_name.items() if n != own and ids)
 
 
 def _cut_may_apply(
@@ -475,11 +498,19 @@ def _cut_may_apply(
     Claude's inputs may change its size now, and why not."""
     return cut_applies(
         is_live=is_live,
-        zeroed_today=len(day.zeroed - {c.candidate_id}),
-        reviewed_today=len(day.reviewed - {c.candidate_id}),
+        zeroed_today=_zeroed_names(day, c.underlying),
+        reviewed_today=len(day.reviewed_names - {c.underlying}),
         cfg=cfg,
         rung_applied=rung_applied,
     )
+
+
+def _unzero(day: _CutDay, c: TradeCandidate) -> None:
+    ids = day.zeroed_by_name.get(c.underlying)
+    if ids is not None:
+        ids.discard(c.candidate_id)
+        if not ids:
+            del day.zeroed_by_name[c.underlying]
 
 
 def _plan_claude_cut(
@@ -538,9 +569,10 @@ def _plan_claude_cut(
         n_both = claude_cut(c.contracts, None, None, plan_cap=plan_room, plan_backend=plan_backend)
         n = claude_cut(c.contracts, None, None, plan_cap=applied_room, plan_backend=plan_backend)
     counted = backend == "cli" or (plan_applied and plan is not None and plan_room is not None)
-    reviewed_before = len(day.reviewed - {c.candidate_id})
-    if counted and c.candidate_id not in day.reviewed:
+    reviewed_before = len(day.reviewed_names - {c.underlying})
+    if counted and (c.candidate_id not in day.reviewed or c.underlying not in day.reviewed_names):
         day.reviewed.add(c.candidate_id)
+        day.reviewed_names.add(c.underlying)
         day.dirty = True
 
     # cut_applies governs the combined number (R-B4): the override below and, frozen on the
@@ -569,7 +601,7 @@ def _plan_claude_cut(
     if n >= c.contracts:
         # Nothing to override. If an earlier review of this candidate today cut it, the record
         # must say that a later one did not, or it would claim a trade that was in fact sent.
-        day.zeroed.discard(c.candidate_id)
+        _unzero(day, c)
         rung_why = None if plan_applied else "rung_r0"
         if c.candidate_id in day.cut_rows:
             return _CutPlan(
@@ -602,7 +634,7 @@ def _plan_claude_cut(
         if why == "breaker" and not day.breaker_alerted:
             day.breaker_alerted = True
             day.dirty = True
-            day.tripped = (len(day.zeroed - {c.candidate_id}), reviewed_before)
+            day.tripped = (_zeroed_names(day, c.underlying), reviewed_before)
         return _CutPlan(
             c,
             True,
@@ -613,11 +645,11 @@ def _plan_claude_cut(
             plan_record=_record(False, why),
             plan_input=send_input,
         )
-    announce = n > 0 or c.candidate_id not in day.zeroed
+    announce = n > 0 or c.candidate_id not in day.zeroed_by_name.get(c.underlying, set())
     if n == 0:
-        day.zeroed.add(c.candidate_id)
+        day.zeroed_by_name.setdefault(c.underlying, set()).add(c.candidate_id)
     else:
-        day.zeroed.discard(c.candidate_id)
+        _unzero(day, c)
     day.cut_rows.add(c.candidate_id)
     rec = _record(True, None if plan_applied else "rung_r0")
     if n == 0:

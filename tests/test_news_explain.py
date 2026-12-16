@@ -190,3 +190,46 @@ def test_headlines_carry_their_date() -> None:
         [ItemView(title="Why Is ASTS Falling", source="Benzinga", published_at=NOW)]
     )
     assert block == "N1 [Benzinga, Oct 14] Why Is ASTS Falling"
+
+
+def _calls(monkeypatch, texts):
+    seen = []
+
+    def fake(prompt, **kw):
+        seen.append(prompt)
+        return LlmResult(texts[min(len(seen), len(texts)) - 1], "cli") if texts else None
+
+    monkeypatch.setattr(X, "call_llm", fake)
+    return seen
+
+
+def test_explain_treats_a_missing_payload_as_failure(news_db, monkeypatch) -> None:
+    from src.news.schemas import Explanation
+
+    seen = _calls(monkeypatch, ["not json at all", "still not json"])
+    out, _ = X.validated_call(Explanation, "p", schema={}, prefix="t", now=NOW)
+    assert out is None
+    assert len(seen) == 2  # one retry showing the problem, then failure
+
+
+def test_triage_requires_its_items_key(news_db, monkeypatch) -> None:
+    from src.news.schemas import PictureDraft, TriageOutput
+
+    for model in (TriageOutput, PictureDraft):
+        seen = _calls(monkeypatch, ["{}", "{}"])
+        out, _ = X.validated_call(model, "p", schema={}, prefix="t", now=NOW)
+        assert out is None and len(seen) == 2
+
+
+def test_an_explicit_empty_list_is_still_an_answer(news_db, monkeypatch) -> None:
+    from src.news.schemas import DigestReads, PictureDraft, TriageOutput
+
+    _calls(monkeypatch, ['{"items": []}'])
+    out, _ = X.validated_call(TriageOutput, "p", schema={}, prefix="t", now=NOW)
+    assert out is not None and out.items == []
+    _calls(monkeypatch, ['{"items": []}'])
+    out2, _ = X.validated_call(DigestReads, "p", schema={}, prefix="t", now=NOW)
+    assert out2 is not None and out2.items == []
+    _calls(monkeypatch, ['{"stories": []}'])
+    out3, _ = X.validated_call(PictureDraft, "p", schema={}, prefix="t", now=NOW)
+    assert out3 is not None and out3.stories == []

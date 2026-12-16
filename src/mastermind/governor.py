@@ -10,7 +10,7 @@ is one ``mm_runs`` row.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 from sqlalchemy import select
@@ -65,8 +65,30 @@ def _naive_utc(at: datetime) -> datetime:
     return at.astimezone(UTC).replace(tzinfo=None) if at.tzinfo else at
 
 
+def close_stale_runs(now: datetime, timeout_minutes: float) -> int:
+    """Close every run still ``running`` that started more than *timeout_minutes* before *now*:
+    ``missing`` with cause ``killed``. The launcher kills a run past ``run_timeout_minutes`` and
+    only one run is alive at a time, so such a row is a run that was killed (or whose process
+    died): it would otherwise stay ``running`` for ever and the web and the reports would show a
+    brief "running" days later (audit O2-F05, 2026-12-16). The number of rows closed."""
+    cutoff = _naive_utc(now) - timedelta(minutes=timeout_minutes)
+    closed = 0
+    with mastermind_session() as s:
+        for row in s.scalars(
+            select(MmRunRow).where(MmRunRow.status == "running", MmRunRow.started_at < cutoff)
+        ):
+            row.status = "missing"
+            row.cause = "killed"
+            row.detail = "still running past the launcher's timeout; closed by the next run"
+            row.finished_at = _naive_utc(now)
+            closed += 1
+    return closed
+
+
 def open_run(kind: Kind, plan_day: date, now: datetime) -> int:
-    """A new ``running`` row for a run of *kind* serving *plan_day*; its id."""
+    """A new ``running`` row for a run of *kind* serving *plan_day*; its id. Runs the launcher
+    killed earlier are closed first (``close_stale_runs``)."""
+    close_stale_runs(now, get_config().mastermind.run_timeout_minutes)
     with mastermind_session() as s:
         row = MmRunRow(kind=kind, day=plan_day, started_at=_naive_utc(now), status="running")
         s.add(row)

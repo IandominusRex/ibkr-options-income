@@ -39,7 +39,11 @@ class ClassifiedOutcome:
     realized_pnl: float | None
     filled: bool
     entry_premium: float | None
-    contracts: int | None
+    contracts: int | None  # contracts sold (the whole entry), not the part still open
+    # Contracts bought back (audit 2026-12-15, A11-F03): 0.0 when none were. With fewer than
+    # ``contracts``, the leg is part closed: ``outcome`` is STILL_OPEN (or resolved at expiry) and
+    # ``realized_pnl`` covers the closed part alone.
+    closed_contracts: float = 0.0
 
 
 def fill_economics(fills: list[FillRow]) -> FillEconomics:
@@ -100,7 +104,8 @@ def classify_outcome(
 
       has a SELL (entry) fill?
         ├─ yes → entry economics recorded; row is `filled`
-        │        ├─ has a BUY (close) fill?  → CLOSED_EARLY,  realized = credit − debit − commissions
+        │        ├─ every contract bought back? → CLOSED_EARLY, realized = credit − debit − commissions
+        │        ├─ some bought back, not past expiry? → STILL_OPEN, realized = the closed part's alone (R-3)
         │        ├─ else past expiry?
         │        │     ├─ flagged assigned   → ASSIGNED,      realized = premium kept (option leg)*
         │        │     └─ else               → EXPIRED_WORTHLESS, realized = premium kept
@@ -121,7 +126,9 @@ def classify_outcome(
 
     if sell_fills:
         econ = fill_economics(fills)
-        if buy_fills:
+        bought = sum(f.filled_qty for f in buy_fills)
+        part_closed = bool(buy_fills) and bought < econ.entry_qty - 1e-9
+        if buy_fills and not part_closed:
             realized = econ.credit - econ.debit - econ.commissions
             return ClassifiedOutcome(
                 outcome=VerdictOutcome.CLOSED_EARLY,
@@ -129,9 +136,30 @@ def classify_outcome(
                 filled=True,
                 entry_premium=econ.entry_premium,
                 contracts=econ.entry_qty,
+                closed_contracts=float(min(bought, econ.entry_qty)),
+            )
+        if part_closed and today <= expiry:
+            # R-3: fewer contracts bought back than sold is still open. Only the closed part is
+            # realised: its share of the premium, the buy-back and its share of the commissions.
+            buy_commissions = sum(f.commission or 0.0 for f in buy_fills)
+            share = bought / econ.entry_qty
+            realized = (
+                econ.entry_premium * bought * OPTION_MULTIPLIER
+                - econ.debit
+                - buy_commissions
+                - (econ.commissions - buy_commissions) * share
+            )
+            return ClassifiedOutcome(
+                outcome=VerdictOutcome.STILL_OPEN,
+                realized_pnl=realized,
+                filled=True,
+                entry_premium=econ.entry_premium,
+                contracts=econ.entry_qty,
+                closed_contracts=float(bought),
             )
         if today > expiry:
-            realized = econ.credit - econ.commissions  # premium kept (option leg)
+            # Premium kept (option leg); a part-closed leg's buy-back is netted (the rest expired).
+            realized = econ.credit - econ.debit - econ.commissions
             outcome = VerdictOutcome.ASSIGNED if assigned else VerdictOutcome.EXPIRED_WORTHLESS
             return ClassifiedOutcome(
                 outcome=outcome,
@@ -139,6 +167,7 @@ def classify_outcome(
                 filled=True,
                 entry_premium=econ.entry_premium,
                 contracts=econ.entry_qty,
+                closed_contracts=float(bought),
             )
         # Filled and live, not yet expired — stamp economics, stay open.
         return ClassifiedOutcome(

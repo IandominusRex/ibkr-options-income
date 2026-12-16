@@ -25,6 +25,7 @@ import logging
 import socket
 import subprocess
 import traceback
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -261,8 +262,14 @@ def scan_loop_check(
 
 
 def eod_check(iso: str | None, now_et: datetime, due_hhmm: str, grace_min: int) -> Check:
-    """Fails on a trading day, once *due_hhmm* (ET, ``scheduler.eod_report``) plus *grace_min*
-    minutes has passed, when ``eod_completed`` is not dated *today* in ET.
+    """Fails when the newest trading session whose report is already due has no completed EOD.
+
+    A session's report is due ``scheduler.eod_report`` (*due_hhmm*, ET) plus *grace_min* minutes
+    after its day starts. ``eod_completed`` must be dated (ET) on or after the newest such
+    session. The check used to compare it with *today's* date only, so a session whose run was
+    killed turned "ok" at midnight ET (or on a weekend) and the operator got "recovered: eod"
+    for a report that never ran (audit A13-F03, 2026-12-11 and -12). With nothing ever recorded
+    it keeps the old rule: only a trading day past its due time fails.
 
     ``eod_completed`` means the EOD run *reached its end* — it says nothing about whether
     every step inside it (the IV backfill, the Telegram send) actually succeeded. IV
@@ -273,26 +280,41 @@ def eod_check(iso: str | None, now_et: datetime, due_hhmm: str, grace_min: int) 
     ``now`` (already ET here, since the due time is an ET wall-clock time), and thresholds.
     """
     today = now_et.date()
-    if not is_trading_day(today):
-        return Check("eod", True, "")
-
     hh, mm = (int(p) for p in due_hhmm.split(":"))
-    due = now_et.replace(hour=hh, minute=mm, second=0, microsecond=0) + timedelta(minutes=grace_min)
-    if now_et < due:
-        return Check("eod", True, "")
+
+    def due_at(day: date) -> datetime:
+        return datetime(day.year, day.month, day.day, hh, mm, tzinfo=now_et.tzinfo) + timedelta(
+            minutes=grace_min
+        )
 
     if not iso:
-        return Check(
-            "eod", False, f"eod: no eod_completed recorded (due {due_hhmm} +{grace_min}m ET)"
-        )
+        if is_trading_day(today) and now_et >= due_at(today):
+            return Check(
+                "eod",
+                False,
+                f"eod: no eod_completed recorded (due {due_hhmm} +{grace_min}m ET)",
+            )
+        return Check("eod", True, "")
+
+    session: date | None = None
+    day = today
+    for _ in range(14):  # the newest trading session whose report is already due
+        if is_trading_day(day) and now_et >= due_at(day):
+            session = day
+            break
+        day -= timedelta(days=1)
+    if session is None:
+        return Check("eod", True, "")
+
     ts = datetime.fromisoformat(iso)
     ts = ts if ts.tzinfo else ts.replace(tzinfo=UTC)
     ts_et_date = ts.astimezone(_ET).date()
-    if ts_et_date != today:
+    if ts_et_date < session:
         return Check(
             "eod",
             False,
-            f"eod: last eod_completed {ts_et_date.isoformat()} ET (today is {today.isoformat()})",
+            f"eod: last eod_completed {ts_et_date.isoformat()} ET, so the {session.isoformat()} "
+            f"session's report never completed (today is {today.isoformat()})",
         )
     return Check("eod", True, "")
 
@@ -380,6 +402,128 @@ def supervisor_check() -> Check:
     return Check("supervisor", ok, "" if ok else "supervisor: scripts.start is not running")
 
 
+def api_port_check(port: int, host: str = "127.0.0.1") -> Check:
+    """The web API (``scripts/run_api``, supervised by the launcher) accepts connections. The
+    launcher only logs a crash loop, and nothing else noticed the console being down (audit
+    A13-F04). A refused connect is the whole signal; no request is made."""
+    try:
+        with socket.create_connection((host, port), timeout=2):
+            return Check("api_port", True, "")
+    except OSError as exc:
+        return Check("api_port", False, f"api_port: {host}:{port} unreachable ({exc})")
+
+
+def spreads_heartbeat_check(
+    beat: datetime | None, now: datetime, *, in_rth: bool, max_age_min: int
+) -> Check:
+    """The spreads service beats ``spread_flags[heartbeat]`` on every tick of a trading day
+    (``src.spreads.service``); read through ``src.common.spreads_view`` (``mode=ro``). It trades
+    and holds 0DTE positions, and a dead one showed only as an absent day card (audit A13-F04).
+    Checked in RTH only, like the monitor: outside it the service has nothing to do."""
+    if not in_rth:
+        return Check("spreads", True, "")
+    if beat is None:
+        return Check("spreads", False, "spreads: no heartbeat recorded in data/spreads.db")
+    beat = beat if beat.tzinfo else beat.replace(tzinfo=UTC)
+    age = (now - beat).total_seconds() / 60
+    if age > max_age_min:
+        return Check(
+            "spreads",
+            False,
+            f"spreads: last heartbeat {age:.0f} min ago (limit {max_age_min}) - check "
+            "./ibkr logs spreads",
+        )
+    return Check("spreads", True, "")
+
+
+def mastermind_brief_check(
+    now_et: datetime,
+    *,
+    brief_time: str,
+    run_timeout_minutes: int,
+    status: Callable[[date], str | None],
+) -> Check:
+    """The newest brief that is due has an ``ok`` run for the plan day it serves.
+
+    A brief is due ``mastermind.brief_time`` (ET) on a trading day; the process always exits 0,
+    so a killed or failed brief showed only on the plan card and in ``mm_runs`` (audit A13-F04,
+    A6-F03: no plan for 12-11 and 12-14). It is given two runs' timeouts (the brief and its one
+    retry, R-12) before it counts as missing. *status* is ``brief_view.run_status(day, "brief")``
+    and reads ``ok``, ``missing``, ``running`` or None (no run, or an unreadable store). Stays
+    failing until a later brief succeeds; alerts once per ET day (``_alert_due``)."""
+    from src.common.market_hours import next_session
+
+    hh, mm = (int(p) for p in brief_time.split(":"))
+    grace = timedelta(minutes=2 * run_timeout_minutes)
+    day = now_et.date()
+    for _ in range(14):
+        due = datetime(day.year, day.month, day.day, hh, mm, tzinfo=now_et.tzinfo) + grace
+        if is_trading_day(day) and now_et >= due:
+            break
+        day -= timedelta(days=1)
+    else:
+        return Check("mastermind_brief", True, "")
+    plan_day = next_session(day)
+    state = status(plan_day)
+    if state == "ok":
+        return Check("mastermind_brief", True, "")
+    shown = "no run recorded" if state is None else f"its run reads {state}"
+    return Check(
+        "mastermind_brief",
+        False,
+        f"mastermind_brief: no plan for {plan_day:%a %d %b} - the {day:%a %d %b} brief "
+        f"({shown}); the check and the reviewer run without one. See ./ibkr logs mastermind",
+    )
+
+
+RESTART_WINDOW_MINUTES = 60
+
+
+def restart_count_check(now: datetime, *, limit: int) -> Check:
+    """One service restarted *limit* times or more in the last hour by the launcher: a crash
+    loop, invisible when each life is long enough to refresh a heartbeat (2026-10-07: the monitor
+    restarted 427 times). Reads ``data/launcher_restarts.json``; a missing or unreadable file is
+    not an alert (audit A13-F04)."""
+    from src.common import launcher_restarts
+
+    looping = {
+        name: n
+        for name, n in launcher_restarts.restarts_within(RESTART_WINDOW_MINUTES, now).items()
+        if n >= limit
+    }
+    if not looping:
+        return Check("restarts", True, "")
+    said = ", ".join(f"{name} {n}x" for name, n in sorted(looping.items()))
+    return Check(
+        "restarts",
+        False,
+        f"restarts: the launcher restarted {said} in the last hour (limit {limit}) - a crash "
+        "loop; see ./ibkr logs <service>",
+    )
+
+
+_GAP_KEY = "_watchdog"  # the watchdog's own entry in its state file, beside the per-check ones
+
+
+def gap_notice(state: dict, now: datetime, *, gap_minutes: int) -> str | None:
+    """The notice to post when this run starts more than *gap_minutes* after the previous one
+    ("watchdog was not running from X to Y": the host slept or the job stopped), else None.
+    The previous run's time is ``state["_watchdog"]["last_run"]``; a first run or a damaged
+    record gives no notice. ``deadman_url`` remains the cover for the machine being off."""
+    try:
+        last = datetime.fromisoformat(str(state[_GAP_KEY]["last_run"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    last = last if last.tzinfo else last.replace(tzinfo=UTC)
+    if now - last <= timedelta(minutes=gap_minutes):
+        return None
+    return (
+        f"watchdog was not running from {last.astimezone(_ET):%a %d %b %H:%M} ET to "
+        f"{now.astimezone(_ET):%a %d %b %H:%M} ET ({_words(now - last)}): nothing was checked "
+        "in between"
+    )
+
+
 def _et_date(dt: datetime) -> date:
     dt = dt if dt.tzinfo else dt.replace(tzinfo=UTC)
     return dt.astimezone(_ET).date()
@@ -388,8 +532,9 @@ def _et_date(dt: datetime) -> date:
 def _alert_due(name: str, prev: dict, now: datetime, *, realert_minutes: int) -> bool:
     """Whether a still-failing check is due to alert again this cycle.
 
-    Every check re-sends on a fixed ``realert_minutes`` cadence, *except* the two data checks,
-    ``iv_history`` and ``econ_actuals``: the brief's checks table says iv_history is "evaluated
+    Every check re-sends on a fixed ``realert_minutes`` cadence, *except* the data checks,
+    ``iv_history``, ``econ_actuals`` and ``mastermind_brief`` (a missed brief stays missed over a
+    weekend): the brief's checks table says iv_history is "evaluated
     once per day and reported in one message" — the shared ``realert_minutes`` (default 60) would
     otherwise re-fire them roughly hourly all day (and all weekend), which is not "once per day".
     Both instead re-alert only once the ET calendar date has advanced past the last alert's date.
@@ -400,7 +545,7 @@ def _alert_due(name: str, prev: dict, now: datetime, *, realert_minutes: int) ->
     if last_alert is None:
         return True
     last_alert_dt = datetime.fromisoformat(last_alert)
-    if name in ("iv_history", "econ_actuals"):
+    if name in ("iv_history", "econ_actuals", "mastermind_brief"):
         return _et_date(now) != _et_date(last_alert_dt)
     return now - last_alert_dt >= timedelta(minutes=realert_minutes)
 
@@ -560,6 +705,32 @@ def run_checks(now: datetime, cfg: WatchdogCfg) -> list[Check]:
 
     checks.append(iv_history_check(now, cfg.iv_max_stale_trading_days))
 
+    # The services and failure modes the checks above cannot see (audit A13-F04, R-16).
+    checks.append(api_port_check(full_cfg.research.api.port))
+    if full_cfg.spreads.enabled and not full_cfg.is_live:  # the service idles in live
+        from src.common import spreads_view
+
+        checks.append(
+            spreads_heartbeat_check(
+                spreads_view.heartbeat_at(),
+                now,
+                in_rth=in_rth,
+                max_age_min=cfg.heartbeat_max_age_minutes,
+            )
+        )
+    if full_cfg.mastermind.enabled:
+        from src.common import brief_view
+
+        checks.append(
+            mastermind_brief_check(
+                now_et,
+                brief_time=full_cfg.mastermind.brief_time,
+                run_timeout_minutes=full_cfg.mastermind.run_timeout_minutes,
+                status=lambda plan_day: brief_view.run_status(plan_day, "brief"),
+            )
+        )
+    checks.append(restart_count_check(now, limit=cfg.restart_alert_count))
+
     return checks
 
 
@@ -582,6 +753,7 @@ def main() -> int:
         cfg = get_config().watchdog
         now = datetime.now(UTC)
         state = _load_state()
+        gap = gap_notice(state, now, gap_minutes=cfg.gap_alert_minutes)
         checks = run_checks(now, cfg)
         alerts, candidate_state = decide_alerts(
             checks, state, now, realert_minutes=cfg.realert_minutes
@@ -606,6 +778,17 @@ def main() -> int:
                     "the next cycle retries immediately",
                     name,
                 )
+
+        # The watchdog's own last run: moved forward unless a gap notice could not be delivered,
+        # so the next run still sees the gap and tries again (a notice is delivered or it did
+        # not happen, like every alert above).
+        last_run = state.get(_GAP_KEY, {}).get("last_run")
+        if gap is None or send_telegram(gap):
+            last_run = now.isoformat()
+        elif gap is not None:
+            log.warning("watchdog: Telegram send failed for the gap notice - retrying next run")
+        if last_run is not None:
+            new_state[_GAP_KEY] = {"last_run": last_run}
 
         _save_state(new_state)
 

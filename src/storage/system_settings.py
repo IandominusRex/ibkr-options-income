@@ -53,6 +53,11 @@ _LEASE_EXPIRED = "0"  # sentinel < any real timestamp → lease is free
 _LEASE_SEP = "|"
 
 
+class HaltNotStored(RuntimeError):
+    """The kill switch could not be written, or did not read back as written (audit A3-F09): the
+    system is NOT in the state the caller asked for."""
+
+
 def get_setting(key: str, default: str = "") -> str:
     try:
         with session_scope() as s:
@@ -340,22 +345,51 @@ def is_halted() -> bool:
     intraday loop (manual approvals and auto-trades alike). Persisted so it survives a
     daemon restart — a halt must not silently clear itself. Toggled by `/halt` / `/resume`
     or auto-tripped by the circuit breakers (SYSTEM_REVIEW Phase 2).
+
+    **Fails closed** (audit A3-F09): a store that cannot be read reads as halted, with an error
+    line, never as "not halted". (It used to read through the error-swallowing ``get_setting``
+    and so failed open.)
     """
-    return get_setting(HALT_KEY, "false").lower() == "true"
+    try:
+        return (get_setting_strict(HALT_KEY) or "false").lower() == "true"
+    except Exception:
+        log.error(
+            "is_halted: the halt flag could not be read — treating the system as HALTED",
+            exc_info=True,
+        )
+        return True
 
 
 def set_halted(enabled: bool, reason: str = "", *, source: str = "operator") -> None:
     """Engage or release the kill switch, recording why it tripped and who tripped it:
     ``"operator"`` (/halt, the web console) or ``"breaker"`` (the circuit breakers). The
-    watchdog keeps alerting on a breaker halt; an operator halt is a deliberate pause."""
+    watchdog keeps alerting on a breaker halt; an operator halt is a deliberate pause.
+
+    The three keys are written in **one transaction** and read back (``get_setting_strict``);
+    any failure raises ``HaltNotStored`` (audit A3-F09: a swallowed write used to let ``/halt``
+    reply "halted" for a halt that was never stored). The caller must report it.
+    """
     if not enabled and is_halted() and get_halt_source() == "breaker":
         # /resume on a breaker halt is the operator saying "I have seen this loss". Without a
         # record of that, the next 30-second poll re-measures the same loss, finds it still over
         # the line and halts again (2026-10-15).
         arm_breaker_ack()
-    set_setting(HALT_KEY, "true" if enabled else "false")
-    set_setting(HALT_REASON_KEY, reason if enabled else "")
-    set_setting(HALT_SOURCE_KEY, source if enabled else "")
+    wanted = {
+        HALT_KEY: "true" if enabled else "false",
+        HALT_REASON_KEY: reason if enabled else "",
+        HALT_SOURCE_KEY: source if enabled else "",
+    }
+    try:
+        with session_scope() as s:
+            for key, value in wanted.items():
+                _write_setting(s, key, value)
+        stored = {key: get_setting_strict(key) for key in wanted}
+    except Exception as exc:
+        log.error("set_halted(%s): the kill switch could not be written", enabled, exc_info=True)
+        raise HaltNotStored(f"the kill switch could not be written: {exc}") from exc
+    if stored != wanted:
+        log.error("set_halted(%s): the kill switch read back as %s", enabled, stored)
+        raise HaltNotStored(f"the kill switch read back as {stored}, not as written")
 
 
 def arm_breaker_ack() -> None:

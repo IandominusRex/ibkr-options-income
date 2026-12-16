@@ -41,6 +41,7 @@ from src.common.schemas import (
     StockOrderIntent,
     Verdict,
 )
+from src.ibkr.contracts import qualify_one_async
 from src.ibkr.market_data import req_fresh_mkt_data
 from src.storage.db import session_scope
 from src.storage.models import OrderRow
@@ -105,13 +106,13 @@ def stock_contract(symbol: str) -> Any:
 async def qualify_stock(ib: Any, symbol: str) -> Any | None:
     """The qualified stock contract, or None."""
     try:
-        qualified = await ib.qualifyContractsAsync(stock_contract(symbol))
+        first = await qualify_one_async(ib, stock_contract(symbol))  # bounded: None = no order
     except Exception:
         log.warning("stock order: qualify failed for %s", symbol, exc_info=True)
         return None
-    if not qualified or not getattr(qualified[0], "conId", 0):
+    if first is None or not getattr(first, "conId", 0):
         return None
-    return qualified[0]
+    return first
 
 
 async def fetch_stock_quote(
@@ -375,6 +376,10 @@ async def book_for(ib: Any, intent: StockOrderIntent, mid: float) -> dict[str, A
         if les_book.readable
         else None
     )
+    working_calls = 0
+    if intent.side == "SELL":
+        # A covered call still working is not in the broker's positions yet (O1-F01).
+        working_calls = await asyncio.to_thread(_working_calls, sym)
     envelope = None
     if intent.side == "BUY":
         envelope = await buy_envelope(ib, positions, account, sym)
@@ -388,7 +393,15 @@ async def book_for(ib: Any, intent: StockOrderIntent, mid: float) -> dict[str, A
         "envelope": envelope,
         "les_shares": les_book.shares.get(sym, 0.0),
         "manual_shares": manual_shares,
+        "working_calls": working_calls,
     }
+
+
+def _working_calls(symbol: str) -> int:
+    from src.storage.orders import working_short_call_contracts
+
+    with session_scope() as s:
+        return working_short_call_contracts(s, symbol)
 
 
 def manual_origin_shares() -> dict[str, float] | None:
@@ -449,6 +462,7 @@ async def gate_book(
     """``risk_engine.validate_stock_order`` on a book read now and the quote's *mid*, with the book
     it read (the discretionary card measures the envelope from the same one)."""
     from src.engine.risk_engine import validate_stock_order
+    from src.storage.system_settings import is_halted
 
     book = await book_for(ib, intent, mid)
     verdict = validate_stock_order(
@@ -460,6 +474,8 @@ async def gate_book(
         attribution=book["attribution"],
         les_shares=book.get("les_shares", 0.0),
         manual_shares=book.get("manual_shares"),
+        working_calls=int(book.get("working_calls", 0) or 0),
+        halted=is_halted(),  # a buy is refused while the kill switch is engaged (R-4)
     )
     return verdict, book
 

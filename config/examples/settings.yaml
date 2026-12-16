@@ -66,6 +66,13 @@ scheduler:
   # scripts.start supervisor loop. A run still alive past this is SIGTERMed, then SIGKILLed
   # after STOP_GRACE_SECONDS — see scripts/start.py's EOD scheduler docstring.
   eod_timeout_minutes: 60
+  # Ceiling (minutes) on one step of the intraday cycle (audit 2026-12-15, ruling R-5). A
+  # read-only step (hedge quote capture, fill reconciliation, the position audit, the
+  # data-farm probe) still running past it is cancelled and the cycle goes on; a step that may
+  # have an order in flight (profit-take, loss exit, breaker check, capital release, the hedge,
+  # HP, LES, the Mastermind triggers) is never cancelled mid-flight: it posts one "step
+  # overdue" alert to the scan thread instead. Keep it above the slowest legitimate step.
+  intraday_step_timeout_minutes: 12
 
 market_data:
   # Stay under the retail concurrent-line limit (~100). Chains are requested in
@@ -393,6 +400,8 @@ storage:
 
 logging:
   level: "INFO"
+  # Each process writes system-<process>.log beside this name (system-approval.log, ...);
+  # a process that names none keeps this file. A test run writes logs/test.log.
   file: "logs/system.log"
 
 approval:
@@ -458,6 +467,8 @@ watchdog:
   news_max_age_minutes: 30       # news service heartbeat in data/news.db (checked only while news.enabled)
   econ_actuals_overdue_hours: 3  # a High-impact macro print this old with no actual, and the actuals source silent as long: alert once a day (news.enabled)
   value_grace_hours: 26          # the value service's nightly run must finish within this many hours of the session close (checked only while config/value.yaml exists)
+  restart_alert_count: 5         # one service restarted this many times within an hour by the launcher (data/launcher_restarts.json) alerts
+  gap_alert_minutes: 30          # a watchdog run starting this long after the previous one posts "watchdog was not running from X to Y"
   realert_minutes: 60
   deadman_url: ""                # optional: e.g. a healthchecks.io ping URL — catches the Mac being off
 

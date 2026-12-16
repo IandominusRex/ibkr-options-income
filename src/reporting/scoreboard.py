@@ -399,7 +399,7 @@ def _marks(
 def pnl_by_book(
     since: datetime, until: datetime, *, gaps: list[str] | None = None
 ) -> dict[str, float]:
-    """P&L by book over ``[since, until]`` (naive UTC; R-C6), assuming the window starts at a run
+    """P&L by book over ``(since, until]`` (naive UTC; R-C6; an execution at *since* is in the lots held then), assuming the window starts at a run
     boundary (flat of options; stock held then is valued at its cost). Stock: each origin's
     execution cash plus its open lots marked at the latest portfolio snapshot (at cost with no
     price) less the lots held at *since* at cost. Options: the executions' cash by

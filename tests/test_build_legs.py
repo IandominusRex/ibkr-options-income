@@ -135,3 +135,28 @@ def test_unrealized_pnl_is_always_none_from_build_legs(db, seed_leg) -> None:
     seed_leg(candidate_id="c2", sold=(1, 1.50), bought=(1, 0.40), expiry_in_days=30)
     for leg in build_legs(db):
         assert leg.unrealized_pnl is None
+
+
+# --------------------------------------------------------------------------- #
+# Audit 2026-12-15, Task 8 (A11-F03, ruling R-3): a part-closed leg stays open
+# --------------------------------------------------------------------------- #
+
+
+def test_build_legs_keeps_the_open_remainder(db, seed_leg) -> None:
+    """Sell 7, buy 2 back: the leg is open with 5 contracts, never a closed leg of 7."""
+    seed_leg(candidate_id="c1", sold=(7, 1.00, 0.0), bought=(2, 0.40, 0.0), expiry_in_days=30)
+    (leg,) = build_legs(db)
+    assert leg.outcome.value == "still_open"
+    assert leg.net_pnl is None  # an open leg has a mark, not a result
+    assert leg.closed_at is None
+    assert leg.contracts == 5
+    assert leg.closed_contracts == 2
+    assert leg.closed_realized_pnl == pytest.approx(120.0)
+    assert leg.credit == 700.0 and leg.debit == 80.0
+
+
+def test_a_part_closed_leg_is_not_counted_among_the_closed_legs(db, seed_leg) -> None:
+    seed_leg(candidate_id="c1", sold=(7, 1.00, 0.0), bought=(2, 0.40, 0.0), expiry_in_days=30)
+    seed_leg(candidate_id="c2", sold=(1, 1.50, 0.0), bought=(1, 0.40, 0.0), expiry_in_days=30)
+    closed = [leg for leg in build_legs(db) if leg.net_pnl is not None]
+    assert [leg.candidate_id for leg in closed] == ["c2"]

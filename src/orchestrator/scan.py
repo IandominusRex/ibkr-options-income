@@ -1292,7 +1292,9 @@ def _empty_screen_base(
     if all_count == 0:
         # CC-specific: no long stock positions means no shares to write calls against.
         if strategy == "covered_call" and positions is not None:
-            held = [p for p in positions if p.sec_type == "STK" and p.position > 0]
+            held = [
+                p for p in positions if p.sec_type == "STK" and p.position > 0 and not p.risk_only
+            ]
             if not held:
                 return "no long stock positions held — covered calls require owned shares"
 
@@ -2432,7 +2434,10 @@ async def _price_and_gate_ticker(ib: IB, ticker: str) -> TickerPricingResult:
         (
             p
             for p in positions
-            if (p.underlying or p.symbol) == ticker and p.sec_type == "STK" and p.position > 0
+            if (p.underlying or p.symbol) == ticker
+            and p.sec_type == "STK"
+            and p.position > 0
+            and not p.risk_only  # shares no book explains yet back no covered call (A10-F01)
         ),
         None,
     )
