@@ -86,6 +86,49 @@ def _today_et() -> date:
     return today_et()
 
 
+def missed_sessions(last_completed: date | None, today: date) -> list[date]:
+    """The trading sessions strictly between *last_completed* (the ET day of the last EOD that
+    ran to its end) and *today*, oldest first.
+
+    Weekends and market holidays are skipped (``src.common.market_hours``), so a Friday EOD that
+    ran and a Monday run miss nothing. None when no EOD ever completed (nothing to measure the
+    gap against). The EOD run uses it to back-fill what a killed or skipped run lost (R-11,
+    2026-12-16: the runs of 10 and 11 Dec were killed and nothing ever re-recorded them)."""
+    if last_completed is None or last_completed >= today:
+        return []
+    out: list[date] = []
+    d = last_completed + timedelta(days=1)
+    while d < today:
+        if is_trading_day(d):
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def _last_completed_day() -> date | None:
+    """The ET day of the last ``eod_completed`` heartbeat, or None when it is missing or
+    unreadable."""
+    raw = get_setting(EOD_COMPLETED_KEY)
+    if not raw:
+        return None
+    try:
+        stamp = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    return stamp.astimezone(_ET).date()
+
+
+def _missed_line(missed: list[date]) -> str:
+    """The EOD message's line naming the sessions caught up."""
+    names = ", ".join(d.strftime("%a %d %b") for d in missed)
+    return (
+        f"Missed session(s) caught up: {names}. IV bars and decision episodes were back-filled; "
+        "mandate, canary and gate rows for those days are not reconstructed."
+    )
+
+
 # Per-request cap for the EOD IV backfill. ib_async's default reqHistoricalData timeout is ~60s;
 # when IBKR's historical-data farm (HMDS) is down for a session, *every* symbol times out, turning
 # a 2-minute EOD into a ~1-hour hang that blocks the (data-independent) P&L summary and Telegram
@@ -158,10 +201,21 @@ def _reference_price_symbols() -> list[str]:
     return [str(s).upper() for s in get_config().market_data.reference_price_symbols]
 
 
-async def _append_one_iv(ib, sym: str, timeout: float) -> bool:
-    """Fetch and store one symbol's most recent daily IV bar. Returns True iff a new row was
-    inserted. Exceptions propagate — the caller decides what a failure means (first-pass
-    circuit-breaker bookkeeping, or a retry-pass outcome)."""
+# How far back the IV request reaches: a session the EOD missed (a kill, a sleep, a flap) is
+# filled from the same request, up to this many trading days (A1-F03, 2026-12-16).
+_IV_BACKFILL_DURATION = "10 D"
+
+
+async def _append_one_iv(ib, sym: str, timeout: float) -> int:
+    """Fetch one symbol's recent daily IV bars and store every one not already stored. Returns
+    the number of rows inserted (0 when the history is already current). Exceptions propagate:
+    the caller decides what a failure means (first-pass circuit-breaker bookkeeping, or a
+    retry-pass outcome).
+
+    The request spans :data:`_IV_BACKFILL_DURATION`, not the last two days, so a session whose
+    EOD never completed is back-filled by the next run (2026-12-10/11: a killed run left a hole
+    that nothing ever filled). ``append_observation`` skips a date already present, so the
+    whole call is idempotent."""
     from src.ibkr.contracts import qualify_stock_async
     from src.storage.iv_history import append_observation
 
@@ -170,7 +224,7 @@ async def _append_one_iv(ib, sym: str, timeout: float) -> bool:
         ib.reqHistoricalDataAsync(
             stock,
             endDateTime="",
-            durationStr="2 D",
+            durationStr=_IV_BACKFILL_DURATION,
             barSizeSetting="1 day",
             whatToShow="OPTION_IMPLIED_VOLATILITY",
             useRTH=True,
@@ -178,11 +232,12 @@ async def _append_one_iv(ib, sym: str, timeout: float) -> bool:
         ),
         timeout=timeout,
     )
-    if not bars:
-        return False
-    last = bars[-1]
-    bar_date = last.date if isinstance(last.date, date) else last.date.date()
-    return append_observation(sym, bar_date, float(last.close))
+    inserted = 0
+    for bar in bars or []:
+        bar_date = bar.date if isinstance(bar.date, date) else bar.date.date()
+        if append_observation(sym, bar_date, float(bar.close)):
+            inserted += 1
+    return inserted
 
 
 def _iv_symbols(held: list[str]) -> list[str]:
@@ -230,8 +285,7 @@ async def _append_daily_iv(ib, symbols: list[str]) -> None:
     aborted = False
     for sym in symbols:
         try:
-            if await _append_one_iv(ib, sym, _IV_REQUEST_TIMEOUT_S):
-                inserted += 1
+            inserted += int(await _append_one_iv(ib, sym, _IV_REQUEST_TIMEOUT_S))
             consecutive_failures = 0
         except Exception:
             logger.warning("EOD IV append failed for %s", sym, exc_info=True)
@@ -269,8 +323,7 @@ async def _append_daily_iv(ib, symbols: list[str]) -> None:
         still_failed: list[str] = []
         for sym in retry_targets:
             try:
-                if await _append_one_iv(ib, sym, _IV_REQUEST_TIMEOUT_S * 2):
-                    inserted += 1
+                inserted += int(await _append_one_iv(ib, sym, _IV_REQUEST_TIMEOUT_S * 2))
                 recovered += 1
             except Exception:
                 logger.warning("EOD IV retry failed for %s", sym, exc_info=True)
@@ -985,7 +1038,16 @@ async def run() -> None:
     await _record_breadth_and_les()
 
     # 2. Compute realized P&L from DB fills (anchored to the ET trading day).
-    today = datetime.now(_ET).date()
+    today = _today_et()
+    # The sessions since the last EOD that ran to its end (a kill, a sleep, a flap): read before
+    # this run's own heartbeat is written at the end.
+    missed = missed_sessions(_last_completed_day(), today)
+    if missed:
+        logger.warning(
+            "EOD: %d session(s) missed since the last completed run: %s",
+            len(missed),
+            ", ".join(d.isoformat() for d in missed),
+        )
     realized_pnl, fill_count, fill_ids = _compute_realized_pnl(today)
 
     # 3. Baseline: the previous session's close (journal row, else the last intraday snapshot
@@ -1042,6 +1104,8 @@ async def run() -> None:
     #       from today's book, or the P7 gate stays shut. Stores one row a day; never fatal.
     await _run_canaries_step(positions, account, today)
     gate_lines: list[str] = []
+    if missed:
+        gate_lines.append(_missed_line(missed))
 
     # 6a'''. The P7 stabilisation gate (Task 18), after the canaries and the mandate state: stored
     #         once a day; the risk-adding switches and Plan B's HP application read it.
@@ -1101,10 +1165,11 @@ async def run() -> None:
     #     known. Both are idempotent, so the `eod_rerun` second pass writes and values nothing
     #     twice. A human reads the report (scripts/episode_report.py); nothing in the trading
     #     path ever does.
-    try:
-        record_episodes(today)
-    except Exception:
-        logger.exception("EOD: decision-episode recording failed — continuing")
+    for day in [*missed, today]:  # a missed session's episodes, then today's (R-11)
+        try:
+            record_episodes(day)
+        except Exception:
+            logger.exception("EOD: decision-episode recording failed for %s — continuing", day)
     try:
         resolve_episodes(datetime.now(UTC))
     except Exception:

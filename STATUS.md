@@ -531,6 +531,21 @@ requests).
   still holds its cycle (with Task 14 every IBKR await inside it is bounded, so this should need a hang outside IBKR);
   the scan itself is spawned as a task and was never awaited by the loop; the watchdog's `scan_loop` alert is unchanged.
 
+## Built (2026-12-16 — full-system audit fixes, Section I: missed sessions and the watchdog)
+
+Plan Tasks 25-27 (O2-F01, A6-F02, A4-F05, A1-F03, A7-F03, O4-F03, A6-F03, O2-F05, A13-F04, A13-F03; rulings R-11, R-12,
+R-16), built on `fix/audit-I`, stacked on `fix/audit-D`; not merged, not restarted. **Restart needed: `./ibkr restart`
+(the launcher, so every service).**
+
+- **Task 25 — the EOD catches up and is retried once (R-11).** The daily IV request is `"10 D"` and stores every bar not
+  already stored (a killed run's hole is back-filled). The next run lists the *trading* sessions since the last completed
+  run (`eod_report.missed_sessions`: weekends and holidays are no miss), records each one's decision episodes before
+  today's, and names them in the EOD message. **Mandate, canary, gate and journal rows for a missed day are not
+  reconstructed** (they need that day's book). The launcher runs a killed or non-zero EOD once more the same ET day, not
+  before 20 minutes after it failed; a second failure is not retried (`data/eod_scheduler_state.json` gains `retried_on` and
+  `failed_at`; an old file loads). *Known limits:* a gap longer than ten sessions is not fully back-filled (the IV request);
+  a launcher restart that stops a running EOD is not counted as a failure and is not retried.
+
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
 Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the
@@ -746,7 +761,7 @@ The daemons run none of it until the merge and one `./ibkr restart`.
 - **The launcher's kill deadlines stopped while the Mac slept (R-T4).** The EOD and Mastermind child timers used
   `time.monotonic()`, so a run that straddled a sleep was never killed on time. They, and the amendment-poll spacing, use the
   wall clock now; the stored scheduler state holds only dates, as before. A run that slept through its window is killed on
-  wake, and the EOD is still not re-run the same day after a kill.
+  wake. (Since 2026-12-16 the EOD is retried once the same day after a kill: audit Task 25.)
 - **No macro actual from 2026-11-10, and nothing said so (R-2).** Nasdaq's edge answered 403 ("Access Denied") to Python's
   HTTP clients (httpx and urllib) with the old browser-like headers, with plain ones and with none, while `curl` on the same
   URL got 200 with either set: the refusal keys on the client, not on the headers or the date. The calendar is now asked
@@ -772,8 +787,6 @@ The daemons run none of it until the merge and one `./ibkr restart`.
     to the parent only; no process group). *Cost:* the orphaned call finishes on its own and spends usage.
   - Trigger detection's yfinance 5-minute calls have no wall-clock limit inside the intraday cycle (a thread inside a try,
     a breaker, the provider's ~10 s timeout). *Cost:* a slow provider delays the rest of that cycle.
-  - An EOD killed for running past its timeout is not re-run the same day. *Cost:* that day's EOD rows are missing until it
-    is run by hand.
   - No watchdog check watches for Mastermind failures. *Cost:* a failed brief shows only on the plan card, in the log and in
     `mm_runs`.
   - The B1 record effectively starts on 2026-12-01. *Cost:* the days before count toward no bar.

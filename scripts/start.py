@@ -118,6 +118,7 @@ EOD_LABEL = "eod_report"
 EOD_MODULE = "scripts.run_eod"
 EOD_LOG = PROJECT_ROOT / "logs" / "eod.log"
 EOD_STATE_FILE = PROJECT_ROOT / "data" / "eod_scheduler_state.json"
+EOD_RETRY_DELAY_MINUTES = 20  # a failed EOD is retried once, no sooner than this after it failed
 
 # The Mastermind's one-shots (Mastermind B2; spec §12, plan R-C7), scheduled like the EOD report.
 MASTERMIND_LABEL = "mastermind"
@@ -327,8 +328,41 @@ def _read_eod_last_run() -> date | None:
 
 
 def _write_eod_last_run(d: date) -> None:
+    """Record that the EOD report was launched on *d* (a fresh day: no retry spent, no failure)."""
     EOD_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     EOD_STATE_FILE.write_text(json.dumps({"last_run": d.isoformat()}))
+
+
+def _read_eod_retry() -> tuple[date | None, float | None]:
+    """``(retried_on, failed_at)`` from the state file: the ET day the one same-day retry was
+    spent (None if not yet), and the wall-clock second the last run was killed or exited non-zero
+    (None if it did not fail). A state file written before the retry existed has neither key;
+    a missing or damaged file reads ``(None, None)``."""
+    try:
+        raw = json.loads(EOD_STATE_FILE.read_text())
+    except (OSError, ValueError, TypeError):
+        return None, None
+    if not isinstance(raw, dict):
+        return None, None
+    try:
+        retried_on = date.fromisoformat(raw["retried_on"])
+    except (KeyError, TypeError, ValueError):
+        retried_on = None
+    try:
+        failed_at = float(raw["failed_at"])
+    except (KeyError, TypeError, ValueError):
+        failed_at = None
+    return retried_on, failed_at
+
+
+def _write_eod_state(last_run: date, retried_on: date | None, failed_at: float | None) -> None:
+    payload: dict[str, str | float] = {"last_run": last_run.isoformat()}
+    if retried_on is not None:
+        payload["retried_on"] = retried_on.isoformat()
+    if failed_at is not None:
+        payload["failed_at"] = failed_at
+    EOD_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    EOD_STATE_FILE.write_text(json.dumps(payload))
 
 
 def _eod_should_fire(now: datetime, last_run: date | None, hh: int, mm: int) -> bool:
@@ -343,6 +377,27 @@ def _eod_should_fire(now: datetime, last_run: date | None, hh: int, mm: int) -> 
         return False
     target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
     return now >= target
+
+
+def _eod_should_retry(
+    now_et: datetime,
+    last_run: date | None,
+    retried_on: date | None,
+    failed_at: float | None,
+    now: float,
+) -> bool:
+    """Pure decision: retry a failed EOD once the same ET day (R-11, 2026-12-16).
+
+    True iff the run launched today failed (killed past its ceiling or a non-zero exit, so
+    *failed_at* is set), at least ``EOD_RETRY_DELAY_MINUTES`` have passed since the failure (a
+    flapping Gateway or a sleeping host gets time to settle), the one retry is not already spent
+    today, and it is still the same ET day. A second failure is therefore never retried: a run
+    that keeps failing stops burning the day, as the same-day suppression always intended.
+    """
+    today = now_et.date()
+    if last_run != today or retried_on == today or failed_at is None:
+        return False
+    return now - failed_at >= EOD_RETRY_DELAY_MINUTES * 60
 
 
 def _eod_timeout_minutes() -> int:
@@ -371,6 +426,29 @@ def _kill_hung_eod(proc: subprocess.Popen, grace_seconds: float, label: str = "E
             proc.wait(timeout=5)
 
 
+def _supervise_eod_outcome(
+    eod_proc: subprocess.Popen | None,
+    eod_start_time: float | None,
+    eod_timeout_minutes: float,
+    now: float,
+) -> tuple[subprocess.Popen | None, float | None, bool]:
+    """``_supervise_eod`` plus whether the run that just freed the slot **failed** (killed past
+    the ceiling, or exited non-zero): ``(proc, start_time, failed)``."""
+    if eod_proc is None:
+        return None, None, False
+    rc = eod_proc.poll()
+    if rc is not None:
+        log.info("%s finished (rc=%d)", EOD_LABEL, rc)
+        return None, None, rc != 0
+    started_at = eod_start_time if eod_start_time is not None else now
+    elapsed_min = (now - started_at) / 60.0
+    if elapsed_min > eod_timeout_minutes:
+        log.error("EOD exceeded %d min — killed", eod_timeout_minutes)
+        _kill_hung_eod(eod_proc, STOP_GRACE_SECONDS)
+        return None, None, True
+    return eod_proc, eod_start_time, False
+
+
 def _supervise_eod(
     eod_proc: subprocess.Popen | None,
     eod_start_time: float | None,
@@ -390,19 +468,10 @@ def _supervise_eod(
     stops while the Mac sleeps, so a run that straddled a sleep was never killed on time. The
     deadline means "do not let this child outlive its window", which is real time.
     """
-    if eod_proc is None:
-        return None, None
-    rc = eod_proc.poll()
-    if rc is not None:
-        log.info("%s finished (rc=%d)", EOD_LABEL, rc)
-        return None, None
-    started_at = eod_start_time if eod_start_time is not None else now
-    elapsed_min = (now - started_at) / 60.0
-    if elapsed_min > eod_timeout_minutes:
-        log.error("EOD exceeded %d min — killed", eod_timeout_minutes)
-        _kill_hung_eod(eod_proc, STOP_GRACE_SECONDS)
-        return None, None
-    return eod_proc, eod_start_time
+    proc, started, _failed = _supervise_eod_outcome(
+        eod_proc, eod_start_time, eod_timeout_minutes, now
+    )
+    return proc, started
 
 
 def _eod_tick(
@@ -419,23 +488,49 @@ def _eod_tick(
 ) -> tuple[subprocess.Popen | None, float | None, date | None]:
     """The scheduler loop's full per-iteration EOD decision: supervise any running EOD (killing
     one that hung past *eod_timeout_minutes*), then start a new one if none is running and one
-    is due. Killing a hung run frees ``eod_proc`` in the very same tick, but that alone does not
-    respawn one today: a live ``eod_proc`` only ever exists because *some* earlier tick already
-    set ``eod_last_run`` to today when it spawned it, and ``_eod_should_fire`` refuses to fire
-    twice in one day — so the freed slot sits empty for the rest of today and the next run
-    fires normally on the next trading day. This is deliberate: without the same-day
-    suppression, a run that keeps hanging past the timeout would kill and respawn in a tight
-    loop for the rest of the day instead of giving up until tomorrow.
+    is due.
+
+    A live ``eod_proc`` only ever exists because *some* earlier tick already set
+    ``eod_last_run`` to today when it spawned it, and ``_eod_should_fire`` refuses to fire twice
+    in one day, so a freed slot does not start the scheduled run again until the next trading
+    day: without that, a run that keeps hanging would kill and respawn in a tight loop.
+
+    **The one retry (R-11, 2026-12-16).** A run that was killed, or exited non-zero, loses the
+    day's measurement rows for good, so it is run once more the same ET day, not before
+    ``EOD_RETRY_DELAY_MINUTES`` after it failed (``_eod_should_retry``). The failure time and
+    the spent retry (``retried_on``) are kept in the state file, so a launcher restart in
+    between neither forgets the failure nor retries twice. A second failure is not retried.
     """
     if start_fn is None:
         start_fn = _start_eod
-    eod_proc, eod_start_time = _supervise_eod(eod_proc, eod_start_time, eod_timeout_minutes, now)
-    if eod_proc is None and _eod_should_fire(now_et, eod_last_run, eod_hh, eod_mm):
+    eod_proc, eod_start_time, failed = _supervise_eod_outcome(
+        eod_proc, eod_start_time, eod_timeout_minutes, now
+    )
+    if eod_proc is not None:
+        return eod_proc, eod_start_time, eod_last_run
+    if failed and eod_last_run is not None:
+        retried_on, _ = _read_eod_retry()
+        _try_write_eod_state(eod_last_run, retried_on, now)
+    if _eod_should_fire(now_et, eod_last_run, eod_hh, eod_mm):
         eod_proc = start_fn()
         eod_start_time = now
         eod_last_run = now_et.date()
         _write_eod_last_run(eod_last_run)
+    elif eod_last_run == now_et.date():
+        retried_on, failed_at = _read_eod_retry()
+        if _eod_should_retry(now_et, eod_last_run, retried_on, failed_at, now):
+            log.warning("EOD failed earlier today — running it once more")
+            eod_proc = start_fn()
+            eod_start_time = now
+            _try_write_eod_state(eod_last_run, now_et.date(), None)
     return eod_proc, eod_start_time, eod_last_run
+
+
+def _try_write_eod_state(last_run: date, retried_on: date | None, failed_at: float | None) -> None:
+    try:
+        _write_eod_state(last_run, retried_on, failed_at)
+    except OSError:
+        log.warning("%s: could not save the scheduler state", EOD_LABEL, exc_info=True)
 
 
 def _start_eod() -> subprocess.Popen:
