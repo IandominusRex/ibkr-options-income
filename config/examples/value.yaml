@@ -25,6 +25,8 @@ universe:
   # `python -m scripts.value_universe_snapshot`.
   trading_snapshot: config/value_universe.csv            # S&P 100
   evidence_snapshot: config/value_evidence_universe.csv  # S&P 500
+  # Names to add by hand to the trading list; every Python gate scores them like any other name.
+  extra_names: []
   # A second share class of one filer is scored once, under its primary ticker.
   share_class_primary:
     GOOG: GOOGL

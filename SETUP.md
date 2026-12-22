@@ -2204,6 +2204,11 @@ adds **re-evaluations** (spec §7.1) and **Stage 1b**, the point-in-time backtes
 1. `cp config/examples/value.yaml config/value.yaml` (git-ignored; every key has a code default).
 2. The research worker refreshes the value universes nightly (`research_sweep.enabled`, on since
    Part 2; Part 1 shipped it off and the dry run backfilled a database copy itself).
+   To follow a company the S&P 100 snapshot and your `universe.yaml` lists do not carry, add its ticker to
+   `universe.extra_names` in `config/value.yaml` (default `[]`). It then joins the trading list and the
+   nightly sweep, and is scored by exactly the same health, earnings-quality, list-entry and data gates as any
+   other name: being on the list exempts it from nothing, and it does not change the rules (no
+   `ruleset_version` bump). Restart the value process after editing.
 3. The dry run (normally run for you by the plan's orchestrator, on copies, from the branch's
    worktree): `python -m scripts.value_dry_run backfill --env-file .env` then
    `python -m scripts.value_dry_run run --report value_dry_run.txt`. It prints how many names

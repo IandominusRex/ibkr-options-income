@@ -7041,3 +7041,15 @@ backstop that only fires at `approval_service` startup — step 1 is still the p
   shock measure of a held LABU, and `tests/test_shock_inputs.py` pins the envelope block to its defaults). Operator
   steps after the merge: add the two keys to the private `risk_limits.yaml`, then
   `python -m scripts.backfill_prices --refetch XBI`. Until XBI has 201 bars it has no signal and LABU is never bought.
+
+---
+
+## Built (2026-12-23 — week review fixes, Section G: value extra names)
+
+- **`value.universe.extra_names` (Task 32, W-13).** A list in `config/value.yaml` (example: `[]`) of tickers the operator
+  adds by hand to the value book's TRADING universe. The config upper-cases, de-duplicates (order kept) and drops blanks;
+  `build_value_universe` normalises each (`BRK.B` -> `BRK-B`), maps share classes to their primary (`GOOG` -> `GOOGL`) and a
+  name already in the universe adds nothing. The research sweep inherits it. An extra name is scored by every Python gate
+  exactly as any trading name. Only `rules:` is hashed, so there is no `ruleset_version` bump
+  (`test_the_ruleset_hash_is_unchanged_by_extra_names`). `value.book.enabled` still ships `false`. No CLAUDE.md change:
+  the value fence's allowed imports are unchanged.

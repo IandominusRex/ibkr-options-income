@@ -112,6 +112,47 @@ def test_the_universes_merge_lists_snapshots_and_share_classes(tmp_path, monkeyp
     assert out.trading_as_of == date(2026, 10, 29)
 
 
+def _extras_setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(vu, "ROOT", tmp_path)
+    _write(tmp_path / "trading.csv", ["BAC,Bank of America,Financials,Diversified Banks,70858"])
+    _write(tmp_path / "evidence.csv", ["BAC,Bank of America,Financials,Diversified Banks,70858"])
+    return {"would_own": ["GOOGL"], "watchlist": ["META"]}
+
+
+def _cfg(extra=None) -> ValueCfg:
+    uni = {"trading_snapshot": "trading.csv", "evidence_snapshot": "evidence.csv"}
+    if extra is not None:
+        uni["extra_names"] = extra
+    return ValueCfg(universe=uni)
+
+
+def test_an_extra_name_joins_the_trading_universe(tmp_path, monkeypatch) -> None:
+    universe = _extras_setup(tmp_path, monkeypatch)
+    cfg = _cfg([" hims ", "HIMS", "", "goog", "bac", "brk.b"])
+    assert cfg.universe.extra_names == ["HIMS", "GOOG", "BAC", "BRK.B"]
+    out = vu.build_value_universe(cfg, universe)
+    # GOOG scores once as GOOGL, BAC is already there, BRK.B is spelled BRK-B
+    assert out.trading == ["BAC", "BRK-B", "GOOGL", "HIMS", "META"]
+    assert out.tag("HIMS") == "trading"
+    assert "HIMS" in out.all_names()
+
+
+def test_an_empty_list_changes_nothing(tmp_path, monkeypatch) -> None:
+    universe = _extras_setup(tmp_path, monkeypatch)
+    assert _cfg().universe.extra_names == []
+    assert (
+        vu.build_value_universe(_cfg([]), universe).trading
+        == vu.build_value_universe(_cfg(), universe).trading
+        == ["BAC", "GOOGL", "META"]
+    )
+
+
+def test_the_ruleset_hash_is_unchanged_by_extra_names() -> None:
+    from src.value.ruleset import ruleset_hash
+
+    assert ruleset_hash(_cfg(["HIMS"]).rules) == ruleset_hash(_cfg().rules)
+
+
 def test_the_committed_snapshots_exist_and_are_dated() -> None:
     from src.common.config import ROOT, get_config
 

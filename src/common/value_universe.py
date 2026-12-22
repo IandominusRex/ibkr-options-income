@@ -2,7 +2,7 @@
 and the value process read the same lists through it.
 
 - **Trading universe**: ``universe.yaml``'s ``would_own`` + ``watchlist`` plus the trading
-  snapshot (S&P 100). The names the strip shows and Stage 3 may act on.
+  snapshot (S&P 100) and ``value.yaml``'s ``universe.extra_names``. The names the strip shows and Stage 3 may act on.
 - **Evidence universe**: the wider snapshot (S&P 500), scored by the same code for the shadow
   ledger only.
 
@@ -106,6 +106,9 @@ def build_value_universe(cfg: ValueCfg, universe: dict[str, Any]) -> ValueUniver
         for key in ("would_own", "watchlist")
         for s in universe.get(key) or []
     }
-    out.trading = sorted({_primary(s, primary) for s in lists | {r.symbol for r in trading_rows}})
+    extras = {normalise_symbol(s) for s in cfg.universe.extra_names}
+    out.trading = sorted(
+        {_primary(s, primary) for s in lists | extras | {r.symbol for r in trading_rows}}
+    )
     out.evidence = sorted({_primary(r.symbol, primary) for r in evidence_rows})
     return out

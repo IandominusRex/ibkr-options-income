@@ -1994,6 +1994,23 @@ class ValueUniverseCfg(_ValueModel):
     share_class_primary: dict[str, str] = Field(
         default_factory=lambda: {"GOOG": "GOOGL", "FOX": "FOXA", "NWS": "NWSA"}
     )
+    # Names the operator adds by hand to the TRADING list (W-13). Scored by every Python gate
+    # like any trading name; not part of the hashed `rules:`.
+    extra_names: list[str] = Field(default_factory=list)
+
+    @field_validator("extra_names", mode="before")
+    @classmethod
+    def _clean_extra_names(cls, v: Any) -> Any:
+        if v is None:
+            return []
+        if not isinstance(v, list):
+            return v
+        seen: list[str] = []
+        for item in v:
+            name = str(item).strip().upper()
+            if name and name not in seen:
+                seen.append(name)
+        return seen
 
 
 class ValueTickerFileCfg(_ValueModel):
