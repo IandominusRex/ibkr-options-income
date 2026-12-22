@@ -221,6 +221,29 @@ def test_reprice_buy_steps_toward_ask_with_ceiling():
     assert reprice_limit("BUY", 1.00, bid=0.90, ask=1.20, step_pct=0.5, ceiling=1.05) == 1.05
 
 
+def test_reprice_never_rounds_under_its_floor_or_over_its_ceiling():
+    """Review M-1: tick rounding is to the nearest tick, so a step whose target cleared the floor
+    could still land up to half a tick under it. Mid 3.10, bid 2.90, ask 3.30, 3% cap: the
+    floor is 3.007; a 3.0125 target rounds to 3.00, a limit under the cap."""
+    from src.execution.order_builder import concession_floor, reprice_limit
+
+    cap = concession_floor(3.10, 2.90, 3.30, 3.0, 0.0)
+    assert cap == pytest.approx(3.007)
+    # 3.05 -> a quarter of the way to the bid is 3.0125; nearest tick is 3.00 (under the cap).
+    # The next tick up, 3.05, is where it already stands: no improving move, the chase stops.
+    assert reprice_limit("SELL", 3.05, bid=2.90, ask=3.30, step_pct=0.25, floor=cap) is None
+    # From further up the same target steps to the first tick at or above the cap.
+    assert reprice_limit("SELL", 3.30, bid=2.90, ask=3.30, step_pct=0.9, floor=cap) == 3.05
+    # Below $3.00 the tick is a cent: a floor of 1.994 lands on 2.00, not 1.99.
+    assert reprice_limit("SELL", 2.10, bid=1.90, ask=2.30, step_pct=0.9, floor=1.994) == 2.00
+    # A limit exactly on a tick that equals the floor is kept, not pushed up.
+    assert reprice_limit("SELL", 1.52, bid=1.44, ask=1.60, step_pct=0.34, floor=1.50) == 1.50
+    # The BUY side is symmetric: never rounded over its ceiling.
+    assert reprice_limit("BUY", 2.00, bid=1.90, ask=2.60, step_pct=0.5, ceiling=2.296) == 2.29
+    assert reprice_limit("BUY", 3.20, bid=3.00, ask=3.60, step_pct=0.5, ceiling=3.396) == 3.35
+    assert reprice_limit("BUY", 3.35, bid=3.00, ask=3.60, step_pct=0.1, ceiling=3.396) is None
+
+
 def test_concession_floor_is_the_highest_of_the_three_floors():
     from src.execution.order_builder import concession_floor
 

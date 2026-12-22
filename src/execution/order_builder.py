@@ -12,6 +12,8 @@ constructs an order object itself.
 
 from __future__ import annotations
 
+import math
+
 from ib_async import ComboLeg, Contract, LimitOrder
 
 from src.common.schemas import HedgeCandidate, OptionQuote, TradeCandidate
@@ -26,6 +28,22 @@ def _round_to_tick(price: float) -> float:
     """
     tick = 0.01 if price < 3.0 else 0.05
     return round(round(price / tick) * tick, 2)
+
+
+def _tick_of(price: float) -> float:
+    return 0.01 if price < 3.0 else 0.05
+
+
+def _round_up_to_tick(price: float) -> float:
+    """The first tick at or above *price* (a float guard keeps a price already on a tick there)."""
+    tick = _tick_of(price)
+    return round(math.ceil(price / tick - 1e-9) * tick, 2)
+
+
+def _round_down_to_tick(price: float) -> float:
+    """The last tick at or below *price*."""
+    tick = _tick_of(price)
+    return round(math.floor(price / tick + 1e-9) * tick, 2)
 
 
 def build_limit_order(candidate: TradeCandidate, quote: OptionQuote) -> LimitOrder:
@@ -72,6 +90,10 @@ def reprice_limit(
     premium); a BUY never above ``ceiling``. Returns ``None`` when no improving move is
     possible — already at/through the target side, the guard is already binding, or
     ``step_pct`` is out of range — so the caller leaves the resting order unchanged.
+
+    The tick rounding never crosses a guard (review M-1, 2026-12-23): when the nearest tick would
+    land under a SELL's ``floor`` (or over a BUY's ``ceiling``) it is moved to the next tick that
+    respects it, so a cap of 3.007 steps to 3.05, never to 3.00.
     """
     if not 0 < step_pct <= 1:
         return None
@@ -82,6 +104,8 @@ def reprice_limit(
         if floor is not None:
             target = max(target, floor)
         new = _round_to_tick(target)
+        if floor is not None and new < floor - 1e-9:
+            new = _round_up_to_tick(floor)
         return new if new < current_limit else None
     if action == "BUY":
         if ask is None or ask <= current_limit:
@@ -90,6 +114,8 @@ def reprice_limit(
         if ceiling is not None:
             target = min(target, ceiling)
         new = _round_to_tick(target)
+        if ceiling is not None and new > ceiling + 1e-9:
+            new = _round_down_to_tick(ceiling)
         return new if new > current_limit else None
     return None
 
