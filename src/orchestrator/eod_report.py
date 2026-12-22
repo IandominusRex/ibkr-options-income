@@ -926,6 +926,116 @@ async def _demote_rungs_from_the_record(today: date) -> list[str]:
     return demoted
 
 
+def _lane_marks(positions: list[PositionSnapshot], leg: Any) -> float | None:
+    """The marked P&L of an open lane leg: the held put's unrealised P&L from *positions*, matched
+    on (underlying, strike, expiry) as the reporting tier matches a leg; None when it holds none."""
+    for pos in positions:
+        if (
+            pos.sec_type == "OPT"
+            and pos.right is not None
+            and pos.right.value == leg.right.value
+            and (pos.underlying or pos.symbol) == leg.underlying
+            and pos.strike == leg.strike
+            and pos.expiry == leg.expiry
+        ):
+            return pos.unrealized_pnl
+    return None
+
+
+def vrp_lane_kill_check(
+    today: date,
+    *,
+    positions: list[PositionSnapshot] | None = None,
+    net_liq: float | None = None,
+) -> list[str]:
+    """The robust-RV lane's kill (week review W-16, Task 13): the reasons it turned record-only, [].
+
+    Reads the lane's closed lots (realised P&L per lot, the reporting tier's leg builder, for the
+    lane orders since the later of ``start_date`` and the last human reset), the marked P&L of its
+    open lots (from *positions*, else the latest stored snapshot) and the day's net liquidation
+    (*net_liq*, else the latest stored account), asks ``vrp_lane.kill_reasons`` and, on a reason,
+    stores the kill. Does nothing while the lane is off or already tripped: a later passing run never
+    clears a kill, only ``scripts.vrp_lane reset`` does. NEVER raises: a failure (an unreadable
+    record, an unknown net liquidation) is logged and trips nothing, because the gate reads an
+    unreadable kill record as tripped on its own."""
+    try:
+        from src.engine import vrp_lane
+        from src.reporting.pnl import build_legs
+        from src.storage import vrp_lane as lane_store
+
+        cfg = vrp_lane.settings()
+        if cfg is None or vrp_lane.effective_mode(today) == "off":
+            return []
+        if lane_store.killed() is not None:
+            return []
+        starts = [d for d in (cfg.start_date, lane_store.last_reset()) if d is not None]
+        ids = set(lane_store.lane_order_ids(max(starts) if starts else date.min))
+        if not ids:
+            return []
+        if net_liq is None:
+            snapshot = load_latest_portfolio_snapshot()
+            net_liq = snapshot.account.net_liquidation if snapshot and snapshot.account else None
+        if net_liq is None or net_liq <= 0:
+            logger.warning("EOD: robust-RV lane kill not checked — net liquidation unknown")
+            return []
+        held = load_latest_position_snapshot() if positions is None else positions
+        realised: list[float] = []
+        marked = 0.0
+        seen: set[tuple[str, float, date]] = set()
+        for leg in build_legs(session_scope):  # type: ignore[arg-type]
+            if leg.candidate_id not in ids:
+                continue
+            if leg.net_pnl is not None:
+                realised.append(leg.net_pnl)
+                continue
+            marked += leg.closed_realized_pnl or 0.0  # a part-closed lot's closed part
+            key = (leg.underlying, leg.strike, leg.expiry)
+            if key in seen:
+                continue  # two lots on one contract share one broker position: mark it once
+            seen.add(key)
+            mark = _lane_marks(held, leg)
+            if mark is None:
+                logger.warning("EOD: open lane lot %s has no marked P&L — read as 0", leg.symbol)
+            else:
+                marked += mark
+        reasons = vrp_lane.kill_reasons(
+            realised_usd=realised, marked_usd=marked, net_liq=net_liq, cfg=cfg
+        )
+        if reasons:
+            lane_store.trip("+".join(reasons))
+            logger.warning("EOD: the robust-RV lane turned record-only: %s", ", ".join(reasons))
+        return reasons
+    except Exception:
+        logger.exception("EOD: the robust-RV lane kill check failed — nothing tripped")
+        return []
+
+
+_LANE_KILL_WORDS = {
+    "vrp_lane_loss": "its realised plus marked P&L is down by its loss limit of net liquidation",
+    "vrp_lane_mean_negative": "its mean realised P&L per closed lot is negative",
+}
+
+
+async def _vrp_lane_kill_step(today: date, positions: list[PositionSnapshot], account: Any) -> None:
+    """Run the lane's kill check and, when it trips, post one plain line. Never raises."""
+    try:
+        reasons = await asyncio.to_thread(
+            vrp_lane_kill_check, today, positions=positions, net_liq=account.net_liquidation
+        )
+        if not reasons:
+            return
+        from src.notify.notices import send_notice
+
+        why = " and ".join(_LANE_KILL_WORDS.get(r, r) for r in reasons)
+        await send_notice(
+            "The robust-RV lane turned record-only: "
+            f"{why}. It opens nothing until a human resets it with "
+            "`python -m scripts.vrp_lane reset --yes`."
+        )
+    except Exception:
+        logger.exception("EOD: the robust-RV lane kill step failed — continuing")
+
+
 async def _fetch_account_snapshot(ib, account: str) -> AccountSnapshot:
     """Fetch the account summary with a hard timeout; fall back to the last
     ``portfolio_snapshots`` row (logged as a WARNING) if IBKR never responds.
@@ -1192,6 +1302,11 @@ async def run() -> None:
         await _demote_rungs_from_the_record(today)
     except Exception:
         logger.exception("EOD: Claude rung demotion failed — continuing")
+
+    # 6f. The robust-RV lane's kill (week review W-16, Task 13): after the day's fills are reconciled
+    #     and the position snapshot is saved. Trips the lane to record-only on a loss or a negative
+    #     record; only a human reset clears it. Never fatal.
+    await _vrp_lane_kill_step(today, positions, account)
 
     # 7. Send Telegram.
     await _send_eod_telegram(summary, narrative, gate_lines)

@@ -494,6 +494,11 @@ limits a close, a profit-take, a loss exit or a roll.
 | `claude_cut.breaker_min` / `breaker_pct` | 4 / 50 | The daily circuit breaker: once at least 4 names (distinct underlyings, not strikes) had an auto put cut to zero today and they are more than 50% of the day's reviewed names, further cuts that day are recorded but not applied, and a Telegram alert says so. |
 | `premium_trial.enabled` / `start_date` / `contracts` / `max_new_per_day` / `max_open_collateral_pct` / `max_spread_pct` | **false** / null / 1 / 1 / 15 / 6.0 | **Paper only.** A put that fails only the premium tests (credit under fair value, or implied volatility under recent swings) may open as a lot of `contracts`, at most `max_new_per_day` new lots a day and open trial puts at most `max_open_collateral_pct` of net liquidation. Every other gate and Claude's cut still apply. `start_date` (an ET date) is the first session it may open one. The put's own bid-ask spread must be known and at most `max_spread_pct` percent of mid (a thin premium on a wide market is the pattern that did not fill). Ignored under `LIVE_TRADING=true`. After the close a "why no puts" message goes to the puts thread, trial or not. |
 | `premium_trial.rank_spread_penalty` | 1.0 | Week review R6. Among trial lots only, the gate takes them in the order of score less this many points per point of bid-ask spread over 2% of mid, so a near-tie goes to the cleaner market (65.8 at 5% loses to 65.7 at 1%). Ordinary puts always go before any trial lot; 0 is plain score order. Absent reads 1.0. |
+| `income.vrp_lane.mode` / `start_date` | **record** / 2026-12-23 | **Paper only; the robust-RV lane (week review W-16, §18).** `record` evaluates every put and writes what the lane would have opened (`sizing_actions`, kind `vrp_lane_record`), opens nothing. `on` is set by hand and works only while the P7 gate is open and the kill record is clear; `off` switches it off. `start_date` is the first ET session it may evaluate. A block that does not load switches only the lane off. Ignored under `LIVE_TRADING=true`. |
+| `income.vrp_lane.names` / `names_low_delta` / `delta_max` / `delta_max_low` | AAPL MSFT GOOGL AMZN META V BAC QQQ MAGS / NVDA AVGO CRWD VST PLTR / 0.25 / 0.20 | The names the lane may open on, each held to its delta cap (the second list to the lower one). |
+| `income.vrp_lane.rv_windows` / `min_credit_ratio` / `min_iv_rv_ratio` / `min_iv_rank` / `regime_max` / `max_spread_pct` | [20, 60, 120] / 0.85 / 0.80 / 20 / cautious / 6.0 | The floors: credit at least `min_credit_ratio` of Black-Scholes at RV* (the median of the three realized vols; under 121 bars of history means no lot), IV over RV* at least `min_iv_rv_ratio`, IV rank at least `min_iv_rank`, regime no worse than `regime_max`, a known put spread at most `max_spread_pct` of mid. |
+| `income.vrp_lane.contracts` / `max_new_per_day` / `max_per_name_open` / `max_open_collateral_pct` / `max_lot_collateral_pct` | 1 / 3 / 1 / 20 / 8 | The caps, in fixed terms: lot size, new lots a day, lots open per name, open lane collateral and one lot, as % of net liquidation. |
+| `income.vrp_lane.kill_loss_pct_nlv` / `kill_min_lots` | 0.4 / 20 | The kill: realised plus marked lane P&L at or under minus this % of net liquidation, or a negative mean realised P&L after this many closed lots, turns the lane record-only until `python -m scripts.vrp_lane reset --yes`. |
 | `cc_timing.breakout.*` | `enabled` true, `lookback_sessions` 5, `jump_atr` 1.5, `volume_mult` 1.5, `high_sessions` 60, `fade_atr` 1.0, `floor_atr` 1.0, `delta_max` 0.25 | The covered-call breakout rule: after an upside breakout on a held name (a close up at least `jump_atr` ATRs on `volume_mult` times its average volume, above resistance or at a `high_sessions` high) its calls must be at or above `max(next resistance, price + floor_atr x ATR)` and at a delta of at most `delta_max` for `lookback_sessions` sessions or until a close fades `fade_atr` ATRs. It only pushes strikes out; when nothing on the chain clears the floor and the cap, no call is sold on that name that scan. Own switch, not a regime limit. `delta_max` must stay above `covered_call.delta_min` (checked at load). |
 
 Read what the limits cost and earned with `python -m scripts.sizing_report` (§18). After editing, restart the
@@ -2130,6 +2135,7 @@ deployment needs a build first).
 | `python -m scripts.replay_week --db PATH` | Replays the real CSP entries of a window (default 2026-09-30 to 10-20) through the real regime and ladder code, read-only, and prints per entry the verdict and the size and P&L before and after. Open legs are marked at intrinsic value only, so compare shapes, not cents. |
 | `python -m scripts.export_week_fixture --db PATH --out DIR` | One-off. Writes the daily bars the replay test (`tests/test_week_replay.py`) runs on. You never need it unless you rebuild that fixture. |
 | `python -m scripts.claude_usage` | Where the `claude -p` tokens go, by call kind (§5, the `claude:` block). The picture, the book and the name notes add to every review prompt (offline fixture measurements: STATUS.md post-restart list); check the real weight after a day. |
+| `python -m scripts.vrp_lane status` / `stop --yes` / `reset --yes` | The robust-RV lane's mode, the P7 gate and the kill record; trip the kill by hand; clear it after a trip (the human reset; see "The robust-RV lane" below). No IBKR connection. |
 
 ### Using it
 
@@ -2138,6 +2144,40 @@ deployment needs a build first).
 | `/regime` in Telegram | The two regimes, the limits they imply and whether they apply; `/regime off` suspends the regime limits for the day, `/regime on` resumes. A change of regime is announced in the orders thread. |
 | An order card | A size line when the regime or the leveraged ceiling cut a put, it took a guaranteed lot, or its fair-value floor was waived (a bottoming-signal lot); the ladder zone for a name under it; a `Breakout` line on a covered call; `Claude suggests N of M` on a manual card when Claude would cut. A trimmed order says so in its detail and in Telegram. |
 | The web page **What Claude knows** (`/more/claude`, from More) | Read-only: the market picture, the regime and its limits (with `Off in config`, `Suspended today` and `Cuts paused today` flags), whether Claude's cut is applied (paper) or recorded only (live), what each of the seven Claude calls reads, the stories the triage dropped as noise, and each name's notes. Every piece of Claude's text is labelled as Claude's; Python's numbers are not. |
+
+### The robust-RV lane (week review W-16, paper only)
+
+A put on a short list of liquid names normally has to clear three premium tests: the credit against a fair value
+at recent swings, implied over realized volatility, and IV rank. The lane lets a put that fails **only** those
+tests open anyway, as a one-contract lot, when its credit is still at least 85% of what Black-Scholes says it is
+worth at a steadier realized volatility (RV*: the median of the 20, 60 and 120 day figures) and the market, the
+regime and the spread are healthy. Every other gate still applies, at decision time and again at send time, and
+Claude's cut still applies. The caps and floors are the `income.vrp_lane:` block of `config/risk_limits.yaml`
+(copy it from `config/examples/risk_limits.yaml`; reference: §5). **It ships `record`**: it writes what it would
+have opened and opens nothing. The premium trial (§5) and the lane are two separate exemptions; the trial stays
+off while the lane is set `on`.
+
+**To turn it on**, in this order:
+
+1. The P7 stabilisation gate reads open (`python -m scripts.vrp_lane status` prints it). The lane never opens a put
+   while it is shut, whatever the config says.
+2. The pre-registration, `docs/runs/run-2/preregistration-vrp-lane.md`, is committed (it is fixed once the first lane
+   lot opens) and Section D of the week-review plan is merged.
+3. In your private `config/risk_limits.yaml` set `income.vrp_lane.mode: on` **and** `premium_trial.enabled: false`.
+4. Restart the trading service (`./ibkr restart`; daemons do not hot-reload).
+
+**The kill and the reset.** After the close, the EOD run reads the lane's lots since the later of `start_date` and
+your last reset. If their realised plus marked P&L is down 0.4% of net liquidation, or the mean realised P&L is
+negative after 20 closed lots, the lane turns record-only and one line goes to the account thread. A later good day
+never clears it; only you do.
+
+| Command | What it does |
+|---|---|
+| `python -m scripts.vrp_lane status` | The configured and effective mode today and why it is not `on` (gate shut, kill tripped, start date ahead, live, a block that does not load), the gate, the kill and its reason and day, the last reset, and today's lots and open collateral. Writes nothing. |
+| `python -m scripts.vrp_lane stop --yes` | Trips the kill by hand (reason `manual`). Without `--yes` it prints what it would do and returns 1. |
+| `python -m scripts.vrp_lane reset --yes` | Clears the kill and stores today as the reset day: the loss window counts lots opened from today. Run it when nothing is tripped and it still stores the day. |
+
+None of the three connects to IBKR; they read and write only the lane's two settings.
 
 ### After the restart
 

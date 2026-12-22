@@ -1232,3 +1232,316 @@ def test_the_lane_limit_reads_in_plain_english_on_both_surfaces():
 
     assert _REJECT_REASON_LABELS["vrp_lane_limit"] == _REASON_LABELS["vrp_lane_limit"]
     assert "lane" in _REASON_LABELS["vrp_lane_limit"]
+
+
+# --------------------------------------------------------------------------- #
+# Task 13: the EOD kill, the human reset and the status command
+# --------------------------------------------------------------------------- #
+
+
+def seed_lot(
+    cid: str,
+    pnl_per_share: float,
+    *,
+    days_ago: int = 0,
+    underlying: str = "MSFT",
+    closed: bool = True,
+) -> None:
+    """A filled lane lot (order, candidate, fills): sold at 1.00, bought back at 1.00 - *pnl* when
+    *closed* (a one-contract lot, so the realised P&L is ``pnl_per_share * 100`` before commissions)."""
+    from src.storage.models import CandidateRow, FillRow
+
+    seed_order(cid, underlying=underlying, days_ago=days_ago)
+    when = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=days_ago)
+    with session_scope() as s:
+        s.add(
+            CandidateRow(
+                candidate_id=cid,
+                run_id="run-1",
+                strategy="cash_secured_put",
+                underlying=underlying,
+                right="P",
+                strike=150.0,
+                expiry=_EXPIRY,
+                payload={},
+            )
+        )
+        s.add(
+            FillRow(
+                order_id=1,
+                candidate_id=cid,
+                action="SELL",
+                filled_qty=1.0,
+                avg_price=1.0,
+                commission=0.0,
+                filled_at=when,
+            )
+        )
+        if closed:
+            s.add(
+                FillRow(
+                    order_id=2,
+                    candidate_id=cid,
+                    action="BUY",
+                    filled_qty=1.0,
+                    avg_price=1.0 - pnl_per_share,
+                    commission=0.0,
+                    filled_at=when,
+                )
+            )
+
+
+def lane_check(**kw) -> list[str]:
+    from src.orchestrator.eod_report import vrp_lane_kill_check
+
+    kw.setdefault("positions", [])
+    kw.setdefault("net_liq", _NET_LIQ)
+    return vrp_lane_kill_check(today_et(), **kw)
+
+
+def test_the_eod_trips_the_lane_on_a_loss(monkeypatch):
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    seed_lot("fine", 1.0, underlying="AAPL")  # +$100
+    seed_lot("bad", -30.0)  # -$3,000 of a $500k account: 0.6% > 0.4%
+    assert lane_check() == ["vrp_lane_loss"]
+    assert store.killed() == "vrp_lane_loss"
+    assert vrp_lane.effective_mode(today_et()) == "record"
+
+
+def test_the_eod_counts_the_marked_loss_of_an_open_lot(monkeypatch):
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    seed_lot("open", 0.0, closed=False)
+    marked = short_put("MSFT", 150.0).model_copy(update={"unrealized_pnl": -2_500.0})
+    assert lane_check(positions=[marked]) == ["vrp_lane_loss"]
+
+
+def test_the_eod_trips_nothing_inside_the_bounds(monkeypatch):
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    seed_lot("small", -5.0)  # -$500: 0.1%
+    assert lane_check() == []
+    assert store.killed() is None
+
+
+def test_the_eod_does_nothing_when_the_lane_is_off(monkeypatch):
+    set_lane(monkeypatch, mode="off")
+    seed_lot("bad", -30.0)
+    assert lane_check() == []
+    assert store.killed() is None
+
+
+def test_the_eod_trips_nothing_when_the_record_fails(monkeypatch):
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    seed_lot("bad", -30.0)
+
+    def boom(since):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr("src.storage.vrp_lane.lane_order_ids", boom)
+    assert lane_check() == []
+    monkeypatch.undo()  # the kill record itself is readable again: nothing was written
+    assert store.killed() is None
+
+
+def test_the_eod_trips_nothing_without_a_net_liquidation(monkeypatch):
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    seed_lot("bad", -30.0)
+    assert lane_check(net_liq=None) == []  # no stored account snapshot in this database either
+    assert store.killed() is None
+
+
+def test_only_reset_clears_a_kill(monkeypatch):
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    seed_lot("bad", -30.0)
+    assert lane_check() == ["vrp_lane_loss"]
+    # a later EOD that passes (the loss now offset by a big win) does not clear it
+    seed_lot("win", 60.0, underlying="AAPL")
+    assert lane_check() == []
+    assert store.killed() == "vrp_lane_loss"
+    assert vrp_lane.effective_mode(today_et()) == "record"
+    store.reset()
+    assert store.killed() is None
+    assert vrp_lane.effective_mode(today_et()) == "on"
+
+
+def test_the_loss_window_restarts_at_a_reset(monkeypatch):
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    seed_lot("old_loss", -30.0, days_ago=3)
+    assert lane_check() == ["vrp_lane_loss"]
+    store.reset()  # a human reset today: lots opened before today leave the window
+    assert lane_check() == []
+    assert store.killed() is None
+    seed_lot("new_loss", -30.0, underlying="AAPL")  # a lot opened since the reset counts again
+    assert lane_check() == ["vrp_lane_loss"]
+
+
+def test_the_window_starts_at_the_start_date(monkeypatch):
+    set_lane(monkeypatch, mode="on", start_date=today_et())
+    open_gate(monkeypatch)
+    seed_lot("before", -30.0, days_ago=3)
+    assert lane_check() == []
+
+
+def test_a_mean_negative_record_trips_after_twenty_lots(monkeypatch):
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    for i in range(20):
+        seed_lot(f"l{i}", -0.5, underlying="AAPL")  # -$50 each: -$1,000, 0.2% of NLV
+    assert lane_check() == ["vrp_lane_mean_negative"]
+    assert store.killed() == "vrp_lane_mean_negative"
+
+
+def test_a_telegram_failure_still_leaves_the_kill_tripped(monkeypatch):
+    import asyncio
+
+    from src.orchestrator.eod_report import _vrp_lane_kill_step
+
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    seed_lot("bad", -30.0)
+    sent: list[str] = []
+
+    async def boom(text, **kw):
+        sent.append(text)
+        raise RuntimeError("telegram is down")
+
+    monkeypatch.setattr("src.notify.notices.send_notice", boom)
+    account = type("A", (), {"net_liquidation": _NET_LIQ})()
+    asyncio.run(_vrp_lane_kill_step(today_et(), [], account))  # does not raise
+    assert store.killed() == "vrp_lane_loss"
+    assert len(sent) == 1
+    assert "record-only" in sent[0] and "python -m scripts.vrp_lane reset --yes" in sent[0]
+
+
+def test_the_step_posts_one_line_only_when_it_trips(monkeypatch):
+    import asyncio
+
+    from src.orchestrator.eod_report import _vrp_lane_kill_step
+
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    sent: list[str] = []
+
+    async def ok(text, **kw):
+        sent.append(text)
+        return True
+
+    monkeypatch.setattr("src.notify.notices.send_notice", ok)
+    account = type("A", (), {"net_liquidation": _NET_LIQ})()
+    asyncio.run(_vrp_lane_kill_step(today_et(), [], account))
+    assert sent == []
+    seed_lot("bad", -30.0)
+    asyncio.run(_vrp_lane_kill_step(today_et(), [], account))
+    asyncio.run(_vrp_lane_kill_step(today_et(), [], account))  # already tripped: no second line
+    assert len(sent) == 1
+
+
+def test_the_eod_run_calls_the_lane_step_after_the_rung_demotion():
+    import inspect
+
+    from src.orchestrator import eod_report
+
+    src = inspect.getsource(eod_report.run)
+    assert src.index("_demote_rungs_from_the_record(today)") < src.index("_vrp_lane_kill_step(")
+    assert src.index("_vrp_lane_kill_step(") < src.index("_send_eod_telegram(")
+
+
+# ---- scripts/vrp_lane.py ---------------------------------------------------- #
+
+
+def test_status_prints_the_effective_mode(monkeypatch, capsys):
+    from scripts import vrp_lane as cli
+
+    set_lane(monkeypatch, mode="on", start_date=None)
+    open_gate(monkeypatch)
+    assert cli.main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "configured mode: on" in out and "effective mode today: on" in out
+    assert "P7 gate: open" in out
+    assert "kill: not tripped" in out
+    assert "lots used today: 0" in out and "open collateral: $0" in out
+
+    open_gate(monkeypatch, False)
+    store.trip("vrp_lane_loss")
+    assert cli.main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "effective mode today: record" in out
+    assert "P7 gate: shut" in out
+    assert "kill: tripped (vrp_lane_loss)" in out
+
+
+def test_status_says_why_the_lane_is_off(monkeypatch, capsys):
+    from scripts import vrp_lane as cli
+
+    set_lane(monkeypatch, mode="on", start_date=today_et() + timedelta(days=5))
+    assert cli.main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "effective mode today: off" in out and "start date" in out
+
+    set_lane(monkeypatch, mode="on", delta_max="nope")
+    assert cli.main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "does not load" in out
+
+
+def test_status_says_unreadable_when_the_lane_book_is_not_readable(monkeypatch, capsys):
+    from scripts import vrp_lane as cli
+
+    set_lane(monkeypatch, mode="record")
+    monkeypatch.setattr("src.storage.vrp_lane.lane_book", lambda *a, **k: None)
+    assert cli.main(["status"]) == 0
+    assert "unreadable" in capsys.readouterr().out
+
+
+def test_stop_and_reset_need_yes(monkeypatch, capsys):
+    from scripts import vrp_lane as cli
+
+    set_lane(monkeypatch, mode="on")
+    assert cli.main(["stop"]) == 1
+    assert store.killed() is None
+    assert "re-run with --yes" in capsys.readouterr().out
+    assert cli.main(["stop", "--yes"]) == 0
+    assert store.killed() == "manual"
+    assert cli.main(["reset"]) == 1
+    assert store.killed() == "manual"  # not cleared without --yes
+    assert store.last_reset() is None
+    assert cli.main(["reset", "--yes"]) == 0
+    assert store.killed() is None
+    assert store.last_reset() == today_et()
+
+
+def test_reset_with_nothing_tripped_still_stores_the_date(monkeypatch, capsys):
+    from scripts import vrp_lane as cli
+
+    assert cli.main(["reset", "--yes"]) == 0
+    assert "nothing was tripped" in capsys.readouterr().out
+    assert store.last_reset() == today_et()
+
+
+def test_the_script_holds_no_broker_and_imports_no_run_script():
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse(Path("scripts/vrp_lane.py").read_text())
+    names = {
+        n.module if isinstance(n, ast.ImportFrom) else a.name
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.Import, ast.ImportFrom))
+        for a in (n.names if isinstance(n, ast.Import) else [None])
+        if (n.module if isinstance(n, ast.ImportFrom) else a.name)
+    }
+    assert not any("run_" in str(n) or "ib_async" in str(n) or "src.ibkr" in str(n) for n in names)
+
+
+def test_the_kill_day_is_the_day_it_was_stored():
+    assert store.killed_on() is None
+    store.trip("manual")
+    assert store.killed_on() == today_et()
+    store.reset()
+    assert store.killed_on() is None

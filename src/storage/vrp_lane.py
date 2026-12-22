@@ -126,6 +126,17 @@ def killed() -> str | None:
     return value.strip() or "tripped"  # a stored row, even a blank one, is a tripped lane
 
 
+def killed_on() -> date | None:
+    """The ET day the kill was stored (when it last changed), or None when the lane is not tripped or
+    the record cannot be read. For the status command only; no decision reads it."""
+    try:
+        with session_scope() as session:
+            row = session.query(SystemSettingRow).filter_by(key=KILL_KEY).first()
+            return _et_day(row.updated_at) if row is not None and row.updated_at else None
+    except Exception:
+        return None
+
+
 def trip(reason: str) -> None:
     """Turn the lane record-only until a human resets it. An already tripped lane keeps its first
     reason. Raises when the record cannot be written (a caller must know the kill did not store)."""
