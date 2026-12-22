@@ -37,7 +37,9 @@ from src.common.schemas import (
     EODSummary,
     EODTrade,
     EODWatch,
+    OptionRight,
     PositionSnapshot,
+    VerdictOutcome,
 )
 from src.common.universe import effective_universe
 from src.ibkr.connection import IBKRConnection, suppress_account_summary_on_reconnect
@@ -1003,6 +1005,44 @@ def _lane_marks(positions: list[PositionSnapshot], leg: Any) -> float | None:
     return None
 
 
+def _lane_realised(leg: Any, closes_of: dict[str, dict[date, float]]) -> float:
+    """The realised P&L the kill counts for one closed lane leg (review I-4, 2026-12-23).
+
+    A leg that expired in the money and was assigned reads, in the reporting tier's ``net_pnl``, as
+    the premium kept: the put's loss is a stock position that tier does not model. The kill must
+    see that loss, so an assigned put is valued at its expiry: ``valuation.expiry_value`` with the
+    leg's own premium (its credit per share) against the underlying's stored daily close on the
+    expiry date, times its contracts, less the buy-backs and commissions the leg carries. That is
+    ``net_pnl`` less the intrinsic value at the expiry close times 100 times the contracts. An
+    assigned leg is taken whole (``leg.contracts``): a part-closed one would over-count the loss,
+    which is the safe side, and a lane lot is one contract.
+
+    **Fails open, on purpose:** with no stored close for the expiry day the leg reads as it did
+    before (the premium kept) and one warning says so; the kill runs every EOD over every lot since
+    the reset, so a close that arrives later is counted by a later run. Every other leg is returned
+    as ``net_pnl``.
+    """
+    net = float(leg.net_pnl or 0.0)
+    if leg.outcome != VerdictOutcome.ASSIGNED or leg.right != OptionRight.PUT or not leg.contracts:
+        return net
+    from src.claude.eval import valuation
+    from src.storage.price_history import load_bars
+
+    if leg.underlying not in closes_of:
+        closes_of[leg.underlying] = {b.obs_date: float(b.close) for b in load_bars(leg.underlying)}
+    premium = leg.credit / (leg.contracts * valuation.OPTION_MULTIPLIER)
+    value = valuation.expiry_value(premium, leg.strike, "P", leg.expiry, closes_of[leg.underlying])
+    if value is None:
+        logger.warning(
+            "EOD: assigned lane lot %s (%s) has no stored expiry close for %s — read as the premium kept",
+            leg.symbol,
+            leg.underlying,
+            leg.expiry,
+        )
+        return net
+    return value * leg.contracts - leg.debit - leg.commissions
+
+
 def vrp_lane_kill_check(
     today: date,
     *,
@@ -1012,7 +1052,8 @@ def vrp_lane_kill_check(
     """The robust-RV lane's kill (week review W-16, Task 13): the reasons it turned record-only, [].
 
     Reads the lane's closed lots (realised P&L per lot, the reporting tier's leg builder, for the
-    lane orders since the later of ``start_date`` and the last human reset), the marked P&L of its
+    lane orders since the later of ``start_date`` and the last human reset; an **assigned** put is
+    valued at its expiry close, ``_lane_realised``, not as the premium kept), the marked P&L of its
     open lots (from *positions*, else the latest stored snapshot) and the day's net liquidation
     (*net_liq*, else the latest stored account), asks ``vrp_lane.kill_reasons`` and, on a reason,
     stores the kill. Does nothing while the lane is off or already tripped: a later passing run never
@@ -1043,11 +1084,12 @@ def vrp_lane_kill_check(
         realised: list[float] = []
         marked = 0.0
         seen: set[tuple[str, float, date]] = set()
+        closes_of: dict[str, dict[date, float]] = {}
         for leg in build_legs(session_scope):  # type: ignore[arg-type]
             if leg.candidate_id not in ids:
                 continue
             if leg.net_pnl is not None:
-                realised.append(leg.net_pnl)
+                realised.append(_lane_realised(leg, closes_of))
                 continue
             marked += leg.closed_realized_pnl or 0.0  # a part-closed lot's closed part
             key = (leg.underlying, leg.strike, leg.expiry)

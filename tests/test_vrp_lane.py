@@ -1366,6 +1366,103 @@ def test_the_eod_trips_the_lane_on_a_loss(monkeypatch):
     assert vrp_lane.effective_mode(today_et()) == "record"
 
 
+def seed_assigned(
+    cid: str,
+    *,
+    close: float | None,
+    underlying: str = "MSFT",
+    strike: float = 150.0,
+    credit_per_share: float = 1.0,
+) -> date:
+    """A lane lot that expired in the money and was assigned: sold at *credit_per_share*, expiry
+    three days ago, its campaign flagged assigned. With a *close*, the underlying's stored close
+    on the expiry day is that price (no row at all when None)."""
+    from src.storage.models import CampaignRow, CandidateRow, FillRow, PriceHistoryRow
+
+    expiry = today_et() - timedelta(days=3)
+    seed_order(cid, underlying=underlying, strike=strike, expiry=expiry)
+    with session_scope() as s:
+        s.add(
+            CandidateRow(
+                candidate_id=cid,
+                run_id="run-1",
+                strategy="cash_secured_put",
+                underlying=underlying,
+                right="P",
+                strike=strike,
+                expiry=expiry,
+                payload={},
+            )
+        )
+        s.add(
+            FillRow(
+                order_id=1,
+                candidate_id=cid,
+                action="SELL",
+                filled_qty=1.0,
+                avg_price=credit_per_share,
+                commission=0.0,
+                filled_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(days=10),
+            )
+        )
+        s.add(
+            CampaignRow(
+                campaign_id=f"camp-{cid}",
+                symbol=underlying,
+                opened_date=today_et() - timedelta(days=10),
+                leg_candidate_ids=[cid],
+                assigned=True,
+            )
+        )
+        if close is not None:
+            for back in (4, 3, 2):  # the expiry day and the bars around it
+                s.add(
+                    PriceHistoryRow(
+                        symbol=underlying,
+                        obs_date=today_et() - timedelta(days=back),
+                        open=close,
+                        high=close,
+                        low=close,
+                        close=close,
+                    )
+                )
+    return expiry
+
+
+def test_the_eod_values_an_assigned_lot_at_its_expiry_close(monkeypatch):
+    """Review I-4: an assigned put reads as the premium kept in the legs' P&L (+$100 here); the
+    kill values it at the expiry close, $1.00 credit less $50 intrinsic: -$4,900, 0.98% of NLV."""
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    seed_assigned("assigned", close=100.0)
+    from src.reporting.pnl import build_legs
+
+    (leg,) = [x for x in build_legs(session_scope) if x.candidate_id == "assigned"]
+    assert leg.outcome.value == "assigned" and leg.net_pnl == pytest.approx(100.0)  # premium only
+    assert lane_check() == ["vrp_lane_loss"]
+    assert store.killed() == "vrp_lane_loss"
+
+
+def test_an_assigned_lot_that_finished_out_of_the_money_stays_a_win(monkeypatch):
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    seed_assigned("assigned", close=151.0)  # above the strike: no intrinsic value
+    assert lane_check() == []
+    assert store.killed() is None
+
+
+def test_an_assigned_lot_with_no_expiry_close_reads_as_premium_kept_and_warns(monkeypatch, caplog):
+    set_lane(monkeypatch, mode="on")
+    open_gate(monkeypatch)
+    seed_assigned("assigned", close=None)
+    with caplog.at_level("WARNING", logger="src.orchestrator.eod_report"):
+        assert lane_check() == []  # fail open: the premium-kept figure, as before I-4
+    assert store.killed() is None
+    assert any(
+        "expiry close" in r.getMessage() and "MSFT" in r.getMessage() for r in caplog.records
+    )
+
+
 def test_the_eod_counts_the_marked_loss_of_an_open_lot(monkeypatch):
     set_lane(monkeypatch, mode="on")
     open_gate(monkeypatch)

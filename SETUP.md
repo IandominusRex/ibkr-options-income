@@ -2169,7 +2169,9 @@ off while the lane is set `on`.
 4. Restart the trading service (`./ibkr restart`; daemons do not hot-reload).
 
 **The kill and the reset.** After the close, the EOD run reads the lane's lots since the later of `start_date` and
-your last reset. If their realised plus marked P&L is down 0.4% of net liquidation, or the mean realised P&L is
+your last reset. A put that was assigned counts at its value at the expiry close (the premium less what it was in the
+money by; with no stored close for that day it counts as the premium kept, with a warning in the log). If their
+realised plus marked P&L is down 0.4% of net liquidation, or the mean realised P&L is
 negative after 20 closed lots, the lane turns record-only and one line goes to the account thread. A later good day
 never clears it; only you do.
 

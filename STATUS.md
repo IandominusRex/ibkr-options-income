@@ -842,7 +842,9 @@ yields to a lane set `on`); the lane is off in live.
 - **The kill, the reset and the status command (Task 13).** `eod_report.vrp_lane_kill_check(today, *, positions=None, net_liq=None)` is step 6f
   of the EOD run (after the rung demotion, before the EOD message; `_vrp_lane_kill_step` runs it in a thread and posts one plain line on a trip).
   While the lane is not `off` and not already tripped it reads the realised P&L per closed lane lot (the reporting tier's `build_legs`, for the
-  lane's filled orders since the later of `start_date` and the last reset), the marked P&L of the open lots (the matching position's unrealised P&L;
+  lane's filled orders since the later of `start_date` and the last reset; **an assigned put is valued at its expiry close** (review I-4, 2026-12-23:
+  `_lane_realised`, the leg's premium less the in-the-money value at the stored close on the expiry date, via `valuation.expiry_value`; with no stored close it fails open to
+  the premium kept and logs one warning), the marked P&L of the open lots (the matching position's unrealised P&L;
   a part-closed lot's closed part counts as marked) and net liquidation, asks `kill_reasons` and stores the kill with `trip`. It never raises: an
   unreadable record or an unknown net liquidation logs and trips nothing (the gate reads an unreadable kill record as tripped by itself), and a
   later passing run never clears a kill. `python -m scripts.vrp_lane status|stop --yes|reset --yes` (no IBKR connection) prints the modes, the

@@ -49,8 +49,8 @@ divided by `strike x 100 x contracts`. One lot is one number. A lot is held to e
   rule the reporting tier uses), net of commissions.
 - **An assigned lot** is valued at its expiry value (`src/claude/eval/valuation.py::expiry_value`: the premium less the
   value in the money at the expiry close), not at the premium kept: the premium alone ignores the share loss and would
-  flatter the lane. The kill (section 9) reads the paired fills and so reads premium kept for such a lot; see the limits
-  at the end.
+  flatter the lane. The kill (section 9) values an assigned lot the same way (review I-4, 2026-12-23; the one stated
+  limit is in section 9).
 - **Open lots** are marked, never counted as resolved: the rules valuation of `src/claude/eval/valuation.py::rules_value`
   (Black-Scholes at the entry implied volatility, the profit-take line, the expiry value when nothing exits earlier)
   shows what an open lot would be worth. A lot that is open at the report date is excluded from every bar and counted
@@ -116,8 +116,12 @@ bringing the trial back is also your ruling.
 
 Limits of the code, yours to watch:
 
-1. The kill reads premium kept for an assigned lot (the reporting tier's rule), where section 4 values it at the expiry
-   value, so the kill can read a better result than the bars will.
+1. The kill values an assigned put at its expiry value (`src/orchestrator/eod_report.py::_lane_realised`, review I-4:
+   the leg's premium less the in-the-money value at the underlying's stored close on the expiry date, times its
+   contracts, less buy-backs and commissions), as section 4 does. **It fails open on one input:** with no stored close
+   for the expiry day the lot reads as the premium kept and the run logs one warning; the kill reads every lot since
+   the reset at every EOD, so a close that arrives later is counted then. The stock the assignment delivers is not
+   marked: its loss from the expiry close onwards is in no figure of the kill.
 2. An open lane lot with no matching broker position is marked 0 by the kill, and logged.
 3. The kill window starts at the later of `start_date` and your last reset; the bars of this file count every lot of the
    window in section 10, whatever resets happened inside it.
