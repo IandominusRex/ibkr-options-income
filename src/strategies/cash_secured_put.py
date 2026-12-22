@@ -5,13 +5,14 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 
-from src.analytics.fair_value import compute_ideal_zone, zone_for_contract
+from src.analytics.fair_value import compute_ideal_zone, lane_min_credit, zone_for_contract
 from src.analytics.liquidity import (
     csp_spread_wide,
     liquidity_failures,
     score_liquidity,
     volume_gate_active,
 )
+from src.analytics.realized_vol import robust_rv
 from src.common.books import les_exposure, value_exposure
 from src.common.config import get_config, get_envelope_cfg, get_premium_trial_cfg
 from src.common.envelope_types import EnvelopeRoom, ShockInputs
@@ -30,9 +31,10 @@ from src.common.schemas import (
     Strategy,
     TechnicalStats,
     TradeCandidate,
+    VrpLaneNote,
 )
 from src.common.universe import effective_universe
-from src.engine import premium_trial
+from src.engine import premium_trial, vrp_lane
 from src.engine.capital import Budgets, Caps, max_contracts, resolve_caps, scale_caps, seed_budgets
 from src.engine.envelope import candidate_line, max_contracts_under
 from src.engine.regime_limits import (
@@ -247,6 +249,26 @@ def screen_csp_candidates(
         and symbol not in cfg.universe.get("leveraged_etfs", [])
     )
     min_iv_rv = risk.get("iv", {}).get("min_iv_rv_ratio")
+    min_iv_rank = risk.get("iv", {}).get("min_iv_rank")
+    # The robust-RV lane (week review W-16, paper only): the generator tags a put on a lane name
+    # that the premium tests alone would refuse, and in mode ``on`` leaves the Rules Engine to
+    # decide; in ``record`` the lot keeps its reasons and is only shadowed. A lot that passes every
+    # gate is never tagged or resized. A leveraged ETF, the sleeve and a floor lot are never lane lots.
+    lane_cfg = vrp_lane.settings()
+    lane_delta_cap: float | None = None
+    lane_mode: str = "off"
+    if lane_cfg is not None and leverage == 1 and not sleeve:
+        if symbol in cfg.universe.get("leveraged_etfs", []):
+            pass
+        elif symbol.upper() in lane_cfg.names:
+            lane_delta_cap = lane_cfg.delta_max
+        elif symbol.upper() in lane_cfg.names_low_delta:
+            lane_delta_cap = lane_cfg.delta_max_low
+    if lane_delta_cap is not None:
+        lane_mode = vrp_lane.effective_mode(today_et())
+        if lane_mode == "off":
+            lane_delta_cap = None
+    lane_rv: list[float | None] = []  # RV* of this name, worked out once, on first need
     enforce_volume = volume_gate_active()  # N19: skip the volume gate before the morning cutoff
     rejected: list[tuple[TradeCandidate, list[str]]] = []
     # The ideal zone depends on (symbol, right, DTE) — not on the strike — so memoize per
@@ -476,12 +498,46 @@ def screen_csp_candidates(
         ):
             reasons.append(REASON_PHASE_DOWNTREND)
 
-        # The premium trial (paper only): a put whose only fault is a thin premium is built as a
-        # trial lot, tagged; the Rules Engine alone decides whether it may open. A leveraged ETF is
-        # never one.
         ratio_thin = min_iv_rv is not None and (
             iv_stats.iv_rv_ratio is not None and iv_stats.iv_rv_ratio < float(min_iv_rv)
         )
+        rank_thin = (
+            min_iv_rank is not None
+            and iv_stats.iv_rank is not None
+            and iv_stats.iv_rank < float(min_iv_rank)
+        )
+        # The robust-RV lane: only a lot the Rules Engine would refuse on a lane-waivable reason
+        # (its premium floor, IV/RV or IV rank) is tagged and sized down to the lane's contracts.
+        lane_note: VrpLaneNote | None = None
+        if (
+            lane_cfg is not None
+            and lane_delta_cap is not None
+            and not floor_lot
+            and (
+                reasons == [REASON_BELOW_FAIR_VALUE] or (not reasons and (ratio_thin or rank_thin))
+            )
+        ):
+            if not lane_rv:
+                lane_rv.append(robust_rv(symbol, tuple(lane_cfg.rv_windows)))
+            lane_note = _lane_note(
+                lane_rv[0],
+                spot=tech_stats.price,
+                strike=quote.strike,
+                dte=dte,
+                atm_iv=iv_stats.current_iv,
+                delta_cap=lane_delta_cap,
+                ratio=lane_cfg.min_credit_ratio,
+            )
+        if lane_note is not None and lane_cfg is not None:
+            contracts = min(contracts, lane_cfg.contracts)  # lower, never raise
+            collateral = quote.strike * contracts * 100
+            if lane_mode == "on":
+                reasons = []  # the Rules Engine decides, as for the trial
+                would_limits = []  # worked out from the untrimmed size: not what this lot would do
+
+        # The premium trial (paper only): a put whose only fault is a thin premium is built as a
+        # trial lot, tagged; the Rules Engine alone decides whether it may open. A leveraged ETF is
+        # never one.
         trial_lot = (
             (reasons == [REASON_BELOW_FAIR_VALUE] or (not reasons and ratio_thin))
             and trial_on
@@ -542,6 +598,7 @@ def screen_csp_candidates(
             rationale_tags=["iv_rank_unavailable"] if iv_stats.iv_rank is None else [],
             sizing=note,
             premium_trial=trial_lot,
+            vrp_lane=lane_note,
         )
 
         if envelope is not None and not reasons:
@@ -554,7 +611,7 @@ def screen_csp_candidates(
         else:
             for kind, what, would_n in would_limits:
                 _record_limit(candidate, kind, what, would_n)
-            if class_caps is not None and not trial_lot:
+            if class_caps is not None and not trial_lot and not (lane_note and lane_mode == "on"):
                 _record_index_1x(
                     candidate, class_caps, budgets, symbol, sector, leverage, hard_max, ceiling
                 )
@@ -585,6 +642,28 @@ def screen_csp_candidates(
     result.passed.sort(key=lambda c: c.roc_pct, reverse=True)
     result.rejected = rank_rejects(rejected, delta_mid=(delta_min + delta_max) / 2)
     return result
+
+
+def _lane_note(
+    rv_star: float | None,
+    *,
+    spot: float,
+    strike: float,
+    dte: int,
+    atm_iv: float | None,
+    delta_cap: float,
+    ratio: float,
+) -> VrpLaneNote | None:
+    """The lane's note for one put, or None when any input is missing (R-13): no RV*, no ATM IV, or
+    no floor (``lane_min_credit`` is None on a non-positive input)."""
+    if rv_star is None or rv_star <= 0 or atm_iv is None or atm_iv <= 0:
+        return None
+    floor = lane_min_credit(spot=spot, strike=strike, dte=dte, rv_star_pct=rv_star, ratio=ratio)
+    if floor is None:
+        return None
+    return VrpLaneNote(
+        rv_star=rv_star, min_credit=floor, iv_rv_star=atm_iv / rv_star, delta_max=delta_cap
+    )
 
 
 def _envelope_trim(

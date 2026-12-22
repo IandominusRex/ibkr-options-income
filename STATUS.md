@@ -803,8 +803,10 @@ value shown here, because it can only refuse.
 ## Built (2026-12-22 — week review fixes, Section C: the robust-RV lane)
 
 The lane is a new, narrow exemption under the core invariant (spec §9.4, W-16): deterministic, no LLM, paper only, behind the P7
-gate, every cap in fixed terms, ships `record`. **Tasks 10 and 11 build the pure pieces only; nothing is wired yet** (Task 12 wires them
-into the generator and the gate), so no order changes and the premium trial is untouched.
+gate, every cap in fixed terms, ships `record`. Tasks 10 and 11 built the pure pieces; **Task 12 wires them** into the generator, both
+Rules-Engine gates, the record-mode recorder and the card. **The lane opens nothing as shipped** (`mode: record`): it opens a put only when a
+human sets `income.vrp_lane.mode: on`, the P7 gate reads open, the kill record is clear, and `premium_trial.enabled` is turned off (the trial
+yields to a lane set `on`); the lane is off in live.
 
 - **RV* and the lane's floor (Task 10).** `analytics/realized_vol.py::robust_rv(symbol, windows=(20, 60, 120))` is the median of
   `compute_realized_vol` over each window, None when any window is None (fewer than 121 bars). `analytics/fair_value.py::lane_min_credit`
@@ -818,9 +820,22 @@ into the generator and the gate), so no order changes and the premium trial is u
   block's place), R-11 (the shipped mode and start date), R-12 (an unreadable kill record reads as tripped), R-13 (any missing input is not a lane
   lot) and R-14 (the keys `delta_max`, `delta_max_low` and `max_spread_pct`). A `vrp_lane:` block that does not load switches only the lane off,
   `python -m scripts.launchd check-config` prints `warning: vrp_lane: <problem>` for it and the approval service's start-up check messages it. Both
-  modules are on the regime fence's deterministic list. **Nothing is wired:** the generator does not set the note, `validate_candidates` does not
-  read the lane and the premium trial does not yet yield to it (Task 12), there is no kill or reset command (Task 13) and no pre-registration (Task 14),
-  so no order, size or price changes whatever the mode says.
+  modules are on the regime fence's deterministic list. There is no kill or reset command yet (Task 13) and no pre-registration (Task 14).
+- **The lane wired in (Task 12).** *Generator* (`strategies/cash_secured_put.py`): for a lane name (not the sleeve, a floor lot or a leveraged ETF)
+  while `effective_mode` is not `off`, a put the engine would refuse on a lane-waivable reason (reasons exactly `[premium_below_fair_value]`, or none
+  with IV/RV or IV rank under its floor) is tagged with a `VrpLaneNote` (RV* once per symbol, the lane floor at this strike and DTE; a missing
+  input means no note) and sized down to `cfg.contracts`; in `on` its reasons are cleared so the engine decides, in `record` they are kept. **A put
+  that passes every gate is never tagged or resized** (pinned by `test_ordinary_lots_are_byte_identical_with_the_lane_off`). *Engine*
+  (`risk_engine.validate_candidates`, decision time and the send-time re-gate): only while the lane is `on` (configured on, P7 gate open, kill clear),
+  a covered lot's premium reasons are set aside, it walks after every ordinary and trial put, and it passes only with `vrp_lane.has_room` (the day's
+  three lots, one per name, 20% of net liquidation open, the batch's own lane lots counted, else `vrp_lane_limit`); an unreadable `lane_book` waives
+  nothing; every other reason (`earnings_blackout`, the delta band, the envelope, ...) still binds; Claude's cut downstream is untouched.
+  `premium_trial.settings()` returns None while the lane is configured `on` (R-9), including a block that is mistyped but still says `on`.
+  *Record mode* (R-10): `regime/actions.py::record_lane_actions`, called beside the open-IV flag in both scans, writes one `vrp_lane_record`
+  `sizing_actions` row per name per ET day (at most `max_new_per_day` names a day) for a tagged lot that only a lane-waivable reason stopped and that
+  `qualifies`, so the shadow mirrors what `on` would have sent; the sizing report reads it as "lane record", and it is not an override. The reason
+  `vrp_lane_limit` has its label on both surfaces and a lane lot has a card line. **Not yet built:** the EOD kill, the reset and the status command (Task 13), so until then nothing computes the lane's loss or mean-P&L
+  trip: do not set `mode: on` before Task 13 lands.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

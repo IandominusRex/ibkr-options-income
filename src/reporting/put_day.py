@@ -38,8 +38,8 @@ _ET = ZoneInfo("America/New_York")
 
 # A contract carrying one of these was never a candidate: no strike in range, or nobody trading it.
 _NOT_TRADEABLE = ("delta_", "dte_out_of_range", "illiquid", "no_two_sided_market")
-# Reasons that only say another contract or the trial's room came first.
-_BOOKKEEPING = {"dedupe_pre_gate", "premium_trial_limit"}
+# Reasons that only say another contract or the trial's or the lane's room came first.
+_BOOKKEEPING = {"dedupe_pre_gate", "premium_trial_limit", "vrp_lane_limit"}
 _PREMIUM = {"premium_below_fair_value", "iv_rv_below_minimum"}
 # "Pays too little" in either measure: said to the operator as one thing.
 _PAYS_TOO_LITTLE = _PREMIUM | {"roc_below_minimum", "yield_below_minimum"}

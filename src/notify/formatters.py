@@ -120,6 +120,11 @@ def _size_line(c: TradeCandidate) -> str | None:
     """
     if c.premium_trial:
         return f"Size {c.contracts} (premium trial: the credit is thin against recent price swings)"
+    if c.vrp_lane is not None:
+        return (
+            f"Size {c.contracts} (robust-RV lane: the credit clears a fair price at the stock's "
+            "usual price swings)"
+        )
     note = c.sizing
     if note is None:
         return None
@@ -709,6 +714,7 @@ _REJECT_REASON_LABELS: dict[str, str] = {
     "yield_below_minimum": "annualized yield below floor",
     "premium_below_fair_value": "credit is below fair value for the risk (no variance premium)",
     "premium_trial_limit": "the premium trial's room is used up",
+    "vrp_lane_limit": "the robust-RV premium lane's room is used up",
     "earnings_blackout": "earnings inside the window",
     "no_contracts": "no contracts at the target strike",
     "negative_bid_sentinel": "no real bid (stale / illiquid quote)",
@@ -1719,6 +1725,10 @@ def format_auto_trade_notification(candidates: list[TradeCandidate]) -> str:
         )
         if c.premium_trial:
             lines.append("   _Premium trial: the credit is thin against recent price swings_")
+        if c.vrp_lane is not None:
+            lines.append(
+                "   _Robust\\-RV lane: the credit clears a fair price at the stock's usual price swings_"
+            )
     lines += ["", "_The risk gate re\\-validates each order before execution\\._"]
     all_src = ["IBKR option chain"]
     if any(c.price_source == "yfinance" for c in candidates):
@@ -2189,7 +2199,9 @@ def format_scoreboard_lines(sb: Scoreboard) -> list[str]:
             f"{m.dd_benchmark:.1f}% + {cfg.dd_abs_tolerance_pts:.1f})"
         )
     elif m.beta is not None:
-        third = f"Against the market: within limits (beta {m.beta:.2f} over {m.beta_window} sessions)"
+        third = (
+            f"Against the market: within limits (beta {m.beta:.2f} over {m.beta_window} sessions)"
+        )
     else:
         third = "Against the market: within limits (beta not measured)"
     lines = [first, second, third]

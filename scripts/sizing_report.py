@@ -37,6 +37,8 @@ def _label(key: str) -> str:
     kind, _, split = key.partition(":")
     if kind == "open_iv_flag":  # a record-only flag: it sent the full size, nothing was withheld
         return "open_iv_flag · flag only"
+    if kind == "vrp_lane_record":  # record mode: a lot the lane would have opened, sent nothing
+        return "vrp_lane_record · lane record"
     return f"{kind} · {_SPLITS.get(split, split)}"
 
 

@@ -7,9 +7,10 @@ These functions say when the lane is on, which candidate qualifies, whether ther
 the lane's record trips its kill; ``risk_engine.validate_candidates`` is the only gate that applies
 them (Task 12), at decision time and again at send time.
 
-**Tasks 10-11 build the pure pieces and wire none of them**: nothing here changes what an order does
-until Task 12. Everything is deterministic and LLM-free, and a missing input never qualifies (R-13):
-a missing IV rank, RV*, ATM IV, lane note or two-sided quote means the lot is not a lane lot.
+**Wired in Task 12**: the generator tags a lane lot (`strategies/cash_secured_put.py`) and
+``risk_engine.validate_candidates`` applies ``covers`` / ``has_room`` at decision time and at send
+time; ``regime/actions.py::record_lane_actions`` shadows the lot in ``record``. Everything is
+deterministic and LLM-free, and a missing input never qualifies (R-13): a missing IV rank, RV*, ATM IV, lane note or two-sided quote means the lot is not a lane lot.
 
 ``effective_mode`` is the one place the lane's switches meet: ``on`` only when the block says ``on``,
 the P7 stabilisation gate is open (hard line 12), and the kill record reads clear; any other state of
@@ -150,11 +151,16 @@ def covers(
     regime: str | None,
     net_liq: float | None,
     day: date,
+    mode: Literal["off", "record", "on"] | None = None,
 ) -> bool:
-    """True when *cand* is a lane lot whose *reasons* are all premium reasons and the lane is on."""
+    """True when *cand* is a lane lot whose *reasons* are all premium reasons and the lane is on.
+
+    *mode* is ``effective_mode(day)`` when the caller has already read it for the whole pass (the
+    gate reads it once, not once per candidate); it is the same answer, asked once.
+    """
     if not reasons or not set(reasons) <= LANE_WAIVABLE:
         return False
-    if effective_mode(day) != "on":
+    if (effective_mode(day) if mode is None else mode) != "on":
         return False
     cfg = settings()
     if cfg is None:

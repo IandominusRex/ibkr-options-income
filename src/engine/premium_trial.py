@@ -15,7 +15,12 @@ import logging
 from datetime import date
 
 from src.analytics.liquidity import csp_spread_pct
-from src.common.config import PremiumTrialCfg, get_config, get_premium_trial_cfg
+from src.common.config import (
+    PremiumTrialCfg,
+    get_config,
+    get_premium_trial_cfg,
+    vrp_lane_configured_on,
+)
 from src.common.schemas import Strategy, TradeCandidate
 
 log = logging.getLogger(__name__)
@@ -37,7 +42,10 @@ def config_error() -> str | None:
 
 
 def settings() -> PremiumTrialCfg | None:
-    """The trial's settings, or None when it is off: not enabled, live, or the block won't load."""
+    """The trial's settings, or None when it is off: not enabled, live, the block won't load, or the
+    robust-RV lane is configured ``on`` (R-9: the lane replaces the trial, so the two never waive
+    the same reasons; the raw ``income.vrp_lane.mode`` decides, so a lane block that is mistyped
+    but still says ``on`` does not bring the trial back)."""
     problem = config_error()
     if problem is not None:
         if problem not in _warned:
@@ -45,7 +53,7 @@ def settings() -> PremiumTrialCfg | None:
             log.error("premium_trial settings are invalid, so the trial is off: %s", problem)
         return None
     cfg = get_premium_trial_cfg()
-    if not cfg.enabled or get_config().is_live:
+    if not cfg.enabled or get_config().is_live or vrp_lane_configured_on():
         return None
     return cfg
 

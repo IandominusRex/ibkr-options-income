@@ -97,6 +97,7 @@ from src.orchestrator.scan_progress import (
 from src.regime.actions import (
     record_cc_timing,
     record_envelope_verdicts,
+    record_lane_actions,
     record_open_iv_flags,
     record_scan_actions,
 )
@@ -2018,6 +2019,12 @@ async def _run_scan_body(
             record_envelope_verdicts(scored, verdicts, where="scan")  # record mode only (P1)
             record_open_iv_flags(scored, now=datetime.now(UTC))  # record only (R8); never raises
             verdict_map = {v.candidate_id: v for v in verdicts}
+            record_lane_actions(  # record mode only (W-16); never raises
+                scored=scored,
+                verdicts=verdict_map,
+                generator_rejects=generator_rejects,
+                net_liq=account.net_liquidation,
+            )
             gate_passed = [
                 c
                 for c in scored
@@ -2530,6 +2537,12 @@ async def _price_and_gate_ticker(ib: IB, ticker: str) -> TickerPricingResult:
             record_envelope_verdicts(scored, verdicts, where="ticker_scan")
             record_open_iv_flags(scored, now=datetime.now(UTC))  # record only (R8); never raises
             verdict_map = {v.candidate_id: v for v in verdicts}
+            record_lane_actions(  # record mode only (W-16); never raises
+                scored=scored,
+                verdicts=verdict_map,
+                generator_rejects=ticker_rejects,
+                net_liq=account.net_liquidation,
+            )
             min_score = get_config().weights.get("min_candidate_score", 0)
             passed = [
                 c

@@ -19,7 +19,7 @@ order.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, time
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -339,8 +339,12 @@ def record_scan_actions(
                     reason=f"guaranteed floor lot under {_describe(cand)}",
                     picture_version=picture_version,
                 )
-            # A premium-trial lot is small by its own rule, not because the regime trimmed it.
-            if note.pre_regime_contracts > cand.contracts and not cand.premium_trial:
+            # A premium-trial or lane lot is small by its own rule, not because the regime trimmed it.
+            if (
+                note.pre_regime_contracts > cand.contracts
+                and not cand.premium_trial
+                and cand.vrp_lane is None
+            ):
                 record_action(
                     cand=cand,
                     kind=note.ceiling_kind or "regime_budget",
@@ -534,4 +538,93 @@ def record_open_iv_flags(scored: Sequence[TradeCandidate], *, now: datetime) -> 
         return len(written)
     except Exception:
         log.warning("open-IV flags not recorded", exc_info=True)
+        return 0
+
+
+def record_lane_actions(
+    *,
+    scored: Sequence[TradeCandidate],
+    verdicts: Mapping[str, Any],
+    generator_rejects: Sequence[tuple[TradeCandidate, list[str]]],
+    net_liq: float | None = None,
+) -> int:
+    """Shadow the robust-RV lane in ``record`` mode: the lots it would have opened (R-10, W-16).
+
+    Only while ``vrp_lane.effective_mode(today)`` reads ``record``. A candidate counts when it
+    carries the lane's note, its **final** reasons are non-empty and all lane-waivable (the engine's
+    verdict reasons for a card the generator passed, the generator's own reasons for one it refused:
+    *generator_rejects*), and ``vrp_lane.qualifies`` accepts it (regime from its own sizing note,
+    leverage from the universe, *net_liq* the account's net liquidation the scan gated with; an
+    unknown *net_liq* qualifies nothing). That is exactly the lot ``on`` would have sent.
+
+    One ``sizing_actions`` row of kind ``vrp_lane_record`` per name per ET day, keyed
+    ``csp:<SYM>:vrp_lane_record:<ET day>``, ``deterministic`` the lane's contracts and ``sent`` 0 (it
+    sent nothing); at most ``max_new_per_day`` names a day, counting the rows already written, so the
+    shadow mirrors what ``on`` would have sent. The key is per name, never the candidate id, so
+    `link_order` cannot attach it to an order. Changes no verdict, size or price. Returns the rows
+    written; never raises.
+    """
+    try:
+        from src.engine import vrp_lane
+
+        today = today_et()
+        if vrp_lane.effective_mode(today) != "record":
+            return 0
+        cfg = vrp_lane.settings()
+        if cfg is None:
+            return 0
+        leveraged = set(get_config().universe.get("leveraged_etfs", []))
+        day = today.isoformat()
+        with session_scope() as s:
+            done = {
+                str(name).upper()
+                for (name,) in s.query(SizingActionRow.underlying).filter_by(
+                    kind="vrp_lane_record", action_day=today
+                )
+            }
+        pool: list[tuple[TradeCandidate, list[str]]] = []
+        for cand in scored:
+            parts = verdicts.get(cand.candidate_id)
+            if parts is not None:
+                pool.append((cand, _verdict_parts(parts)[1]))
+        pool.extend((cand, list(reasons)) for cand, reasons in generator_rejects)
+        written = 0
+        for cand, reasons in pool:
+            name = cand.underlying.upper()
+            if len(done) >= cfg.max_new_per_day:
+                break
+            if cand.vrp_lane is None or name in done:
+                continue
+            if not reasons or not set(reasons) <= vrp_lane.LANE_WAIVABLE:
+                continue
+            note = cand.sizing
+            leverage = max(
+                (note.leverage or 1) if note is not None else 1, 2 if name in leveraged else 1
+            )
+            why = vrp_lane.qualifies(
+                cand,
+                leverage=leverage,
+                regime=str(note.regime) if note is not None else None,
+                net_liq=net_liq,
+                cfg=cfg,
+            )
+            if why is not None:
+                continue
+            record_action(
+                cand=cand,
+                kind="vrp_lane_record",
+                deterministic=cand.contracts,
+                sent=0,
+                reason=(
+                    f"the robust-RV lane would have opened {cand.contracts} lot "
+                    f"(credit {cand.premium:.2f} vs lane floor {cand.vrp_lane.min_credit:.2f}; "
+                    f"stopped only by {', '.join(reasons)}); record only"
+                ),
+                key=f"csp:{cand.underlying}:vrp_lane_record:{day}",
+            )
+            done.add(name)
+            written += 1
+        return written
+    except Exception:
+        log.warning("robust-RV lane record not written", exc_info=True)
         return 0

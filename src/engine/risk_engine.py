@@ -14,6 +14,7 @@ the cumulative budgets are consumed greedily in that order.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from datetime import date
 
@@ -47,6 +48,7 @@ from src.common.schemas import (
     Verdict,
 )
 from src.engine import premium_trial as trial
+from src.engine import vrp_lane
 from src.engine.capital import (
     Budgets,
     Caps,
@@ -92,7 +94,10 @@ from src.engine.regime_limits import (
 from src.storage import escalation
 from src.storage.premium_trial import trial_book
 from src.storage.slow_breaker import csp_budget_fraction as slow_breaker_fraction
+from src.storage.vrp_lane import lane_book
 from src.strategies._evaluation import delta_margin, margin_band
+
+log = logging.getLogger(__name__)
 
 _INCOME_STRATEGIES = (Strategy.COVERED_CALL, Strategy.CASH_SECURED_PUT)
 
@@ -316,6 +321,18 @@ def validate_candidates(
     gate binds it as it binds any put. At the send-time re-gate (``sizing.for_send``) the batch is
     the queued orders themselves, which do not count against their own room; with no send context
     they do, so no trial lot is sent (fail closed).
+
+    **The robust-RV lane** (week review W-16, paper only; ``src/engine/vrp_lane.py``) is the trial's
+    second sibling. A put the generator tagged with a ``vrp_lane`` note, whose only reasons are
+    ``LANE_WAIVABLE`` ones and which ``vrp_lane.covers`` accepts (the lane is ``on``: configured on, the
+    P7 gate open, the kill clear; a name on a lane list, a one-contract unleveraged opening put inside
+    the delta cap, the regime cap, the credit, IV / RV*, IV-rank, spread and size floors, all from the
+    frozen note), is set aside from them, walks after every ordinary put and trial lot, and passes only
+    with room in the lane (``vrp_lane.has_room``: the day's lots, the lots open on the name, the open
+    collateral, the batch's own lane lots counted). Otherwise it keeps its reasons, plus
+    ``vrp_lane_limit`` when the lane's room stopped it. An unreadable lane record waives nothing; at
+    send time the queued batch does not count against itself, exactly as for the trial. In ``record``
+    (and off, shut gate, kill, live) the lane waives nothing.
     """
     if not candidates:
         return []
@@ -665,26 +682,61 @@ def validate_candidates(
     # --- The premium trial: set a covered lot's premium reasons aside. It gets them back below
     # unless it is accepted. An unreadable trial record sets nothing aside (fail closed).
     leveraged_names = set(get_config().universe.get("leveraged_etfs", []))
+
+    def _leverage(name: str) -> int:
+        return max(leverage_of(name), 2 if name in leveraged_names else 1)
+
     waived: dict[str, list[str]] = {
         cand.candidate_id: candidate_reasons[cand.candidate_id]
         for cand in candidates
         if trial.covers(
             cand,
             candidate_reasons[cand.candidate_id],
-            leverage=max(
-                leverage_of(cand.underlying), 2 if cand.underlying in leveraged_names else 1
-            ),
+            leverage=_leverage(cand.underlying),
             day=today,
         )
     }
+    for_send = sizing is not None and sizing.for_send
+    sending = {cand.candidate_id for cand in candidates} if for_send else set()
     book = None
     if waived:
-        for_send = sizing is not None and sizing.for_send
-        sending = {cand.candidate_id for cand in candidates} if for_send else set()
         book = trial_book(positions, today, sending=sending)
         if book is None:
             waived = {}
     for candidate_id in waived:
+        candidate_reasons[candidate_id] = []
+
+    # --- The robust-RV lane: the same, for a lane-tagged put, only while the lane is ``on``. The
+    # mode (the P7 gate and the kill record behind it) is read once for the whole pass, and only
+    # when a candidate carries a lane note. An unreadable lane record sets nothing aside.
+    lane_waived: dict[str, list[str]] = {}
+    lane_book_now = None
+    if any(cand.vrp_lane is not None for cand in candidates):
+        try:
+            lane_mode = vrp_lane.effective_mode(today)
+        except Exception:
+            log.warning("vrp lane: mode unreadable — waiving nothing this pass", exc_info=True)
+            lane_mode = "off"
+        if lane_mode == "on":
+            lane_waived = {
+                cand.candidate_id: candidate_reasons[cand.candidate_id]
+                for cand in candidates
+                if cand.candidate_id not in waived
+                and vrp_lane.covers(
+                    cand,
+                    candidate_reasons[cand.candidate_id],
+                    leverage=_leverage(cand.underlying),
+                    regime=str(cand.sizing.regime) if cand.sizing is not None else None,
+                    net_liq=net_liq,
+                    day=today,
+                    mode=lane_mode,
+                )
+            }
+    if lane_waived:
+        lane_book_now = lane_book(positions, today, sending=sending)
+        if lane_book_now is None:
+            lane_waived = {}
+    for candidate_id in lane_waived:
         candidate_reasons[candidate_id] = []
 
     # --- Select the one representative per (underlying, strategy) allowed to spend the
@@ -709,17 +761,24 @@ def validate_candidates(
         if not candidate_reasons[cand.candidate_id]
         and cand.strategy not in (Strategy.COVERED_CALL, Strategy.ROLL)
     }
-    # A trial lot never displaces an ordinary put on the same name.
-    ordinary_ids = survivor_ids - waived.keys()
+    # A trial lot never displaces an ordinary put on the same name, and a lane lot displaces neither.
+    ordinary_ids = survivor_ids - waived.keys() - lane_waived.keys()
     taken = {(c.underlying, c.strategy) for c in candidates if c.candidate_id in ordinary_ids}
     trial_ids = {
         c.candidate_id
         for c in candidates
         if c.candidate_id in waived and (c.underlying, c.strategy) not in taken
     }
+    taken |= {(c.underlying, c.strategy) for c in candidates if c.candidate_id in trial_ids}
+    lane_ids = {
+        c.candidate_id
+        for c in candidates
+        if c.candidate_id in lane_waived and (c.underlying, c.strategy) not in taken
+    }
     representative_ids = (
         _select_budget_representatives(candidates, ordinary_ids)
         | _select_budget_representatives(candidates, trial_ids)
+        | _select_budget_representatives(candidates, lane_ids)
         if dedupe_same_symbol
         else survivor_ids
     )
@@ -749,6 +808,9 @@ def validate_candidates(
 
     trial_lots = 0  # trial lots accepted earlier in this batch, and their collateral
     trial_usd = 0.0
+    lane_lots = 0  # lane lots accepted earlier in this batch, their collateral and names
+    lane_usd = 0.0
+    lane_names: dict[str, int] = {}
 
     # Score order, with every trial lot after the last ordinary put (the sort is stable). Among the
     # trial lots only (R6) the order is their score less a penalty per point of spread over 2%, so
@@ -757,10 +819,12 @@ def validate_candidates(
     trial_cfg = trial.settings() if waived else None
     rank_penalty = trial_cfg.rank_spread_penalty if trial_cfg is not None else 0.0
 
-    def _walk_key(c: TradeCandidate) -> tuple[bool, float]:
+    def _walk_key(c: TradeCandidate) -> tuple[int, float]:
+        if c.candidate_id in lane_waived:
+            return (2, -c.blended_score)  # after every ordinary put and trial lot, best score first
         if c.candidate_id not in waived:
-            return (False, 0.0)
-        return (True, -trial.rank_score(c, rank_penalty) if rank_penalty > 0 else 0.0)
+            return (0, 0.0)
+        return (1, -trial.rank_score(c, rank_penalty) if rank_penalty > 0 else 0.0)
 
     for cand in sorted(candidates, key=_walk_key):
         if cand.candidate_id not in representative_ids:
@@ -839,8 +903,12 @@ def validate_candidates(
                 >= limit
             ):
                 reasons.append("regime_daily_limit")
-            # A premium-trial lot is not what the guaranteed floor is for: it takes none.
-            if reasons == ["regime_budget"] and cand.candidate_id not in waived:
+            # A premium-trial or lane lot is not what the guaranteed floor is for: it takes none.
+            if (
+                reasons == ["regime_budget"]
+                and cand.candidate_id not in waived
+                and cand.candidate_id not in lane_waived
+            ):
                 batch_floor: dict[str, int] = {
                     idx: _others(accepted_floor, idx, cand.underlying) for idx in ("SPY", "QQQ")
                 }
@@ -882,6 +950,21 @@ def validate_candidates(
                 trial_usd += cand.collateral
             else:
                 reasons = [trial.REASON_LIMIT]
+        if cand.candidate_id in lane_waived and not reasons:
+            assert lane_book_now is not None
+            name = cand.underlying.upper()
+            if vrp_lane.has_room(
+                used_today=lane_book_now.used_today + lane_lots,
+                open_usd=lane_book_now.open_usd + lane_usd,
+                open_on_name=lane_book_now.open_by_name.get(name, 0) + lane_names.get(name, 0),
+                new_usd=cand.collateral,
+                net_liq=net_liq,
+            ):
+                lane_lots += 1
+                lane_usd += cand.collateral
+                lane_names[name] = lane_names.get(name, 0) + 1
+            else:
+                reasons = [vrp_lane.REASON_LIMIT]
         candidate_reasons[cand.candidate_id] = reasons
 
         # Consume budget only for accepted candidates so later representatives see reduced
@@ -939,8 +1022,8 @@ def validate_candidates(
                     if sizing.for_send and tag == "name":
                         accepted_signal_lot.add(cand.underlying)
 
-    # A trial lot that did not get through keeps what the premium tests said about it.
-    for candidate_id, premium_reasons in waived.items():
+    # A trial or lane lot that did not get through keeps what the premium tests said about it.
+    for candidate_id, premium_reasons in {**waived, **lane_waived}.items():
         if candidate_reasons[candidate_id]:
             candidate_reasons[candidate_id] = list(
                 dict.fromkeys(premium_reasons + candidate_reasons[candidate_id])
