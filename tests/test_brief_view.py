@@ -471,3 +471,41 @@ def test_day_states_gives_each_days_state_and_cause(mmdb: Path) -> None:
         (D2, "plan", None),
         (D3, "missing", "budget"),
     ]
+
+
+def test_latest_run_is_the_newest_run_of_the_kind_with_its_times(mmdb: Path) -> None:
+    assert brief_view.latest_run(D2, "brief") is None
+    first = datetime(2026, 12, 1, 22, 30)
+    second = datetime(2026, 12, 1, 23, 10)
+    _add(store.MmRunRow(kind="brief", day=D2, status="missing", cause="error", started_at=first))
+    _add(
+        store.MmRunRow(
+            kind="brief",
+            day=D2,
+            status="missing",
+            cause="usage_limit",
+            started_at=second,
+            finished_at=second.replace(minute=15),
+        )
+    )
+    _add(store.MmRunRow(kind="amend", day=D2, status="ok", started_at=second.replace(hour=23)))
+    _add(store.MmRunRow(kind="brief", day=D3, status="ok", started_at=second))
+    run = brief_view.latest_run(D2, "brief")
+    assert run == brief_view.RunView(
+        "brief",
+        D2,
+        "missing",
+        "usage_limit",
+        started_at=second.replace(tzinfo=UTC),
+        finished_at=second.replace(minute=15, tzinfo=UTC),
+    )
+    _add(store.MmRunRow(kind="brief", day=D2, status="running", started_at=second.replace(hour=23)))
+    running = brief_view.latest_run(D2, "brief")
+    assert running is not None and running.status == "running" and running.finished_at is None
+
+
+def test_latest_run_reads_none_when_the_store_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(brief_view, "_path", lambda: tmp_path / "absent.db")
+    assert brief_view.latest_run(D2, "brief") is None

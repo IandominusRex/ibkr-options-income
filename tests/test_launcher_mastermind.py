@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -422,3 +422,142 @@ def test_the_state_file_keeps_the_spent_retry_and_an_old_file_loads(state_file) 
     assert start._read_mastermind_state() == {"brief": MON, "check": FRI, "brief_retry": MON}
     state_file.write_text(json.dumps({"brief": "2026-12-07", "check": "2026-12-04"}))
     assert start._read_mastermind_state() == {"brief": MON, "check": FRI}
+
+
+# --------------------------------------------------------------------------- #
+# R-16 (week review Task 19): a brief that hit the usage limit is run again every 30 minutes
+# until 08:30 ET on its plan day, apart from R-12's one retry.
+# --------------------------------------------------------------------------- #
+
+
+def _run_view(status="missing", cause="usage_limit", *, finished: datetime | None = None):
+    from src.common.brief_view import RunView
+
+    return RunView(
+        "brief",
+        MON,
+        status,
+        cause,
+        started_at=(finished or _at(FRI, 17, 30)).astimezone(UTC),
+        finished_at=finished.astimezone(UTC) if finished else None,
+    )
+
+
+def _epoch(d: datetime) -> float:
+    return d.timestamp()
+
+
+def test_a_usage_limit_brief_is_retried_every_30_minutes(monkeypatch) -> None:
+    ended = _at(FRI, 17, 36)
+    runs = {"last": _run_view(finished=ended)}
+    monkeypatch.setattr(start, "_latest_brief_run", lambda plan_day: runs["last"])
+    monkeypatch.setattr(start, "_brief_status", lambda plan_day: "missing")
+    spawn = _Spawner()
+    state = {"brief": FRI, "check": FRI, "brief_retry": FRI}  # R-12's retry is spent
+
+    # 29 minutes after the run ended: too soon. 30: due.
+    out = _tick(None, None, dict(state), None, _at(FRI, 18, 5), _epoch(_at(FRI, 18, 5)), spawn)
+    assert spawn.kinds == [] and out[0] is None
+    when = _at(FRI, 18, 6)
+    proc, started, st, _ = _tick(None, None, dict(state), None, when, _epoch(when), spawn)
+    assert spawn.kinds == ["brief"] and proc is spawn.started[0]
+    assert st["brief_usage_retry"] == _epoch(when) and st["brief"] == FRI
+    assert start._read_mastermind_state()["brief_usage_retry"] == _epoch(when)  # persisted
+
+    # It hit the limit again at 18:10: nothing for 30 minutes after the retry, then another.
+    proc.running = False
+    runs["last"] = _run_view(finished=_at(FRI, 18, 10))
+    again = _at(FRI, 18, 35)
+    out = _tick(proc, started, st, None, again, _epoch(again), spawn)
+    assert spawn.kinds == ["brief"] and out[0] is None
+    later = _at(FRI, 18, 41)
+    proc, started, st, _ = _tick(None, None, st, None, later, _epoch(later), spawn)
+    assert spawn.kinds == ["brief", "brief"] and st["brief_usage_retry"] == _epoch(later)
+
+    # A restart reads the stamp back: no early retry.
+    restored = start._read_mastermind_state()
+    soon = _at(FRI, 18, 50)
+    _tick(None, None, restored, None, soon, _epoch(soon), spawn)
+    assert spawn.kinds == ["brief", "brief"]
+
+
+def test_usage_retries_stop_at_the_cutoff(monkeypatch) -> None:
+    mcfg = MastermindCfg(enabled=True)
+    last = _run_view(finished=_at(MON, 7, 0))
+    before = _at(MON, 8, 29)
+    assert start._usage_retry_due(before, MON, last, None, _epoch(before), mcfg) is True
+    for at in (_at(MON, 8, 30), _at(MON, 8, 31), _at(MON, 9, 0)):
+        assert start._usage_retry_due(at, MON, last, None, _epoch(at), mcfg) is False
+    # The cutoff is a config key, validated like the other times.
+    late = MastermindCfg(enabled=True, usage_retry_until_et="08:40")
+    at = _at(MON, 8, 35)
+    assert start._usage_retry_due(at, MON, last, None, _epoch(at), late) is True
+    with pytest.raises(ValueError):
+        MastermindCfg(usage_retry_until_et="8:30")
+    with pytest.raises(ValueError):
+        MastermindCfg(usage_retry_minutes=9)
+
+    # Through the tick: past the cutoff nothing is spawned, on the plan day.
+    monkeypatch.setattr(start, "_latest_brief_run", lambda plan_day: last)
+    spawn = _Spawner()
+    when = _at(MON, 8, 31)
+    _tick(None, None, {"brief": FRI, "check": FRI}, None, when, _epoch(when), spawn)
+    assert spawn.kinds == []
+
+
+def test_no_retry_after_an_ok_brief(monkeypatch) -> None:
+    mcfg = MastermindCfg(enabled=True)
+    now = _at(FRI, 20, 0)
+    for status, cause in (("ok", None), ("running", None)):
+        last = _run_view(status, cause, finished=_at(FRI, 17, 36))
+        assert start._usage_retry_due(now, MON, last, None, _epoch(now), mcfg) is False, status
+    assert start._usage_retry_due(now, MON, None, None, _epoch(now), mcfg) is False
+
+    # An ok run anywhere in the day wins over a newer usage_limit row, through the wrapper.
+    from src.common import brief_view
+
+    monkeypatch.setattr(brief_view, "run_status", lambda day, kind: "ok")
+    monkeypatch.setattr(
+        brief_view, "latest_run", lambda day, kind: _run_view(finished=_at(FRI, 17, 36))
+    )
+    assert start._latest_brief_run(MON) is None
+    spawn = _Spawner()
+    _tick(None, None, {"brief": FRI, "check": FRI}, None, now, _epoch(now), spawn)
+    assert spawn.kinds == []
+
+
+def test_another_missing_cause_gets_only_the_r12_retry(monkeypatch) -> None:
+    mcfg = MastermindCfg(enabled=True)
+    now = _at(FRI, 20, 0)
+    for cause in ("error", "timeout", "killed", "facts_timeout", "budget", None):
+        last = _run_view(cause=cause, finished=_at(FRI, 17, 36))
+        assert start._usage_retry_due(now, MON, last, None, _epoch(now), mcfg) is False, cause
+
+    # Through the ticks: R-12 runs the one retry; a second `error` is not retried.
+    monkeypatch.setattr(start, "_brief_status", lambda plan_day: "missing")
+    monkeypatch.setattr(
+        start,
+        "_latest_brief_run",
+        lambda plan_day: _run_view(cause="error", finished=_at(FRI, 17, 36)),
+    )
+    spawn = _Spawner()
+    proc, started, state, poll = _tick(
+        None, None, {"check": FRI}, None, _at(FRI, 17, 30), _epoch(_at(FRI, 17, 30)), spawn
+    )
+    proc.running = False
+    proc, started, state, poll = _tick(
+        proc, started, state, poll, _at(FRI, 17, 36), _epoch(_at(FRI, 17, 36)), spawn
+    )
+    assert spawn.kinds == ["brief", "brief"] and state["brief_retry"] == FRI
+    proc.running = False
+    for hour in (19, 22):
+        at = _at(FRI, hour, 0)
+        proc, started, state, poll = _tick(proc, started, state, poll, at, _epoch(at), spawn)
+    assert spawn.kinds == ["brief", "brief"] and "brief_usage_retry" not in state
+
+
+def test_the_state_file_round_trips_the_usage_retry_stamp(state_file) -> None:
+    start._write_mastermind_state({"brief": FRI, "brief_usage_retry": 1_800_000_000.5})
+    assert start._read_mastermind_state() == {"brief": FRI, "brief_usage_retry": 1_800_000_000.5}
+    state_file.write_text(json.dumps({"brief": "2026-12-04", "brief_usage_retry": "soon"}))
+    assert start._read_mastermind_state() == {"brief": FRI}

@@ -71,6 +71,7 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -581,32 +582,45 @@ def _start_eod() -> subprocess.Popen:
 
 # --- Mastermind scheduling ------------------------------------------------
 
+# The scheduler state: the ET day each slot was spawned (``brief``, ``check``, ``brief_retry``)
+# and ``brief_usage_retry``, an epoch second (a float).
+MastermindState = dict[str, Any]
 
-def _read_mastermind_state() -> dict[str, date]:
-    """The ET day each daily slot (``brief``, ``check``) was last spawned, and ``brief_retry``,
-    the brief slot whose one retry is spent (R-12). Tolerant of a missing or damaged file, and of
-    one written before ``brief_retry`` existed."""
+
+def _read_mastermind_state() -> MastermindState:
+    """The ET day each daily slot (``brief``, ``check``) was last spawned, ``brief_retry``, the
+    brief slot whose one retry is spent (R-12), and ``brief_usage_retry``, the epoch second of the
+    last usage-limit retry (R-16). Tolerant of a missing or damaged file, and of one written
+    before either retry key existed."""
     try:
         raw = json.loads(MASTERMIND_STATE_FILE.read_text())
     except (OSError, ValueError):
         return {}
-    out: dict[str, date] = {}
+    out: MastermindState = {}
     for kind in ("brief", "check", "brief_retry"):
         try:
             out[kind] = date.fromisoformat(raw[kind])
         except (KeyError, TypeError, ValueError):
             continue
+    try:
+        stamp = raw["brief_usage_retry"]
+        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool):
+            out["brief_usage_retry"] = float(stamp)
+    except (KeyError, TypeError):
+        pass
     return out
 
 
-def _write_mastermind_state(state: dict[str, date]) -> None:
+def _write_mastermind_state(state: MastermindState) -> None:
     MASTERMIND_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    MASTERMIND_STATE_FILE.write_text(json.dumps({k: d.isoformat() for k, d in state.items()}))
+    MASTERMIND_STATE_FILE.write_text(
+        json.dumps({k: v.isoformat() if isinstance(v, date) else v for k, v in state.items()})
+    )
 
 
 def _mastermind_due(
     now_et: datetime,
-    state: dict[str, date],
+    state: MastermindState,
     last_amend_poll: float | None,
     now: float,
     mcfg,
@@ -702,7 +716,7 @@ def _brief_status(plan_day: date) -> str | None:
         return None
 
 
-def _brief_retry_due(now_et: datetime, state: dict[str, date], killed: bool, mcfg) -> bool:
+def _brief_retry_due(now_et: datetime, state: MastermindState, killed: bool, mcfg) -> bool:
     """Pure-ish decision (R-12, 2026-12-16): run the brief once more the same plan day.
 
     True iff the brief slot was used (``state["brief"]`` is the ET day it was spawned), that
@@ -724,17 +738,62 @@ def _brief_retry_due(now_et: datetime, state: dict[str, date], killed: bool, mcf
     return killed or _brief_status(plan_day) == "missing"
 
 
+def _latest_brief_run(plan_day: date):
+    """The newest brief run for *plan_day* (``brief_view.latest_run``), or None when there is none,
+    when any run of the day ended ``ok`` (no retry once a brief is ``ok``) or when the store cannot
+    be read. Lazy, like ``_brief_status``."""
+    try:
+        from src.common import brief_view
+
+        if brief_view.run_status(plan_day, "brief") == "ok":
+            return None
+        return brief_view.latest_run(plan_day, "brief")
+    except Exception:
+        log.warning("%s: could not read the brief's run record", MASTERMIND_LABEL, exc_info=True)
+        return None
+
+
+def _usage_retry_due(
+    now_et: datetime,
+    plan_day: date,
+    last,
+    last_retry_at: float | None,
+    now: float,
+    mcfg,
+) -> bool:
+    """Pure decision (R-16, week review 2026-12-23): run a usage-limited brief again.
+
+    True iff *last* (the plan day's newest brief run, a ``brief_view.RunView``) ended ``missing``
+    with cause ``usage_limit``, *now_et* (aware, ET) is before ``usage_retry_until_et`` on
+    *plan_day*, and at least ``usage_retry_minutes`` have passed since the later of the last usage
+    retry (*last_retry_at*, epoch seconds) and that run's end, so the first retry waits the same
+    interval as the rest. An ``ok`` run, any other missing cause (R-12's one retry covers those),
+    a run still ``running`` and no run all read as no retry.
+    """
+    if last is None or last.status != "missing" or last.cause != "usage_limit":
+        return False
+    hh, mm = (int(p) for p in mcfg.usage_retry_until_et.split(":"))
+    if now_et >= datetime(
+        plan_day.year, plan_day.month, plan_day.day, hh, mm, tzinfo=now_et.tzinfo
+    ):
+        return False
+    marks = [last_retry_at] if last_retry_at is not None else []
+    if last.finished_at is not None:
+        marks.append(last.finished_at.timestamp())
+    return not marks or now - max(marks) >= mcfg.usage_retry_minutes * 60
+
+
 def _mastermind_tick(
     proc: subprocess.Popen | None,
     start_time: float | None,
-    state: dict[str, date],
+    state: MastermindState,
     last_poll: float | None,
     *,
     now_et: datetime,
     now: float,
     mcfg,
     start_fn=None,
-) -> tuple[subprocess.Popen | None, float | None, dict[str, date], float | None]:
+) -> tuple[subprocess.Popen | None, float | None, MastermindState, float | None]:
     """One scheduler-loop pass for the Mastermind: supervise a running run, then spawn at most
     one that is due. A brief or check slot is marked used when it is spawned, so neither a kill
     nor a restart fires it twice that day.
@@ -744,6 +803,12 @@ def _mastermind_tick(
     is still ahead (``_brief_retry_due``): a night's kill of the host's sleep used to leave the
     next session with no plan. The spent retry is kept in the state file (``brief_retry``), so a
     second failure, or a launcher restart, never runs it a third time.
+
+    **The usage-limit retry (R-16, 2026-12-23).** A brief whose newest run ended ``missing`` with
+    cause ``usage_limit`` is spawned again every ``usage_retry_minutes`` until
+    ``usage_retry_until_et`` on its plan day (``_usage_retry_due``), apart from R-12's one retry
+    and with no cap on the count. The time of the last one is ``brief_usage_retry`` in the state
+    (and the state file), so a restart does not retry early; an ``ok`` brief is never retried.
     """
     if start_fn is None:
         start_fn = _start_mastermind
@@ -757,17 +822,32 @@ def _mastermind_tick(
     retry = False
     if kind is None and mcfg.enabled and ended and _brief_retry_due(now_et, state, killed, mcfg):
         kind, retry = "brief", True
+    usage = False
+    if kind is None and mcfg.enabled and state.get("brief") is not None:
+        from src.common.market_hours import next_session
+
+        plan_day = next_session(state["brief"])
+        if _usage_retry_due(
+            now_et,
+            plan_day,
+            _latest_brief_run(plan_day),
+            state.get("brief_usage_retry"),
+            now,
+            mcfg,
+        ):
+            kind, usage = "brief", True
     if kind is None:
         return None, None, state, last_poll
     proc = start_fn(kind)
     if kind == "amend":
         last_poll = now
     else:
-        state = (
-            {**state, kind: now_et.date()}
-            if not retry
-            else {**state, "brief_retry": state["brief"]}
-        )
+        if usage:
+            state = {**state, "brief_usage_retry": now}
+        elif retry:
+            state = {**state, "brief_retry": state["brief"]}
+        else:
+            state = {**state, kind: now_et.date()}
         try:
             _write_mastermind_state(state)
         except OSError:
@@ -919,7 +999,7 @@ def main() -> None:
     mm_proc: subprocess.Popen | None = None
     mm_start: float | None = None
     mm_poll: float | None = None
-    mm_state: dict[str, date] = {}
+    mm_state: MastermindState = {}
     mcfg = None
     if not args.no_mastermind:
         from src.common.config import get_config

@@ -3536,6 +3536,10 @@ class MastermindCfg(BaseModel):
     # missing with cause facts_timeout instead of hanging until the launcher kills it (MM-3).
     fact_build_timeout_seconds: int = Field(default=180, ge=30, le=900)
     brief_retries: int = Field(default=1, ge=0, le=1)  # §9.4: brief 1 + 1 retry
+    # A brief that ended missing with cause usage_limit is run again every usage_retry_minutes
+    # until usage_retry_until_et on its plan day (week review R-16); apart from R-12's one retry.
+    usage_retry_minutes: int = Field(default=30, ge=10, le=120)
+    usage_retry_until_et: str = "08:30"
     amendments_per_day: int = Field(default=3, ge=0, le=3)  # §9.4: all amendments, a day
     intraday_amendments_per_day: int = Field(default=2, ge=0, le=2)  # §9.1: <= 2 on a trigger
     pause_minutes: int = Field(default=20, ge=0, le=20)  # §9.1: only once the plan input applies
@@ -3550,7 +3554,12 @@ class MastermindCfg(BaseModel):
     workdir: str = "~/.cache/ibkr-mastermind"
 
     @field_validator(
-        "brief_time", "check_time", "amend_deadline", "intraday_from", "intraday_until"
+        "brief_time",
+        "check_time",
+        "amend_deadline",
+        "intraday_from",
+        "intraday_until",
+        "usage_retry_until_et",
     )
     @classmethod
     def _times(cls, v: str) -> str:

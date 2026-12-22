@@ -640,6 +640,8 @@ mastermind:
   run_timeout_minutes: 20          # the launcher kills a run past this
   fact_build_timeout_seconds: 180  # the fact build must finish in this, or the run is missing (facts_timeout)
   brief_retries: 1                 # §9.4: brief 1 + 1 retry
+  usage_retry_minutes: 30          # a brief that hit the usage limit is run again this often (10 to 120) ...
+  usage_retry_until_et: "08:30"    # ... until this ET time on its plan day
   amendments_per_day: 3            # §9.4: all amendments, a day
   intraday_amendments_per_day: 2   # §9.1: <= 2 on a trigger
   pause_minutes: 20                # §9.1: only once the plan input applies

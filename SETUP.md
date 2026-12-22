@@ -3035,6 +3035,7 @@ After the 20 minutes the lot is judged as before, the unamended cap included (in
 | `timeout_seconds` / `run_timeout_minutes` | `420` / `20` | One call's timeout; the launcher kills a run past the second |
 | `fact_build_timeout_seconds` | `180` | How long the run may spend gathering the facts the call is shown (30 to 900). Past it the run is recorded `missing` with cause `facts_timeout` and nothing is sent, so a stuck read ends in minutes with a line in the log and not in the launcher's 20-minute kill |
 | `brief_retries` / `amendments_per_day` / `intraday_amendments_per_day` | `1` / `3` / `2` | The call budget per plan day. A retry spends the budget; past it a run records `missing` (`budget`) and calls nothing |
+| `usage_retry_minutes` / `usage_retry_until_et` | `30` / `08:30` | When Claude's usage limit stops the brief, the launcher tries it again every `usage_retry_minutes` (10 to 120) until `usage_retry_until_et` (ET, `HH:MM`) on the day the plan is for, so the limit's reset still leaves a plan before the open. Nothing is retried once a brief succeeds, and a brief that failed for any other reason gets only the one retry below |
 | `pause_minutes` | `20` | The pause above (0 to 20) |
 | `holdout_pct` | `25` | The share of scans whose reviewer is shown no plan |
 | `max_new_lots` | `20` | The clamp on a `hold` item's number of new lots |
@@ -3051,7 +3052,7 @@ On a trading day the launcher spawns `python -m scripts.run_mastermind --kind br
 spawned once a day (`data/mastermind_scheduler_state.json`, git-ignored): a restart does not fire it twice, and one missed
 while the launcher was down runs when it starts (a check caught up after 09:20 records `late` and calls nothing). **A brief that
 was killed (past `run_timeout_minutes`, for instance after the Mac slept) or that ended `missing` is run once more** the same plan
-day, while the plan day's `check_time` is still ahead; a second failure is not retried (`brief_retry` in the same state file). A run the
+day, while the plan day's `check_time` is still ahead; a second failure is not retried (`brief_retry` in the same state file). **A brief that stopped on Claude's usage limit** (its run is `missing` with cause `usage_limit`) is run again every `usage_retry_minutes` until `usage_retry_until_et` on the plan day, apart from that one retry; the time of the last such retry is `brief_usage_retry` in the state file, so a restart does not retry early. A run the
 launcher killed is closed `missing` with cause `killed` by the next run, so `mm_runs` no longer shows it `running` for ever. Every run writes one log line for each phase it reaches (`start`, `facts built`, `prompt sent`, `reply`, `validated`, `stored`, `end`), each with the run id and its kind, so a run that hangs shows where it stopped. Tail the
 runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scripts.run_mastermind` by hand against the live
 `data/mastermind.db`: the launcher owns its schedule.

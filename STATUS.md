@@ -885,6 +885,12 @@ one change.
   cause `facts_timeout` and call nothing. Every phase writes one INFO line with the run id and kind through `governor.phase` (`start` and `end (<status>[, <cause>])`
   in `open_run` / `close_run`, so the budget, oversize and error paths log too; `facts built`, `prompt sent`, `reply`, `validated`, `stored` in the call path). The process's root
   logger already reads `logging.level` (INFO), so the lines reach `logs/mastermind.log` unchanged; `scripts/run_mastermind.py` needed no edit. Changes no window key.
+- **Usage-limit recovery (Task 19, R-16).** `MastermindCfg.usage_retry_minutes` (30, `10..120`) and `usage_retry_until_et` (`"08:30"`, validated `HH:MM` like
+  the other times). `brief_view.latest_run(day, kind)` returns the newest run (`RunView` gains optional `started_at` / `finished_at`, filled only by it; unreadable
+  reads None). `scripts/start.py::_usage_retry_due` (pure) is true when the plan day's newest brief run ended `missing` with cause `usage_limit`, now is before the
+  cutoff on the plan day, and `usage_retry_minutes` have passed since the later of the last usage retry and that run's end; `_mastermind_tick` checks it after
+  R-12's retry and records `brief_usage_retry` (epoch seconds) in memory and in `data/mastermind_scheduler_state.json`. No retry once any brief run is `ok`;
+  another missing cause keeps only R-12's one retry. The launcher state is now `dict[str, Any]` (dates and one float). Changes no window key.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

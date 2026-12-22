@@ -141,6 +141,8 @@ class RunView:
     day: date
     status: str  # ok | missing | running
     cause: str | None
+    started_at: datetime | None = None  # aware UTC; only ``latest_run`` fills the times
+    finished_at: datetime | None = None
 
 
 # The brief's positional fact ids and menu refs, which mean nothing outside the call that wrote them.
@@ -674,6 +676,32 @@ def run_status(day: date, kind: str) -> str | None:
         return None
     statuses = [str(r[0]) for r in rows]
     return "ok" if "ok" in statuses else statuses[0]
+
+
+def latest_run(day: date, kind: str) -> RunView | None:
+    """The newest run of *kind* for plan day *day* (by start, then id), with its times; None when
+    there is none, no store, or it cannot be read. The launcher's usage-limit retry reads it
+    (week review R-16)."""
+    try:
+        rows = _rows(
+            "SELECT kind, day, status, cause, started_at, finished_at FROM mm_runs "
+            "WHERE kind = ? AND day = ? ORDER BY started_at DESC, id DESC LIMIT 1",
+            (kind, day.isoformat()),
+        )
+        if not rows:
+            return None
+        k, d, status, cause, started, finished = rows[0]
+        return RunView(
+            str(k),
+            _day(d),
+            str(status),
+            str(cause) if cause else None,
+            _utc(started),
+            _utc(finished) if finished else None,
+        )
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return None
 
 
 def runs(since: date) -> list[RunView]:

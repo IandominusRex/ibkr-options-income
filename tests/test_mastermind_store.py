@@ -90,6 +90,12 @@ def test_the_shipped_config_is_off_and_outside_the_repo() -> None:
     with pytest.raises(ValidationError):
         MastermindCfg(brief_time="5:30")
     assert cfg.fact_build_timeout_seconds == 180
+    assert (cfg.usage_retry_minutes, cfg.usage_retry_until_et) == (30, "08:30")
+    for bad_minutes in (9, 121):
+        with pytest.raises(ValidationError):
+            MastermindCfg(usage_retry_minutes=bad_minutes)
+    with pytest.raises(ValidationError):
+        MastermindCfg(usage_retry_until_et="8:30")
     for bad in (29, 901):
         with pytest.raises(ValidationError):
             MastermindCfg(fact_build_timeout_seconds=bad)
