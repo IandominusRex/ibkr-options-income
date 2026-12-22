@@ -42,6 +42,7 @@ a stopped stack still gets alerted on (final review I3).
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import plistlib
 import re
@@ -53,7 +54,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from src.common.config import GatewayRecoveryCfg
     from src.ops.gateway_control import GatewayRestarter
+
+log = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LAUNCH_AGENTS_DIR = Path.home() / "Library" / "LaunchAgents"
@@ -239,11 +243,53 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     return 0
 
 
+def _fallback_recovery_cfg() -> GatewayRecoveryCfg:
+    """``settings.yaml -> gateway_recovery`` alone (any problem: the shipped defaults)."""
+    from src.common.config import GatewayRecoveryCfg, _load_yaml
+
+    try:
+        return GatewayRecoveryCfg(**(_load_yaml("settings.yaml").get("gateway_recovery") or {}))
+    except Exception:
+        return GatewayRecoveryCfg()
+
+
+def _fallback_port() -> int:
+    """The API port from ``settings.yaml -> ibkr`` alone, live or paper by ``LIVE_TRADING``.
+
+    ``LIVE_TRADING`` comes from the environment / ``.env`` through ``Secrets``. Any problem
+    reading either: the paper port (the safe default).
+    """
+    from src.common.config import IBKRCfg, Secrets, _load_yaml
+
+    try:
+        ibkr = IBKRCfg(**(_load_yaml("settings.yaml").get("ibkr") or {}))
+    except Exception:
+        ibkr = IBKRCfg()
+    try:
+        live = bool(Secrets().live_trading)
+    except Exception:
+        live = False
+    return ibkr.live_port if live else ibkr.paper_port
+
+
 def _gateway_restarter() -> GatewayRestarter:
+    """The gateway restarter, built even when the full config does not load (O-7).
+
+    ``stop`` must work on a broken ``config/*.yaml`` (a bad ``spreads.yaml`` once made it
+    raise, so ``./ibkr restart`` never reached ``start``): on any ``get_config()`` failure it
+    logs one warning line and builds the restarter from the two settings blocks it needs.
+    """
     from src.common.config import get_config
     from src.ops.gateway_control import GatewayRestarter
 
-    cfg = get_config()
+    try:
+        cfg = get_config()
+    except Exception as exc:
+        log.warning(
+            "full config does not load (%s); using settings.yaml gateway_recovery/ibkr alone",
+            _one_line(exc),
+        )
+        return GatewayRestarter(_fallback_recovery_cfg(), port=_fallback_port())
     return GatewayRestarter(cfg.gateway_recovery, port=cfg.ibkr_port)
 
 

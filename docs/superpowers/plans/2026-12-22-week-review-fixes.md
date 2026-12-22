@@ -271,7 +271,7 @@ log and in the refinement log (Task 24).
 | Rulings R-1..R-26 | accepted (defaults) | - | - | 2026-12-22 | operator go-ahead 2026-12-22; defaults as written |
 | A0 baseline | done | 3ab7ae29 | 8243 passed, 1 skipped (650 s); G5: `111cb790b122 501728c4184c 9d76e1d011b1 b184f937c2f4` | 2026-12-22 | worktree `.claude/worktrees/week-review-a`, branch `fix/week-review-a`; spec and plan added as the first commit |
 | 1 restart validates first | done | see git log | `tests/test_launchd.py` 44 passed (8 new: 3 `check_config`, 2 text-inspection, 3 stub-`ibkr` behavioural) | 2026-12-22 | R-1/R-2 accepted. `check-config` also tries `src.engine.vrp_lane.config_error()` (skipped while the module is missing); a checker that crashes warns `could not check`. Extra stub-interpreter tests run a copy of `ibkr` against a fake `.venv/bin/python` |
-| 2 stop needs no config | not started | - | - | - | - |
+| 2 stop needs no config | done | see git log | `tests/test_launchd.py` 46 passed (2 new); with `test_gateway_control.py` and `test_start_scheduler.py` 90 passed | 2026-12-22 | `_fallback_port` reads `LIVE_TRADING` through `Secrets()` (env / `.env`); the single warning goes through a module logger. Test fakes `GatewayRestarter` and runs the real `_stop_loaded_gateway` path |
 | 3 CSP and trial spread caps (R1a, R1b) | not started | - | - | - | - |
 | 4 delta-edge margin (R2) | not started | - | - | - | - |
 | 5 send-time spread and IBKR delta (R1c, R3) | not started | - | - | - | - |
@@ -365,13 +365,13 @@ log and in the refinement log (Task 24).
   environment / `.env` (`live_port` if true, else `paper_port`; any error: `IBKRCfg()`'s paper port). Use
   `src.common.config._load_yaml("settings.yaml")` inside a try.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_stop_needs_no_valid_config`: patch `get_config` to raise; patch the launchctl helpers (`_stack_labels`, `_is_loaded`, `_bootout`) as the existing gateway-stop tests do, with `LABEL_GATEWAY` loaded and a fake restarter class capturing its args → `main(["stop"]) == 0` and the restarter was built with a `GatewayRecoveryCfg`.
   - `test_the_fallback_reads_the_paper_port_when_settings_is_unreadable`: `_load_yaml` raises → `_fallback_port() == IBKRCfg().paper_port`.
-- [ ] **Step 2: Run** them. Expected: FAIL (`stop` raises from `get_config`).
-- [ ] **Step 3: Implement** as in Interfaces.
-- [ ] **Step 4: Run** `tests/test_launchd.py`. Expected: all pass. Section A exit: G1-G5.
-- [ ] **Step 5: Commit** `fix(ops): stop builds the gateway restarter without the full config (O-7)`.
+- [x] **Step 2: Run** them. Expected: FAIL (`stop` raises from `get_config`).
+- [x] **Step 3: Implement** as in Interfaces.
+- [x] **Step 4: Run** `tests/test_launchd.py`. Expected: all pass. Section A exit: G1-G5.
+- [x] **Step 5: Commit** `fix(ops): stop builds the gateway restarter without the full config (O-7)`.
 
 ---
 

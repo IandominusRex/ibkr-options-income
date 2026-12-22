@@ -587,3 +587,51 @@ def test_restart_script_runs_check_stop_start_in_order(tmp_path):
     r, calls = _run_restart(tmp_path, {})
     assert r.returncode == 0
     assert [c.split()[-1] for c in calls] == ["check-config", "stop", "start"]
+
+
+# --- O-7: stop never depends on a valid config -----------------------------------------------
+
+
+def test_stop_needs_no_valid_config(monkeypatch):
+    import scripts.launchd as real_launchd
+    import src.common.config as config_mod
+    import src.ops.gateway_control as gateway_control
+
+    real_stop_gateway = real_launchd._stop_loaded_gateway
+    launchd, calls, ns = _fake_launchctl(monkeypatch)
+    built: list[tuple[object, int]] = []
+
+    class FakeRestarter:
+        def __init__(self, cfg, *, port, **kwargs):
+            built.append((cfg, port))
+
+        def stop(self):
+            calls.append(["<restarter stop>"])
+            return True, "stopped"
+
+    def no_config():
+        raise ValueError("spreads: bad")
+
+    # Put the real _stop_loaded_gateway -> _gateway_restarter path back (the helper fakes it).
+    monkeypatch.setattr(launchd, "_stop_loaded_gateway", real_stop_gateway)
+    monkeypatch.setattr(config_mod, "get_config", no_config)
+    monkeypatch.setattr(gateway_control, "GatewayRestarter", FakeRestarter)
+    loaded = {launchd.LABEL_SUPERVISOR: False, launchd.LABEL_GATEWAY: True}
+    monkeypatch.setattr(launchd, "_is_loaded", lambda label: loaded[label])
+    monkeypatch.setattr(launchd, "_bootout", lambda label: loaded.__setitem__(label, False))
+    assert launchd.cmd_stop(ns) == 0
+    assert ["<restarter stop>"] in calls
+    assert len(built) == 1
+    assert isinstance(built[0][0], config_mod.GatewayRecoveryCfg)
+
+
+def test_the_fallback_reads_the_paper_port_when_settings_is_unreadable(monkeypatch):
+    import scripts.launchd as launchd
+    import src.common.config as config_mod
+
+    def unreadable(name):
+        raise FileNotFoundError(name)
+
+    monkeypatch.setattr(config_mod, "_load_yaml", unreadable)
+    assert launchd._fallback_port() == config_mod.IBKRCfg().paper_port
+    assert isinstance(launchd._fallback_recovery_cfg(), config_mod.GatewayRecoveryCfg)
