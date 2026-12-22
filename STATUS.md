@@ -847,6 +847,14 @@ yields to a lane set `on`); the lane is off in live.
   is merged, `premium_trial.enabled` is set false in the private `risk_limits.yaml` and the trading service is restarted (`SETUP.md` §18, "The
   robust-RV lane"). Limits: an open lane lot with no matching broker position is marked 0 (logged); the status command's open collateral counts
   working lots only (no broker positions there).
+- **The pre-registration (Task 14).** `docs/runs/run-2/preregistration-vrp-lane.md` (version `vrp-v1`, 11 sections): the metric (realised P&L per
+  lane lot as % of strike), the valuation (paired fills; an assigned lot at its expiry value), the control (the ordinary puts of the same sessions),
+  the week-cluster bootstrap (10,000 resamples), the bars (at least 40 resolved lots over at least 20 sessions and 3 calendar weeks; mean at least 0;
+  5th percentile and worst lot no worse than -6% of strike; win rate at least 70%), no automatic promotion, the kill and the human reset, the windows
+  and the missing-data rules. **No code computes the bars yet** (no report script at this version). **Pending, operator to confirm:** the written
+  change to `CLAUDE.md` (the premium trial's paragraph becomes "Two more exemptions, plus the docs-table row for this file") is prepared as a patch,
+  not applied; until it lands, `CLAUDE.md` still says the premium trial is the only other exemption, and the lane's exemption is written only in
+  the spec, this file, `ARCHITECTURE.md` and the `validate_candidates` docstring.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
