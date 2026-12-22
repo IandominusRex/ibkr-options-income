@@ -906,6 +906,14 @@ one change.
 - **Plan items follow the universe (Task 22, item 8).** Already true, now pinned by tests: `context.brief_names()` is the held names plus
   `effective_universe()`'s `would_own` and `actively_wheeling`, and `plan.validate_items` drops an item on any other name as
   `dropped["unknown_symbol"]`, so an archived name (HIMS after the purge) gets no item unless it is still held. No code changed.
+- **The reviewer's prompt follows the purge; lane lots get their own F7 (Task 23, W-11, R-26).** `strategist._NAME_PROSE` has no entry
+  for HIMS, ASTS, SOFI, RGTI, NBIS, BE, RKLB, MARA or TSLL (a name with no prose still gets its membership line); VST's prose no longer cites BE
+  and IONQ's no longer cites RGTI; `_NAME_RULES` drops the crypto, HIMS and VST/BE rules, the leveraged-ETF rule covers `{TQQQ, SOXL, LABU}` and the
+  speculative rule `{IONQ}`. A candidate with `vrp_lane` set gets an `F7` naming the lane, its credit floor and RV* and IV/RV* (from the note alone) and
+  that the ordinary fair-value, IV-rank and IV/RV floors were waived, and nothing about the size or the cut; it replaces the plain "passed ... fair
+  value, IV" line, and a lot that also carries the trial tag shows both lines. `PROMPT_VERSION` is `2026-12-23.1`. **Opens the window for the reviewer:**
+  `fact_context.prompt_hash('review')` changes (`501728c4184c` to `92a4d5e555aa`); `context_version`, `prompt_hash('roll')` and the Mastermind prompt hash do not.
+  `docs/archive/UNIVERSE_RESEARCH.md` is an archive and keeps its sections for the archived names.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

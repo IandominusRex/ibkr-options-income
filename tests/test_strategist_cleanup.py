@@ -193,3 +193,64 @@ def test_a_bottoming_lot_keeps_its_own_f7() -> None:
     )
     f7 = _f7(sizing=note)
     assert "bottoming signal" in f7 and "premium trial" not in f7
+
+
+# Task 23 (week review W-11, R-26): the universe prose follows the 2026-12 purge, and a robust-RV
+# lane lot gets its own F7.
+_ARCHIVED = ("HIMS", "ASTS", "SOFI", "RGTI", "NBIS", "BE", "RKLB", "MARA", "TSLL")
+
+
+def test_no_prose_for_an_archived_name() -> None:
+    for name in _ARCHIVED:
+        assert name not in strat._NAME_PROSE, name
+    # the surviving lines do not point at an archived name either
+    for name, prose in strat._NAME_PROSE.items():
+        for gone in _ARCHIVED:
+            assert not re.search(rf"\b{gone}\b", prose), (name, gone)
+
+
+def test_the_rules_name_no_archived_ticker() -> None:
+    for group, rule in strat._NAME_RULES:
+        for gone in _ARCHIVED:
+            assert gone not in group, (rule, gone)
+            assert not re.search(rf"\b{gone}\b", rule), (rule, gone)
+    groups = {rule.split(":")[0]: group for group, rule in strat._NAME_RULES}
+    leveraged = next(g for g, r in strat._NAME_RULES if r.startswith("- Leveraged ETFs"))
+    speculative = next(g for g, r in strat._NAME_RULES if r.startswith("- Speculative RISKY"))
+    assert leveraged == frozenset({"TQQQ", "SOXL", "LABU"})
+    assert speculative == frozenset({"IONQ"})
+    assert groups  # the rule table is not empty
+
+
+def _lane_note():
+    from src.common.schemas import VrpLaneNote
+
+    return VrpLaneNote(rv_star=31.5, min_credit=0.84, iv_rv_star=1.27, delta_max=0.2)
+
+
+def _f7_lines(**update: object) -> list[str]:
+    cand = _candidate().model_copy(update=update)
+    prompt = strat.build_prompt([cand], _make_account())
+    return [ln.strip() for ln in prompt.splitlines() if ln.strip().startswith("F7")]
+
+
+def test_a_lane_lot_gets_its_own_f7() -> None:
+    (f7,) = _f7_lines(vrp_lane=_lane_note())
+    assert "robust-RV lane" in f7
+    assert "$0.84" in f7 and "31.5%" in f7 and "1.27" in f7
+    assert "fair-value" in f7 and "IV-rank" in f7 and "IV/RV" in f7 and "waived" in f7
+    # an ordinary lot's line is not printed for it, and the line says nothing of the cut or size
+    assert "Passed every deterministic gate" not in f7
+    assert "cut" not in f7.lower() and "size" not in f7.lower()
+    assert "max_contracts" not in f7
+    # the same input always renders the same line
+    assert _f7_lines(vrp_lane=_lane_note()) == [f7]
+    # a lot with no lane keeps the plain line
+    (plain,) = _f7_lines()
+    assert "lane" not in plain
+
+
+def test_a_lot_with_both_tags_shows_both_f7_lines() -> None:
+    trial, lane = _f7_lines(vrp_lane=_lane_note(), premium_trial=True)
+    assert "premium trial lot" in trial and "robust-RV lane" not in trial
+    assert "robust-RV lane" in lane and "premium trial" not in lane

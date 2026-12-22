@@ -26,7 +26,7 @@ AnalyticsMap = dict[str, tuple[IVStats, TechnicalStats, FundamentalStats]]
 
 # Prompt version, bumped by hand with any edit to the prompts in this module (a test pins the
 # format: ``YYYY-MM-DD.N``). Stored on every review row beside the model that produced it.
-PROMPT_VERSION = "2026-12-16.1"
+PROMPT_VERSION = "2026-12-23.1"
 
 # Universe knowledge injected into every review prompt, only for the names under review. Two parts
 # with two owners (audit D-1, 2026-12): the hand-written prose below (a tier and the structural
@@ -61,28 +61,17 @@ _NAME_PROSE: dict[str, str] = {
     "correlated with QQQ",
     "META": "MODERATE; strong free cash flow since 2023; large CSP collateral",
     "PLTR": "MODERATE; AI/defence",
-    "SOFI": "MODERATE; fintech",
     "HOOD": "MODERATE; retail brokerage; crypto-correlated IV",
-    "HIMS": "MODERATE; telehealth; large earnings moves; FDA binary risk",
     "BABA": "MODERATE; ADR delisting/geopolitical risk, size small",
-    "NBIS": "MODERATE; Nebius Group; AI infrastructure/cloud; elevated IV",
     "CRWD": "MODERATE; CrowdStrike; cybersecurity leader; LARGE CSP collateral; overlaps HACK",
-    "VST": "MODERATE; Vistra; power generation / AI-datacenter power demand; correlated with BE "
-    "(same AI-power thesis)",
+    "VST": "MODERATE; Vistra; power generation / AI-datacenter power demand",
     "TEM": "MODERATE; Tempus AI; healthcare AI platform",
     "TQQQ": "RISKY; 3x Nasdaq-100; leveraged, daily-reset decay on assignment accepted for this "
     "name; since 2026-11-14 a put on it opens only through the drawdown sleeve",
     "SOXL": "RISKY; 3x semiconductors; fell ~85% in 2022; decay accepted for this account; since "
     "2026-11-14 a put on it opens only through the drawdown sleeve",
     "LABU": "RISKY; 3x biotech + FDA binary risk; leveraged, never assign",
-    "TSLL": "RISKY; 2x TSLA; leverage decay",
-    "MARA": "RISKY; speculative; bitcoin proxy, can lose most of its value in a bear cycle",
-    "RGTI": "RISKY; speculative; quantum computing",
-    "RKLB": "RISKY; speculative; space launch; pre-profit; cap sizing",
-    "ASTS": "RISKY; speculative; satellite comms; pre-revenue",
-    "BE": "RISKY; speculative; Bloom Energy; fuel-cell datacenter power; violent momentum "
-    "swings; correlated with VST",
-    "IONQ": "RISKY; speculative; quantum (same thesis as RGTI)",
+    "IONQ": "RISKY; speculative; quantum computing",
 }
 
 _UNIVERSE_HEADER = """
@@ -118,21 +107,16 @@ _NAME_RULES: tuple[tuple[frozenset[str], str], ...] = (
         "- Defensive names (V and XLP/XLV/TLT) are LOW-IV: expect few signals; never inflate "
         "yield claims for them",
     ),
-    (frozenset({"MARA"}), "- Crypto cluster (MARA) is BTC-correlated"),
     (
-        frozenset({"TQQQ", "SOXL", "LABU", "TSLL"}),
+        frozenset({"TQQQ", "SOXL", "LABU"}),
         '- Leveraged ETFs: every review must note "assignment risk is NAV decay", even where '
         "the leveraged name is a deliberate, accepted exception, not an oversight",
     ),
     (frozenset({"BABA"}), "- BABA: every review must note ADR/geopolitical risk"),
     (
-        frozenset({"MARA", "RGTI", "RKLB", "ASTS", "BE", "IONQ"}),
+        frozenset({"IONQ"}),
         "- Speculative RISKY names (tier on the line): every review must note speculative nature "
         "and cap sizing reminder",
-    ),
-    (
-        frozenset({"VST", "BE"}),
-        "- VST/BE: one AI-power thesis; flag the correlation if both are open or proposed together",
     ),
     (
         frozenset({"AVGO", "CRWD"}),
@@ -143,10 +127,6 @@ _NAME_RULES: tuple[tuple[frozenset[str], str], ...] = (
         frozenset({"HACK", "CRWD", "IGV", "MSFT", "QQQ"}),
         "- HACK/CRWD and IGV/MSFT/QQQ: overlapping exposure, not independent; flag it when more "
         "than one is open or proposed",
-    ),
-    (
-        frozenset({"HIMS"}),
-        "- HIMS: flag FDA calendar risk near any earnings or regulatory announcement date",
     ),
     (
         frozenset({"MAGS"}),
@@ -495,10 +475,26 @@ def _candidate_facts(
                 "concentration); the fair-value floor was waived because this lot opened on a "
                 "bottoming signal"
             )
-        else:
+        elif c.vrp_lane is None:
             facts.append(
                 "F7 Passed every deterministic gate (delta, liquidity, fair value, IV, earnings "
                 "blackout, concentration)"
+            )
+        if c.vrp_lane is not None:
+            # A robust-RV lane lot (paper; ``income.vrp_lane`` in risk_limits.yaml; week review
+            # W-16): the lane waives the ordinary fair-value, IV-rank and IV/RV floors and holds the
+            # put to its own floor at RV*. F7 says so from the note's figures alone, and, like the
+            # trial's line, nothing about the size or any later step (R-8). A lot may carry the
+            # trial tag as well: both lines then show.
+            lane = c.vrp_lane
+            facts.append(
+                "F7 This is a robust-RV lane lot: it passed the other deterministic gates (delta, "
+                "liquidity, earnings blackout, concentration) and the lane's own floor: a credit of "
+                f"at least ${lane.min_credit:.2f} a share (Black-Scholes at RV* {lane.rv_star:.1f}%) "
+                f"with IV/RV* {lane.iv_rv_star:.2f}; the lane waived the ordinary fair-value, "
+                "IV-rank and IV/RV floors on purpose, so a credit under the ordinary fair-value "
+                "floor (F4), a low IV rank (F5) or a low IV/RV (F6) is how a lane lot is meant to "
+                "look, not a rule breach"
             )
 
     return facts

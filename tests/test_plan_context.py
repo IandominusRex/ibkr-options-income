@@ -263,7 +263,7 @@ def test_the_plan_follows_the_fact_blocks_in_the_prompt() -> None:
 
 
 def test_the_prompt_version_is_a_new_window() -> None:
-    assert strategist.PROMPT_VERSION == "2026-12-16.1"
+    assert strategist.PROMPT_VERSION == "2026-12-23.1"
 
 
 def _cfg(*, backend: str = "cli") -> SimpleNamespace:
