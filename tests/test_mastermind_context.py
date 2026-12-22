@@ -18,6 +18,7 @@ from src.common.config import get_config
 from src.common.fact_types import BOOK_RTH, DAILY, Fact, FactBlock
 from src.mastermind import context, prompts, questions, store, trading_read
 from src.mastermind.context import BriefInputs
+from src.mastermind.plan import validate_items
 from src.storage.models import (
     IVHistoryRow,
     PortfolioSnapshotRow,
@@ -332,6 +333,61 @@ def test_the_names_are_the_held_ones_then_the_universe(db, mm, no_facts, monkeyp
     assert list(inputs.repairs) == ["RP1"] and inputs.repairs["RP1"].symbol == "NVDA"
     assert inputs.facts.context_version == "ctx123456789"
     assert inputs.yesterday == []
+
+
+# Week review Task 22 (spec §9.2 item 8): plan items follow the universe. The brief's names come
+# from ``effective_universe()`` plus the held names, and ``validate_items`` drops an item on any
+# other name, so an archived name (HIMS after the purge) gets no item unless it is held.
+
+_SHOWN = {"BK3": Fact("account.s10", "S10 gross 9.8% of NLV", (9.8,))}
+
+
+def _an_item(symbol: str) -> dict:
+    return {
+        "symbol": symbol,
+        "stance": "hold",
+        "max_new_lots": 1,
+        "reasons": ["BK3"],
+        "note": "The book sits at S10 gross 9.8% of NLV.",
+    }
+
+
+def _after_the_purge(monkeypatch) -> None:  # noqa: ANN001
+    monkeypatch.setattr(
+        context,
+        "effective_universe",
+        lambda: {"would_own": ["nvda", "AMD"], "actively_wheeling": ["TQQQ"]},
+    )
+
+
+def test_brief_names_leave_out_an_archived_name(db, monkeypatch) -> None:  # noqa: ANN001
+    _after_the_purge(monkeypatch)
+    with db() as s:
+        _snapshot(s, [("NVDA", None, 100)], at=datetime(2026, 12, 1, 20))  # HIMS is not held
+    names = context.brief_names()
+    assert names == ["NVDA", "AMD", "TQQQ"]
+    assert "HIMS" not in names
+
+
+def test_an_item_on_a_name_outside_the_list_is_dropped(db, monkeypatch) -> None:  # noqa: ANN001
+    _after_the_purge(monkeypatch)
+    out = validate_items(
+        [_an_item("HIMS"), _an_item("NVDA")], shown=_SHOWN, names=context.brief_names(), today=DAY
+    )
+    assert [i.symbol for i in out.items] == ["NVDA"]
+    assert out.dropped == {"unknown_symbol": 1}
+
+
+def test_a_held_name_still_gets_an_item(db, monkeypatch) -> None:  # noqa: ANN001
+    """A name that left the universe but is still held keeps a plan: a short or shares there
+    still need a stance."""
+    _after_the_purge(monkeypatch)
+    with db() as s:
+        _snapshot(s, [("HIMS", None, 100)], at=datetime(2026, 12, 1, 20))
+    names = context.brief_names()
+    assert names[0] == "HIMS"
+    out = validate_items([_an_item("HIMS")], shown=_SHOWN, names=names, today=DAY)
+    assert [i.symbol for i in out.items] == ["HIMS"] and out.dropped == {}
 
 
 def test_amend_inputs_pose_no_menu(db, mm, no_facts) -> None:

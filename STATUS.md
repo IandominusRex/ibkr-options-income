@@ -903,6 +903,9 @@ one change.
   `eod_report._mastermind_health_line` is None while `mastermind.enabled` is false and on any failure, so the message is then unchanged.
   The EOD reports the plan day of its own session (the brief written the evening before, that morning's check, the day's amendments).
   `late` is derived (R-16): the earliest `ok` brief run finished at or after 07:00 ET on the plan day. Changes no window key.
+- **Plan items follow the universe (Task 22, item 8).** Already true, now pinned by tests: `context.brief_names()` is the held names plus
+  `effective_universe()`'s `would_own` and `actively_wheeling`, and `plan.validate_items` drops an item on any other name as
+  `dropped["unknown_symbol"]`, so an archived name (HIMS after the purge) gets no item unless it is still held. No code changed.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
