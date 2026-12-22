@@ -21,6 +21,7 @@ from typing import cast
 from ib_async import IB, Contract
 from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
 
+from src.analytics.liquidity import csp_spread_pct
 from src.claude.memory import FILLED, record_outcome
 from src.common.config import get_config
 from src.common.envelope_types import EnvelopeRoom, ShockInputs
@@ -137,6 +138,9 @@ def _live_regate_detail(candidate: TradeCandidate, quote: OptionQuote) -> str:
     if quote.delta is not None:
         approved = f"{abs(candidate.delta):.2f}" if candidate.delta is not None else "n/a"
         parts.append(f"live Δ {abs(quote.delta):.2f} vs approved {approved}")
+    spread = csp_spread_pct(quote.bid, quote.ask)
+    if spread is not None:
+        parts.append(f"live spread {spread:.1f}%")
     return "; ".join(parts)
 
 

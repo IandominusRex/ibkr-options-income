@@ -756,6 +756,18 @@ value shown here, because it can only refuse.
   put's delta to `delta_min + m <= |delta| <= delta_max - m` (reason stays `delta_out_of_range`), `m` by the card's
   `greeks_source` (`strategies/_evaluation.delta_margin`). Covered calls, rolls and sleeve lots keep the plain band, and
   `validate_live_quote` keeps it too, so the three send rejections that sat within 0.012 of a band edge are not sent.
+- **The send-time gate refuses a widened spread and a missing IBKR delta (R1c, R3, Task 5).** `validate_live_quote` adds
+  `live_spread_wide` (fresh spread above `live_execution.max_live_spread_pct`, 10.0; an opening put or covered call, a roll
+  exempt, R-3; absent = 10.0, 0/null = off) and `live_greeks_required` for an opening put whose fresh quote has no delta or
+  non-IBKR greeks, in paper too (`live_execution.require_ibkr_delta_at_send`, true; absent = true; covered calls keep the paper
+  fallback and live keeps `require_ibkr_greeks_when_live`). Both labels are in the Telegram and web reason maps, and the rejected
+  order's detail now names the live spread. All six fills in the study week had live IBKR greeks, so the delta rule costs none.
+- **To apply (operator, private files):** copy these keys from `config/examples/risk_limits.yaml` into your `config/risk_limits.yaml`,
+  then `./ibkr restart` after the merge: `cash_secured_put.max_spread_pct: 8.0`, `cash_secured_put.delta_edge_margin: 0.015`,
+  `cash_secured_put.delta_edge_margin_non_ibkr: 0.025`, `premium_trial.max_spread_pct: 6.0`, `live_execution.max_live_spread_pct: 10.0`,
+  `live_execution.require_ibkr_delta_at_send: true`. **Three of them do nothing until copied:** an absent
+  `cash_secured_put.max_spread_pct` means no put-only cap and absent delta margins read 0.0 (the plain band); the other three read
+  their shipped values when absent (6.0, 10.0, true).
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

@@ -772,7 +772,8 @@ _REJECT_REASON_LABELS: dict[str, str] = {
     # Order-send-time codes (risk_engine.validate_live_quote) — the second Rules Engine
     # pass against a fresh quote, distinct from the decision-time codes above.
     "live_no_mid": "no live two-sided market at order time (missing bid/ask)",
-    "live_greeks_required": "live mode requires IBKR-sourced greeks, unavailable at order time",
+    "live_greeks_required": "IBKR-sourced greeks were required at order time and unavailable",
+    "live_spread_wide": "the bid-ask spread widened past the send-time cap between approval and order time",
     "live_delta_out_of_range": "delta drifted outside target band between approval and order time",
     "live_premium_collapse": "live mid collapsed well below the approved premium (price moved against the trade)",
     # Value book codes (Part 5/6): the wheel and the value book share one account and one book of

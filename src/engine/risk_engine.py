@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date
 
-from src.analytics.liquidity import csp_spread_wide
+from src.analytics.liquidity import csp_spread_pct, csp_spread_wide
 from src.common import hedge_view
 from src.common.books import (
     HEDGE_CLAUDE_PREFIX,
@@ -1062,6 +1062,27 @@ def validate_live_quote(
         and (quote.delta is None or quote.greeks_source != "ibkr")
     ):
         reasons.append("live_greeks_required")
+
+    # R3 (week review): an opening put is also held to a live IBKR delta in paper, so a card
+    # that sat near the band edge is not sent on a model delta the fresh quote cannot confirm.
+    # Opening puts only: covered calls keep the paper degrade-to-the-decision-time-gate rule, and
+    # a roll never reaches here as income. Live already says it above; say it once.
+    if (
+        candidate.strategy == Strategy.CASH_SECURED_PUT
+        and "live_greeks_required" not in reasons
+        and live_cfg.get("require_ibkr_delta_at_send", True)
+        and (quote.delta is None or quote.greeks_source != "ibkr")
+    ):
+        reasons.append("live_greeks_required")
+
+    # R1c (week review): the spread must not have widened past the send-time cap since the card
+    # (an opening put or a covered call; a roll is exempt, R-3). Two-sided quotes only: a missing
+    # market is `live_no_mid` above. A missing key reads the shipped 10.0; 0 or null turns it off.
+    spread_cap = live_cfg.get("max_live_spread_pct", 10.0)
+    if is_income and spread_cap:
+        live_spread = csp_spread_pct(quote.bid, quote.ask)
+        if live_spread is not None and live_spread > float(spread_cap):
+            reasons.append("live_spread_wide")
 
     if quote.delta is not None and is_income:
         limits = _strategy_limits(candidate.strategy)

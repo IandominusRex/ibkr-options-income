@@ -241,8 +241,10 @@ def _make_mock_ib(filled: bool = True, fill_qty: float = 1.0, avg_price: float =
     mock_ib.qualifyContractsAsync = AsyncMock(return_value=[qualified])
 
     ticker = MagicMock()
-    ticker.bid = 1.44
-    ticker.ask = 1.60
+    # A 7.9% market around the same 1.52 mid: inside the send-time spread cap (R1c) that the
+    # old 1.44 x 1.60 (10.5%) now trips.
+    ticker.bid = 1.46
+    ticker.ask = 1.58
     # Live greeks present by default: delta in the CSP range so the send-time re-gate passes,
     # IV available so entry_iv is captured (and the executor's greeks-wait exits immediately).
     # The degradation test overrides modelGreeks=None with a short quote_timeout.
@@ -365,7 +367,7 @@ async def test_execute_candidate_chases_fill_by_repricing(monkeypatch, tmp_path)
     with dbmod.session_scope() as s:
         row = s.get(OrderRow, order_id)
         assert row.state == OrderState.FILLED
-        assert row.limit_price == 1.49  # mid 1.52 stepped down toward bid 1.44
+        assert row.limit_price == 1.50  # mid 1.52 stepped down toward bid 1.46 (1.4996)
 
 
 def test_record_outcome_sets_and_does_not_clobber(monkeypatch, tmp_path):
@@ -1598,7 +1600,15 @@ async def test_execute_candidate_no_greeks_entry_iv_none(monkeypatch, tmp_path):
         session.flush()
         order_id = order.id
 
+    # R3 (week review): an opening put now needs a live IBKR delta at send time, in paper too
+    # (test_a_csp_without_a_live_ibkr_delta_is_refused_in_paper). This test is about the
+    # degradation the rule's key still allows, so it turns the rule off.
+    from src.common.config import get_config
     from src.execution.executor import execute_candidate
+
+    risk = get_config().risk
+    live_block = {**risk["live_execution"], "require_ibkr_delta_at_send": False}
+    monkeypatch.setattr(get_config(), "risk", {**risk, "live_execution": live_block})
 
     mock_ib = _make_mock_ib(filled=True)
     mock_ib.reqMktData.return_value.modelGreeks = None  # greeks never arrive
@@ -2261,3 +2271,39 @@ async def test_no_nested_session_inside_the_write_session(monkeypatch, tmp_path)
     assert any(n.startswith("earnings:") for n in names)
     assert executed == [cc_order]
     assert [(n, d) for n, d in seen if d != 0] == []
+
+
+async def test_send_refuses_a_widened_spread_and_says_so(monkeypatch, tmp_path):
+    """R1c end to end: a fresh market wider than the send-time cap sends nothing, and the
+    order's detail names the live spread in plain words."""
+    _db_setup(tmp_path, monkeypatch)
+
+    import src.storage.db as dbmod
+
+    mock_cfg = MagicMock()
+    mock_cfg.execution.fill_timeout_minutes = 1
+    mock_cfg.execution.quote_timeout_seconds = 1.0
+    mock_cfg.is_live = False
+    monkeypatch.setattr("src.execution.executor.get_config", lambda: mock_cfg)
+
+    with dbmod.session_scope() as session:
+        order = OrderRow(candidate_id="cand-001", state=OrderState.QUEUED)
+        session.add(order)
+        session.flush()
+        order_id = order.id
+
+    from src.execution.executor import execute_candidate
+
+    mock_ib = _make_mock_ib()
+    ticker = mock_ib.reqMktData.return_value
+    ticker.bid, ticker.ask = 1.40, 1.60  # 13.3% against the 10% cap; mid 1.50 clears the floor
+    mock_bot = _make_mock_bot()
+
+    await execute_candidate(mock_ib, mock_bot, "99999", order_id, _make_candidate())
+
+    with dbmod.session_scope() as s:
+        row = s.get(OrderRow, order_id)
+    assert row.state == OrderState.REJECTED
+    assert "spread widened" in row.detail
+    assert "live spread 13.3%" in row.detail
+    mock_ib.placeOrder.assert_not_called()

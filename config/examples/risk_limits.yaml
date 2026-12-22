@@ -236,6 +236,15 @@ live_execution:
   # for the income delta gate — never fill a live trade vetted only by the delayed
   # Black-Scholes/yfinance fallback used for paper accounts. (SYSTEM_REVIEW F6)
   require_ibkr_greeks_when_live: true
+  # Refuse an opening put at send time when the fresh quote's spread is wider than this % of mid
+  # (week review R1c, 2026-12-22; reason live_spread_wide). Opening puts and covered calls; a roll
+  # is exempt. Absent = 10.0; 0 or null turns it off.
+  max_live_spread_pct: 10.0
+  # Refuse an opening put at send time, in paper too, when the fresh quote has no delta or its
+  # greeks did not come from IBKR (week review R3; reason live_greeks_required). All six fills
+  # in the study week had live IBKR greeks, so this costs none. Covered calls keep the paper
+  # fallback; live keeps require_ibkr_greeks_when_live above. Absent = true.
+  require_ibkr_delta_at_send: true
 
 # --- Event blackouts ---
 events:

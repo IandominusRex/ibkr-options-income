@@ -103,9 +103,14 @@ def _make_mock_ib() -> MagicMock:
     qualified.conId = 12345678
     mock_ib.qualifyContractsAsync = AsyncMock(return_value=[qualified])
     ticker = MagicMock()
-    ticker.bid = 1.44
-    ticker.ask = 1.60
-    ticker.modelGreeks = None  # no live greeks → send-time re-gate defers to decision-time gate
+    ticker.bid = 1.46  # a 7.9% market: inside the send-time spread cap (R1c); the old
+    ticker.ask = 1.58  # 1.44 x 1.60 was 10.5%
+    # Live IBKR greeks present: since R3 (week review) the send-time gate refuses an opening put
+    # that has none, in paper too, so a bare ticker would fail here before reaching placeOrder.
+    greeks = MagicMock()
+    greeks.delta = -0.25
+    greeks.impliedVol = 0.40
+    ticker.modelGreeks = greeks
     mock_ib.reqMktData.return_value = ticker
     mock_ib.cancelMktData = MagicMock()
     mock_fill = MagicMock()

@@ -1145,10 +1145,16 @@ class TestValidateLiveQuote:
         v = validate_live_quote(_candidate(), self._quote(bid=0.0, ask=0.0, delta=-0.20))
         assert "live_no_mid" in v.reasons
 
-    def test_passes_when_live_delta_missing(self) -> None:
-        # Missing live greeks degrade to the decision-time gate, not a block.
-        v = validate_live_quote(_candidate(), self._quote(delta=None))
-        assert v.verdict == Verdict.PASS
+    def test_passes_when_live_delta_missing(self, monkeypatch) -> None:
+        # Missing live greeks degrade to the decision-time gate, not a block, for a covered
+        # call, and for a put while `live_execution.require_ibkr_delta_at_send` is off. R3 (week
+        # review) now refuses an opening put without one by default, in paper too:
+        # test_a_csp_without_a_live_ibkr_delta_is_refused_in_paper.
+        call = _candidate(strategy=Strategy.COVERED_CALL, right=OptionRight.CALL, delta=0.25)
+        q = self._quote(delta=None)
+        assert validate_live_quote(call, q).verdict == Verdict.PASS
+        _live_cfg(monkeypatch, require_ibkr_delta_at_send=False)
+        assert validate_live_quote(_candidate(), q).verdict == Verdict.PASS
 
     def test_rejects_negative_bid_sentinel(self) -> None:
         # IBKR uses -1.0 as a sentinel for "no bid data" — a negative bid must reject
@@ -1186,11 +1192,15 @@ class TestValidateLiveQuote:
         v = validate_live_quote(_candidate(), self._quote(delta=None))
         assert "live_greeks_required" in v.reasons
 
-    def test_paper_mode_allows_fallback_greeks(self) -> None:
-        # In paper mode (is_live False) the fallback degrade is preserved — no F6 block.
+    def test_paper_mode_allows_fallback_greeks(self, monkeypatch) -> None:
+        # In paper mode (is_live False) the F6 live-only block does not fire: a covered call on a
+        # model delta still sends, and so does a put once R3's key is off (R3 itself is the
+        # separate paper rule, tested below).
         q = self._quote(delta=-0.20, greeks_source="black_scholes")
-        v = validate_live_quote(_candidate(), q)
-        assert "live_greeks_required" not in v.reasons
+        call = _candidate(strategy=Strategy.COVERED_CALL, right=OptionRight.CALL, delta=0.25)
+        assert "live_greeks_required" not in validate_live_quote(call, q).reasons
+        _live_cfg(monkeypatch, require_ibkr_delta_at_send=False)
+        assert "live_greeks_required" not in validate_live_quote(_candidate(), q).reasons
 
 
 class TestValidateCandidatesDeltaSign:
@@ -1504,3 +1514,119 @@ def test_the_send_time_band_has_no_margin() -> None:
     verdict = validate_live_quote(_candidate(), quote)
     assert verdict.verdict == Verdict.PASS, verdict.reasons
     assert "live_delta_out_of_range" not in verdict.reasons
+
+
+# ---------------------------------------------------------------------------
+# R1c, R3 (week review, Section B): the send-time gate refuses a widened spread and, for an
+# opening put, a missing or non-IBKR live delta, in paper too
+# ---------------------------------------------------------------------------
+
+
+def _fresh(*, bid=2.95, ask=3.05, delta=-0.25, source="ibkr", right=OptionRight.PUT) -> OptionQuote:
+    return OptionQuote(
+        underlying="AAPL",
+        right=right,
+        strike=150.0,
+        expiry=date.today() + timedelta(days=30),
+        bid=bid,
+        ask=ask,
+        delta=delta,
+        greeks_source=source,
+    )
+
+
+def _live_cfg(monkeypatch: pytest.MonkeyPatch, **live: object) -> None:
+    from src.common.config import get_config
+
+    cfg = get_config()
+    block = {**cfg.risk.get("live_execution", {}), **live}
+    monkeypatch.setattr(cfg, "risk", {**cfg.risk, "live_execution": block})
+
+
+def _cc(**kw) -> TradeCandidate:
+    return _candidate(strategy=Strategy.COVERED_CALL, right=OptionRight.CALL, delta=0.25, **kw)
+
+
+def test_send_refuses_a_widened_csp_quote_in_paper() -> None:
+    # fresh bid 1.00 / ask 1.12: an 11.3% spread against the 10.0 send-time cap; the card's
+    # premium is matched to the mid so the collapse floor is not what refuses it
+    cand = _candidate().model_copy(update={"premium": 1.06})
+    verdict = validate_live_quote(cand, _fresh(bid=1.00, ask=1.12))
+    assert verdict.verdict == Verdict.REJECT
+    assert "live_spread_wide" in verdict.reasons
+    # exactly at the cap is allowed
+    edge = validate_live_quote(cand, _fresh(bid=0.95, ask=1.05))  # 10.0%
+    assert "live_spread_wide" not in edge.reasons
+    # a one-sided zero bid is a maximal spread
+    zero = validate_live_quote(cand, _fresh(bid=0.0, ask=1.05))
+    assert "live_spread_wide" in zero.reasons
+
+
+def test_a_narrow_covered_call_still_sends() -> None:
+    cc = _cc().model_copy(update={"premium": 3.0})
+    verdict = validate_live_quote(cc, _fresh(right=OptionRight.CALL, delta=0.25))
+    assert verdict.verdict == Verdict.PASS, verdict.reasons
+    wide = validate_live_quote(cc, _fresh(bid=2.5, ask=3.5, right=OptionRight.CALL, delta=0.25))
+    assert "live_spread_wide" in wide.reasons  # a wide call is refused too (R-3)
+
+
+def test_a_roll_is_exempt_from_the_live_spread_cap() -> None:
+    roll = _candidate(strategy=Strategy.ROLL).model_copy(update={"premium": 1.06})
+    verdict = validate_live_quote(roll, _fresh(bid=1.00, ask=1.30))
+    assert "live_spread_wide" not in verdict.reasons
+
+
+def test_a_csp_without_a_live_ibkr_delta_is_refused_in_paper() -> None:
+    for quote in (_fresh(delta=None), _fresh(source="black_scholes")):
+        verdict = validate_live_quote(_candidate(), quote)
+        assert verdict.verdict == Verdict.REJECT
+        assert verdict.reasons == ["live_greeks_required"]
+    # a covered call keeps the old degrade-to-the-decision-time-gate rule in paper
+    cc = _cc().model_copy(update={"premium": 3.0})
+    for quote in (
+        _fresh(delta=None, right=OptionRight.CALL),
+        _fresh(source="black_scholes", right=OptionRight.CALL),
+    ):
+        assert validate_live_quote(cc, quote).verdict == Verdict.PASS
+
+
+def test_the_ibkr_delta_rule_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    _live_cfg(monkeypatch, require_ibkr_delta_at_send=False)
+    for quote in (_fresh(delta=None), _fresh(source="black_scholes")):
+        assert validate_live_quote(_candidate(), quote).verdict == Verdict.PASS
+
+
+def test_a_missing_live_keys_read_the_shipped_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.common.config import get_config
+
+    cfg = get_config()
+    block = {
+        k: v
+        for k, v in cfg.risk["live_execution"].items()
+        if k not in ("max_live_spread_pct", "require_ibkr_delta_at_send")
+    }
+    monkeypatch.setattr(cfg, "risk", {**cfg.risk, "live_execution": block})
+    cand = _candidate().model_copy(update={"premium": 1.06})
+    assert "live_spread_wide" in validate_live_quote(cand, _fresh(bid=1.00, ask=1.12)).reasons
+    assert validate_live_quote(_candidate(), _fresh(delta=None)).reasons == ["live_greeks_required"]
+
+
+def test_live_keeps_its_greeks_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.common.config import get_config
+
+    monkeypatch.setattr(get_config().secrets, "live_trading", True)
+    # live refuses a covered call on a model delta, as before, whatever the new key says
+    _live_cfg(monkeypatch, require_ibkr_delta_at_send=False)
+    cc = _cc().model_copy(update={"premium": 3.0})
+    refused = validate_live_quote(cc, _fresh(source="black_scholes", right=OptionRight.CALL))
+    assert refused.reasons.count("live_greeks_required") == 1
+    # and a put refused by both rules says it once
+    _live_cfg(monkeypatch, require_ibkr_delta_at_send=True)
+    put = validate_live_quote(_candidate(), _fresh(delta=None))
+    assert put.reasons.count("live_greeks_required") == 1
+    # the live rule can still be turned off by its own key
+    _live_cfg(monkeypatch, require_ibkr_greeks_when_live=False, require_ibkr_delta_at_send=False)
+    assert (
+        validate_live_quote(cc, _fresh(source="black_scholes", right=OptionRight.CALL)).reasons
+        == []
+    )

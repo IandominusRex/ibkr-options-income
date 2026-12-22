@@ -621,7 +621,11 @@ def test_a_missing_live_delta_does_not_trigger_the_signal_lot_cap():
     out = validate_live_quote(
         _signal_card(-0.24), _live_put(None), sizing=ctx(zone=None, for_send=True)
     )
-    assert out.verdict == Verdict.PASS, out.reasons
+    # The signal lot's delta cap has nothing to read, so it does not fire. (R3, week review: an
+    # opening put with no live IBKR delta is refused in paper too, for its own reason, which is
+    # the only reason left; before R3 this passed.)
+    assert "bottoming_delta_too_high" not in out.reasons
+    assert out.reasons == ["live_greeks_required"]
 
 
 @pytest.mark.parametrize("tag", [None, "market"])
