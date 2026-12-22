@@ -17,7 +17,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -27,7 +27,7 @@ from src.claude.cli import CliResult, is_usage_limit, run_claude
 from src.common.config import get_config
 from src.common.fact_types import Fact, tokens
 from src.common.grounding import ground_text
-from src.common.market_hours import next_session
+from src.common.market_hours import is_trading_day, next_session, previous_session
 from src.mastermind import context, governor, prompts, questions
 from src.mastermind.context import BriefInputs
 from src.mastermind.plan import (
@@ -374,12 +374,33 @@ def _add_plan(
         )
 
 
-def run_brief(now: datetime) -> int:
+def usable_plan_day(plan_day: date | None, today: date) -> date | None:
+    """*plan_day* when a brief run on *today* (ET) may serve it, else None (a warning, never an
+    error). It must be a trading session on or after today whose previous session is on or before
+    today: today itself (a retry before the open) or the next session after today."""
+    if plan_day is None:
+        return None
+    if is_trading_day(plan_day) and today <= plan_day and previous_session(plan_day) <= today:
+        return plan_day
+    log.warning(
+        "brief: the plan day %s cannot be served from %s: planning the next session as usual",
+        plan_day,
+        today,
+    )
+    return None
+
+
+def run_brief(now: datetime, plan_day: date | None = None) -> int:
     """One post-close brief at *now*, planning the next trading session. It first settles the
-    probability questions due by today, whether or not it may call. Returns the run's id."""
+    probability questions due by today, whether or not it may call. Returns the run's id.
+
+    *plan_day* is the session a launcher retry asked for (review C-1, 2026-12-23): a retry that
+    starts after midnight ET would otherwise plan the session after the one it was asked to plan.
+    It is used only when ``usable_plan_day`` accepts it; anything else plans as today.
+    """
     at = now if now.tzinfo else now.replace(tzinfo=UTC)
     today = at.astimezone(_ET).date()
-    plan_day = next_session(today)
+    plan_day = usable_plan_day(plan_day, today) or next_session(today)
     run_id = governor.open_run("brief", plan_day, at)
     try:
         questions.resolve(today)
@@ -392,7 +413,9 @@ def run_brief(now: datetime) -> int:
             governor.close_run(run_id, "missing", "budget")
             return run_id
         try:
-            inputs = build_inputs_logged(run_id, "brief", lambda: context.build_inputs(at))
+            inputs = build_inputs_logged(
+                run_id, "brief", lambda: context.build_inputs(at, plan_day=plan_day)
+            )
         except FactBuildTimeout as exc:
             governor.close_run(run_id, "missing", "facts_timeout", str(exc))
             return run_id

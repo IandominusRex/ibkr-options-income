@@ -477,7 +477,7 @@ def test_the_process_runs_the_brief_at_the_given_time(world, quiet, monkeypatch)
 def test_a_crash_inside_the_run_is_logged_and_exits_zero(world, quiet, monkeypatch, caplog) -> None:
     monkeypatch.setattr(get_config().mastermind, "enabled", True)
 
-    def boom(now):
+    def boom(now, plan_day=None):
         raise RuntimeError("disk")
 
     monkeypatch.setattr(context, "build_inputs", boom)
@@ -527,7 +527,7 @@ def test_a_hung_fact_build_ends_the_run_missing_facts_timeout(world, monkeypatch
     import time
 
     monkeypatch.setattr(get_config().mastermind, "fact_build_timeout_seconds", 0.2)
-    monkeypatch.setattr(context, "build_inputs", lambda now: time.sleep(5))
+    monkeypatch.setattr(context, "build_inputs", lambda now, plan_day=None: time.sleep(5))
     fake = _fake(monkeypatch, ok())
     started = time.monotonic()
     run_id = brief.run_brief(NOW)
@@ -567,3 +567,77 @@ def test_a_failed_run_logs_its_cause(world, monkeypatch, caplog) -> None:
     lines = [r.getMessage() for r in caplog.records]
     assert f"mastermind run {run_id} (brief): end (missing, usage_limit)" in lines
     assert any("reply (usage_limit, 900 ms)" in m for m in lines)
+
+
+# --------------------------------------------------------------------------- #
+# Review C-1 (2026-12-23): a retry plans the day the launcher asked for
+# --------------------------------------------------------------------------- #
+
+# 07:30 ET on Wednesday 2026-12-02: a usage-limited Tuesday brief retried the next morning.
+RETRY_AT = datetime(2026, 12, 2, 12, 30, tzinfo=UTC)
+
+
+def _opened_for(monkeypatch: pytest.MonkeyPatch) -> list[date]:
+    seen: list[date] = []
+    real = governor.open_run
+
+    def spy(kind, plan_day, now):
+        seen.append(plan_day)
+        return real(kind, plan_day, now)
+
+    monkeypatch.setattr(governor, "open_run", spy)
+    return seen
+
+
+def test_a_retry_after_midnight_plans_the_launchers_plan_day(world, monkeypatch) -> None:
+    seen = _opened_for(monkeypatch)
+    _fake(monkeypatch, ok())
+    run_id = brief.run_brief(RETRY_AT, plan_day=PLAN_DAY)
+    assert seen == [PLAN_DAY]  # not Thursday, the next session after Wednesday morning
+    assert _run(run_id) == ("ok", None, "brief", PLAN_DAY)
+    assert [r.day for r in _rows(store.MmBriefRow)] == [PLAN_DAY]
+    assert [i.day for i in _rows(store.MmPlanItemRow)] == [PLAN_DAY]
+    assert context.build_inputs(RETRY_AT, plan_day=PLAN_DAY).plan_day == PLAN_DAY
+
+    # The scheduled run (no plan day) is unchanged: the next session after today.
+    seen.clear()
+    _fake(monkeypatch, ok())
+    brief.run_brief(RETRY_AT)
+    assert seen == [date(2026, 12, 3)]
+
+
+def test_an_invalid_plan_day_is_ignored_and_the_brief_plans_as_today(
+    world, monkeypatch, caplog
+) -> None:
+    default = date(2026, 12, 3)  # the session after Wednesday 2026-12-02
+    for bad in (
+        date(2026, 12, 5),  # a Saturday
+        date(2026, 12, 4),  # a session, but not the next one
+        date(2026, 12, 1),  # a day already past
+        date(2026, 12, 25),  # a holiday
+    ):
+        seen = _opened_for(monkeypatch)
+        _fake(monkeypatch, ok())
+        with caplog.at_level("WARNING"):
+            brief.run_brief(RETRY_AT, plan_day=bad)
+        assert seen == [default], bad
+        assert any(
+            "plan day" in r.getMessage() and str(bad) in r.getMessage() for r in caplog.records
+        )
+        caplog.clear()
+        with store.mastermind_session() as s:  # one brief a day: clear the day for the next try
+            s.query(store.MmBriefRow).delete()
+            s.query(store.MmRunRow).delete()
+
+
+def test_the_process_takes_a_plan_day_for_the_brief_only(world, quiet, monkeypatch) -> None:
+    monkeypatch.setattr(get_config().mastermind, "enabled", True)
+    _fake(monkeypatch, ok())
+    argv = ["--kind", "brief", "--now", RETRY_AT.isoformat(), "--plan-day", "2026-12-02"]
+    assert run_mastermind.main(argv) == 0
+    (run,) = _rows(store.MmRunRow)
+    assert (run.kind, run.day, run.status) == ("brief", PLAN_DAY, "ok")
+    with pytest.raises(SystemExit):
+        run_mastermind.main(["--kind", "check", "--plan-day", "2026-12-02"])
+    with pytest.raises(SystemExit):
+        run_mastermind.main(["--kind", "brief", "--plan-day", "tomorrow"])

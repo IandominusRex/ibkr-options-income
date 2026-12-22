@@ -891,6 +891,7 @@ one change.
   cutoff on the plan day, and `usage_retry_minutes` have passed since the later of the last usage retry and that run's end; `_mastermind_tick` checks it after
   R-12's retry and records `brief_usage_retry` (epoch seconds) in memory and in `data/mastermind_scheduler_state.json`. No retry once any brief run is `ok`;
   another missing cause keeps only R-12's one retry. The launcher state is now `dict[str, Any]` (dates and one float). Changes no window key.
+  **Review C-1 (2026-12-23):** both retries pass `--plan-day` to the child (`run_brief(now, plan_day=None)`, `context.build_inputs(now, plan_day=None)`); before it, a retry after midnight ET planned the session after the one it was asked to plan and could spend that day's budget. Invalid values are ignored with a warning. Changes no window key.
 - **MM-5, episodes look back five sessions; a backfill script (Task 20).** The EOD's step 6d records the episodes of
   `sorted({*last_sessions(today), *missed, today})` (`eod_report.last_sessions`: `previous_session` walked five times), where it
   used to record only the sessions its own catch-up named missed and today. `record_episodes` is idempotent on `episode_key`, so

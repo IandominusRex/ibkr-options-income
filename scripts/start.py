@@ -653,12 +653,22 @@ def _mastermind_due(
     return "amend"
 
 
-def _start_mastermind(kind: str) -> subprocess.Popen:
+def _start_mastermind(kind: str, plan_day: date | None = None) -> subprocess.Popen:
+    """Spawn one Mastermind run. *plan_day* (a brief retry only, review C-1, 2026-12-23) goes to
+    the child as ``--plan-day``: a retry after midnight ET would otherwise plan the session after
+    the one it was asked to plan. The scheduled brief passes nothing."""
     # The child keeps its own copy of the log handle; ours is closed at once, or a poll every few
     # minutes would leak one each time.
     with _open_log(MASTERMIND_LOG) as log_fh:
         proc = subprocess.Popen(
-            [PYTHON, "-m", MASTERMIND_MODULE, "--kind", kind],
+            [
+                PYTHON,
+                "-m",
+                MASTERMIND_MODULE,
+                "--kind",
+                kind,
+                *(["--plan-day", plan_day.isoformat()] if plan_day is not None else []),
+            ],
             cwd=PROJECT_ROOT,
             stdout=log_fh,
             stderr=log_fh,
@@ -820,8 +830,12 @@ def _mastermind_tick(
         return proc, start_time, state, last_poll
     kind = _mastermind_due(now_et, state, last_poll, now, mcfg)
     retry = False
+    retry_day: date | None = None  # a retry's plan day goes to the child (review C-1)
     if kind is None and mcfg.enabled and ended and _brief_retry_due(now_et, state, killed, mcfg):
+        from src.common.market_hours import next_session
+
         kind, retry = "brief", True
+        retry_day = next_session(state["brief"])
     usage = False
     if kind is None and mcfg.enabled and state.get("brief") is not None:
         from src.common.market_hours import next_session
@@ -835,10 +849,11 @@ def _mastermind_tick(
             now,
             mcfg,
         ):
-            kind, usage = "brief", True
+            kind, usage, retry_day = "brief", True, plan_day
     if kind is None:
         return None, None, state, last_poll
-    proc = start_fn(kind)
+    # a double that takes the kind alone still works for the scheduled spawn
+    proc = start_fn(kind) if retry_day is None else start_fn(kind, plan_day=retry_day)
     if kind == "amend":
         last_poll = now
     else:

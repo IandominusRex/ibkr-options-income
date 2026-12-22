@@ -63,10 +63,13 @@ class _Proc:
 class _Spawner:
     def __init__(self, **kw: bool) -> None:
         self.started: list[_Proc] = []
+        self.plan_days: list[date | None] = []
         self._kw = kw
 
-    def __call__(self, kind: str) -> _Proc:
+    def __call__(self, kind: str, plan_day: date | None = None) -> _Proc:
+        # a retry passes its plan day by keyword (review C-1); the scheduled spawn passes none
         self.started.append(_Proc(kind, **self._kw))
+        self.plan_days.append(plan_day)
         return self.started[-1]
 
     @property
@@ -561,3 +564,57 @@ def test_the_state_file_round_trips_the_usage_retry_stamp(state_file) -> None:
     assert start._read_mastermind_state() == {"brief": FRI, "brief_usage_retry": 1_800_000_000.5}
     state_file.write_text(json.dumps({"brief": "2026-12-04", "brief_usage_retry": "soon"}))
     assert start._read_mastermind_state() == {"brief": FRI}
+
+
+# --------------------------------------------------------------------------- #
+# Review C-1 (2026-12-23): a retry tells its child which session to plan.
+# --------------------------------------------------------------------------- #
+
+
+def test_the_child_argv_carries_the_plan_day_for_a_retry_only(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(start, "MASTERMIND_LOG", tmp_path / "logs" / "mastermind.log")
+    argvs: list[list[str]] = []
+
+    def popen(args, **kw):
+        argvs.append(args)
+        return _Proc()
+
+    monkeypatch.setattr(start.subprocess, "Popen", popen)
+    start._start_mastermind("brief")
+    start._start_mastermind("brief", plan_day=MON)
+    assert "--plan-day" not in argvs[0]
+    assert argvs[1][-2:] == ["--plan-day", "2026-12-07"]
+    assert argvs[1][:5] == [start.PYTHON, "-m", "scripts.run_mastermind", "--kind", "brief"]
+
+
+def test_the_usage_retry_passes_the_plan_day_and_the_scheduled_brief_does_not(monkeypatch) -> None:
+    spawn = _Spawner()
+    # The scheduled brief (Friday 17:30): no plan day.
+    proc, started, state, poll = _tick(
+        None, None, {"check": FRI}, None, _at(FRI, 17, 30), _epoch(_at(FRI, 17, 30)), spawn
+    )
+    assert spawn.plan_days == [None]
+    proc.running = False
+
+    # It ended usage_limit; a retry on the plan day's morning (Monday 07:30 ET, after
+    # midnight) is for Monday, the plan day the launcher computed.
+    monkeypatch.setattr(start, "_brief_status", lambda plan_day: "missing")
+    monkeypatch.setattr(
+        start, "_latest_brief_run", lambda plan_day: _run_view(finished=_at(FRI, 17, 40))
+    )
+    state = {**state, "brief_retry": FRI}  # R-12's retry is spent
+    at = _at(MON, 7, 30)
+    _tick(None, None, state, None, at, _epoch(at), spawn)
+    assert spawn.kinds == ["brief", "brief"] and spawn.plan_days == [None, MON]
+
+
+def test_r12s_retry_passes_the_plan_day_too(monkeypatch) -> None:
+    spawn = _Spawner()
+    monkeypatch.setattr(start, "_brief_status", lambda plan_day: "missing")
+    monkeypatch.setattr(start, "_latest_brief_run", lambda plan_day: None)
+    proc, started, state, poll = _tick(
+        None, None, {"check": FRI}, None, _at(FRI, 17, 30), 0.0, spawn
+    )
+    proc.running = False
+    _tick(proc, started, state, poll, _at(FRI, 17, 36), 360.0, spawn)
+    assert spawn.kinds == ["brief", "brief"] and spawn.plan_days == [None, MON]

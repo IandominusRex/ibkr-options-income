@@ -131,15 +131,17 @@ def hp_block(send_day: date) -> HpBlock | None:
     )
 
 
-def build_inputs(now: datetime) -> BriefInputs:
-    """The post-close brief's inputs at *now*: its plan day is the next trading session."""
+def build_inputs(now: datetime, plan_day: date | None = None) -> BriefInputs:
+    """The post-close brief's inputs at *now*: its plan day is the next trading session, or the
+    one a launcher retry named (``brief.run_brief`` has already checked it)."""
     at = _aware(now)
     day = at.astimezone(_ET).date()
+    plan_day = plan_day or next_session(day)
     names = brief_names()
     asked = questions.build(names, day, n=get_config().mastermind.probability_questions)
     return BriefInputs(
         day=day,
-        plan_day=next_session(day),
+        plan_day=plan_day,
         facts=brief_context(names, at),
         names=names,
         blocked={f"BL{i}": lot for i, lot in enumerate(trading_read.blocked_lots(day), 1)},
@@ -147,7 +149,7 @@ def build_inputs(now: datetime) -> BriefInputs:
         questions={q.key: q for q in asked},
         regimes=trading_read.regimes(),
         yesterday=yesterday_falsifiers(day),
-        hp=hp_block(next_session(day)),
+        hp=hp_block(plan_day),
     )
 
 
