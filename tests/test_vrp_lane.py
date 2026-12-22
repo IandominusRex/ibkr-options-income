@@ -79,6 +79,26 @@ def qualifies(cand: TradeCandidate | None = None, **kw) -> str | None:
 # --------------------------------------------------------------------------- #
 
 
+def test_the_low_delta_list_cannot_open_a_lot_with_the_shipped_band():
+    """Review I-3 (2026-12-23): a lane lot must still sit inside the ordinary put delta band
+    (``delta_out_of_range`` is not lane-waivable), narrowed by the R2 edge margin: 0.015 for an IBKR
+    delta, 0.025 otherwise. With ``cash_secured_put.delta_min`` 0.20 the band's floor is above
+    ``delta_max_low`` (0.20), so no delta satisfies both and ``names_low_delta`` opens nothing today.
+    This fails loudly when someone moves the band or the cap: that is the point (an operator ruling
+    is pending: a lane-specific band, a higher cap, or dropping the list)."""
+    from src.strategies._evaluation import delta_margin, margin_band
+
+    csp = get_config().risk["cash_secured_put"]
+    lane = get_vrp_lane_cfg()
+    for source in ("ibkr", "black_scholes", "yahoo"):
+        lo, hi = margin_band(csp["delta_min"], csp["delta_max"], delta_margin(source, csp))
+        assert lo > lane.delta_max_low, (source, lo)  # no |delta| <= the cap is inside the band
+    # the main list is not empty: 0.215-0.25 on an IBKR delta, 0.225-0.25 otherwise
+    lo_ibkr, _ = margin_band(csp["delta_min"], csp["delta_max"], delta_margin("ibkr", csp))
+    lo_other, _ = margin_band(csp["delta_min"], csp["delta_max"], delta_margin("bs", csp))
+    assert (lo_ibkr, lo_other) == (0.215, 0.225) and lane.delta_max >= 0.25
+
+
 def test_the_lane_ships_in_record(monkeypatch):
     cfg = get_vrp_lane_cfg()  # the example file's block
     assert cfg.mode == "record"

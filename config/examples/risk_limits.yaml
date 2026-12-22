@@ -61,6 +61,10 @@ income:
     mode: record                  # off | record | on
     start_date: 2026-12-23        # first ET session the lane may evaluate (null = at once)
     names: [AAPL, MSFT, GOOGL, AMZN, META, V, BAC, QQQ, MAGS]   # held to delta_max
+    # NOTE (review I-3, 2026-12-23): with cash_secured_put.delta_min 0.20 and the R2 edge margin (0.015 IBKR / 0.025 other)
+    # the ordinary put band starts at 0.215, above delta_max_low (0.20), and delta_out_of_range is not lane-waivable: so
+    # this list can open NO lot today. It waits on an operator ruling (a lane-specific band, a higher cap, or dropping the
+    # list); tests/test_vrp_lane.py::test_the_low_delta_list_cannot_open_a_lot_with_the_shipped_band pins the fact.
     names_low_delta: [NVDA, AVGO, CRWD, VST, PLTR]              # held to delta_max_low
     delta_max: 0.25
     delta_max_low: 0.20

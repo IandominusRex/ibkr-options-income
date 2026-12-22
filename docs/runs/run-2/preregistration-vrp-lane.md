@@ -29,6 +29,14 @@ Change list at `vrp-v1`: empty.
 | Lane lots, `on` | Opening cash-secured puts the lane let through: real paper fills, found by the `vrp_lane` note frozen on the order (`src/storage/vrp_lane.py::lane_order_ids`) | Yes |
 | `vrp_lane_record`, `record` | One `sizing_actions` row per name per day for a put the lane would have opened and did not (`src/regime/actions.py::record_lane_actions`), valued by `src/claude/eval/sizing_counterfactual.py` | Never |
 
+**Stated plainly (review I-3, 2026-12-23): `names_low_delta` opens nothing today.** A lane lot must still sit inside the
+ordinary put delta band, which the generator and the Rules Engine narrow by the R2 edge margin (0.015 for an IBKR delta,
+0.025 otherwise): with `cash_secured_put.delta_min` 0.20 the band starts at 0.215 (0.225), above `delta_max_low` (0.20),
+and `delta_out_of_range` is not a reason the lane waives, so no delta satisfies both. Only `names` (cap 0.25, a window of
+0.215 to 0.25 on an IBKR delta) can produce a lane lot, so every count, rate and bar of this file is about those names. A
+lane-specific band, a higher `delta_max_low` or dropping the list is **your ruling** (a new version file); until then the
+list is inert, pinned by `tests/test_vrp_lane.py::test_the_low_delta_list_cannot_open_a_lot_with_the_shipped_band`.
+
 A lane lot is a put on a lane name (`names` held to `delta_max`, `names_low_delta` to `delta_max_low`) whose only
 failing reasons were `premium_below_fair_value`, `iv_rv_below_minimum` and/or `iv_rank_below_minimum`, whose credit was
 at least `min_credit_ratio` of Black-Scholes at RV* (the median of the 20, 60 and 120 day realised vols), with

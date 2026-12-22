@@ -849,7 +849,10 @@ yields to a lane set `on`); the lane is off in live.
   unreadable record or an unknown net liquidation logs and trips nothing (the gate reads an unreadable kill record as tripped by itself), and a
   later passing run never clears a kill. `python -m scripts.vrp_lane status|stop --yes|reset --yes` (no IBKR connection) prints the modes, the
   gate, the kill and today's use, trips `manual`, and clears the kill with a new loss window from today (hard lines 5 and 6). **The lane still ships
-  `record` and opens nothing.** Before setting `mode: on` by hand: the P7 gate reads open, the pre-registration (Task 14) is committed, Section D
+  `record` and opens nothing. `names_low_delta` can never produce a lane lot with the shipped numbers (review I-3, 2026-12-23):** a lane lot must pass the ordinary put band,
+  which starts at 0.215 (0.225 for a non-IBKR delta) after R2's edge margin, above `delta_max_low` 0.20, and `delta_out_of_range` is not lane-waivable; pinned by
+  `test_the_low_delta_list_cannot_open_a_lot_with_the_shipped_band`; **a lane-specific band, a higher cap or dropping the list is a pending operator ruling.** Likewise
+  `envelope.governing` deliberately omits `LABU: XBI` (the LES maps it): mapping it would re-price a held LABU in `shock.name_move`; also pending a ruling (SETUP §20). Before setting `mode: on` by hand: the P7 gate reads open, the pre-registration (Task 14) is committed, Section D
   is merged, `premium_trial.enabled` is set false in the private `risk_limits.yaml` and the trading service is restarted (`SETUP.md` §18, "The
   robust-RV lane"). Limits: an open lane lot with no matching broker position is marked 0 (logged); the status command's open collateral counts
   working lots only (no broker positions there).
