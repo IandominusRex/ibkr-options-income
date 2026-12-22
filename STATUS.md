@@ -914,6 +914,18 @@ one change.
   value, IV" line, and a lot that also carries the trial tag shows both lines. `PROMPT_VERSION` is `2026-12-23.1`. **Opens the window for the reviewer:**
   `fact_context.prompt_hash('review')` changes (`501728c4184c` to `92a4d5e555aa`); `context_version`, `prompt_hash('roll')` and the Mastermind prompt hash do not.
   `docs/archive/UNIVERSE_RESEARCH.md` is an archive and keeps its sections for the archived names.
+- **The refinement protocol and a weekly issues report (Task 24, R-18, D5).** `docs/runs/run-2/mastermind-refinement.md` keeps the Mastermind
+  as record-only context and improves it in scheduled steps: a Monday review, the issue sources, at most one release every 4 weeks built only from
+  queued issues (an early release only for a defect that makes a shown fact false), nothing edited mid-window, and what a release may never change
+  (the bars, the rungs, the envelope). It holds the release log (release 1 is this section) and the issue queue, which starts empty.
+  `python -m scripts.mastermind_issues --week YYYY-Www` prints the week's failed or late runs with causes, items dropped by reason, grounding
+  removals, the 08:45 check's flags per day with the falsifiers fired, cost and latency per day, and a candidate-issue list; it reads
+  `data/mastermind.db` `mode=ro` through `brief_view.week_runs`, `week_plans` and `week_flags` and writes nothing. The claim audit's findings are
+  not in the store and are read by hand. The docs-table row in CLAUDE.md is delivered as a patch for the orchestrator.
+- **Section D is the window-opening release.** MM-1 (the context version), MM-4 (the Mastermind prompt hash) and Task 23 (the reviewer's hash)
+  together open one new B1 and `plan_cap` measurement window: `context_version`, review, roll and Mastermind hashes read
+  `cb8b9c9f87ad 92a4d5e555aa 9d76e1d011b1 4282ee2f001e` after it (baseline `111cb790b122 501728c4184c 9d76e1d011b1 b184f937c2f4`). Merge date: on merge
+  (recorded in the plan's Progress log and in the refinement log).
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

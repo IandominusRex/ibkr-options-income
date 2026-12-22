@@ -161,11 +161,44 @@ class HealthView:
     grounding_removed: int  # sentences and ids the grounding check removed (see ``health``)
 
 
+@dataclass(frozen=True, slots=True)
+class PlanStat:
+    """One plan day's CLI briefs and amendments that did not fail, summed (week review Task 24).
+
+    ``items`` is the brief's own item count (an amendment amends them), ``dropped`` the items and
+    sentences the validation and the grounding check removed, by reason, ``no_falsifier`` the items
+    kept without a checkable falsifier (stored among the drops, not a drop). ``cost_usd`` and
+    ``latency_ms`` are summed over the rows that measured one (None when none did).
+    """
+
+    day: date
+    items: int
+    dropped: dict[str, int]
+    no_falsifier: int
+    cost_usd: float | None
+    latency_ms: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class FlagView:
+    """One plan day's 08:45 check as the weekly report reads it: how many flags it raised, by
+    cause (``falsifier``, ``print``, ``earnings``, ``gap``), how many of the plan's falsifiers it
+    found ``fired``, ``held`` and what it could not read (``premarket``, ``news``)."""
+
+    day: date
+    flags: int
+    by_cause: dict[str, int]
+    fired: int
+    held: int
+    unmeasured: tuple[str, ...]
+
+
 _LATE_AFTER = time(7, 0)  # ET on the plan day: the brief that lands after it is late (R-16)
 # The ``dropped`` counts of a brief or amendment row that are the grounding check's removals: an
 # item dropped for an ungrounded note, a cited id the call did not show, a thesis sentence and
 # operator notes it removed.
 _GROUNDING_KEYS = ("ungrounded", "invalid_ids", "thesis_sentences", "notes")
+GROUNDING_KEYS = _GROUNDING_KEYS  # the weekly issues report reads the same keys
 
 # The brief's positional fact ids and menu refs, which mean nothing outside the call that wrote them.
 _BRIEF_IDS = re.compile(r"\b(?:BK|MK|EV|NM|TR|BL|RP|PQ)\d+\b")
@@ -801,3 +834,109 @@ def health(day: date) -> HealthView | None:
         items=len(planned_names(day)),
         grounding_removed=removed,
     )
+
+
+def week_runs(start: date, end: date) -> list[RunView]:
+    """Every Mastermind run for a plan day from *start* to *end* inclusive, in day and start
+    order, with its start and finish times (the weekly issues report, week review Task 24)."""
+    try:
+        rows = _rows(
+            "SELECT kind, day, status, cause, started_at, finished_at FROM mm_runs "
+            "WHERE day >= ? AND day <= ? ORDER BY day, started_at, id",
+            (start.isoformat(), end.isoformat()),
+        )
+        return [
+            RunView(
+                str(kind),
+                _day(day),
+                str(status),
+                str(cause) if cause else None,
+                _utc(started) if started else None,
+                _utc(finished) if finished else None,
+            )
+            for kind, day, status, cause, started, finished in rows
+        ]
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return []
+
+
+def week_plans(start: date, end: date) -> list[PlanStat]:
+    """One :class:`PlanStat` per plan day from *start* to *end* that has a CLI brief or
+    amendment that did not fail, in day order."""
+    try:
+        rows = _rows(
+            "SELECT day, kind, n_items, dropped, cost_usd, latency_ms FROM mm_briefs "
+            "WHERE day >= ? AND day <= ? AND backend = 'cli' AND failed = 0 "
+            "ORDER BY day, created_at, id",
+            (start.isoformat(), end.isoformat()),
+        )
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return []
+    days: dict[date, dict[str, Any]] = {}
+    for raw_day, kind, n_items, raw_dropped, cost, latency in rows:
+        acc = days.setdefault(
+            _day(raw_day),
+            {"items": 0, "dropped": {}, "no_falsifier": 0, "cost": [], "latency": []},
+        )
+        if kind == "brief":
+            acc["items"] += int(n_items or 0)
+        for reason, count in (_mapping(raw_dropped) or {}).items():
+            if not isinstance(count, int | float):
+                continue
+            if reason == "no_falsifier":
+                acc["no_falsifier"] += int(count)
+            else:
+                acc["dropped"][reason] = acc["dropped"].get(reason, 0) + int(count)
+        if cost is not None:
+            acc["cost"].append(float(cost))
+        if latency is not None:
+            acc["latency"].append(int(latency))
+    return [
+        PlanStat(
+            day,
+            acc["items"],
+            acc["dropped"],
+            acc["no_falsifier"],
+            sum(acc["cost"]) if acc["cost"] else None,
+            sum(acc["latency"]) if acc["latency"] else None,
+        )
+        for day, acc in sorted(days.items())
+    ]
+
+
+def week_flags(start: date, end: date) -> list[FlagView]:
+    """The newest 08:45 check of each plan day from *start* to *end* that has one, as a
+    :class:`FlagView`, in day order."""
+    try:
+        rows = _rows(
+            "SELECT day, flags, falsifiers, unmeasured FROM mm_checks "
+            "WHERE day >= ? AND day <= ? ORDER BY day, created_at, id",
+            (start.isoformat(), end.isoformat()),
+        )
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return []
+    newest: dict[date, tuple[Any, ...]] = {}
+    for row in rows:  # ascending: the last row of a day is its newest check
+        newest[_day(row[0])] = row
+    out: list[FlagView] = []
+    for day, (_, flags, states, unmeasured) in sorted(newest.items()):
+        flagged = [f for f in (_json(flags) or []) if isinstance(f, dict)]
+        by_cause: dict[str, int] = {}
+        for f in flagged:
+            cause = str(f.get("cause", "?"))
+            by_cause[cause] = by_cause.get(cause, 0) + 1
+        found = [f for f in (_json(states) or []) if isinstance(f, dict)]
+        out.append(
+            FlagView(
+                day,
+                len(flagged),
+                by_cause,
+                sum(1 for f in found if f.get("state") == "fired"),
+                sum(1 for f in found if f.get("state") == "held"),
+                _ids(unmeasured),
+            )
+        )
+    return out

@@ -3076,6 +3076,13 @@ runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scrip
   line is left out.
 * **The reports.** `python -m scripts.episode_report --lever plan_cap|ease|repair` (§22; the file names the window and each
   bar). The pre-registration is fixed once the brief is turned on: a change is a new version file.
+* **The weekly issues report and the refinement protocol.** The Mastermind is improved in scheduled steps, one release at most every
+  4 weeks, each built only from queued issues and each opening one measurement window (`docs/runs/run-2/mastermind-refinement.md`:
+  the weekly review, the issue sources, the release rule, what a release may never change, the release log and the issue queue;
+  release 1 is the week-review Section D). Every Monday run `python -m scripts.mastermind_issues --week 2026-W52` (the ISO week that
+  ended): it prints the week's failed or late runs with their causes, the items dropped by reason, the grounding removals, the 08:45
+  check's flags per day with how many falsifiers fired, and cost and latency per day, then a candidate-issue list to copy into the queue.
+  It opens `data/mastermind.db` only `mode=ro` and writes nothing; the claim audit's findings are read from its own report.
 * **The probability guardrail.** `python -m scripts.probability_report [--since D]`: each brief asks a few exogenous questions
   ("does the name close at or above this level in five sessions"), stores Claude's probability beside the market's N(d2),
   Python settles each at its date's settled close, and the report prints Claude's Brier score against the market's, the
@@ -3091,6 +3098,7 @@ runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scrip
 |---|---|
 | `python -m scripts.run_mastermind --kind brief\|check\|amend` | The Mastermind's one-shot run. **Spawned by the launcher; never by hand on the live database.** No IBKR connection, no clientId; keeps its state in `data/mastermind.db` (its own trading-DB reads are `mode=ro`; the one write outside that file is the fundamentals-cache refresh); exits 0 at once when disabled. |
 | `python -m scripts.probability_report [--since D]` | The guardrail's calibration report above. Reads `data/mastermind.db` read-only. |
+| `python -m scripts.mastermind_issues --week YYYY-Www` | The weekly issues report above (week review Task 24). Prints one section per issue source and a candidate-issue list; reads `data/mastermind.db` `mode=ro` through `brief_view`, writes nothing. |
 | `python -m scripts.episode_report --lever plan_cap\|ease\|repair` | The b2-v1 reports (see §22 for `cut` and `exits`). |
 | `python -m scripts.hedge_capture_report --funnel` | The capture funnel per instrument; writes nothing. |
 | `python -m scripts.start --no-mastermind` | The launcher without the Mastermind's scheduled runs. |
