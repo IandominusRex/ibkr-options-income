@@ -221,6 +221,19 @@ def test_reprice_buy_steps_toward_ask_with_ceiling():
     assert reprice_limit("BUY", 1.00, bid=0.90, ask=1.20, step_pct=0.5, ceiling=1.05) == 1.05
 
 
+def test_concession_floor_is_the_highest_of_the_three_floors():
+    from src.execution.order_builder import concession_floor
+
+    # cap floor 2.00 * 0.97 = 1.94; bid + a quarter of the spread = 1.80 + 0.10 = 1.90; premium 1.24
+    assert concession_floor(2.00, 1.80, 2.20, 3.0, 1.24) == pytest.approx(1.94)
+    # a high fresh bid lifts the second floor over the cap floor
+    assert concession_floor(2.00, 1.96, 2.04, 3.0, 0.0) == pytest.approx(1.98)
+    # the premium floor wins when it is highest
+    assert concession_floor(2.00, 1.80, 2.20, 3.0, 1.99) == pytest.approx(1.99)
+    # a 0% cap never lets the limit go under where it started
+    assert concession_floor(2.00, 1.80, 2.20, 0.0, 0.0) == pytest.approx(2.00)
+
+
 def test_reprice_rejects_bad_step_pct():
     from src.execution.order_builder import reprice_limit
 
@@ -335,6 +348,17 @@ async def test_execute_candidate_chases_fill_by_repricing(monkeypatch, tmp_path)
     mock_cfg.execution.reprice_interval_seconds = 0.0  # reprice on the first poll
     mock_cfg.execution.max_reprices = 1
     mock_cfg.execution.reprice_step_pct = 0.34
+    # R5: the entry chase reads the entry_chase block (this was `reprice_*` before).
+    from src.common.config import EntryChaseCfg
+
+    mock_cfg.execution.entry_chase = EntryChaseCfg.model_construct(
+        interval_seconds=0.0,
+        max_reprices=1,
+        step_pct=0.34,
+        timeout_minutes=1.0,
+        max_concession_pct=3.0,
+        regate_each_reprice=True,
+    )
     mock_cfg.execution.quote_timeout_seconds = 10.0
     mock_cfg.risk = {"live_execution": {"min_live_premium_ratio": 0.80}}
     monkeypatch.setattr(ex_mod, "get_config", lambda: mock_cfg)
@@ -1835,6 +1859,7 @@ def test_process_button_stamps_the_order_with_the_process_mode(monkeypatch, tmp_
 
 def _entry_cfg(monkeypatch, *, fill_timeout_minutes: float = 1.0, chase: bool = False) -> None:
     import src.execution.executor as ex_mod
+    from src.common.config import EntryChaseCfg
 
     cfg = MagicMock()
     cfg.is_live = False
@@ -1844,6 +1869,16 @@ def _entry_cfg(monkeypatch, *, fill_timeout_minutes: float = 1.0, chase: bool = 
     cfg.execution.reprice_interval_seconds = 0.0
     cfg.execution.max_reprices = 1 if chase else 0
     cfg.execution.reprice_step_pct = 0.34
+    # R5: an entry reads `entry_chase`, not `reprice_*`. model_construct skips the validators so a
+    # test can chase on the first poll (the shipped interval floor is 10 s).
+    cfg.execution.entry_chase = EntryChaseCfg.model_construct(
+        interval_seconds=0.0,
+        max_reprices=1,
+        step_pct=0.34,
+        timeout_minutes=fill_timeout_minutes,
+        max_concession_pct=3.0,
+        regate_each_reprice=True,
+    )
     cfg.risk = {"live_execution": {"min_live_premium_ratio": 0.80}}
     monkeypatch.setattr(ex_mod, "get_config", lambda: cfg)
 
@@ -2013,11 +2048,20 @@ async def test_a_fill_during_the_requote_is_not_modified(monkeypatch, tmp_path):
     trade = ScriptedTrade("Submitted")
     ib = _scripted_ib(trade, listed=False)
 
-    async def requote(_ib, _contract):
+    async def requote(_ib, _contract, _candidate):
         trade.set("Filled", filled=1.0, avg=1.52)  # it fills while the quote is fetched
-        return 1.44, 1.60
+        return OptionQuote(
+            underlying="AAPL",
+            right=OptionRight.PUT,
+            strike=185.0,
+            expiry=_TODAY + timedelta(days=30),
+            bid=1.46,
+            ask=1.58,
+            delta=-0.20,
+            iv=0.40,
+        )
 
-    monkeypatch.setattr(ex_mod, "_refetch_bid_ask", requote)
+    monkeypatch.setattr(ex_mod, "_refetch_quote", requote)
     bot = _make_mock_bot()
 
     await ex_mod.execute_candidate(ib, bot, "99999", order_id, _make_candidate())
@@ -2042,10 +2086,10 @@ async def test_an_exception_after_placement_keeps_the_row_submitted(monkeypatch,
     trade = ScriptedTrade("Submitted")
     ib = _scripted_ib(trade, listed=True)
 
-    async def boom(_ib, _contract):
+    async def boom(_ib, _contract, _candidate):
         raise ConnectionError("socket dropped")
 
-    monkeypatch.setattr(ex_mod, "_refetch_bid_ask", boom)
+    monkeypatch.setattr(ex_mod, "_refetch_quote", boom)
     bot = _make_mock_bot()
 
     await ex_mod.execute_candidate(ib, bot, "99999", order_id, _make_candidate())
@@ -2307,3 +2351,281 @@ async def test_send_refuses_a_widened_spread_and_says_so(monkeypatch, tmp_path):
     assert "spread widened" in row.detail
     assert "live spread 13.3%" in row.detail
     mock_ib.placeOrder.assert_not_called()
+
+
+# --------------------------------------------------------------------------- #
+# Week review 2026-12-22, Task 7 (R5) — the entry chase: longer, finer, capped, re-gated
+# --------------------------------------------------------------------------- #
+
+
+class _FakeClock:
+    """The chase's clock and nap: ``sleep`` advances the clock, so a 7-minute chase takes no time."""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def now(self) -> float:
+        return self.t
+
+    async def sleep(self, seconds: float = 0, *_a, **_k) -> None:
+        import asyncio
+
+        self.t += float(seconds)
+        await asyncio.get_running_loop().run_in_executor(None, lambda: None)
+
+
+def _ticker(bid: float, ask: float, *, delta: float = -0.20, iv: float = 0.40) -> MagicMock:
+    t = MagicMock()
+    t.bid = bid
+    t.ask = ask
+    t.modelGreeks = MagicMock()
+    t.modelGreeks.delta = delta
+    t.modelGreeks.impliedVol = iv
+    return t
+
+
+def _chase_setup(monkeypatch, *, quotes, chase_cfg=None, premium_ratio: float = 0.80):
+    """A cancelled-at-the-end entry with a scripted market: ``quotes[0]`` is the placement quote,
+    ``quotes[k]`` the fresh one at chase tick k (the last repeats). Returns (ib, trade, clock, sent)
+    where ``sent`` records (clock time, limit) at each ``placeOrder``."""
+    import src.execution.executor as ex_mod
+    from src.common.config import EntryChaseCfg
+    from tests.order_state_helpers import ScriptedTrade, fast_settle
+
+    clock = _FakeClock()
+    monkeypatch.setattr(ex_mod, "_now", clock.now)
+    monkeypatch.setattr(ex_mod.asyncio, "sleep", clock.sleep)
+    fast_settle(monkeypatch, "src.execution.executor")
+    cfg = MagicMock()
+    cfg.is_live = False
+    cfg.execution.fill_timeout_minutes = 5
+    cfg.execution.quote_timeout_seconds = 5.0
+    cfg.execution.reprice_enabled = True
+    cfg.execution.reprice_interval_seconds = 45.0
+    cfg.execution.max_reprices = 2
+    cfg.execution.reprice_step_pct = 0.34
+    cfg.execution.entry_chase = chase_cfg or EntryChaseCfg()
+    cfg.risk = {"live_execution": {"min_live_premium_ratio": premium_ratio}}
+    monkeypatch.setattr(ex_mod, "get_config", lambda: cfg)
+
+    trade = ScriptedTrade("Submitted")
+    ib = _make_mock_ib(filled=False)
+    tickers = [q if isinstance(q, MagicMock) else _ticker(*q) for q in quotes]
+    calls = {"n": 0}
+
+    def _req(*_a, **_k):
+        i = min(calls["n"], len(tickers) - 1)
+        calls["n"] += 1
+        return tickers[i]
+
+    ib.reqMktData.side_effect = _req
+    sent: list[tuple[float, float]] = []
+
+    def place(contract, order):
+        sent.append((clock.t, float(order.lmtPrice)))
+        return trade
+
+    ib.placeOrder.side_effect = place
+    ib.reqOpenOrdersAsync = AsyncMock(return_value=[])
+    ib.cancelOrder.side_effect = lambda order: trade.set("Cancelled")
+    return ib, trade, clock, sent
+
+
+async def test_the_entry_chase_takes_four_steps_at_forty_seconds(monkeypatch, tmp_path):
+    """Shipped block: 40 s apart, four steps, then it waits out 7 minutes and cancels. The market
+    falls as it goes, so each step has room (a fixed quote runs into the floor in three)."""
+    import src.execution.executor as ex_mod
+    from src.common.config import EntryChaseCfg
+
+    _db_setup(tmp_path, monkeypatch)
+    ib, trade, clock, sent = _chase_setup(
+        monkeypatch,
+        quotes=[(1.92, 2.08), (1.90, 2.06), (1.86, 2.02), (1.82, 1.98), (1.78, 1.94)],
+        chase_cfg=EntryChaseCfg(max_concession_pct=10.0),
+    )
+    order_id = _queued_order()
+
+    await ex_mod.execute_candidate(ib, _make_mock_bot(), "99999", order_id, _make_candidate())
+
+    assert len(sent) == 5, sent  # the placement and four steps
+    times = [t for t, _ in sent]
+    assert times[0] == pytest.approx(0, abs=2)
+    for k in range(1, 5):
+        assert times[k] == pytest.approx(40.0 * k, abs=3.0), times
+    limits = [p for _, p in sent]
+    assert limits[0] == 2.00
+    assert all(b < a for a, b in zip(limits, limits[1:], strict=False)), limits
+    row = _order_row(order_id)
+    assert row.state == OrderState.CANCELLED  # waited out and cancelled
+    assert clock.t >= 7 * 60  # the seven minutes, not the old five
+    assert all(f"step {k}:" in row.detail for k in (1, 2, 3, 4))
+
+
+async def test_the_concession_cap_binds(monkeypatch, tmp_path):
+    """Initial mid 2.00 and a 3% cap: no step goes under 1.94, however far the bid falls."""
+    import src.execution.executor as ex_mod
+    from src.common.config import EntryChaseCfg
+
+    _db_setup(tmp_path, monkeypatch)
+    # Placement 1.92 x 2.08 (mid 2.00). The market then falls a long way (bid 1.50) but the
+    # re-gate is off here, so only the floors decide.
+    ib, trade, clock, sent = _chase_setup(
+        monkeypatch,
+        quotes=[(1.92, 2.08), (1.50, 1.60)],
+        chase_cfg=EntryChaseCfg(max_concession_pct=3.0, regate_each_reprice=False),
+        premium_ratio=0.50,
+    )
+    order_id = _queued_order()
+
+    await ex_mod.execute_candidate(ib, _make_mock_bot(), "99999", order_id, _make_candidate())
+
+    assert len(sent) >= 2
+    assert min(p for _, p in sent) == pytest.approx(1.94)
+    assert all(p >= 1.94 for _, p in sent)
+
+
+async def test_the_premium_floor_still_binds(monkeypatch, tmp_path):
+    """0.8 x the approved premium above the cap floor is the floor that holds."""
+    import src.execution.executor as ex_mod
+    from src.common.config import EntryChaseCfg
+
+    _db_setup(tmp_path, monkeypatch)
+    # Approved premium 2.20 x 0.90 = 1.98 sits above the 3% cap floor (1.94).
+    ib, trade, clock, sent = _chase_setup(
+        monkeypatch,
+        quotes=[(1.92, 2.08), (1.50, 1.60)],
+        chase_cfg=EntryChaseCfg(max_concession_pct=3.0, regate_each_reprice=False),
+        premium_ratio=0.90,
+    )
+    order_id = _queued_order()
+
+    await ex_mod.execute_candidate(
+        ib, _make_mock_bot(), "99999", order_id, _make_candidate(premium=2.20)
+    )
+
+    assert len(sent) >= 2
+    assert min(p for _, p in sent) == pytest.approx(1.98)
+
+
+async def test_a_failed_regate_cancels_the_order(monkeypatch, tmp_path):
+    """The fresh delta is out of band at step 2: the order is cancelled and there is no step 3."""
+    import src.execution.executor as ex_mod
+
+    _db_setup(tmp_path, monkeypatch)
+    ib, trade, clock, sent = _chase_setup(
+        monkeypatch,
+        quotes=[
+            (1.92, 2.08),
+            (1.90, 2.06),  # step 1: fine
+            _ticker(1.88, 2.04, delta=-0.55),  # step 2: delta far outside the band
+            (1.86, 2.02),
+        ],
+    )
+    order_id = _queued_order()
+
+    await ex_mod.execute_candidate(ib, _make_mock_bot(), "99999", order_id, _make_candidate())
+
+    assert len(sent) == 2, sent  # the placement and step 1 only
+    ib.cancelOrder.assert_called()
+    row = _order_row(order_id)
+    assert row.state == OrderState.CANCELLED
+    assert "chase ended: re-gate refused: live_delta_out_of_range" in row.detail
+    assert "step 1:" in row.detail and "step 2:" not in row.detail
+    assert clock.t < 7 * 60  # it did not wait out the clock after the chase ended
+
+
+async def test_each_step_is_logged_with_the_fresh_quote(monkeypatch, tmp_path):
+    import src.execution.executor as ex_mod
+
+    _db_setup(tmp_path, monkeypatch)
+    ib, trade, clock, sent = _chase_setup(
+        monkeypatch, quotes=[(1.92, 2.08), (1.90, 2.06), (1.86, 2.02)]
+    )
+    order_id = _queued_order()
+
+    await ex_mod.execute_candidate(ib, _make_mock_bot(), "99999", order_id, _make_candidate())
+
+    row = _order_row(order_id)
+    assert "step 1: bid=1.90 ask=2.06 spread=" in row.detail
+    assert "limit=" in row.detail
+    assert "step 2: bid=1.86 ask=2.02" in row.detail
+    # The log never grows without bound.
+    assert len(row.detail) < 2000
+
+
+async def test_closes_and_rolls_keep_the_old_chase(monkeypatch, tmp_path):
+    """R-4: ``entry_chase`` is for entries. A close still chases on ``execution.reprice_*`` whatever
+    the entry block says, and no other executor even names the entry block."""
+    from pathlib import Path
+
+    from src.common.config import EntryChaseCfg
+    from src.execution.position_manager import CloseReason, close_short_position
+    from tests.test_position_manager import _make_close_ib, _make_pos
+
+    # Only the entry executor reads the block (the roll, hedge and stock executors included).
+    root = Path(__file__).resolve().parents[1] / "src"
+    users = sorted(
+        str(p.relative_to(root))
+        for p in root.rglob("*.py")
+        if "entry_chase" in p.read_text() and p.name != "config.py"
+    )
+    assert users == ["execution/executor.py"], users
+
+    _db_setup(tmp_path, monkeypatch)
+    import src.execution.position_manager as pm
+
+    cfg = MagicMock()
+    cfg.is_live = False
+    cfg.execution.fill_timeout_minutes = 1
+    cfg.execution.reprice_enabled = True
+    cfg.execution.reprice_interval_seconds = 0.0  # the old key: reprice on the first poll
+    cfg.execution.max_reprices = 1
+    cfg.execution.reprice_step_pct = 0.5
+    # An entry block that would forbid any chase if a close read it.
+    cfg.execution.entry_chase = EntryChaseCfg(
+        interval_seconds=900, max_reprices=0, timeout_minutes=0.5
+    )
+    monkeypatch.setattr(pm, "get_config", lambda: cfg)
+    monkeypatch.setattr(pm.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(pm, "_refetch_bid_ask", AsyncMock(return_value=(0.38, 0.42)))
+    ib = _make_close_ib(filled=True, fill_qty=2.0, avg_price=0.41)
+    calls = {"n": 0}
+
+    def _isdone() -> bool:
+        calls["n"] += 1
+        return calls["n"] >= 4
+
+    ib.placeOrder.return_value.isDone.side_effect = _isdone
+
+    result = await close_short_position(
+        ib, _make_pos(), bid=0.38, ask=0.42, reason=CloseReason.PROFIT_TAKE
+    )
+
+    assert result.status == "filled"
+    assert ib.placeOrder.call_count == 2  # the opening limit and one reprice on reprice_*
+
+
+async def test_a_bad_entry_chase_block_falls_back_to_the_old_chase(monkeypatch, tmp_path):
+    """A value that does not validate switches only the new chase off: an entry then uses
+    ``execution.reprice_*`` and ``fill_timeout_minutes`` exactly as before."""
+    from src.common.config import ExecutionCfg
+
+    assert ExecutionCfg(entry_chase={"interval_seconds": 1}).entry_chase is None  # below the floor
+    assert ExecutionCfg(entry_chase={"max_reprices": 99}).entry_chase is None
+    assert ExecutionCfg(entry_chase="nope").entry_chase is None
+    assert ExecutionCfg().entry_chase is not None  # absent: the shipped values
+    assert ExecutionCfg().entry_chase.interval_seconds == 40
+
+    import src.execution.executor as ex_mod
+
+    _db_setup(tmp_path, monkeypatch)
+    ib, trade, clock, sent = _chase_setup(monkeypatch, quotes=[(1.92, 2.08), (1.90, 2.06)])
+    cfg = ex_mod.get_config()
+    cfg.execution.entry_chase = None  # what a bad block reads as
+    order_id = _queued_order()
+
+    await ex_mod.execute_candidate(ib, _make_mock_bot(), "99999", order_id, _make_candidate())
+
+    # The old settings: 45 s apart, two steps, a five-minute timeout.
+    assert len(sent) == 3, sent
+    assert clock.t >= 5 * 60 and clock.t < 6 * 60

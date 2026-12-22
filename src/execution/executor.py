@@ -23,7 +23,7 @@ from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
 
 from src.analytics.liquidity import csp_spread_pct
 from src.claude.memory import FILLED, record_outcome
-from src.common.config import get_config
+from src.common.config import EntryChaseCfg, get_config
 from src.common.envelope_types import EnvelopeRoom, ShockInputs
 from src.common.schemas import (
     OptionQuote,
@@ -35,7 +35,7 @@ from src.common.schemas import (
 )
 from src.engine.regime_limits import live_ladder_note
 from src.engine.risk_engine import validate_live_quote
-from src.execution.order_builder import build_limit_order, reprice_limit
+from src.execution.order_builder import build_limit_order, concession_floor, reprice_limit
 from src.ibkr.contracts import build_option, qualify_one_async
 from src.ibkr.market_data import req_fresh_mkt_data
 from src.ibkr.order_state import Settled, settle_terminal
@@ -242,8 +242,15 @@ async def _fetch_quote(ib: IB, candidate: TradeCandidate) -> tuple[OptionQuote, 
     if ask is None:
         raise ValueError(f"No live ask received for {candidate.candidate_id} within {timeout}s")
 
+    return _option_quote(candidate, ticker, bid, ask), qualified
+
+
+def _option_quote(
+    candidate: TradeCandidate, ticker: object, bid: float | None, ask: float
+) -> OptionQuote:
+    """The ``OptionQuote`` the re-gates read: bid/ask from the ticker, greeks if they streamed."""
     greeks = getattr(ticker, "modelGreeks", None)
-    quote = OptionQuote(
+    return OptionQuote(
         underlying=candidate.underlying,
         right=candidate.right,
         strike=candidate.strike,
@@ -254,7 +261,12 @@ async def _fetch_quote(ib: IB, candidate: TradeCandidate) -> tuple[OptionQuote, 
         iv=_safe_float(getattr(greeks, "impliedVol", None)) if greeks else None,
         underlying_price=_positive_float(getattr(greeks, "undPrice", None)) if greeks else None,
     )
-    return quote, qualified
+
+
+def _now() -> float:
+    """The chase's clock (the running loop's monotonic time); a seam so a test can run a
+    seven-minute chase without waiting."""
+    return asyncio.get_running_loop().time()
 
 
 async def _refetch_bid_ask(ib: IB, qualified: Contract) -> tuple[float | None, float | None]:
@@ -283,6 +295,66 @@ async def _refetch_bid_ask(ib: IB, qualified: Contract) -> tuple[float | None, f
     bid = _safe_float(ticker.bid)
     ask = _safe_float(ticker.ask)
     return bid, (ask if ask is not None and ask > 0 else None)
+
+
+async def _refetch_quote(
+    ib: IB, qualified: Contract, candidate: TradeCandidate
+) -> OptionQuote | None:
+    """A fresh bid/ask **and greeks** for an already-qualified contract, for the entry chase's
+    per-step re-gate (R5). Same read as the placement quote (``req_fresh_mkt_data``, open-interest
+    tick, a bounded wait for the model greeks) without re-qualifying the contract. ``None`` when no
+    real positive ask arrived in time, so the step is simply skipped."""
+    timeout = _quote_timeout()
+    loop = asyncio.get_running_loop()
+    ticker = req_fresh_mkt_data(
+        ib, qualified, genericTickList="101", snapshot=False, regulatorySnapshot=False
+    )
+
+    def _has_greeks() -> bool:
+        g = getattr(ticker, "modelGreeks", None)
+        return g is not None and _safe_float(getattr(g, "impliedVol", None)) is not None
+
+    deadline = loop.time() + timeout
+    while not _two_sided(ticker) and loop.time() < deadline:
+        await asyncio.sleep(0.1)
+    greeks_deadline = loop.time() + timeout * _GREEKS_WAIT_FRACTION
+    while _two_sided(ticker) and not _has_greeks() and loop.time() < greeks_deadline:
+        await asyncio.sleep(0.1)
+    ib.cancelMktData(qualified)
+
+    bid = _safe_float(ticker.bid)
+    ask = _safe_float(ticker.ask)
+    if ask is None or ask <= 0:
+        return None
+    return _option_quote(candidate, ticker, bid, ask)
+
+
+# Cap on ``orders.detail`` once the chase's step lines are added (the column is unbounded text;
+# this keeps one row readable).
+_MAX_DETAIL_CHARS = 1800
+
+
+def _entry_chase_cfg(exec_cfg: object) -> EntryChaseCfg | None:
+    """The validated ``execution.entry_chase`` block, or None when it is absent or did not
+    validate (a bad block switches only this feature off: entries then use ``reprice_*``)."""
+    block = getattr(exec_cfg, "entry_chase", None)
+    return block if isinstance(block, EntryChaseCfg) else None
+
+
+def _step_line(n: int | str, quote: OptionQuote, limit: float) -> str:
+    spread = csp_spread_pct(quote.bid, quote.ask)
+    spread_txt = f"{spread:.1f}" if spread is not None else "n/a"
+    bid_txt = f"{quote.bid:.2f}" if quote.bid is not None else "n/a"
+    return f"step {n}: bid={bid_txt} ask={quote.ask:.2f} spread={spread_txt}% limit={limit:.2f}"
+
+
+def _with_steps(text: str, steps: list[str]) -> str:
+    """*text* followed by the chase's step lines, kept within ``_MAX_DETAIL_CHARS`` (the front is
+    what the web and the tests read, so it is the tail of the step log that is cut)."""
+    if not steps:
+        return text
+    out = f"{text} | " + "; ".join(steps)
+    return out if len(out) <= _MAX_DETAIL_CHARS else out[: _MAX_DETAIL_CHARS - 3] + "..."
 
 
 async def _alert_unconfirmed(
@@ -501,14 +573,30 @@ async def execute_candidate(
             log.exception("Failed to send placed notification for order_id=%s", order_id)
 
         # Wait for terminal state or timeout — optionally chasing the fill by repricing the
-        # limit toward the bid (config-gated; default off). The premium floor prevents the
+        # limit toward the bid (config-gated). An entry follows ``execution.entry_chase`` (R5): a
+        # longer, finer chase whose steps are capped by ``concession_floor`` and each re-gated on
+        # a fresh quote. When that block did not validate, the old ``reprice_*`` /
+        # ``fill_timeout_minutes`` settings apply, as before. The premium floor still stops the
         # chase from ever selling below min_live_premium_ratio × approved premium.
         exec_cfg = cfg.execution
         # `is True` (not bool()) so a MagicMock config attribute in tests reads as disabled.
         reprice_enabled = getattr(exec_cfg, "reprice_enabled", False) is True
-        reprice_interval = _as_float(getattr(exec_cfg, "reprice_interval_seconds", 45.0), 45.0)
-        max_reprices = int(_as_float(getattr(exec_cfg, "max_reprices", 0), 0.0))
-        step_pct = _as_float(getattr(exec_cfg, "reprice_step_pct", 0.34), 0.34)
+        chase_cfg = _entry_chase_cfg(exec_cfg) if reprice_enabled else None
+        if chase_cfg is not None:
+            reprice_interval = float(chase_cfg.interval_seconds)
+            max_reprices = chase_cfg.max_reprices
+            step_pct = chase_cfg.step_pct
+            wait_seconds = chase_cfg.timeout_minutes * 60.0
+        else:
+            if reprice_enabled:
+                log.warning(
+                    "execution.entry_chase is not set: order_id=%s chases on execution.reprice_*",
+                    order_id,
+                )
+            reprice_interval = _as_float(getattr(exec_cfg, "reprice_interval_seconds", 45.0), 45.0)
+            max_reprices = int(_as_float(getattr(exec_cfg, "max_reprices", 0), 0.0))
+            step_pct = _as_float(getattr(exec_cfg, "reprice_step_pct", 0.34), 0.34)
+            wait_seconds = fill_timeout
         risk_cfg = getattr(cfg, "risk", {})
         min_ratio = (
             (risk_cfg.get("live_execution", {}) or {}).get("min_live_premium_ratio")
@@ -519,14 +607,16 @@ async def execute_candidate(
         floor = (
             min_ratio_f * candidate.premium if (min_ratio_f > 0 and candidate.premium > 0) else None
         )
+        initial_limit = lmt  # the placement mid: the concession cap counts down from it
+        step_lines: list[str] = []  # the chase's per-step log, appended to orders.detail
+        chase_stopped: str | None = None  # why the re-gate ended the chase, if it did
 
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + fill_timeout
-        next_reprice_at = loop.time() + reprice_interval
+        deadline = _now() + wait_seconds
+        next_reprice_at = _now() + reprice_interval
         reprices_done = 0
         while not trade.isDone():
             await asyncio.sleep(1)
-            now = loop.time()
+            now = _now()
             if now > deadline:
                 # settle_terminal sends the cancel and asks the broker whether it took.
                 log.warning("Fill timeout for order_id=%s — cancelling", order_id)
@@ -539,14 +629,53 @@ async def execute_candidate(
             ):
                 next_reprice_at = now + reprice_interval
                 cur_limit = _safe_float(order.lmtPrice)
-                # N11: chase the CURRENT market, not the bid captured before placement.
-                fresh_bid, fresh_ask = await _refetch_bid_ask(ib, qualified)
+                if chase_cfg is not None:
+                    # R5: a full fresh quote (greeks too), re-gated before the step is taken.
+                    fresh_quote = await _refetch_quote(ib, qualified, candidate)
+                    fresh_bid = fresh_quote.bid if fresh_quote is not None else None
+                    fresh_ask = fresh_quote.ask if fresh_quote is not None else None
+                else:
+                    fresh_quote = None
+                    # N11: chase the CURRENT market, not the bid captured before placement.
+                    fresh_bid, fresh_ask = await _refetch_bid_ask(ib, qualified)
                 if trade.isDone():
                     # It filled (or ended) while the quote was fetched: ``placeOrder`` on a done
                     # trade asserts, and a "modify" of a filled order is an error at IBKR (A3-F02).
                     break
+                if chase_cfg is not None and chase_cfg.regate_each_reprice and fresh_quote:
+                    regate = validate_live_quote(candidate, fresh_quote, sizing=sizing)
+                    if regate.verdict != Verdict.PASS:
+                        # The market moved out of what was approved: end the chase and cancel
+                        # through the settle path below, never a quiet extra step.
+                        chase_stopped = "re-gate refused: " + ", ".join(regate.reasons)
+                        log.warning(
+                            "Entry chase ended — order_id=%s candidate=%s %s (%s)",
+                            order_id,
+                            candidate.candidate_id,
+                            chase_stopped,
+                            _live_regate_detail(candidate, fresh_quote),
+                        )
+                        break
+                if (
+                    chase_cfg is not None
+                    and cur_limit is not None
+                    and fresh_bid is not None
+                    and fresh_ask is not None
+                    and initial_limit is not None
+                ):
+                    step_floor: float | None = concession_floor(
+                        initial_limit,
+                        fresh_bid,
+                        fresh_ask,
+                        chase_cfg.max_concession_pct,
+                        floor if floor is not None else 0.0,
+                    )
+                else:
+                    step_floor = floor
                 new_price = (
-                    reprice_limit("SELL", cur_limit, fresh_bid, fresh_ask, step_pct, floor=floor)
+                    reprice_limit(
+                        "SELL", cur_limit, fresh_bid, fresh_ask, step_pct, floor=step_floor
+                    )
                     if cur_limit is not None and fresh_bid is not None
                     else None
                 )
@@ -561,10 +690,16 @@ async def execute_candidate(
                         order_id,
                         new_price,
                     )
+                    if fresh_quote is not None:
+                        step_lines.append(_step_line(reprices_done, fresh_quote, new_price))
                     with session_scope() as session:
                         row = session.get(OrderRow, order_id)
                         if row:
                             row.limit_price = new_price
+                            if step_lines:
+                                row.detail = _with_steps(
+                                    (row.detail or "").split(" | ")[0], step_lines
+                                )
 
         filled_qty: float = getattr(trade.orderStatus, "filled", 0.0) or 0.0
         settled: Settled | None = None
@@ -615,7 +750,8 @@ async def execute_candidate(
                     row.filled_qty = filled_qty
                     row.avg_fill_price = avg_price
                     if unconfirmed and settled is not None:
-                        row.detail = settled.detail  # the rest may still fill: see R-1
+                        # the rest may still fill: see R-1
+                        row.detail = _with_steps(settled.detail, step_lines)
 
             record_outcome(candidate.candidate_id, FILLED)
             log.info(
@@ -677,7 +813,7 @@ async def execute_candidate(
             with session_scope() as session:
                 row = session.get(OrderRow, order_id)
                 if row and row.state == OrderState.SUBMITTED:
-                    row.detail = settled.detail
+                    row.detail = _with_steps(settled.detail, step_lines)
             log.warning(
                 "Order not confirmed gone — candidate=%s status=%s: %s",
                 candidate.candidate_id,
@@ -693,7 +829,7 @@ async def execute_candidate(
                 row = session.get(OrderRow, order_id)
                 if row:
                     row.state = OrderState.REJECTED
-                    row.detail = f"IB rejected: {ib_status}"
+                    row.detail = _with_steps(f"IB rejected: {ib_status}", step_lines)
             log.warning(
                 "Order rejected by IB — candidate=%s status=%s", candidate.candidate_id, ib_status
             )
@@ -717,7 +853,8 @@ async def execute_candidate(
                 row = session.get(OrderRow, order_id)
                 if row and row.state == OrderState.SUBMITTED:
                     row.state = OrderState.CANCELLED
-                    row.detail = f"Cancelled/timeout: {ib_status}"
+                    stopped = f" (chase ended: {chase_stopped})" if chase_stopped else ""
+                    row.detail = _with_steps(f"Cancelled/timeout: {ib_status}{stopped}", step_lines)
             log.info(
                 "Order cancelled/timed-out — candidate=%s status=%s",
                 candidate.candidate_id,

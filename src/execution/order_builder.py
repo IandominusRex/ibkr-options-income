@@ -94,6 +94,28 @@ def reprice_limit(
     return None
 
 
+def concession_floor(
+    initial_mid: float,
+    fresh_bid: float,
+    fresh_ask: float,
+    max_concession_pct: float,
+    premium_floor: float,
+) -> float:
+    """The lowest limit an opening order's chase may step to (R5, week review 2026-12-22).
+
+    The highest of three floors: the initial mid less ``max_concession_pct`` (the most credit the
+    chase may give up from where it started), the fresh bid plus a quarter of the fresh spread
+    (never sell nearer the bid than that), and ``premium_floor`` (``min_live_premium_ratio`` x the
+    approved premium, 0.0 when unset). Pass it as ``reprice_limit``'s ``floor``: a SELL can only
+    move down, and this limits how far. It never raises a limit above where it stands.
+    """
+    return max(
+        initial_mid * (1 - max_concession_pct / 100),
+        fresh_bid + 0.25 * (fresh_ask - fresh_bid),
+        premium_floor,
+    )
+
+
 def _round_combo_tick(price: float) -> float:
     """Round a net combo price to a penny.
 

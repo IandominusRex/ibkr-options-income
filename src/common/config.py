@@ -643,6 +643,27 @@ class ApprovalCfg(BaseModel):
     ttl_minutes: int = 60
 
 
+class EntryChaseCfg(BaseModel):
+    """How an opening order (a new short put or call) is chased toward a fill (R5, week review
+    2026-12-22). Read only by ``src/execution/executor.py``, and only while
+    ``execution.reprice_enabled`` is true. Closes, rolls, the hedge executor and stock orders keep
+    ``execution.reprice_*`` / ``fill_timeout_minutes``. It can only walk the limit price down
+    toward the bid and stop: a floor bounds how far, and it never changes a size or a count."""
+
+    interval_seconds: int = Field(default=40, ge=10)  # wait between steps
+    max_reprices: int = Field(default=4, ge=0, le=8)  # steps before the order waits out its timeout
+    step_pct: float = Field(
+        default=0.25, gt=0, le=1
+    )  # fraction of the distance to the bid per step
+    timeout_minutes: float = Field(default=7.0, gt=0, le=15)  # the order is cancelled after this
+    # The limit never goes below the initial mid less this share, nor below the fresh bid plus a
+    # quarter of the fresh spread, nor below `min_live_premium_ratio` x the approved premium.
+    max_concession_pct: float = Field(default=3.0, ge=0, le=10)
+    # Re-run the send-time gate on the fresh quote before each step; any reason ends the chase
+    # and the order is cancelled through the usual settle path.
+    regate_each_reprice: bool = True
+
+
 class ExecutionCfg(BaseModel):
     transmit_only_in_rth: bool = True
     fill_timeout_minutes: int = 5
@@ -656,6 +677,26 @@ class ExecutionCfg(BaseModel):
     reprice_interval_seconds: float = 45.0  # wait between reprice steps
     max_reprices: int = 2  # number of reprice steps before giving up (then cancel on timeout)
     reprice_step_pct: float = 0.34  # fraction of the remaining distance to the bid/ask per step
+    # Entries only (R5): drives `executor.py::execute_candidate`'s wait and chase while
+    # `reprice_enabled` is true. A value that does not validate reads as None: entries then fall
+    # back to the `reprice_*` / `fill_timeout_minutes` settings above, logged once, and nothing
+    # else is affected.
+    entry_chase: EntryChaseCfg | None = Field(default_factory=EntryChaseCfg)
+
+    @field_validator("entry_chase", mode="before")
+    @classmethod
+    def _entry_chase_or_off(cls, v: object) -> object:
+        if v is None or isinstance(v, EntryChaseCfg):
+            return v
+        try:
+            return EntryChaseCfg.model_validate(v)
+        except Exception as exc:  # a bad block switches only this feature off, never the load
+            logging.getLogger(__name__).warning(
+                "execution.entry_chase is invalid (%s): entries use the execution.reprice_* "
+                "settings instead",
+                exc,
+            )
+            return None
 
 
 class RollTriggerCfg(BaseModel):

@@ -435,6 +435,19 @@ execution:
   reprice_interval_seconds: 45.0   # wait between reprice steps
   max_reprices: 2                  # reprice steps before giving up
   reprice_step_pct: 0.34           # fraction of the remaining distance to the bid per step
+  # R5 (week review 2026-12-22): how an ENTRY (a new short put or call) is chased. Read only by the
+  # entry executor and only while reprice_enabled is true; closes, rolls, the hedge and stock orders
+  # keep the reprice_* / fill_timeout_minutes keys above. An absent block reads these values; a block
+  # that does not validate switches only this chase off (entries then use the keys above).
+  entry_chase:
+    interval_seconds: 40       # wait between steps (at least 10)
+    max_reprices: 4            # steps (0-8); then the order waits out timeout_minutes
+    step_pct: 0.25             # fraction of the remaining distance to the bid per step
+    timeout_minutes: 7         # cancel the unfilled order after this (0-15)
+    max_concession_pct: 3.0    # never below the initial mid less this % (nor bid + 25% of the spread,
+                               # nor min_live_premium_ratio x the approved premium)
+    regate_each_reprice: true  # re-run the send-time gate on a fresh quote before each step; any
+                               # reason (delta band, spread, premium collapse) ends the chase and cancels
 
 automation:
   # Circuit breakers for AUTOMATED mode (the cumulative risk gate bounds exposure;
