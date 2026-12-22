@@ -70,6 +70,8 @@ class TickerFacts(BaseModel):
     iv_pct: float | None = None  # implied vol from the live mid
     iv_rv: float | None = None
     spread_pct: float | None = None  # of mid, at put_strike
+    strikes_checked: int = 0  # out-of-the-money puts priced near the target delta (up to 3)
+    best_of_three: bool = False  # the strike kept is the tightest spread of two or more checked
     open_interest: int | None = None
     option_volume: int | None = None
     collateral_usd: float | None = None  # one put contract

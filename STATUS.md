@@ -940,6 +940,12 @@ one change.
   `metrics.with_timeout` (a daemon thread, no signal) wraps every provider call under
   `community.request_timeout_seconds` (30, 5-120): a hung lookup logs `community: <what> timed out` and the
   figure reads as unmeasured.
+- **U-3 (Task 27): the monthly expiry and three strikes.** `_pick_expiry` prefers the standard monthly (third
+  Friday) inside the wheel's DTE window, else the expiry nearest 21 days as before (a monthly that falls on a
+  Thursday for a holiday is not recognised and falls back). `_option_facts` compares the three out-of-the-money
+  puts nearest the target delta and keeps the tightest spread (only strikes inside the wheel's delta band when
+  any of the three is); `TickerFacts.strikes_checked` and `best_of_three` record it (defaults 0 and false, so
+  old stored reports still load).
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

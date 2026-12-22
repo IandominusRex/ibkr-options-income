@@ -3148,6 +3148,10 @@ Names reach it three ways:
 Names in `config/universe_archive.yaml` (ones you have ruled out) are left out of all three; the
 report says how many were. A name you type with `--symbols` is still checked.
 
+The put it prices is on the standard monthly expiry (third Friday) when one falls inside the
+wheel's 7-28 day window, and is the tightest-spread of the three strikes nearest your target delta,
+so a thin strike does not hide a name; the report's facts carry `strikes_checked` and `best_of_three`.
+
 A run the launcher kills for passing `run_timeout_minutes` is started once more (the slot's retry is
 kept in `data/community_scheduler_state.json`; a second kill is not retried). Each step writes an
 INFO line to `logs/community.log`, and one lookup slower than `community.request_timeout_seconds`

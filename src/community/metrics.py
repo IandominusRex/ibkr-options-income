@@ -33,6 +33,7 @@ from src.data.protocols import (
 log = logging.getLogger(__name__)
 
 _TARGET_DTE = 21
+_STRIKES_CHECKED = 3  # out-of-the-money puts nearest the target delta that are compared
 _ATM_REACH = 0.1  # the quote nearest the price must be this close, or the chain is too patchy
 _LEVERAGED_NAME = re.compile(
     r"\bultra(?:pro|short)\b|\bultra\b(?![\s-]*short)|\b-?[1-9](?:\.\d+)?x\b|\binverse\b"
@@ -126,9 +127,20 @@ def _mid(row: OptionRow) -> float | None:
     return (row.bid + row.ask) / 2
 
 
+def _is_monthly(day: date) -> bool:
+    """The standard monthly: the third Friday. (When the exchange is shut that Friday it expires
+    the Thursday; that expiry is not recognised here and falls back to the nearest to 21 days.)"""
+    return day.weekday() == 4 and 15 <= day.day <= 21
+
+
 def _pick_expiry(expiries: list[date], today: date, low: int, high: int) -> date | None:
+    """The standard monthly inside the DTE window if there is one (its quotes are the deepest),
+    else the expiry nearest 21 days inside it, else the first one past the window's start."""
     ahead = [e for e in expiries if (e - today).days >= low]
     inside = [e for e in ahead if (e - today).days <= high]
+    monthly = [e for e in inside if _is_monthly(e)]
+    if monthly:
+        return min(monthly, key=lambda e: abs((e - today).days - _TARGET_DTE))
     if inside:
         return min(inside, key=lambda e: abs((e - today).days - _TARGET_DTE))
     return min(ahead, default=None)
@@ -180,7 +192,7 @@ def _option_facts(
     if atm_iv is not None:
         facts.iv_pct = atm_iv * 100
     target = (float(put_rules.get("delta_min", 0.2)) + float(put_rules.get("delta_max", 0.35))) / 2
-    best: tuple[float, OptionRow, float, float] | None = None
+    priced: list[tuple[float, OptionRow, float, float]] = []
     for row, mid in quoted:
         if row.strike >= price:
             continue
@@ -188,13 +200,22 @@ def _option_facts(
         delta = bs_delta(price, row.strike, dte, iv, "P") if iv else None
         if delta is None:
             continue
-        gap = abs(abs(delta) - target)
-        if best is None or gap < best[0]:
-            best = (gap, row, delta, mid)
-    if best is None:
+        priced.append((abs(abs(delta) - target), row, delta, mid))
+    if not priced:
         facts.notes.append("no out-of-the-money put could be priced")
         return
-    _, row, delta, mid = best
+    # the three strikes nearest the target delta; the tightest spread of them is the one reported
+    nearest = sorted(priced, key=lambda p: p[0])[:_STRIKES_CHECKED]
+    lo, hi = float(put_rules.get("delta_min", 0.2)), float(put_rules.get("delta_max", 0.35))
+    # a strike outside the wheel's delta band is not the put the wheel would look at: it is kept
+    # only when none of the three is inside the band
+    in_band = [p for p in nearest if lo <= abs(p[2]) <= hi]
+    _, row, delta, mid = min(
+        in_band or nearest,
+        key=lambda p: (((p[1].ask or 0) - (p[1].bid or 0)) / p[3] if p[3] > 0 else math.inf, p[0]),
+    )
+    facts.strikes_checked = len(nearest)
+    facts.best_of_three = len(nearest) > 1
     facts.put_strike = row.strike
     facts.put_delta = delta
     facts.spread_pct = ((row.ask or 0) - (row.bid or 0)) / mid * 100 if mid > 0 else None

@@ -58,7 +58,9 @@ class _Fake:
         }
     )
     calendar: dict = field(default_factory=lambda: {"Earnings Date": [TODAY + timedelta(days=60)]})
-    expiries: list[date] = field(default_factory=lambda: [TODAY + timedelta(days=7), EXPIRY])
+    expiries: list[date] = field(
+        default_factory=lambda: [TODAY + timedelta(days=8), EXPIRY]
+    )  # neither a third Friday
     chain: list[OptionRow] = field(default_factory=_puts)
 
     def get_ohlcv(self, symbol: str, lookback_days: int = 365) -> pd.DataFrame:
