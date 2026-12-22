@@ -780,6 +780,10 @@ value shown here, because it can only refuse.
   size or price and has **no enforce key**; refusing on it needs a later ruling, after a record shows flagged lots underperform. `deterministic ==
   sent` and the row is keyed per name, so the counterfactual withholds nothing for it (`scripts/sizing_report.py` labels it "flag only"). It is
   observation for the 12-07 BAC, 11-30 BABA and 12-17 PLTR opening-IV cases.
+- **A trial lot's rank pays for a wide spread (R6, Task 9; R-6).** `premium_trial.rank_spread_penalty` (1.0, `PremiumTrialCfg`, in its `KEYS`):
+  among trial lots only, `validate_candidates` walks them by `blended_score - penalty * max(0, spread% - 2)` (`premium_trial.rank_score`) instead of
+  score alone, so one lot a day goes to the cleaner market on a near-tie. Ordinary puts still go before every trial lot; 0 or the trial off is the old
+  order. It only reorders, so no size, count or limit changes.
 - **To apply (operator, private files):** copy these keys from `config/examples/risk_limits.yaml` into your `config/risk_limits.yaml`,
   then `./ibkr restart` after the merge: `cash_secured_put.max_spread_pct: 8.0`, `cash_secured_put.delta_edge_margin: 0.015`,
   `cash_secured_put.delta_edge_margin_non_ibkr: 0.025`, `premium_trial.max_spread_pct: 6.0`, `live_execution.max_live_spread_pct: 10.0`,
@@ -793,6 +797,8 @@ value shown here, because it can only refuse.
   anyway** (so the longer chase is live after the restart whether or not you copy it, while `reprice_enabled` is true).
   In `config/risk_limits.yaml` under `iv:` add `open_iv_flag_ratio: 1.10`, `open_iv_flag_vs_close: 1.15`, `open_iv_flag_until_et: "10:00"`; **an
   absent key reads those values** (the flag is record-only, so copying changes nothing but the thresholds).
+  In `config/risk_limits.yaml` under `premium_trial:` add `rank_spread_penalty: 1.0`; **an absent key reads 1.0** (so the reorder applies after the
+  restart whether or not you copy it, once the trial is enabled).
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

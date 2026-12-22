@@ -589,3 +589,86 @@ def test_a_missing_trial_spread_key_reads_the_shipped_six(monkeypatch):
     block = {k: v for k, v in TRIAL.items() if k != "max_spread_pct"}
     monkeypatch.setattr(cfg, "risk", {**cfg.risk, "premium_trial": block})
     assert get_premium_trial_cfg().max_spread_pct == 6.0
+
+
+# --------------------------------------------------------------------------- #
+# R6 (week review 2026-12-22, Task 9): a trial lot's rank pays for a wide spread
+# --------------------------------------------------------------------------- #
+
+
+def _lot(cid: str, underlying: str, score: float, spread_pct: float) -> TradeCandidate:
+    half = 3.0 * spread_pct / 200.0  # a $3 mid: bid/ask half a spread either side
+    return short(
+        cid,
+        underlying=underlying,
+        quote_bid=round(3.0 - half, 4),
+        quote_ask=round(3.0 + half, 4),
+        blended_score=score,
+    )
+
+
+def test_a_cleaner_trial_lot_wins_a_near_tie(monkeypatch):
+    set_trial(monkeypatch)
+    wide, clean = gate([_lot("wide", "AAPL", 65.8, 5.0), _lot("clean", "MSFT", 65.7, 1.0)])
+    # One new trial lot a day: the 1% lot is accepted, the 5% lot (higher score) is not.
+    assert clean.verdict == Verdict.PASS
+    assert wide.reasons == ["premium_below_fair_value", "premium_trial_limit"]
+
+
+def test_with_no_penalty_the_score_order_stands(monkeypatch):
+    set_trial(monkeypatch, rank_spread_penalty=0.0)
+    wide, clean = gate([_lot("wide", "AAPL", 65.8, 5.0), _lot("clean", "MSFT", 65.7, 1.0)])
+    assert wide.verdict == Verdict.PASS
+    assert clean.reasons == ["premium_below_fair_value", "premium_trial_limit"]
+
+
+def test_an_absent_penalty_key_reads_the_shipped_one(monkeypatch):
+    set_trial(monkeypatch)  # TRIAL has no rank_spread_penalty
+    assert get_config().risk["premium_trial"].get("rank_spread_penalty") is None
+    from src.common.config import get_premium_trial_cfg
+
+    assert get_premium_trial_cfg().rank_spread_penalty == 1.0
+
+
+def test_the_first_two_points_of_spread_are_free(monkeypatch):
+    set_trial(monkeypatch)
+    from src.engine.premium_trial import rank_score
+
+    assert rank_score(_lot("a", "AAPL", 60.0, 2.0), 1.0) == pytest.approx(60.0, abs=0.01)
+    assert rank_score(_lot("b", "AAPL", 60.0, 5.0), 1.0) == pytest.approx(57.0, abs=0.01)
+    assert rank_score(_lot("c", "AAPL", 60.0, 5.0), 0.0) == pytest.approx(60.0)
+    no_quote = short("d", quote_bid=None, quote_ask=None, blended_score=60.0)
+    assert rank_score(no_quote, 1.0) == pytest.approx(
+        60.0
+    )  # an unknown spread is not covered anyway
+
+
+def test_a_trial_lot_never_ranks_above_an_ordinary_put(monkeypatch):
+    set_trial(monkeypatch)
+    # Same name: the one lot per name goes to the ordinary put whatever the trial lot's score.
+    trial_lot, ordinary = gate(
+        [
+            _lot("trial", "AAPL", 99.0, 0.5),
+            short("ordinary", premium_short=False, tagged=False, blended_score=50.0),
+        ]
+    )
+    assert ordinary.verdict == Verdict.PASS
+    assert trial_lot.reasons == ["premium_below_fair_value", "dedupe_pre_gate"]
+    # Across names: an ordinary put and a trial lot both pass, in that order, and the trial lot
+    # takes only the room that is left.
+    ordinary2, trial2 = gate(
+        [
+            short("o2", underlying="MSFT", premium_short=False, tagged=False, blended_score=50.0),
+            _lot("t2", "AAPL", 99.0, 0.5),
+        ]
+    )
+    assert ordinary2.verdict == Verdict.PASS and trial2.verdict == Verdict.PASS
+
+
+def test_a_mistyped_penalty_switches_only_the_trial_off(monkeypatch):
+    set_trial(monkeypatch, rank_spread_penalty=99)  # above the 10 ceiling: the block does not load
+    from src.engine import premium_trial as trial
+
+    assert trial.settings() is None
+    (verdict,) = gate([_lot("a", "AAPL", 65.8, 5.0)])
+    assert "premium_below_fair_value" in verdict.reasons

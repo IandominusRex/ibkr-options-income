@@ -3332,7 +3332,8 @@ class PremiumTrialCfg(_KeyedCfg):
     lots an ET day, and open trial puts at most ``max_open_collateral_pct`` of net liquidation.
     Every other gate still binds, and the put's bid-ask spread may be at most ``max_spread_pct`` of
     mid (week review R1b: a thin premium on a wide market is the pattern that did not fill; an
-    unknown spread is not covered). Paper only: in live it is off whatever this says.
+    unknown spread is not covered). Trial lots are walked in the order ``rank_spread_penalty`` sets
+    (R6): their score less a penalty per point of spread over 2%. Paper only: in live it is off whatever this says.
     ``start_date`` (an ET date, or null) is the first session it may open one. A leveraged ETF is
     never included.
     """
@@ -3344,6 +3345,7 @@ class PremiumTrialCfg(_KeyedCfg):
         "max_new_per_day",
         "max_open_collateral_pct",
         "max_spread_pct",
+        "rank_spread_penalty",
     )
 
     enabled: bool = False
@@ -3352,6 +3354,11 @@ class PremiumTrialCfg(_KeyedCfg):
     max_new_per_day: int = Field(default=1, ge=0)
     max_open_collateral_pct: float = Field(default=15.0, ge=0, le=100)
     max_spread_pct: float = Field(default=6.0, gt=0, le=10)
+    # R6 (week review 2026-12-22): among trial lots only, the gate walks them by
+    # ``blended_score - rank_spread_penalty * max(0, spread_pct - 2.0)``, so a near-tie goes to
+    # the cleaner market. It only reorders trial lots, which already follow every ordinary put;
+    # 0 is plain score order.
+    rank_spread_penalty: float = Field(default=1.0, ge=0, le=10)
 
 
 class CcBreakoutCfg(_KeyedCfg):

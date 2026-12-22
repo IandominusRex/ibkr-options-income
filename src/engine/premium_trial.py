@@ -83,6 +83,20 @@ def trial_spread_ok(bid: float | None, ask: float | None) -> bool:
     return spread is not None and spread <= get_premium_trial_cfg().max_spread_pct
 
 
+# The first points of spread cost nothing in a trial lot's rank (R6).
+RANK_FREE_SPREAD_PCT = 2.0
+
+
+def rank_score(cand: TradeCandidate, penalty: float) -> float:
+    """A trial lot's rank (week review R6): its blended score less *penalty* per point of its put's
+    spread over ``RANK_FREE_SPREAD_PCT`` of mid. An unknown spread costs nothing here (such a lot is
+    not a trial lot: `covers` refuses it). Pure; the gate walks trial lots by this, highest first,
+    and only among themselves: an ordinary put always goes before any trial lot."""
+    spread = csp_spread_pct(cand.quote_bid, cand.quote_ask)
+    over = max(0.0, spread - RANK_FREE_SPREAD_PCT) if spread is not None else 0.0
+    return cand.blended_score - penalty * over
+
+
 def has_room(*, used_today: int, open_usd: float, new_usd: float, net_liq: float) -> bool:
     """True when one more lot of *new_usd* collateral stays inside the day's and the open limits."""
     cfg = get_premium_trial_cfg()

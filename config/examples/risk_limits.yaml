@@ -470,6 +470,7 @@ premium_trial:
   max_new_per_day: 1             # new trial lots per ET day
   max_open_collateral_pct: 15.0  # all open trial puts' collateral, % of net liquidation
   max_spread_pct: 6.0            # a trial lot's put must quote at most this wide, % of mid (R1b); unknown = not covered
+  rank_spread_penalty: 1.0       # R6: among trial lots only, rank = score - this x max(0, spread% - 2); 0 = plain score order
 
 # --- Covered-call timing (analytics/breakout.py; engine/regime_limits.py cc_timing_reasons) ---
 # After an UPSIDE BREAKOUT on a held name -- a close that rose `jump_atr` x ATR-14 on `volume_mult`

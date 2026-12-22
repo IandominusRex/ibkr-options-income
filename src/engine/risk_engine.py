@@ -750,8 +750,19 @@ def validate_candidates(
     trial_lots = 0  # trial lots accepted earlier in this batch, and their collateral
     trial_usd = 0.0
 
-    # Score order, with every trial lot after the last ordinary put (the sort is stable).
-    for cand in sorted(candidates, key=lambda c: c.candidate_id in waived):
+    # Score order, with every trial lot after the last ordinary put (the sort is stable). Among the
+    # trial lots only (R6) the order is their score less a penalty per point of spread over 2%, so
+    # a near-tie goes to the cleaner market; with the trial off or the penalty 0 it is the score
+    # order, and an ordinary put keeps its place whatever the penalty says.
+    trial_cfg = trial.settings() if waived else None
+    rank_penalty = trial_cfg.rank_spread_penalty if trial_cfg is not None else 0.0
+
+    def _walk_key(c: TradeCandidate) -> tuple[bool, float]:
+        if c.candidate_id not in waived:
+            return (False, 0.0)
+        return (True, -trial.rank_score(c, rank_penalty) if rank_penalty > 0 else 0.0)
+
+    for cand in sorted(candidates, key=_walk_key):
         if cand.candidate_id not in representative_ids:
             continue
         reasons = candidate_reasons[cand.candidate_id]
