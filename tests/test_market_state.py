@@ -331,3 +331,35 @@ def test_iv_one_session_behind_still_shows_the_ratio(market) -> None:
     _stale_iv(market, "SPY", sessions_behind=1)
     facts = {f.key: f for f in build_market_block(NOW).facts}
     assert "Nov 19" in facts["rv_iv.SPY"].text and "RV/IV" in facts["rv_iv.SPY"].text
+
+
+# --- MM-1: the record taken at the last refresh of the day is not stale (R-15) -------------------
+
+
+def test_a_15_45_record_is_fresh_after_the_close(market) -> None:
+    # the live refresh lands 15:45:04 ET = 20:45:04Z on Nov 20; the block is built at 22:30Z
+    _save_regime(datetime(2026, 11, 20, 20, 45, 4, tzinfo=UTC))
+    block = build_market_block(datetime(2026, 11, 20, 22, 30, tzinfo=UTC))
+    assert "regime record (stale)" not in block.note
+    assert "stale" not in block.note
+
+
+def test_a_15_39_record_is_stale(market) -> None:
+    # one minute before the 15:40 line (close less the 15-minute loop and 5 minutes)
+    _save_regime(datetime(2026, 11, 20, 20, 39, tzinfo=UTC))
+    block = build_market_block(datetime(2026, 11, 20, 22, 30, tzinfo=UTC))
+    assert "regime record (stale)" in block.note
+
+
+def test_a_half_day_uses_its_own_close() -> None:
+    half = date(2026, 11, 27)  # the day after Thanksgiving: the close is 13:00 ET = 18:00Z
+    fresh_after = market_state._fresh_after(half)
+    assert fresh_after == datetime(2026, 11, 27, 17, 40, tzinfo=UTC)
+    assert datetime(2026, 11, 27, 17, 45, tzinfo=UTC) >= fresh_after  # 12:45 ET is fresh
+    assert datetime(2026, 11, 27, 17, 35, tzinfo=UTC) < fresh_after  # 12:35 ET is not
+
+
+def test_a_record_from_the_day_before_is_stale(market) -> None:
+    _save_regime(datetime(2026, 11, 19, 20, 45, 4, tzinfo=UTC))
+    block = build_market_block(datetime(2026, 11, 20, 22, 30, tzinfo=UTC))
+    assert "regime record (stale)" in block.note

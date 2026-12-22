@@ -13,12 +13,13 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Mapping, Sequence
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
 from src.common import spreads_view
+from src.common.config import get_config
 from src.common.fact_types import DAILY, Fact, FactBlock
 from src.common.market_hours import previous_session, session_close
 from src.common.schemas import IndexRegime
@@ -115,6 +116,14 @@ def _close_instant(day: date) -> datetime:
     """The UTC instant of *day*'s session close (16:00 ET when the calendar has no close)."""
     close = session_close(day) or time(16, 0)
     return datetime.combine(day, close, tzinfo=_ET).astimezone(UTC)
+
+
+def _fresh_after(day: date) -> datetime:
+    """The earliest instant a regime record may be taken and still describe *day*'s session:
+    the close less one intraday-loop period and five minutes (15:40 ET on a full day), so the
+    day's last refresh (15:45) counts as that session's record, not a stale one (R-15)."""
+    grace = get_config().scheduler.intraday_loop_minutes + 5
+    return _close_instant(day) - timedelta(minutes=grace)
 
 
 def _pct(p: float | None) -> str:
@@ -302,10 +311,11 @@ def build_market_block(now: datetime) -> FactBlock:
     if state is None:
         missing.append("regime record")
     else:
-        # Stale: the record was taken before the close of the newest session the block shows
-        # (a naive stored time is read as UTC).
+        # Stale: the record was taken before the last refresh of the newest session the block
+        # shows, the close less one loop period and five minutes (a naive stored time is read
+        # as UTC).
         taken = state.as_of if state.as_of.tzinfo else state.as_of.replace(tzinfo=UTC)
-        stale = taken if last_days and taken < _close_instant(max(last_days)) else None
+        stale = taken if last_days and taken < _fresh_after(max(last_days)) else None
         if stale is not None:
             missing.append("regime record (stale)")
         facts += [

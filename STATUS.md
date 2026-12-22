@@ -856,6 +856,18 @@ yields to a lane set `on`); the lane is off in live.
   not applied; until it lands, `CLAUDE.md` still says the premium trial is the only other exemption, and the lane's exemption is written only in
   the spec, this file, `ARCHITECTURE.md` and the `validate_candidates` docstring.
 
+## Built (2026-12-23 — week review fixes, Section D: Mastermind release 1)
+
+Section D is the plan's one window-opening release (spec §4, §9.3; rulings R-15 to R-18): its changes to the fact layer, the Mastermind's
+prompt and the reviewer's prompt are one new measurement window for B1's levers and B2's `plan_cap`, recorded at the section's merge. Merge it as
+one change.
+
+- **MM-1, the regime record is fresh after the last refresh (Task 15).** `analytics/market_state.py::_fresh_after(day)` is the session's close
+  less `scheduler.intraday_loop_minutes + 5` minutes (15:40 ET on a full day, 12:40 on a half day); the MARKET STATE block reads the regime
+  record stale only when it was taken before that. The live refresh lands at 15:45:04 ET, which the old rule (taken before the close) read as
+  stale in every post-close build. A record from the day before still reads stale. **Opens the window:** `context_version()` changes (this module is in
+  `CONTEXT_MODULES`).
+
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
 Audit finding A12-F01 (`docs/superpowers/specs/2026-12-15-full-system-audit-design.md`, W-1, severity S1): `next dev` and `next start` listened on every
