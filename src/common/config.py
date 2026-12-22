@@ -3714,6 +3714,8 @@ class CommunityCfg(BaseModel):
     lookback_days: int = Field(default=7, ge=1, le=31)
     user_agent: str = "weekly-forum-digest/1.0"  # generic on purpose: no names, no addresses
     request_pause_seconds: float = Field(default=1.5, ge=0)
+    # One market-data lookup that takes longer than this reads as unmeasured (W-14 U-2).
+    request_timeout_seconds: int = Field(default=30, ge=5, le=120)
     min_people: int = Field(default=2, ge=1)  # distinct people selling before a name is checked
     max_tickers: int = Field(default=25, ge=1, le=40)  # names not already in the universe
     max_universe_tickers: int = Field(default=10, ge=0, le=40)

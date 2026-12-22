@@ -934,6 +934,12 @@ one change.
   warning a process). The weekly community scan adds them to the names already taken, drops them from the forum
   and saved-page candidates and says in the report how many were left out; a name you type with `--symbols` is
   still checked. Nothing else reads the file.
+- **U-2 (Task 26): a killed scan is retried once; each step logs; a hung lookup times out.** `_community_tick`
+  runs the slot once more when the launcher killed the scan (state key `community_retry` beside `last_slot`; a
+  second kill, or a restart after the retry, is not retried). The runner logs one INFO line per step.
+  `metrics.with_timeout` (a daemon thread, no signal) wraps every provider call under
+  `community.request_timeout_seconds` (30, 5-120): a hung lookup logs `community: <what> timed out` and the
+  figure reads as unmeasured.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

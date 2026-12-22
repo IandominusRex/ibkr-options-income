@@ -122,12 +122,50 @@ def test_the_tick_spawns_records_and_never_doubles(state_file) -> None:
     assert proc is started[0] and len(started) == 1
 
 
-def test_a_hung_run_is_killed_and_not_restarted_that_week() -> None:
+def test_a_killed_community_scan_is_retried_once(state_file) -> None:
+    started: list[_Proc] = []
+
+    def spawn() -> _Proc:
+        started.append(_Proc())
+        return started[-1]
+
     hung = _Proc(ignores_sigterm=True)
     proc, at, last = start._community_tick(
-        hung, 0.0, FRI11, now_et=_at(FRI11, 14, 0), now=31 * 60.0, ccfg=ON, start_fn=_Proc
+        hung, 0.0, FRI11, now_et=_at(FRI11, 14, 0), now=31 * 60.0, ccfg=ON, start_fn=spawn
     )
-    assert hung.terminated and hung.killed and (proc, at, last) == (None, None, FRI11)
+    assert hung.terminated and hung.killed
+    assert (proc, at, last) == (started[0], 31 * 60.0, FRI11) and len(started) == 1
+    assert start._read_community_retry() == FRI11  # restart-safe: the retry is spent on disk
+    assert start._read_community_last_slot() == FRI11
+
+
+def test_a_second_kill_is_not_retried(state_file) -> None:
+    started: list[_Proc] = []
+
+    def spawn() -> _Proc:
+        started.append(_Proc(ignores_sigterm=True))
+        return started[-1]
+
+    first = _Proc(ignores_sigterm=True)
+    proc, at, last = start._community_tick(
+        first, 0.0, FRI11, now_et=_at(FRI11, 14, 0), now=31 * 60.0, ccfg=ON, start_fn=spawn
+    )
+    assert proc is started[0]
+    proc, at, last = start._community_tick(
+        proc, at, last, now_et=_at(FRI11, 15, 0), now=70 * 60.0, ccfg=ON, start_fn=spawn
+    )
+    assert started[0].killed and (proc, at, last) == (None, None, FRI11)
+    assert len(started) == 1
+    # a new week's slot has its own retry
+    assert start._write_community_last_slot(date(2026, 12, 18)) is None
+    assert start._read_community_retry() is None
+
+
+def test_a_damaged_retry_reads_as_unspent(state_file) -> None:
+    state_file.parent.mkdir(parents=True)
+    state_file.write_text('{"last_slot": "2026-12-11", "community_retry": "junk"}')
+    assert start._read_community_retry() is None
+    assert start._read_community_last_slot() == FRI11
 
 
 def test_a_damaged_state_file_reads_as_never_run(state_file) -> None:

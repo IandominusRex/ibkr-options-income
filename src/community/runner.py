@@ -6,6 +6,7 @@ weekly while ``community.enabled`` is true."""
 from __future__ import annotations
 
 import argparse
+import functools
 import logging
 import time
 from collections.abc import Sequence
@@ -30,7 +31,7 @@ from src.community import (
     store,
     verdict,
 )
-from src.community.metrics import Providers, build_facts
+from src.community.metrics import Providers, build_facts, with_timeout
 from src.community.schemas import (
     ForumPost,
     ScanReport,
@@ -112,8 +113,12 @@ def _collect(cfg: Config, since: datetime) -> tuple[list[ForumPost], list[Source
         )
 
 
-def _symbol_list(base: Path, notes: list[str]) -> dict[str, ListedSecurity]:
-    listed = _listed_provider().listed()
+def _symbol_list(
+    base: Path, notes: list[str], timeout_seconds: float = 30.0
+) -> dict[str, ListedSecurity]:
+    listed = (
+        with_timeout(_listed_provider().listed, timeout_seconds * 2, what="the symbol list") or []
+    )
     if listed:
         store.save_listed(base, listed)
     else:
@@ -188,7 +193,13 @@ def _screen(
     for start in range(0, len(pool), _CHUNK):
         if start:
             _pause(cfg.community.request_pause_seconds)
-        for symbol, frame in provider.daily_bars(pool[start : start + _CHUNK], _HISTORY).items():
+        chunk = pool[start : start + _CHUNK]
+        got = with_timeout(
+            functools.partial(provider.daily_bars, chunk, _HISTORY),
+            cfg.community.request_timeout_seconds * 4,
+            what="the price download",
+        )
+        for symbol, frame in (got or {}).items():
             bars[symbol] = frame[frame.index.date < today]  # settled days only
     if not pool or len(bars) < len(pool) * _MIN_COVERAGE:
         notes.append(
@@ -238,12 +249,14 @@ def run(
 
     archived = archived_tickers()
     posts, source_reports = _collect(cfg, since)
+    log.info("community: sources read (%d posts from %d sources)", len(posts), len(source_reports))
     if not any(s.name.startswith("r/") and s.status != "failed" for s in source_reports):
         notes.append(
             "Reddit was not read (it needs an app Reddit already approved). "
             "Save pages you read with ./ibkr paste to include them."
         )
-    listed = _symbol_list(base, notes)
+    listed = _symbol_list(base, notes, c.request_timeout_seconds)
+    log.info("community: symbol list loaded (%d symbols)", len(listed))
     rows = extract.tally(posts, listed)
     marks = book.universe_marks(cfg.universe)
     chosen, below, added = _choose(cfg, rows, listed, marks, symbols, notes, archived)
@@ -296,6 +309,15 @@ def run(
             "closed or had only just opened."
         )
 
+    if summary is not None:
+        log.info(
+            "community: screen done (%d in the pool, %d passed, %d checked)",
+            summary.pool,
+            summary.passed,
+            summary.checked,
+        )
+    else:
+        log.info("community: screen did not run")
     by_symbol = {r.symbol: r for r in rows}
     have = {r.symbol for r in chosen}
     screen_only = set(screened) - have - set(saved_names)
@@ -324,8 +346,9 @@ def run(
             _Downloaded(bars, providers.prices), providers.fundamentals, providers.chains
         )
     tickers: list[TickerReport] = []
-    for row in chosen:
+    for position, row in enumerate(chosen, start=1):
         symbol = row.symbol
+        log.info("community: facts for %s (%d of %d)", symbol, position, len(chosen))
         facts = build_facts(
             listed[symbol],
             providers=providers,
@@ -334,6 +357,7 @@ def run(
             nlv=nlv,
             today=today,
             market_open=market_open,
+            timeout_seconds=c.request_timeout_seconds,
         )
         if symbol in screened and facts.has_options is False:
             # Yahoo answers some errors with an empty list; every name on these lists has options
@@ -376,6 +400,7 @@ def run(
             )
 
     if use_claude:
+        log.info("community: asking Claude about %d names", len(_to_ask(tickers)))
         try:
             views, claude_status = analyst.ask(_to_ask(tickers), rules)
         except Exception:  # noqa: BLE001 - the report is written with or without Claude
@@ -401,7 +426,7 @@ def run(
     )
     result = report.assign_groups(result)
     path = store.save(base, result, report.render_markdown(result))
-    log.info("community: report written to %s (%d names checked)", path, len(tickers))
+    log.info("community: saved the report to %s (%d names checked)", path, len(tickers))
     if send and c.telegram:
         notify.send(report.telegram_summary(result, str(path)))
     return path

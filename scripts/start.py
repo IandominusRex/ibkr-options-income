@@ -867,8 +867,30 @@ def _read_community_last_slot() -> date | None:
 
 
 def _write_community_last_slot(d: date) -> None:
+    """Records the slot just spawned; a new slot starts with its one retry unspent."""
     COMMUNITY_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     COMMUNITY_STATE_FILE.write_text(json.dumps({"last_slot": d.isoformat()}))
+
+
+def _read_community_retry() -> date | None:
+    """The slot whose one retry (after a kill) is spent. Tolerant of a missing or damaged file."""
+    try:
+        return date.fromisoformat(json.loads(COMMUNITY_STATE_FILE.read_text())["community_retry"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _write_community_retry(slot: date) -> None:
+    last = _read_community_last_slot()
+    COMMUNITY_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    COMMUNITY_STATE_FILE.write_text(
+        json.dumps(
+            {
+                "last_slot": (last or slot).isoformat(),
+                "community_retry": slot.isoformat(),
+            }
+        )
+    )
 
 
 def _community_due(now_et: datetime, last_slot: date | None, ccfg) -> date | None:
@@ -926,14 +948,23 @@ def _community_tick(
     start_fn=None,
 ) -> tuple[subprocess.Popen | None, float | None, date | None]:
     """One scheduler-loop pass: supervise a running scan, then spawn one that is due. The slot is
-    marked used when it is spawned, so neither a kill nor a restart runs it twice."""
+    marked used when it is spawned, so a restart never runs it twice. A scan the launcher kills is
+    run once more (state key ``community_retry``, W-14 U-2); a second kill is not retried."""
     if start_fn is None:
         start_fn = _start_community
-    proc, start_time, _killed = _supervise_oneshot(
+    proc, start_time, killed = _supervise_oneshot(
         proc, start_time, ccfg.run_timeout_minutes, now, COMMUNITY_LABEL
     )
     if proc is not None:
         return proc, start_time, last_slot
+    if killed and last_slot is not None and _read_community_retry() != last_slot:
+        try:  # spend the retry before spawning: a crash here never retries twice
+            _write_community_retry(last_slot)
+        except OSError:
+            log.warning("%s: could not save the retry state", COMMUNITY_LABEL, exc_info=True)
+            return None, None, last_slot
+        log.warning("%s was killed; running it once more", COMMUNITY_LABEL)
+        return start_fn(), now, last_slot
     due = _community_due(now_et, last_slot, ccfg)
     if due is None:
         return None, None, last_slot

@@ -12,7 +12,8 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections.abc import Mapping
+import threading
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -41,6 +42,30 @@ _LEVERAGED_NAME = re.compile(
 _OPTION_INCOME_NAME = re.compile(
     r"yieldmax|option income|premium income|buy-?write|covered call|0dte", re.I
 )
+
+
+def with_timeout[T](fn: Callable[[], T], seconds: float, *, what: str) -> T | None:
+    """Run *fn* on a daemon thread and give up after *seconds*: log ``community: <what> timed out``
+    and return None (the caller reads that as unmeasured). An exception *fn* raises is raised here.
+    No signal is used; a lookup that never returns leaves its thread behind, which cannot keep the
+    process alive."""
+    box: dict[str, Any] = {}
+
+    def work() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # noqa: BLE001 - handed back to the caller
+            box["error"] = exc
+
+    thread = threading.Thread(target=work, daemon=True, name=f"community-{what}")
+    thread.start()
+    thread.join(seconds)
+    if thread.is_alive():
+        log.warning("community: %s timed out", what)
+        return None
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,8 +140,11 @@ def _option_facts(
     put_rules: Mapping[str, Any],
     today: date,
     market_open: bool,
+    timeout_seconds: float = 30.0,
 ) -> None:
-    expiries = chains.expirations(facts.symbol)
+    expiries = with_timeout(
+        lambda: chains.expirations(facts.symbol), timeout_seconds, what=f"{facts.symbol} options"
+    )
     if expiries is None:  # not read: unknown, never "no options"
         facts.notes.append("the option list could not be read")
         return
@@ -135,7 +163,12 @@ def _option_facts(
     if not market_open:  # after hours the free quotes are stale or partial
         facts.notes.append("the US market was closed or just open, so option prices were not read")
         return
-    quoted = [(r, m) for r in chains.puts(facts.symbol, expiry) if (m := _mid(r)) is not None]
+    rows = with_timeout(
+        lambda: chains.puts(facts.symbol, expiry),
+        timeout_seconds,
+        what=f"{facts.symbol} option quotes",
+    )
+    quoted = [(r, m) for r in rows or [] if (m := _mid(r)) is not None]
     if not quoted:
         facts.notes.append("no live option quotes were posted")
         return
@@ -178,16 +211,24 @@ def build_facts(
     nlv: float | None,
     today: date,
     market_open: bool,
+    timeout_seconds: float = 30.0,
 ) -> TickerFacts:
-    """Never raises: a failed lookup leaves its figures None with a note."""
+    """Never raises: a failed or hung lookup leaves its figures None with a note."""
     symbol = security.symbol
+
+    def read[T](fn: Callable[[], T], what: str) -> T | None:
+        return with_timeout(fn, timeout_seconds, what=f"{symbol} {what}")
+
     facts = TickerFacts(symbol=symbol, name=security.name.split(" - ")[0], is_etf=security.is_etf)
     try:
         window = int((risk.get("iv") or {}).get("realized_vol_window", 20))
-        price_facts(facts, providers.prices.get_ohlcv(symbol, lookback_days=365), window)
+        bars = read(lambda: providers.prices.get_ohlcv(symbol, lookback_days=365), "prices")
+        price_facts(facts, bars, window)
         if market_open and facts.price is not None:  # price the put off the live quote
-            facts.price = providers.prices.get_last_price(symbol) or facts.price
-        info = providers.fundamentals.get_info(symbol) or {}
+            facts.price = read(lambda: providers.prices.get_last_price(symbol), "last price") or (
+                facts.price
+            )
+        info = read(lambda: providers.fundamentals.get_info(symbol), "company facts") or {}
         facts.name = str(info.get("longName") or facts.name)[:80]
         facts.sector = info.get("sector")
         facts.industry = info.get("industry")
@@ -204,12 +245,12 @@ def build_facts(
         facts.option_income_fund = security.is_etf and bool(_OPTION_INCOME_NAME.search(names))
         if not security.is_etf:
             facts.next_earnings = _next_earnings(
-                providers.fundamentals.get_calendar(symbol) or {}, today
+                read(lambda: providers.fundamentals.get_calendar(symbol), "calendar") or {}, today
             )
             if facts.next_earnings is not None:
                 facts.days_to_earnings = (facts.next_earnings - today).days
         put_rules = risk.get("cash_secured_put") or {}
-        _option_facts(facts, providers.chains, put_rules, today, market_open)
+        _option_facts(facts, providers.chains, put_rules, today, market_open, timeout_seconds)
     except Exception:  # noqa: BLE001 - one bad name never ends the run
         log.warning("community: facts for %s failed", symbol, exc_info=True)
         facts.notes.append("market data could not be read")

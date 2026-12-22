@@ -303,7 +303,7 @@ log and in the refinement log (Task 24).
 | Section D window boundary | - | 2026-12-23 | G5 new hashes: `cb8b9c9f87ad 92a4d5e555aa 9d76e1d011b1 4282ee2f001e` | merge date: on merge | - |
 | E0 baseline | done | 94f8eabc | D's exit G1 (8509 passed, 1 skipped) stands as the baseline: this tree is D's final tree (no code changed); G5 (D's new values) `cb8b9c9f87ad 92a4d5e555aa 9d76e1d011b1 4282ee2f001e`; entry checks E1 (`taken=set(marks)` in runner.py:271) and E2 (no `import yaml` in src/community) hold | 2026-12-23 | **Stacked** (operator instruction 2026-12-23): worktree `.claude/worktrees/week-review-e`, branch `fix/week-review-e` created from `fix/week-review-d` (D unmerged). Merge order A, B, C, D, E. Section E is built in two dispatches (Tasks 25-27, 28-29). |
 | 25 U-1 archive | done | see git log | focused: tests/test_archived_tickers.py 2 passed, tests/test_community_run.py (1 new), test_community_fence green | 2026-12-23 | The runner's `_choose` takes a `skip` set (forum names only; typed `--symbols` names are still checked). Header comment of `config/universe_archive.yaml` rewritten (file otherwise untouched); Section F's content copy from the main checkout will overwrite that header, so F must re-apply it. Docs: ARCHITECTURE.md, SETUP.md §24, `How the scan works.md` row, STATUS.md |
-| 26 U-2 retry, logs, timeout | not started | - | - | - | - |
+| 26 U-2 retry, logs, timeout | done | see git log | focused (RED first: 6 failed): tests/test_community_timeout.py 2, tests/test_launcher_community.py (3 new), tests/test_community_run.py (1 new), test_community_fence green | 2026-12-23 | Existing test `test_a_hung_run_is_killed_and_not_restarted_that_week` replaced by the retry-once and second-kill tests (a kill now retries once by design). `_write_community_retry` keeps `last_slot`; `_write_community_last_slot` (a new slot) drops the retry key. The retry is written before the spawn, so a crash never retries twice; a failed state write means no retry. Timeouts: 30 s per lookup, 2x for the symbol list, 4x for a 100-name price download. Example settings.yaml and ARCHITECTURE/SETUP/STATUS updated |
 | 27 U-3 monthly expiry | not started | - | - | - | - |
 | 28 rubric and the current-universe section (U-5) | not started | - | - | - | - |
 | 29 U-4 universe review liquidity | not started | - | - | - | - |
@@ -995,9 +995,9 @@ Config: example `settings.yaml → community.request_timeout_seconds: 30`. Docs:
   (a daemon thread; on timeout logs `community: <what> timed out` and returns None, which the facts read as
   unmeasured).
 
-- [ ] **Step 1: Tests:** `test_a_killed_community_scan_is_retried_once`; `test_a_second_kill_is_not_retried`; `test_a_hung_lookup_reads_unmeasured`; `test_each_step_logs_a_line`.
-- [ ] **Step 2: Run** (FAIL). **Step 3: Implement.** **Step 4: Run** (pass), plus `tests/test_community_fence.py`.
-- [ ] **Step 5: Docs; Commit** `fix(community): retry a killed scan once, log each step, time out a hung lookup (U-2)`.
+- [x] **Step 1: Tests:** `test_a_killed_community_scan_is_retried_once`; `test_a_second_kill_is_not_retried`; `test_a_hung_lookup_reads_unmeasured`; `test_each_step_logs_a_line`.
+- [x] **Step 2: Run** (FAIL). **Step 3: Implement.** **Step 4: Run** (pass), plus `tests/test_community_fence.py`.
+- [x] **Step 5: Docs; Commit** `fix(community): retry a killed scan once, log each step, time out a hung lookup (U-2)`.
 
 ### Task 27: U-3, the monthly expiry and three strikes
 

@@ -3148,6 +3148,11 @@ Names reach it three ways:
 Names in `config/universe_archive.yaml` (ones you have ruled out) are left out of all three; the
 report says how many were. A name you type with `--symbols` is still checked.
 
+A run the launcher kills for passing `run_timeout_minutes` is started once more (the slot's retry is
+kept in `data/community_scheduler_state.json`; a second kill is not retried). Each step writes an
+INFO line to `logs/community.log`, and one lookup slower than `community.request_timeout_seconds`
+(30) is read as unmeasured, so one stuck Yahoo call cannot stall the run.
+
 ### What you get
 
 * `data/community/reports/community-<day>.md`: names worth considering (with the list and sector tag

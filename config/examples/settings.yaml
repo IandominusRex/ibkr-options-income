@@ -668,6 +668,7 @@ community:
   lookback_days: 7                 # only posts from this many days back
   user_agent: "weekly-forum-digest/1.0"   # generic on purpose: no names, no addresses
   request_pause_seconds: 1.5       # between requests to a forum, and between market-data names
+  request_timeout_seconds: 30      # one market-data lookup slower than this reads as unmeasured (5-120)
   min_people: 2                    # distinct people selling a name before it is checked
   max_tickers: 25                  # most names not already in your universe checked a week
   max_universe_tickers: 10         # most names already in your universe checked a week

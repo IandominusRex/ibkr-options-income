@@ -357,3 +357,20 @@ def test_an_archived_name_is_never_checked(world, monkeypatch) -> None:
     data = json.loads((world["out"] / "runs" / "community-2026-12-11.json").read_text())
     assert {t["facts"]["symbol"] for t in data["tickers"]} == {"QWE", "NVDA"}
     assert any("ACME" in n and "archived" in n for n in data["notes"])
+
+
+def test_each_step_logs_a_line(world, caplog) -> None:
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="community"):
+        runner.run(NOW, out_dir=world["out"], send=False)
+    lines = [r.getMessage() for r in caplog.records if r.name == "community"]
+    for step in (
+        "sources read",
+        "symbol list loaded",
+        "screen",
+        "facts for QWE",
+        "asking Claude",
+        "saved",
+    ):
+        assert any(step in line for line in lines), (step, lines)
