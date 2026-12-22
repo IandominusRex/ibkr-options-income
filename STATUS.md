@@ -946,6 +946,15 @@ one change.
   puts nearest the target delta and keeps the tightest spread (only strikes inside the wheel's delta band when
   any of the three is); `TickerFacts.strikes_checked` and `best_of_three` record it (defaults 0 and false, so
   old stored reports still load).
+- **W-14 (Task 28): a KEEP / WATCH / REMOVE verdict for every universe name.** `src/community/rubric.py` (pure) holds
+  the fixed "solid stock" rubric: 1-year volatility, worst fall from a 1-year high, large-move days, size,
+  profitability, leverage (an LES name passes), tradability (`book.wheel_tradability`, the wheel's own `generator`
+  rows, at least 50 in-band rows else unmeasured) and activity (`book.gate_activity`, `risk_gate` rows over the last
+  30 sessions). The report's "Current universe" section lists every `would_own` and `watchlist` name with the rows that
+  fail and one line written by code from them (Claude is not asked about the members; the line cannot change the
+  verdict). The rubric is advisory: a name in `community.rubric.operator_keeps` (for example HOOD) reads "REMOVE (kept by operator)". The same six market rows now gate "ADD" (renamed "passes the rubric,
+  liquidity and IV/RV", U-5): WATCH caps it, REMOVE makes it too risky. New keys `community.universe_review` (true)
+  and `community.rubric.*`. The console does not yet render the section (the run file carries it as `universe`).
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

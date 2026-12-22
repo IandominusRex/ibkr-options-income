@@ -3157,6 +3157,26 @@ kept in `data/community_scheduler_state.json`; a second kill is not retried). Ea
 INFO line to `logs/community.log`, and one lookup slower than `community.request_timeout_seconds`
 (30) is read as unmeasured, so one stuck Yahoo call cannot stall the run.
 
+### The current-universe review (W-14)
+
+The report also holds a **"Current universe"** section: every `would_own` and `watchlist` name gets
+**KEEP / WATCH / REMOVE** from one fixed rubric on a year of daily prices and the wheel's own records.
+Any failing row is a REMOVE; every row holding is a KEEP; anything else, or any figure that could not
+be read, is a WATCH. The rows: 1-year volatility (keep up to 60%, remove over 80%), worst fall from a
+1-year high (50% / 65%), days with a move of 8% or more (8 / 20), size (market value of $50B or more,
+or an unlevered fund; remove under $10B), profitability (operating cash flow above zero; remove when
+operating and free cash flow are both negative), leverage (a leveraged fund must be one the
+leveraged-entry rule governs), tradability (share of in-band strikes passing the liquidity rule in
+the 14 days of the wheel's records kept; 20% to keep, 0% to remove, at least 50 rows or it is
+unmeasured) and activity (share of the last 30 sessions it reached the risk gate; 10% to keep, never
+to remove). The same six market rows gate a candidate's "passes the rubric, liquidity and IV/RV"
+(formerly "ADD"): a WATCH row caps it at WATCH and a REMOVE row makes it too risky. **The rubric is
+advisory**: the scan edits nothing. To keep a name the rubric would remove, list it in
+`community.rubric.operator_keeps` (for example `[HOOD]`); the report then reads "REMOVE (kept by
+operator)". The one line beside each name is written by code from the failing rows, so it cannot
+disagree with the verdict. `community.universe_review: false` turns the section off; the keys are the
+`community.rubric` block of `config/examples/settings.yaml`.
+
 ### What you get
 
 * `data/community/reports/community-<day>.md`: names worth considering (with the list and sector tag

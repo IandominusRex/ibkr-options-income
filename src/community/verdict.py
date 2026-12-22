@@ -8,9 +8,11 @@ produce ADD. ADD means "worth considering": nothing is ever added by code.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 
-from src.common.config import CommunityChecksCfg, Config
+from src.common.config import CommunityChecksCfg, CommunityRubricCfg, Config
+from src.community import rubric as rubric_mod
 from src.community.schemas import Baseline, TickerFacts, Verdict
 
 
@@ -123,17 +125,35 @@ def _watch(f: TickerFacts, r: Rules) -> list[str]:
     return out
 
 
-def baseline(facts: TickerFacts, rules: Rules, *, reserved: bool = False) -> Baseline:
-    """The most serious level with a reason wins; every reason is kept for the report."""
+ADD_LABEL = "passes the rubric, liquidity and IV/RV"  # U-5: what "ADD" means, said plainly
+
+
+def baseline(
+    facts: TickerFacts,
+    rules: Rules,
+    *,
+    reserved: bool = False,
+    rubric: CommunityRubricCfg | None = None,
+    les_names: Collection[str] = (),
+) -> Baseline:
+    """The most serious level with a reason wins; every reason is kept for the report.
+
+    With a *rubric* (R-22) ADD also needs the rubric's KEEP on its six market rows: a WATCH or an
+    unmeasured row caps the name at WATCH, a REMOVE row makes it TOO_RISKY."""
+    risky, watch = _too_risky(facts, rules), _watch(facts, rules)
+    if rubric is not None:
+        _, rows = rubric_mod.market_verdict(facts, cfg=rubric, les_names=les_names)
+        risky += [f"rubric: {r.text}" for r in rows if r.level == "remove"]
+        watch += [f"rubric: {r.text}" for r in rows if r.level in ("watch", "unmeasured")]
     levels = (
-        (Verdict.TOO_RISKY, _too_risky(facts, rules)),
+        (Verdict.TOO_RISKY, risky),
         (Verdict.SKIP, _skip(facts, rules, reserved=reserved)),
-        (Verdict.WATCH, _watch(facts, rules)),
+        (Verdict.WATCH, watch),
     )
     verdict = next((level for level, reasons in levels if reasons), Verdict.ADD)
     reasons = [reason for _, found in levels for reason in found]
     if verdict is Verdict.ADD:
-        reasons = ["passes every check"]
+        reasons = [ADD_LABEL]
     notes = []
     pct = facts.collateral_pct
     if pct is not None and rules.name_cap_pct < pct <= rules.large_cap_pct:

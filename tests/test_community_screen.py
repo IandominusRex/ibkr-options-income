@@ -178,7 +178,8 @@ def test_the_screen_checks_new_names_that_pass_the_price_filter(world) -> None:
     assert world["bars"].asked == [["ALSO", "GOOD", "WILD"]] or world["bars"].asked == [
         ["GOOD", "ALSO", "WILD"]
     ]
-    assert world["market"].history_requests == []  # the batch download is reused
+    # the batch download is reused (only universe members are read one by one, for the rubric)
+    assert not {"ALSO", "GOOD", "WILD"} & set(world["market"].history_requests)
     text = path.read_text()
     assert "## The market screen" in text and "market screen" in world["sent"][0].lower()
     assert "Worth considering: ALSO, GOOD" in world["sent"][0]

@@ -673,6 +673,22 @@ community:
   max_tickers: 25                  # most names not already in your universe checked a week
   max_universe_tickers: 10         # most names already in your universe checked a week
   max_pasted: 25                   # most names from pages you saved (./ibkr paste) checked a week
+  universe_review: true            # a KEEP / WATCH / REMOVE verdict for every would_own + watchlist name (report only)
+  rubric:                          # the "solid stock" rubric (W-14); advisory, it edits nothing
+    keep_max_vol_pct: 60           # 1-year realised vol: KEEP up to this ...
+    remove_vol_pct: 80             # ... REMOVE above this
+    keep_max_fall_pct: 50          # worst fall from a 1-year high
+    remove_fall_pct: 65
+    move_day_pct: 8                # a day whose |log return| is above this percent is a large-move day
+    keep_max_move_days: 8          # large-move days in a year
+    remove_move_days: 20
+    keep_min_cap_usd: 50000000000  # market cap (an unlevered ETF passes)
+    remove_cap_usd: 10000000000
+    keep_min_tradable_share: 0.20  # share of in-band strikes passing the liquidity rule, from the wheel's own records
+    min_tradable_rows: 50          # in-band rows (14 days kept) before that share is measured
+    keep_min_active_share: 0.10    # share of the last activity_sessions sessions the name reached the risk gate
+    activity_sessions: 30
+    operator_keeps: []             # e.g. [HOOD]: shown as "REMOVE (kept by operator)", never hidden
   screen:                          # the market screen: needs no forum, runs only while the US market is open
     enabled: true
     lists: [config/value_evidence_universe.csv]   # CSV snapshots with a symbol column (the S&P 500)

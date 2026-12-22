@@ -57,7 +57,13 @@ class _Market:
         return None
 
     def get_info(self, symbol: str) -> dict:
-        return {"sector": "Technology", "industry": "Software", "marketCap": 50_000_000_000}
+        return {
+            "sector": "Technology",
+            "industry": "Software",
+            "marketCap": 50_000_000_000,
+            "operatingCashflow": 4_000_000_000,
+            "freeCashflow": 3_000_000_000,
+        }
 
     def get_calendar(self, symbol: str) -> dict:
         return {"Earnings Date": [TODAY + timedelta(days=60)]}
@@ -374,3 +380,23 @@ def test_each_step_logs_a_line(world, caplog) -> None:
         "saved",
     ):
         assert any(step in line for line in lines), (step, lines)
+
+
+def test_a_run_reviews_every_would_own_and_watchlist_name(world) -> None:
+    from src.community import book
+
+    marks = book.universe_marks(get_config().universe)
+    members = {s for s, lists in marks.items() if {"would_own", "watchlist"} & set(lists)}
+    runner.run(NOW, out_dir=world["out"])
+    data = json.loads((world["out"] / "runs" / "community-2026-12-11.json").read_text())
+    assert {u["symbol"] for u in data["universe"]} == members
+    assert all(u["verdict"] in ("KEEP", "WATCH", "REMOVE") for u in data["universe"])
+    text = (world["out"] / "reports" / "community-2026-12-11.md").read_text()
+    assert "## Current universe" in text
+
+
+def test_the_universe_review_can_be_turned_off(world, monkeypatch) -> None:
+    monkeypatch.setattr(get_config().community, "universe_review", False)
+    runner.run(NOW, out_dir=world["out"])
+    data = json.loads((world["out"] / "runs" / "community-2026-12-11.json").read_text())
+    assert data["universe"] == []

@@ -84,7 +84,26 @@ def _number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def price_facts(facts: TickerFacts, bars: pd.DataFrame, window: int) -> None:
+_YEAR = 252  # sessions
+_MIN_YEAR_BARS = 200  # fewer than this and the 1-year figures are unmeasured
+
+
+def year_facts(facts: TickerFacts, closes: pd.Series, move_day_pct: float) -> None:
+    """The rubric's 1-year figures from daily closes: annualised vol of the log returns, the worst
+    fall from a running high, and the days whose absolute log return passed ``move_day_pct``."""
+    year = closes.tail(_YEAR + 1)
+    if len(year) < _MIN_YEAR_BARS:
+        facts.notes.append("under a year of price history, so the 1-year figures were not measured")
+        return
+    log_returns = (year / year.shift(1)).dropna().apply(math.log)
+    facts.vol_1y_pct = float(log_returns.std() * math.sqrt(_YEAR) * 100)
+    facts.worst_fall_1y_pct = float(((1 - year / year.cummax()) * 100).max())
+    facts.move_days_1y = float((log_returns.abs() * 100 > move_day_pct).sum())
+
+
+def price_facts(
+    facts: TickerFacts, bars: pd.DataFrame, window: int, move_day_pct: float = 8.0
+) -> None:
     """What daily bars alone say: price, swings, distance below the high, money traded."""
     if bars is None or bars.empty or "Close" not in bars:
         facts.notes.append("no price history")
@@ -96,6 +115,7 @@ def price_facts(facts: TickerFacts, bars: pd.DataFrame, window: int) -> None:
     closes = bars["Close"].astype(float)
     facts.price = float(closes.iloc[-1])
     facts.below_high_pct = float((1 - facts.price / closes.tail(252).max()) * 100)
+    year_facts(facts, closes, move_day_pct)
     moves = closes.pct_change().dropna()
     if not moves.empty:
         facts.max_daily_move_pct = float(moves.tail(60).abs().max() * 100)
@@ -233,6 +253,8 @@ def build_facts(
     today: date,
     market_open: bool,
     timeout_seconds: float = 30.0,
+    move_day_pct: float = 8.0,
+    with_options: bool = True,
 ) -> TickerFacts:
     """Never raises: a failed or hung lookup leaves its figures None with a note."""
     symbol = security.symbol
@@ -244,7 +266,7 @@ def build_facts(
     try:
         window = int((risk.get("iv") or {}).get("realized_vol_window", 20))
         bars = read(lambda: providers.prices.get_ohlcv(symbol, lookback_days=365), "prices")
-        price_facts(facts, bars, window)
+        price_facts(facts, bars, window, move_day_pct)
         if market_open and facts.price is not None:  # price the put off the live quote
             facts.price = read(lambda: providers.prices.get_last_price(symbol), "last price") or (
                 facts.price
@@ -255,6 +277,8 @@ def build_facts(
         facts.industry = info.get("industry")
         facts.category = info.get("category")
         facts.market_cap = _number(info.get("marketCap"))
+        facts.ocf_ttm = _number(info.get("operatingCashflow"))
+        facts.fcf_ttm = _number(info.get("freeCashflow"))
         category = str(facts.category or "").lower()
         names = f"{security.name} {facts.name}"
         facts.leveraged = symbol in leveraged_etfs or (
@@ -271,7 +295,8 @@ def build_facts(
             if facts.next_earnings is not None:
                 facts.days_to_earnings = (facts.next_earnings - today).days
         put_rules = risk.get("cash_secured_put") or {}
-        _option_facts(facts, providers.chains, put_rules, today, market_open, timeout_seconds)
+        if with_options:
+            _option_facts(facts, providers.chains, put_rules, today, market_open, timeout_seconds)
     except Exception:  # noqa: BLE001 - one bad name never ends the run
         log.warning("community: facts for %s failed", symbol, exc_info=True)
         facts.notes.append("market data could not be read")

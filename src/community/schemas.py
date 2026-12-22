@@ -60,6 +60,13 @@ class TickerFacts(BaseModel):
     realized_vol_pct: float | None = None  # annualised, the system's window
     max_daily_move_pct: float | None = None  # largest absolute one-day move, 60 sessions
     below_high_pct: float | None = None  # how far under the 1-year high (positive = below)
+    vol_1y_pct: float | None = None  # annualised std of daily log returns over the year
+    worst_fall_1y_pct: float | None = None  # worst fall from a running 1-year high (positive)
+    move_days_1y: float | None = (
+        None  # days in the year whose |log return| passed the rubric's line
+    )
+    ocf_ttm: float | None = None  # trailing-twelve-month operating cash flow
+    fcf_ttm: float | None = None  # trailing-twelve-month free cash flow
     next_earnings: date | None = None
     days_to_earnings: int | None = None
     has_options: bool | None = None
@@ -135,6 +142,28 @@ class ScreenSummary(BaseModel):
     unread: int = 0  # checked, but the options could not be read
 
 
+class RubricLine(BaseModel):
+    """One rubric row's reading of one name: ``level`` is keep, watch, remove or unmeasured."""
+
+    name: str
+    level: Literal["keep", "watch", "remove", "unmeasured"]
+    text: str
+
+
+class UniverseRow(BaseModel):
+    """The rubric's verdict on one would_own / watchlist name (W-14)."""
+
+    symbol: str
+    name: str = ""
+    lists: list[str] = Field(default_factory=list)
+    verdict: Literal["KEEP", "WATCH", "REMOVE"]
+    rows: list[RubricLine] = Field(default_factory=list)
+    kept_by_operator: bool = False  # community.rubric.operator_keeps names it
+    line: str = (
+        ""  # one plain line, written from the failing rows (Python's, never changes the verdict)
+    )
+
+
 class ScanReport(BaseModel):
     day: date  # ET
     generated_at: datetime
@@ -147,3 +176,4 @@ class ScanReport(BaseModel):
     market_open: bool = False
     notes: list[str] = Field(default_factory=list)
     screen: ScreenSummary | None = None  # None = the screen did not run
+    universe: list[UniverseRow] = Field(default_factory=list)  # the "Current universe" review

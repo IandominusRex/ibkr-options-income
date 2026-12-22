@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from src.community.schemas import ScanReport, TickerReport, Verdict
+from src.community.schemas import ScanReport, TickerReport, UniverseRow, Verdict
+from src.community.verdict import ADD_LABEL
 
 _WORDS = {
     Verdict.ADD: "add",
@@ -21,6 +22,13 @@ def _cell(text: str) -> str:
 def _word(row: TickerReport, verdict: Verdict) -> str:
     """For a name already listed, "add" reads as "keep"."""
     return "keep" if verdict is Verdict.ADD and row.universe_lists else _WORDS[verdict]
+
+
+def _code(row: TickerReport) -> str:
+    """The code's verdict in words: a pass of the checks reads as what it means (U-5)."""
+    if row.baseline.verdict is Verdict.ADD and not row.universe_lists:
+        return ADD_LABEL
+    return _word(row, row.baseline.verdict)
 
 
 def _claude(row: TickerReport) -> str:
@@ -68,7 +76,7 @@ def _table(rows: Sequence[TickerReport], *, add_to: bool = False) -> list[str]:
             _name(row),
             _cell(row.facts.name),
             _where(row),
-            _word(row, row.baseline.verdict),
+            _code(row),
             _claude(row),
             _cell("; ".join(row.baseline.reasons[:2])),
         ]
@@ -135,7 +143,7 @@ def _detail(row: TickerReport) -> list[str]:
     f, t = row.facts, row.tally
     out = [f"### {f.symbol}: {_cell(f.name)}", ""]
     reasons = "; ".join(row.baseline.reasons)
-    code = f"- **Code: {_word(row, row.baseline.verdict)}.** {reasons}."
+    code = f"- **Code: {_code(row)}.** {reasons}."
     out.append(code)
     if row.claude:
         why = row.claude.reason or "(its reason was dropped: it used a number not in the data)"
@@ -193,6 +201,33 @@ def _detail(row: TickerReport) -> list[str]:
     return [*out, ""]
 
 
+def _universe_verdict(row: UniverseRow) -> str:
+    return row.verdict + (" (kept by operator)" if row.kept_by_operator else "")
+
+
+def _universe_section(rows: Sequence[UniverseRow]) -> list[str]:
+    """One row per would_own / watchlist name. The verdict is the rubric's (Python's); the line is
+    written from the rows that fail and cannot change it."""
+    out = [
+        "",
+        "## Current universe",
+        "",
+        "Every `would_own` and `watchlist` name, held to one fixed rubric (`community.rubric`): "
+        "KEEP when every row holds, REMOVE when any row fails badly, WATCH otherwise. A figure that "
+        "could not be read is never a pass. Advisory only: edit `config/universe.yaml` yourself.",
+        "",
+        "| Name | Verdict | Rows that do not hold | Line |",
+        "|---|---|---|---|",
+    ]
+    order = {"REMOVE": 0, "WATCH": 1, "KEEP": 2}
+    for row in sorted(rows, key=lambda r: (order[r.verdict], r.symbol)):
+        bad = "; ".join(r.text for r in row.rows if r.level != "keep") or "-"
+        out.append(
+            f"| **{row.symbol}** | {_universe_verdict(row)} | {_cell(bad)} | {_cell(row.line)} |"
+        )
+    return out
+
+
 def _screen_line(report: ScanReport) -> str:
     s = report.screen
     if s is None:
@@ -228,6 +263,8 @@ def render_markdown(report: ScanReport) -> str:
     ):
         if rows:
             out += ["", f"## {title}", "", *_table(rows, add_to=add_to)]
+    if report.universe:
+        out += _universe_section(report.universe)
     if report.below_bar:
         listed = ", ".join(f"{t.symbol} ({t.selling_people})" for t in report.below_bar)
         out += ["", "## Too few people to check", "", f"Name (people selling it): {listed}."]
@@ -291,8 +328,7 @@ def telegram_summary(report: ScanReport, path: str) -> str:
         out.append(f"From your saved pages: {_symbols(saved)}")
     if g.differ:
         pairs = ", ".join(
-            f"{r.facts.symbol} (code {_WORDS[r.baseline.verdict]}, Claude {_claude(r)})"
-            for r in g.differ[:6]
+            f"{r.facts.symbol} (code {_code(r)}, Claude {_claude(r)})" for r in g.differ[:6]
         )
         out.append(f"Code and Claude disagree: {pairs}")
     if g.watch:
@@ -301,6 +337,10 @@ def telegram_summary(report: ScanReport, path: str) -> str:
         out.append(f"Too risky: {_symbols(g.risky)}")
     if g.skip:
         out.append(f"Skip: {_symbols(g.skip)}")
+    for level in ("REMOVE", "WATCH"):
+        found = [u.symbol for u in report.universe if u.verdict == level and not u.kept_by_operator]
+        if found:
+            out.append(f"Universe review, {level}: {', '.join(found)}")
     if g.mine:
         top = ", ".join(f"{r.facts.symbol} {r.tally.selling_people}" for r in g.mine[:6])
         out.append(f"Already yours (people selling): {top}")

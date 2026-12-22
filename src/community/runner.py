@@ -26,6 +26,7 @@ from src.community import (
     notify,
     paste,
     report,
+    rubric,
     screen,
     sources,
     store,
@@ -34,11 +35,13 @@ from src.community import (
 from src.community.metrics import Providers, build_facts, with_timeout
 from src.community.schemas import (
     ForumPost,
+    RubricLine,
     ScanReport,
     ScreenSummary,
     SourceReport,
     TickerReport,
     TickerTally,
+    UniverseRow,
     Verdict,
 )
 from src.data.factory import (
@@ -217,6 +220,76 @@ def _screen(
     return picked, done, bars
 
 
+def _les_names(cfg: Config) -> set[str]:
+    """The leveraged ETFs the leveraged-entry rule governs (they pass the rubric's leverage row)."""
+    governing = ((cfg.risk.get("regime") or {}).get("leveraged_entry") or {}).get("governing") or {}
+    return {str(s).upper() for s in governing}
+
+
+def _review_universe(
+    cfg: Config,
+    marks: dict[str, list[str]],
+    checked: dict[str, TickerReport],
+    *,
+    listed: dict[str, ListedSecurity],
+    providers: Providers,
+    leveraged: set[str],
+    today: date,
+) -> list[UniverseRow]:
+    """The rubric's verdict on every ``would_own`` and ``watchlist`` name (W-14, R-21). A name this
+    run already checked reuses its facts; the rest are read without their option chains."""
+    c = cfg.community
+    members = sorted(s for s, lists in marks.items() if {"would_own", "watchlist"} & set(lists))
+    if not members:
+        return []
+    tradable = book.wheel_tradability(members)
+    active = book.gate_activity(members, c.rubric.activity_sessions)
+    les = _les_names(cfg)
+    keeps = set(c.rubric.operator_keeps)
+    rows: list[UniverseRow] = []
+    for position, symbol in enumerate(members, start=1):
+        done = checked.get(symbol)
+        if done is not None:
+            facts = done.facts
+        else:
+            log.info("community: rubric facts for %s (%d of %d)", symbol, position, len(members))
+            security = listed.get(symbol) or ListedSecurity(
+                symbol=symbol, name=symbol, is_etf="indexes" in marks[symbol]
+            )
+            facts = build_facts(
+                security,
+                providers=providers,
+                risk=cfg.risk,
+                leveraged_etfs=leveraged,
+                nlv=None,
+                today=today,
+                market_open=False,
+                timeout_seconds=c.request_timeout_seconds,
+                move_day_pct=c.rubric.move_day_pct,
+                with_options=False,
+            )
+            _pause(c.request_pause_seconds)
+        found, results = rubric.member_verdict(
+            facts,
+            tradable=tradable.get(symbol, (None, 0)),
+            active=active.get(symbol),
+            les_names=les,
+            cfg=c.rubric,
+        )
+        rows.append(
+            UniverseRow(
+                symbol=symbol,
+                name=facts.name,
+                lists=marks[symbol],
+                verdict=found,
+                rows=[RubricLine(name=r.name, level=r.level, text=r.text) for r in results],
+                kept_by_operator=symbol in keeps,
+                line=rubric.line(found, results),
+            )
+        )
+    return rows
+
+
 def _to_ask(tickers: list[TickerReport]) -> list[TickerReport]:
     """Claude's names: everything someone named, then the screen's that could still be added."""
     named = [
@@ -345,6 +418,7 @@ def run(
         providers = Providers(
             _Downloaded(bars, providers.prices), providers.fundamentals, providers.chains
         )
+    les_names = _les_names(cfg)
     tickers: list[TickerReport] = []
     for position, row in enumerate(chosen, start=1):
         symbol = row.symbol
@@ -358,6 +432,7 @@ def run(
             today=today,
             market_open=market_open,
             timeout_seconds=c.request_timeout_seconds,
+            move_day_pct=c.rubric.move_day_pct,
         )
         if symbol in screened and facts.has_options is False:
             # Yahoo answers some errors with an empty list; every name on these lists has options
@@ -368,7 +443,13 @@ def run(
             TickerReport(
                 tally=row,
                 facts=facts,
-                baseline=verdict.baseline(facts, rules, reserved=symbol in reserved),
+                baseline=verdict.baseline(
+                    facts,
+                    rules,
+                    reserved=symbol in reserved,
+                    rubric=c.rubric,
+                    les_names=les_names,
+                ),
                 universe_lists=marks.get(symbol, []),
                 suggested_lists=verdict.suggest_lists(facts, reserved=symbol in reserved),
                 suggested_sector=verdict.suggest_sector(facts),
@@ -399,6 +480,19 @@ def run(
                 "turn next run."
             )
 
+    reviewed: list[UniverseRow] = []
+    if c.universe_review:
+        reviewed = _review_universe(
+            cfg,
+            marks,
+            {t.facts.symbol: t for t in tickers},
+            listed=listed,
+            providers=providers,
+            leveraged=leveraged,
+            today=today,
+        )
+        log.info("community: universe review done (%d names)", len(reviewed))
+
     if use_claude:
         log.info("community: asking Claude about %d names", len(_to_ask(tickers)))
         try:
@@ -423,6 +517,7 @@ def run(
         market_open=market_open,
         notes=notes,
         screen=summary,
+        universe=reviewed,
     )
     result = report.assign_groups(result)
     path = store.save(base, result, report.render_markdown(result))

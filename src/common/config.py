@@ -3647,6 +3647,35 @@ class CommunityChecksCfg(BaseModel):
     max_drawdown_pct: float = Field(default=55.0, gt=0)  # below the 1-year high
 
 
+class CommunityRubricCfg(BaseModel):
+    """The "solid stock" rubric behind the weekly scan's KEEP / WATCH / REMOVE verdict on every
+    universe name and the gate on ADD (W-14, spec §9.2). Fixed numbers decided by a human; the rubric
+    is advisory: it edits nothing. ``operator_keeps`` names a member the operator keeps whatever it
+    reads, shown as "(kept by operator)"."""
+
+    keep_max_vol_pct: float = Field(default=60.0, gt=0)  # 1-year realised vol
+    remove_vol_pct: float = Field(default=80.0, gt=0)
+    keep_max_fall_pct: float = Field(default=50.0, gt=0)  # worst fall from a 1-year high
+    remove_fall_pct: float = Field(default=65.0, gt=0)
+    move_day_pct: float = Field(
+        default=8.0, gt=0
+    )  # a day's |log return| above this is a large move
+    keep_max_move_days: int = Field(default=8, ge=0)  # a year
+    remove_move_days: int = Field(default=20, ge=0)
+    keep_min_cap_usd: float = Field(default=50e9, ge=0)
+    remove_cap_usd: float = Field(default=10e9, ge=0)
+    keep_min_tradable_share: float = Field(default=0.20, ge=0, le=1)
+    min_tradable_rows: int = Field(default=50, ge=1)  # in-band rows before the share is measured
+    keep_min_active_share: float = Field(default=0.10, ge=0, le=1)
+    activity_sessions: int = Field(default=30, ge=1)
+    operator_keeps: list[str] = Field(default_factory=list)
+
+    @field_validator("operator_keeps")
+    @classmethod
+    def _upper(cls, v: list[str]) -> list[str]:
+        return [s.strip().upper() for s in v if s.strip()]
+
+
 class CommunityClaudeCfg(BaseModel):
     """The one slim, tool-less ``claude -p`` call that gives Claude's view. No Ollama."""
 
@@ -3720,6 +3749,10 @@ class CommunityCfg(BaseModel):
     max_tickers: int = Field(default=25, ge=1, le=40)  # names not already in the universe
     max_universe_tickers: int = Field(default=10, ge=0, le=40)
     max_pasted: int = Field(default=25, ge=0, le=60)  # names from pages you saved
+    universe_review: bool = (
+        True  # a KEEP / WATCH / REMOVE verdict for every would_own + watchlist name
+    )
+    rubric: CommunityRubricCfg = Field(default_factory=CommunityRubricCfg)
     screen: CommunityScreenCfg = Field(default_factory=CommunityScreenCfg)
     reddit: CommunityRedditCfg = Field(default_factory=CommunityRedditCfg)
     bluesky: CommunityBlueskyCfg = Field(default_factory=CommunityBlueskyCfg)
