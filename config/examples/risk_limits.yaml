@@ -22,6 +22,11 @@ cash_secured_put:
   # Hard cap on contracts per single CSP candidate (prevents a single trade from
   # consuming the full CSP budget). The cumulative risk gate enforces the overall cap.
   max_contracts: 10
+  # An opening put's own bid-ask spread cap, % of mid (week review R1a, 2026-12-22): puts at 8% or
+  # wider filled 33% of the time against 64% below it. Tighter than liquidity.max_bid_ask_spread_pct
+  # (10), which still governs covered calls and rolls. The generator refuses it and the Rules Engine
+  # mirrors it (illiquid_spread_wide). Absent = no put-only cap.
+  max_spread_pct: 8.0
 
 # --- Income quality gates ---
 income:
@@ -440,6 +445,7 @@ premium_trial:
   contracts: 1                   # contracts per trial lot
   max_new_per_day: 1             # new trial lots per ET day
   max_open_collateral_pct: 15.0  # all open trial puts' collateral, % of net liquidation
+  max_spread_pct: 6.0            # a trial lot's put must quote at most this wide, % of mid (R1b); unknown = not covered
 
 # --- Covered-call timing (analytics/breakout.py; engine/regime_limits.py cc_timing_reasons) ---
 # After an UPSIDE BREAKOUT on a held name -- a close that rose `jump_atr` x ATR-14 on `volume_mult`

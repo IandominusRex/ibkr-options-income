@@ -7,6 +7,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from src.common.config import get_config
 from src.common.schemas import (
     AccountSnapshot,
     FundamentalStats,
@@ -74,8 +75,8 @@ def _call_quote(
 def _put_quote(
     strike: float = 170.0,
     delta: float = -0.25,
-    bid: float = 2.10,
-    ask: float = 2.30,
+    bid: float = 2.15,  # a 4.5% market (mid 2.20): inside the put's 8% cap (week review R1a)
+    ask: float = 2.25,
     volume: int = 500,
     oi: int = 2000,
     expiry: date = _EXPIRY,
@@ -521,8 +522,9 @@ class TestCashSecuredPut:
 
     def test_sorted_by_roc_desc(self):
         # q1 mid=2.20 → roc≈1.29%; q2 mid=4.30 → roc≈2.61%
-        q1 = _put_quote(strike=170.0, bid=2.10, ask=2.30, delta=-0.25)
-        q2 = _put_quote(strike=165.0, bid=4.10, ask=4.50, delta=-0.20)
+        # (same mids, markets narrowed to ~4.5% to sit under the put's 8% spread cap, R1a)
+        q1 = _put_quote(strike=170.0, bid=2.15, ask=2.25, delta=-0.25)
+        q2 = _put_quote(strike=165.0, bid=4.20, ask=4.40, delta=-0.20)
         result = generate_csp_candidates("AAPL", [q1, q2], _account(), _iv(), _tech(), _fund())
         assert len(result) == 2
         assert result[0].roc_pct >= result[1].roc_pct
@@ -538,6 +540,45 @@ class TestCashSecuredPut:
         assert "illiquid_oi_low" in reasons
         assert "illiquid" not in reasons
         assert cand.open_interest == 5
+
+    def test_csp_spread_cap_boundary(self):
+        # R1a: an opening put's spread is held to cash_secured_put.max_spread_pct (8.0), under
+        # the global 10% every other strategy keeps. Exactly 8.00% passes; 8.01% is refused.
+        ok = _put_quote(bid=1.92, ask=2.08)  # (0.16 / 2.00) = 8.00%
+        assert ok.spread_pct == 8.0
+        wide = _put_quote(bid=1.9199, ask=2.0801)  # 8.01%
+        assert wide.spread_pct == 8.01
+        result = screen_csp_candidates("AAPL", [ok, wide], _account(), _iv(), _tech(), _fund())
+        assert [c.quote_bid for c in result.passed] == [1.92]
+        (rejected,) = result.rejected
+        assert rejected[0].quote_bid == 1.9199
+        assert rejected[1].count("illiquid_spread_wide") == 1
+
+    def test_csp_spread_cap_is_one_reason_when_the_global_cap_also_fails(self):
+        # 12% fails the global 10% (liquidity_failures) and the CSP's 8%: one reason, not two.
+        result = screen_csp_candidates(
+            "AAPL", [_put_quote(bid=1.88, ask=2.12)], _account(), _iv(), _tech(), _fund()
+        )
+        assert result.passed == []
+        assert result.rejected[0][1].count("illiquid_spread_wide") == 1
+
+    def test_a_missing_csp_cap_leaves_only_the_global_one(self, monkeypatch):
+        cfg = get_config()
+        csp = {k: v for k, v in cfg.risk["cash_secured_put"].items() if k != "max_spread_pct"}
+        monkeypatch.setattr(cfg, "risk", {**cfg.risk, "cash_secured_put": csp})
+        result = screen_csp_candidates(
+            "AAPL", [_put_quote(bid=1.9, ask=2.1)], _account(), _iv(), _tech(), _fund()
+        )  # 9.76%: over 8 but under the global 10
+        assert len(result.passed) == 1
+
+    def test_the_csp_cap_leaves_covered_calls_alone(self):
+        # A covered call at 9.09% keeps today's behaviour (the global 10% only).
+        calls = screen_cc_candidates(
+            "AAPL", [_call_quote()], _long_stock(), _iv(), _tech(), _fund()
+        )
+        assert _call_quote().spread_pct and _call_quote().spread_pct > 8.0
+        assert len(calls.passed) == 1
+        assert not any("illiquid_spread_wide" in r for _, r in calls.rejected)
 
     def test_iv_rank_none_scores_neutral_and_tags_card(self):
         # Task 9 (R7): same neutral-scoring rule as the CC generator — a missing IV rank

@@ -1417,3 +1417,44 @@ def test_rules_engine_rejects_a_spreads_book_underlying() -> None:
     (verdict,) = validate_candidates([cand], _account(), [])
     assert verdict.verdict == Verdict.REJECT
     assert "reserved_for_spreads_book" in verdict.reasons
+
+
+# ---------------------------------------------------------------------------
+# R1a (week review, Section B): the engine mirrors the generator's opening-CSP spread cap
+# ---------------------------------------------------------------------------
+
+
+def test_the_engine_mirrors_the_csp_spread_cap() -> None:
+    # bid 1.00 / ask 1.09 is an 8.6% spread: over the CSP's 8.0, under the global 10.
+    wide = _candidate().model_copy(update={"quote_bid": 1.00, "quote_ask": 1.09})
+    (verdict,) = validate_candidates([wide], _account(), [])
+    assert verdict.verdict == Verdict.REJECT
+    assert "illiquid_spread_wide" in verdict.reasons
+    # exactly 8.00% passes; a card without a quote adds nothing (the generator refused it)
+    edge = _candidate().model_copy(update={"quote_bid": 1.92, "quote_ask": 2.08})
+    (ok,) = validate_candidates([edge], _account(), [])
+    assert "illiquid_spread_wide" not in ok.reasons
+    (none,) = validate_candidates([_candidate()], _account(), [])
+    assert "illiquid_spread_wide" not in none.reasons
+
+
+def test_the_csp_cap_leaves_covered_calls_and_rolls_alone() -> None:
+    quotes = {"quote_bid": 1.00, "quote_ask": 1.09}
+    roll = _candidate(strategy=Strategy.ROLL, candidate_id="roll-1").model_copy(update=quotes)
+    cc = _candidate(
+        strategy=Strategy.COVERED_CALL, right=OptionRight.CALL, delta=0.25, candidate_id="cc-1"
+    ).model_copy(update=quotes)
+    for cand in (roll, cc):
+        (verdict,) = validate_candidates([cand], _account(), [])
+        assert "illiquid_spread_wide" not in verdict.reasons, cand.strategy
+
+
+def test_a_missing_csp_cap_key_means_no_csp_only_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.common.config import get_config
+
+    cfg = get_config()
+    csp = {k: v for k, v in cfg.risk["cash_secured_put"].items() if k != "max_spread_pct"}
+    monkeypatch.setattr(cfg, "risk", {**cfg.risk, "cash_secured_put": csp})
+    wide = _candidate().model_copy(update={"quote_bid": 1.00, "quote_ask": 1.09})
+    (verdict,) = validate_candidates([wide], _account(), [])
+    assert "illiquid_spread_wide" not in verdict.reasons

@@ -738,6 +738,20 @@ Fixes from the Opus review of the integrated branch `fix/audit-integrated` (Sect
   is true; shipped defaults if even those do not read).
 - **To apply:** merge, then `./ibkr restart` (the launcher itself is the change; no private config key).
 
+## Built (2026-12-22 — week review fixes, Section B: lot quality)
+
+Operator rulings R-3 and R-7 (`docs/superpowers/specs/2026-12-22-week-review-after-audit-design.md` §9.5): every rule below only
+refuses, reorders or lowers a limit; none raises a size, a count or a limit. A new key left out of a private config reads the
+value shown here, because it can only refuse.
+
+- **An opening put's spread is capped at 8% (R1a, Task 3).** `cash_secured_put.max_spread_pct` (8.0; absent = no put-only cap)
+  adds `illiquid_spread_wide` in the CSP generator and, mirrored from the card's frozen bid and ask, in
+  `risk_engine.validate_candidates`. Covered calls and rolls keep the global 10%. The percentage is worked out in one place,
+  `analytics/liquidity.csp_spread_pct`.
+- **A trial lot must be liquid (R1b, Task 3).** `premium_trial.max_spread_pct` (6.0, `PremiumTrialCfg`, in its `KEYS`): the sizer
+  tags no trial lot on a wider or unknown spread and `covers()` refuses one, so the card and the gate agree. A bad value switches
+  only the trial off.
+
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
 Audit finding A12-F01 (`docs/superpowers/specs/2026-12-15-full-system-audit-design.md`, W-1, severity S1): `next dev` and `next start` listened on every

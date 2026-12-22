@@ -126,7 +126,7 @@ def rank_rejects(
     return sorted(rejects, key=key)
 
 
-def liquidity_limits_summary(*, enforce_volume: bool) -> str:
+def liquidity_limits_summary(*, enforce_volume: bool, spread_cap: float | None = None) -> str:
     """Render the active liquidity thresholds for the aggregate rejection WARNING line.
 
     Task 7: the tally already shows granular ``illiquid_*`` counts (e.g. ``illiquid_oi_low=12``)
@@ -134,12 +134,16 @@ def liquidity_limits_summary(*, enforce_volume: bool) -> str:
     ``risk_limits.yaml`` needs a look. Reads the live config rather than hard-coding the
     numbers, so a config change is reflected in the log without a code change. ``enforce_volume``
     reports whether the N19 day-volume gate was active this cycle (time-aware — off before
-    ``liquidity.morning_volume_cutoff_et``).
+    ``liquidity.morning_volume_cutoff_et``). ``spread_cap`` is a strategy's own, tighter spread
+    cap (the put's ``cash_secured_put.max_spread_pct``); the summary shows the tighter of the two.
     """
     cfg = get_config().risk["liquidity"]
+    spread = cfg["max_bid_ask_spread_pct"]
+    if spread_cap is not None:
+        spread = min(spread, float(spread_cap))
     gate_state = "volume gate on" if enforce_volume else "volume gate off (pre-cutoff)"
     return (
-        f"spread≤{cfg['max_bid_ask_spread_pct']:g}%, "
+        f"spread≤{spread:g}%, "
         f"OI≥{cfg['min_open_interest']:g}, "
         f"vol≥{cfg['min_option_volume']:g}, "
         f"{gate_state}"

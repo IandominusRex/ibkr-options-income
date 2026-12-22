@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from src.analytics.fair_value import compute_ideal_zone, zone_for_contract
 from src.analytics.liquidity import (
+    csp_spread_wide,
     liquidity_failures,
     score_liquidity,
     volume_gate_active,
@@ -279,6 +280,10 @@ def screen_csp_candidates(
         if strict is None or strict <= 0:
             reasons.append(REASON_NO_MARKET)
         reasons.extend(liquidity_failures(quote, enforce_volume=enforce_volume))
+        # R1a (week review): an opening put is held to its own, tighter spread cap. The same name
+        # as the global code, once; the engine mirrors it from the frozen bid and ask.
+        if "illiquid_spread_wide" not in reasons and csp_spread_wide(quote.bid, quote.ask, csp_cfg):
+            reasons.append("illiquid_spread_wide")
 
         # Price the contract for display even when it failed above; the reasons list tells the
         # reader how much to trust it.
@@ -477,6 +482,8 @@ def screen_csp_candidates(
             and trial_on
             and not sleeve
             and not floor_lot  # the guaranteed floor is never spent on a thin premium
+            # R1b: a trial lot is a liquid put (the gate's `covers` asks the same question)
+            and premium_trial.trial_spread_ok(quote.bid, quote.ask)
         )
         if trial_lot:
             reasons = []
@@ -565,7 +572,9 @@ def screen_csp_candidates(
             symbol,
             result.evaluated,
             ", ".join(f"{k}={v}" for k, v in sorted(tally.items())) or "none",
-            liquidity_limits_summary(enforce_volume=enforce_volume),
+            liquidity_limits_summary(
+                enforce_volume=enforce_volume, spread_cap=csp_cfg.get("max_spread_pct")
+            ),
         )
 
     result.passed.sort(key=lambda c: c.roc_pct, reverse=True)

@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date
 
+from src.analytics.liquidity import csp_spread_wide
 from src.common import hedge_view
 from src.common.books import (
     HEDGE_CLAUDE_PREFIX,
@@ -411,6 +412,13 @@ def validate_candidates(
         # `strategies/rolling.py` (max_debit + min_delta_reduction), which remain the real
         # control for them.
         if cand.strategy in _INCOME_STRATEGIES:
+            # R1a (week review): the opening put's own spread cap, mirrored from the generator on
+            # the quote frozen on the card. A card with no quote adds nothing (the generator
+            # already refused a put without a two-sided market); covered calls and rolls are out.
+            if cand.strategy == Strategy.CASH_SECURED_PUT and csp_spread_wide(
+                cand.quote_bid, cand.quote_ask, risk.get("cash_secured_put", {}) or {}
+            ):
+                reasons.append("illiquid_spread_wide")
             if cand.roc_pct < income.get("min_roc_pct", 1.0):
                 reasons.append("roc_below_minimum")
             if cand.annualized_yield_pct < income.get("min_annualized_yield_pct", 12.0):

@@ -43,6 +43,7 @@ TRIAL = {
     "contracts": 1,
     "max_new_per_day": 1,
     "max_open_collateral_pct": 15.0,
+    "max_spread_pct": 6.0,
 }
 _EXPIRY = date.today() + timedelta(days=14)
 
@@ -102,6 +103,9 @@ def short(
     return cand.model_copy(
         update={
             "ideal": zone(4.0 if premium_short else 1.0),
+            # a 3.3% market: inside the trial's own 6% spread cap (R1b)
+            "quote_bid": 2.95,
+            "quote_ask": 3.05,
             "iv_rv_ratio": iv_rv,
             "premium_trial": tagged,
             "scores": cand.scores.model_copy(update={"blended_score": score}),
@@ -336,14 +340,16 @@ def screen(
     delta=-0.25,
     positions=None,
     sizing=None,
+    bid: float = 0.40,
+    ask: float = 0.41,
 ):
     quote = OptionQuote(
         underlying="AAPL",
         right=OptionRight.PUT,
         strike=50.0,
         expiry=_EXPIRY,
-        bid=0.40,
-        ask=0.41,
+        bid=bid,
+        ask=ask,
         delta=delta,
         open_interest=500,
         volume=100,
@@ -515,3 +521,71 @@ def test_a_stale_working_row_for_an_expired_put_holds_no_room(monkeypatch):
         days_ago=60,
     )
     assert gate([short()])[0].verdict == Verdict.PASS
+
+
+# --------------------------------------------------------------------------- #
+# R1b (week review, Section B): a trial lot must be a liquid put
+# --------------------------------------------------------------------------- #
+
+
+def _covers(spread_bid: float | None, spread_ask: float | None, monkeypatch) -> bool:
+    from src.engine import premium_trial
+
+    set_trial(monkeypatch)
+    cand = short().model_copy(update={"quote_bid": spread_bid, "quote_ask": spread_ask})
+    return premium_trial.covers(cand, ["premium_below_fair_value"], leverage=1, day=today_et())
+
+
+def test_a_wide_trial_lot_is_not_covered(monkeypatch):
+    assert _covers(0.9685, 1.0315, monkeypatch) is False  # 6.5%
+    assert _covers(0.97, 1.03, monkeypatch) is True  # 6.0%: the cap itself is allowed
+    assert _covers(None, None, monkeypatch) is False  # unknown spread
+    assert _covers(1.0, None, monkeypatch) is False
+
+
+def test_a_wide_trial_lot_keeps_its_premium_reason_at_the_gate(monkeypatch):
+    set_trial(monkeypatch)
+    (v,) = gate([short(quote_bid=0.9685, quote_ask=1.0315)])
+    assert v.verdict == Verdict.REJECT
+    assert v.reasons == ["premium_below_fair_value"]
+    (ok,) = gate([short(quote_bid=0.97, quote_ask=1.03)])
+    assert ok.verdict == Verdict.PASS
+
+
+def test_sizer_builds_no_trial_lot_on_a_wide_quote(monkeypatch):
+    set_trial(monkeypatch)
+    # 0.37 / 0.40 is a 7.8% market: inside the put's 8% cap, over the trial's 6%
+    result = screen(bid=0.37, ask=0.40)
+    assert result.passed == []
+    (cand, reasons) = result.rejected[0]
+    assert cand.premium_trial is False
+    assert reasons == ["premium_below_fair_value"]
+    # and a 7.0% one is just as wide for a trial lot
+    result = screen(bid=0.38, ask=0.408)
+    assert result.passed == []
+    assert result.rejected[0][1] == ["premium_below_fair_value"]
+    # the narrow quote still builds the lot
+    assert screen().passed[0].premium_trial is True
+
+
+def test_a_bad_trial_spread_value_switches_only_the_trial_off(monkeypatch):
+    from src.engine import premium_trial
+
+    set_trial(monkeypatch, max_spread_pct=-1)
+    assert premium_trial.settings() is None
+    assert "max_spread_pct" in (premium_trial.config_error() or "")
+    ordinary, thin = gate(
+        [short("o", premium_short=False, tagged=False), short("t", underlying="MSFT")]
+    )
+    assert ordinary.verdict == Verdict.PASS
+    assert thin.reasons == ["premium_below_fair_value"]
+    assert screen().passed == []
+
+
+def test_a_missing_trial_spread_key_reads_the_shipped_six(monkeypatch):
+    from src.common.config import get_premium_trial_cfg
+
+    cfg = get_config()
+    block = {k: v for k, v in TRIAL.items() if k != "max_spread_pct"}
+    monkeypatch.setattr(cfg, "risk", {**cfg.risk, "premium_trial": block})
+    assert get_premium_trial_cfg().max_spread_pct == 6.0

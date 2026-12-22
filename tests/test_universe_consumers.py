@@ -48,8 +48,8 @@ _EXPIRY = _TODAY + timedelta(days=24)
 def _put_quote(
     strike: float = 170.0,
     delta: float = -0.25,
-    bid: float = 2.10,
-    ask: float = 2.30,
+    bid: float = 2.15,  # a 4.5% market (mid 2.20), inside the put's 8% spread cap (R1a)
+    ask: float = 2.25,
     volume: int = 500,
     oi: int = 2000,
     expiry: date = _EXPIRY,

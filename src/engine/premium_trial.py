@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from datetime import date
 
+from src.analytics.liquidity import csp_spread_pct
 from src.common.config import PremiumTrialCfg, get_config, get_premium_trial_cfg
 from src.common.schemas import Strategy, TradeCandidate
 
@@ -56,17 +57,30 @@ def active(day: date) -> bool:
 
 
 def covers(cand: TradeCandidate, reasons: list[str], *, leverage: int, day: date) -> bool:
-    """True when *cand* is a trial lot whose *reasons* are all premium reasons."""
+    """True when *cand* is a trial lot whose *reasons* are all premium reasons.
+
+    It must also be a liquid put (week review R1b): a spread over ``premium_trial.max_spread_pct``
+    of mid, or none known, means the lot is not covered and keeps its premium reasons.
+    """
     if not cand.premium_trial or not active(day):
         return False
     return (
-        cand.strategy == Strategy.CASH_SECURED_PUT
+        trial_spread_ok(cand.quote_bid, cand.quote_ask)
+        and cand.strategy == Strategy.CASH_SECURED_PUT
         and cand.roll_from is None
         and leverage == 1
         and 1 <= cand.contracts <= get_premium_trial_cfg().contracts
         and bool(reasons)
         and set(reasons) <= WAIVABLE
     )
+
+
+def trial_spread_ok(bid: float | None, ask: float | None) -> bool:
+    """True when a put quoted *bid* x *ask* is liquid enough for a trial lot (spread known and
+    at most ``max_spread_pct``). The sizer asks this before it tags a lot; ``covers`` asks it again
+    at the gate, so the card and the gate agree."""
+    spread = csp_spread_pct(bid, ask)
+    return spread is not None and spread <= get_premium_trial_cfg().max_spread_pct
 
 
 def has_room(*, used_today: int, open_usd: float, new_usd: float, net_liq: float) -> bool:

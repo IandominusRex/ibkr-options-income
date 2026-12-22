@@ -273,7 +273,7 @@ log and in the refinement log (Task 24).
 | 1 restart validates first | done | 868a0f2f, 580acc2e | focused: `tests/test_launchd.py` 49 passed (13 new across Tasks 1-2 and the verification fix); exit gate G1-G5 below | 2026-12-22 | R-1/R-2 accepted. `check-config` also tries `src.engine.vrp_lane.config_error()` (silent only while that module is missing; a missing dependency inside it warns); a crashing checker warns `could not check`. Extra stub-interpreter tests run a copy of `ibkr` against a fake `.venv/bin/python` in tmp (nothing real runs): bad config -> exit 1 and only `check-config` called; failed stop -> start still called; the order check-config, stop, start |
 | 2 stop needs no config | done | 684e3674, 580acc2e | focused: `tests/test_launchd.py` 49 passed; **Section A exit (2026-12-22): G1 8256 passed, 1 skipped (baseline 8243 + 13 new); G2 ruff check clean, ruff format clean on touched files (3 untouched files fail repo-wide format at baseline: `src/notify/formatters.py`, `tests/test_api_community.py`, `tests/test_scoreboard_lines.py`); G3 mypy src clean (480 files); G4 fences 200 passed; G5 `111cb790b122 501728c4184c 9d76e1d011b1 b184f937c2f4`, identical to A0** | 2026-12-22 | `_fallback_port` reads `LIVE_TRADING` through `Secrets()` (env / `.env`); the single warning goes through a module logger. Test fakes `GatewayRestarter` and runs the real `_stop_loaded_gateway` path. Fallback-port tests set `LIVE_TRADING` explicitly so the operator's `.env` cannot change them |
 | B0 baseline | done | e90dca07 | 8256 passed, 1 skipped (656 s); G5 `111cb790b122 501728c4184c 9d76e1d011b1 b184f937c2f4` (= Section A's) | 2026-12-22 | **Stacked** (operator instruction 2026-12-22, Section A not merged): worktree `.claude/worktrees/week-review-b`, branch `fix/week-review-b` from `fix/week-review-a`, not from `main`. Merge order A, B, C. Section B is run as two implementer dispatches (Tasks 3-5, then 6-9), one at a time |
-| 3 CSP and trial spread caps (R1a, R1b) | not started | - | - | - | - |
+| 3 CSP and trial spread caps (R1a, R1b) | done | see git log | focused: tests/test_premium_trial.py, test_strategies.py, test_engine.py, test_universe_consumers.py, test_config_keys.py, fences: 274 passed; 95 files that name the CSP/gate functions: 2413 passed after fixture fixes | 2026-12-22 | R-3, R-7 accepted. New keys `cash_secured_put.max_spread_pct` 8.0 (absent = no put-only cap) and `premium_trial.max_spread_pct` 6.0 (absent = 6.0, in `PremiumTrialCfg.KEYS`). `analytics/liquidity.csp_spread_pct` is the single percentage (OptionQuote.spread_pct rounding; a zero bid reads 200%, a missing side None) plus `csp_spread_wide`; the generator adds `illiquid_spread_wide` once, the engine mirrors it for an opening CSP from `quote_bid/ask` (missing quote adds nothing). `covers()` and the sizer share `premium_trial.trial_spread_ok`. Fixtures narrowed (same mids, ~4.5% spread) in test_strategies and test_universe_consumers `_put_quote`, and the trial tests' `short()` carries a 3.3% quote, because they pinned a 9.09% put or a quoteless trial lot; `liquidity_limits_summary` takes an optional `spread_cap` so the rejection log shows 8% |
 | 4 delta-edge margin (R2) | not started | - | - | - | - |
 | 5 send-time spread and IBKR delta (R1c, R3) | not started | - | - | - | - |
 | 6 scan priority (R4) | not started | - | - | - | - |
@@ -412,17 +412,17 @@ already refused it). `covers()` returns False when the candidate's spread exceed
 sizer applies the same test before tagging a trial lot, so the card and the gate agree. A missing
 `cash_secured_put.max_spread_pct` key means no CSP-only cap (the global 10% still applies).
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_csp_spread_cap_boundary`: a put quote at spread 8.00% passes the generator, 8.01% gets `illiquid_spread_wide`.
   - `test_the_csp_cap_leaves_covered_calls_and_rolls_alone`: a CC quote at 9% and a roll candidate at 9% keep today's reasons (no `illiquid_spread_wide`).
   - `test_the_engine_mirrors_the_csp_spread_cap`: a CSP candidate with `quote_bid=1.00, quote_ask=1.09` (8.6%) is rejected by `validate_candidates` with `illiquid_spread_wide`.
   - `test_a_wide_trial_lot_is_not_covered`: trial on, reasons `["premium_below_fair_value"]`, spread 6.5% → `covers(...) is False`; 6.0% → True; unknown quote → False.
   - `test_sizer_builds_no_trial_lot_on_a_wide_quote`: generator with trial on and a 7% thin-premium put → not tagged `premium_trial`, rejected with `premium_below_fair_value`.
   - `test_a_bad_trial_spread_value_switches_only_the_trial_off`: `premium_trial.max_spread_pct: -1` → `premium_trial.settings() is None`, an ordinary put still passes.
-- [ ] **Step 2: Run** them. Expected: FAIL.
-- [ ] **Step 3: Implement** as above (add `"max_spread_pct"` to `PremiumTrialCfg.KEYS`).
-- [ ] **Step 4: Run** the three test files and `tests/test_config_keys.py`. Expected: pass.
-- [ ] **Step 5: Docs; Commit** `feat(lots): an 8% spread cap on opening puts and 6% on trial lots (R1a, R1b)`.
+- [x] **Step 2: Run** them. Expected: FAIL.
+- [x] **Step 3: Implement** as above (add `"max_spread_pct"` to `PremiumTrialCfg.KEYS`).
+- [x] **Step 4: Run** the three test files and `tests/test_config_keys.py`. Expected: pass.
+- [x] **Step 5: Docs; Commit** `feat(lots): an 8% spread cap on opening puts and 6% on trial lots (R1a, R1b)`.
 
 ### Task 4: Delta-edge margin (R2)
 

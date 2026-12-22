@@ -3272,8 +3272,11 @@ class PremiumTrialCfg(_KeyedCfg):
     While on, a cash-secured put that fails only the premium tests (``premium_below_fair_value``,
     ``iv_rv_below_minimum``) may open as a lot of ``contracts``: at most ``max_new_per_day`` new
     lots an ET day, and open trial puts at most ``max_open_collateral_pct`` of net liquidation.
-    Every other gate still binds. Paper only: in live it is off whatever this says. ``start_date``
-    (an ET date, or null) is the first session it may open one. A leveraged ETF is never included.
+    Every other gate still binds, and the put's bid-ask spread may be at most ``max_spread_pct`` of
+    mid (week review R1b: a thin premium on a wide market is the pattern that did not fill; an
+    unknown spread is not covered). Paper only: in live it is off whatever this says.
+    ``start_date`` (an ET date, or null) is the first session it may open one. A leveraged ETF is
+    never included.
     """
 
     KEYS: ClassVar[tuple[str, ...]] = (
@@ -3282,6 +3285,7 @@ class PremiumTrialCfg(_KeyedCfg):
         "contracts",
         "max_new_per_day",
         "max_open_collateral_pct",
+        "max_spread_pct",
     )
 
     enabled: bool = False
@@ -3289,6 +3293,7 @@ class PremiumTrialCfg(_KeyedCfg):
     contracts: int = Field(default=1, ge=1)
     max_new_per_day: int = Field(default=1, ge=0)
     max_open_collateral_pct: float = Field(default=15.0, ge=0, le=100)
+    max_spread_pct: float = Field(default=6.0, gt=0, le=10)
 
 
 class CcBreakoutCfg(_KeyedCfg):

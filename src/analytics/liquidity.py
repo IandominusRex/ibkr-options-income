@@ -7,7 +7,9 @@ Thresholds are read from config/risk_limits.yaml via get_config().
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from datetime import datetime, time
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from src.common.config import get_config
@@ -34,6 +36,38 @@ def volume_gate_active(now_et: time | None = None) -> bool:
         return True
     current = now_et if now_et is not None else datetime.now(_ET).time()
     return current >= cutoff
+
+
+def csp_spread_pct(bid: float | None, ask: float | None) -> float | None:
+    """The bid-ask spread as a percent of mid, from a two-sided quote; None when there is none.
+
+    The one place the percentage is worked out for an opening put's spread cap (week review R1a,
+    R1b, R1c): the generator, the Rules Engine's mirror, the premium trial and the send-time gate
+    all call it, so none can disagree. The rounding is ``OptionQuote.spread_pct``'s
+    (``round((ask - bid) / mid * 100, 2)``); the difference is a zero bid, which reads as a
+    market from nothing to the ask (200%) here instead of falling back to a stale ``last``.
+    A missing side, a non-positive ask or a negative bid (IBKR's -1 sentinel) is None.
+    """
+    if bid is None or ask is None or ask <= 0 or bid < 0:
+        return None
+    mid = round((bid + ask) / 2, 4)
+    if mid <= 0:
+        return None
+    return round((ask - bid) / mid * 100, 2)
+
+
+def csp_spread_wide(bid: float | None, ask: float | None, csp_cfg: Mapping[str, Any]) -> bool:
+    """True when an opening put's quote is wider than ``cash_secured_put.max_spread_pct``.
+
+    A missing key means no put-only cap (the global ``liquidity.max_bid_ask_spread_pct`` still
+    applies elsewhere); a quote with no two-sided market is not "wide" here, because the
+    generator and the gate refuse it for its own reason.
+    """
+    cap = csp_cfg.get("max_spread_pct")
+    if cap is None:
+        return False
+    spread = csp_spread_pct(bid, ask)
+    return spread is not None and spread > float(cap)
 
 
 def liquidity_failures(quote: OptionQuote, *, enforce_volume: bool = True) -> list[str]:
