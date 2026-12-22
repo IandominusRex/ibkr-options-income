@@ -810,6 +810,17 @@ into the generator and the gate), so no order changes and the premium trial is u
   `compute_realized_vol` over each window, None when any window is None (fewer than 121 bars). `analytics/fair_value.py::lane_min_credit`
   is `ratio` x the Black-Scholes put value at RV* (`bs_price`, the rate `min_credit_for` uses), None on a non-positive input, with no ROC
   floor and no `min_credit_edge_pct` term. Neither has a caller yet.
+- **The lane's rules and its record (Task 11).** `src/engine/vrp_lane.py` (the rules: `qualifies`, `covers`, `has_room`, `kill_reasons`,
+  `effective_mode`, `settings`, `config_error`), `src/storage/vrp_lane.py` (`lane_book`, `lane_order_ids` and the kill record on
+  `system_settings` keys `vrp_lane_kill` / `vrp_lane_reset`: `killed()`, `trip()`, `reset()`, `last_reset()`; no new table), `VrpLaneCfg` /
+  `get_vrp_lane_cfg()` / `vrp_lane_configured_on()` in `src/common/config.py`, `VrpLaneNote` and `TradeCandidate.vrp_lane` in `schemas.py`, and
+  the example `income.vrp_lane` block in `config/examples/risk_limits.yaml` (`mode: record`, `start_date: 2026-12-23`). The rules follow R-8 (the
+  block's place), R-11 (the shipped mode and start date), R-12 (an unreadable kill record reads as tripped), R-13 (any missing input is not a lane
+  lot) and R-14 (the keys `delta_max`, `delta_max_low` and `max_spread_pct`). A `vrp_lane:` block that does not load switches only the lane off,
+  `python -m scripts.launchd check-config` prints `warning: vrp_lane: <problem>` for it and the approval service's start-up check messages it. Both
+  modules are on the regime fence's deterministic list. **Nothing is wired:** the generator does not set the note, `validate_candidates` does not
+  read the lane and the premium trial does not yet yield to it (Task 12), there is no kill or reset command (Task 13) and no pre-registration (Task 14),
+  so no order, size or price changes whatever the mode says.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

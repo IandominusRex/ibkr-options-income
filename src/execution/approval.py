@@ -42,7 +42,7 @@ from src.common.schemas import (
     Verdict,
 )
 from src.data.factory import get_price_provider
-from src.engine import premium_trial
+from src.engine import premium_trial, vrp_lane
 from src.engine.regime_limits import (
     claude_cut,
     hard_max_contracts,
@@ -176,6 +176,20 @@ async def check_sizing_config_at_startup(bot: Bot, chat_id: str) -> list[str]:
             )
     except Exception:
         log.exception("Start-up check of the premium trial settings failed")
+    # Likewise the robust-RV lane's block: a bad one switches only the lane off.
+    try:
+        problem = vrp_lane.config_error()
+        if problem is not None:
+            await bot.send_message(
+                chat_id=chat_id,
+                text=(
+                    "⚠️ The income.vrp_lane settings in config/risk_limits.yaml are invalid "
+                    f"({problem}). The lane is off; puts and calls otherwise run as normal. "
+                    "Fix the setting and restart the trading service."
+                ),
+            )
+    except Exception:
+        log.exception("Start-up check of the VRP lane settings failed")
     try:
         errors = sizing_config_errors()
         if not errors:

@@ -791,6 +791,21 @@ class SizingContext(BaseModel):
     underwater: dict[str, UnderwaterFacts] = Field(default_factory=dict)
 
 
+class VrpLaneNote(BaseModel):
+    """What the robust-RV lane measured on one cash-secured put (week review W-16; card + audit).
+
+    ``rv_star`` is the median of the 20, 60 and 120 day realized vols (percent), ``min_credit`` the
+    lane's credit floor per share (a ratio of Black-Scholes at RV*), ``iv_rv_star`` the put's ATM IV
+    over ``rv_star`` and ``delta_max`` the delta cap that applied to the name. Frozen on the
+    candidate; the gate re-tests the lane's rules from it and never trusts it as a verdict.
+    """
+
+    rv_star: float
+    min_credit: float
+    iv_rv_star: float
+    delta_max: float
+
+
 class TradeCandidate(BaseModel):
     """A concrete proposed option sale, fully specified and scored."""
 
@@ -875,6 +890,10 @@ class TradeCandidate(BaseModel):
     # sizer sets it on a put whose only fault is a premium under the fair-value floor or an IV/RV
     # ratio under the minimum; the Rules Engine alone decides whether it may open.
     premium_trial: bool = False
+    # CSP only: the robust-RV lane's note (``income.vrp_lane`` in risk_limits.yaml, paper only), set
+    # by the generator on a put that clears the lane's floors and frozen on the card, so the gate and
+    # the send-time re-gate read the same numbers. None on every other candidate.
+    vrp_lane: VrpLaneNote | None = None
 
 
 RepairKind = Literal["cc_overlay", "stop_adding", "trim", "delever"]

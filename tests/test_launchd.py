@@ -484,12 +484,13 @@ def test_check_config_passes_and_only_warns_on_a_bad_feature_block(monkeypatch, 
     monkeypatch.setattr("src.common.config.get_config", lambda: object())
     monkeypatch.setattr("src.execution.approval.sizing_config_errors", lambda: ["regime: x"])
     monkeypatch.setattr("src.engine.premium_trial.config_error", lambda: None)
+    monkeypatch.setattr("src.engine.vrp_lane.config_error", lambda: None)
     assert launchd.main(["check-config"]) == 0
     out = capsys.readouterr().out
     assert "warning: regime: x" in out
     assert "config ok" in out
-    # The VRP lane's module is not built yet (Section C): its absence is silent.
-    assert "could not check" not in out
+    # The VRP lane's module exists (Section C) and its block loads: no warning of its own.
+    assert "could not check" not in out and "vrp_lane" not in out
 
 
 def test_check_config_a_checker_that_crashes_only_warns(monkeypatch, capsys):
@@ -501,6 +502,7 @@ def test_check_config_a_checker_that_crashes_only_warns(monkeypatch, capsys):
     monkeypatch.setattr("src.common.config.get_config", lambda: object())
     monkeypatch.setattr("src.execution.approval.sizing_config_errors", crash)
     monkeypatch.setattr("src.engine.premium_trial.config_error", lambda: "trial: bad")
+    monkeypatch.setattr("src.engine.vrp_lane.config_error", lambda: None)
     assert launchd.main(["check-config"]) == 0
     out = capsys.readouterr().out
     assert "warning: sizing: could not check (cannot say)" in out

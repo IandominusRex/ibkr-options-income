@@ -3361,6 +3361,101 @@ class PremiumTrialCfg(_KeyedCfg):
     rank_spread_penalty: float = Field(default=1.0, ge=0, le=10)
 
 
+_VRP_LANE_NAMES = ["AAPL", "MSFT", "GOOGL", "AMZN", "META", "V", "BAC", "QQQ", "MAGS"]
+_VRP_LANE_NAMES_LOW_DELTA = ["NVDA", "AVGO", "CRWD", "VST", "PLTR"]
+
+
+class VrpLaneCfg(_KeyedCfg):
+    """The robust-RV premium lane (config/risk_limits.yaml -> income.vrp_lane; week review W-16).
+
+    A lane lot is an opening cash-secured put on one of ``names`` / ``names_low_delta`` whose only
+    failing reasons are the three premium tests; it passes when its credit is at least
+    ``min_credit_ratio`` of Black-Scholes at RV* (the median of the ``rv_windows`` realized vols),
+    IV over RV* is at least ``min_iv_rv_ratio``, its IV rank is at least ``min_iv_rank``, the market
+    regime is at most ``regime_max``, its put spread is at most ``max_spread_pct`` and it is one of
+    at most ``contracts`` contracts. Caps are in fixed terms: at most ``max_new_per_day`` new lots an
+    ET day, ``max_per_name_open`` open per name, open lane collateral at most
+    ``max_open_collateral_pct`` and one lot at most ``max_lot_collateral_pct`` of net liquidation.
+    ``kill_loss_pct_nlv`` (realised plus marked lane P&L) and ``kill_min_lots`` (a negative mean after
+    that many closed lots) trip a human-reset kill that turns the lane to record-only.
+
+    ``mode`` ships ``record`` (the lane evaluates and writes its record; nothing opens): ``on`` is set
+    by hand, only in paper, and only while the P7 stabilisation gate is open (hard line 12). ``off`` and
+    ``on`` written bare in YAML load as booleans, so they are read as the words.
+    """
+
+    KEYS: ClassVar[tuple[str, ...]] = (
+        "mode",
+        "start_date",
+        "names",
+        "names_low_delta",
+        "delta_max",
+        "delta_max_low",
+        "rv_windows",
+        "min_credit_ratio",
+        "min_iv_rv_ratio",
+        "min_iv_rank",
+        "regime_max",
+        "contracts",
+        "max_new_per_day",
+        "max_per_name_open",
+        "max_open_collateral_pct",
+        "max_lot_collateral_pct",
+        "max_spread_pct",
+        "kill_loss_pct_nlv",
+        "kill_min_lots",
+    )
+
+    mode: Literal["off", "record", "on"] = "record"
+    start_date: date | None = None
+    names: list[str] = Field(default_factory=lambda: list(_VRP_LANE_NAMES))
+    names_low_delta: list[str] = Field(default_factory=lambda: list(_VRP_LANE_NAMES_LOW_DELTA))
+    delta_max: float = Field(default=0.25, gt=0, lt=1)
+    delta_max_low: float = Field(default=0.20, gt=0, lt=1)
+    rv_windows: list[int] = Field(default_factory=lambda: [20, 60, 120])
+    min_credit_ratio: float = Field(default=0.85, gt=0, le=1)
+    min_iv_rv_ratio: float = Field(default=0.80, gt=0)
+    min_iv_rank: float = Field(default=20, ge=0, le=100)
+    regime_max: Literal["normal", "cautious", "stressed", "crisis"] = "cautious"
+    contracts: int = Field(default=1, ge=1, le=2)
+    max_new_per_day: int = Field(default=3, ge=0, le=5)
+    max_per_name_open: int = Field(default=1, ge=1, le=2)
+    max_open_collateral_pct: float = Field(default=20, gt=0, le=30)
+    max_lot_collateral_pct: float = Field(default=8, gt=0, le=10)
+    max_spread_pct: float = Field(default=6.0, gt=0, le=10)
+    kill_loss_pct_nlv: float = Field(default=0.4, gt=0, le=2)
+    kill_min_lots: int = Field(default=20, ge=5)
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _yaml_booleans(cls, v: Any) -> Any:
+        # An unquoted `on` / `off` in YAML 1.1 loads as True / False.
+        if v is True:
+            return "on"
+        if v is False:
+            return "off"
+        return v
+
+    @field_validator("names", "names_low_delta")
+    @classmethod
+    def _upper_names(cls, v: list[str]) -> list[str]:
+        return [str(n).strip().upper() for n in v if str(n).strip()]
+
+    @field_validator("rv_windows")
+    @classmethod
+    def _three_windows(cls, v: list[int]) -> list[int]:
+        if len(v) != 3 or any(isinstance(w, bool) or w <= 0 for w in v):
+            raise ValueError(f"vrp_lane.rv_windows {v} must be exactly three positive integers")
+        return v
+
+    @model_validator(mode="after")
+    def _lists_do_not_overlap(self) -> VrpLaneCfg:
+        both = sorted(set(self.names) & set(self.names_low_delta))
+        if both:
+            raise ValueError(f"vrp_lane.names and names_low_delta both list {both}")
+        return self
+
+
 class CcBreakoutCfg(_KeyedCfg):
     """The covered-call breakout rule (config/risk_limits.yaml -> cc_timing.breakout, spec 17).
 
@@ -3942,6 +4037,37 @@ def get_claude_cut_cfg() -> ClaudeCutCfg:
 def get_premium_trial_cfg() -> PremiumTrialCfg:
     """The typed ``premium_trial:`` block of ``config/risk_limits.yaml`` (off when absent)."""
     return PremiumTrialCfg(**(get_config().risk.get("premium_trial") or {}))
+
+
+def get_vrp_lane_cfg() -> VrpLaneCfg:
+    """The typed ``income.vrp_lane:`` block of ``config/risk_limits.yaml`` (defaults when absent).
+
+    Parses on every call and raises on a bad block; ``src.engine.vrp_lane.settings`` turns that
+    into "the lane is off" so a mistyped block switches only the lane off.
+    """
+    block = (get_config().risk.get("income") or {}).get("vrp_lane")
+    if block is None:
+        return VrpLaneCfg()
+    if not isinstance(block, dict):
+        raise ValueError(f"income.vrp_lane must be a mapping, not {type(block).__name__}")
+    return VrpLaneCfg(**block)
+
+
+def vrp_lane_configured_on() -> bool:
+    """True when the raw ``income.vrp_lane.mode`` says ``on``, whether or not the block loads.
+
+    Read from the untyped mapping and never raising, so a mistyped block that still says ``on``
+    counts (the premium trial yields to the lane on this, R-9; a block that will not load must not
+    quietly bring the trial back). A bare YAML ``on`` loads as ``True`` and counts.
+    """
+    try:
+        block = (get_config().risk.get("income") or {}).get("vrp_lane")
+        if not isinstance(block, dict):
+            return False
+        mode = block.get("mode")
+        return mode is True or (isinstance(mode, str) and mode.strip().lower() == "on")
+    except Exception:
+        return False
 
 
 def get_leveraged_sizing_cfg() -> LeveragedSizingCfg:

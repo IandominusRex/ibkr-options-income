@@ -48,6 +48,36 @@ income:
   min_roc_pct: 0.15
   min_annualized_yield_pct: 0.0
 
+  # The robust-RV premium lane (week review W-16, paper only; src/engine/vrp_lane.py). A put on a lane name
+  # whose ONLY failing reasons are premium_below_fair_value, iv_rv_below_minimum and/or iv_rank_below_minimum
+  # may open as a one-contract lane lot when its credit is at least min_credit_ratio x Black-Scholes at RV*
+  # (the median of the rv_windows realized vols), IV / RV* is at least min_iv_rv_ratio, IV rank is at least
+  # min_iv_rank and the regime is at most regime_max. Every other gate still binds, at decision time and again
+  # at send time. A block that does not load (a mistyped key, a value out of range) switches only the lane off.
+  # Ships in `record`: the lane is evaluated and written to the record but opens nothing. "on" is set by hand,
+  # is refused while the P7 stabilisation gate is shut (hard line 12) and while the kill record is tripped, and
+  # is off in live. Write the words in quotes if you like: a bare on / off is read as the word too.
+  vrp_lane:
+    mode: record                  # off | record | on
+    start_date: 2026-12-23        # first ET session the lane may evaluate (null = at once)
+    names: [AAPL, MSFT, GOOGL, AMZN, META, V, BAC, QQQ, MAGS]   # held to delta_max
+    names_low_delta: [NVDA, AVGO, CRWD, VST, PLTR]              # held to delta_max_low
+    delta_max: 0.25
+    delta_max_low: 0.20
+    rv_windows: [20, 60, 120]     # RV* is their median; fewer than 121 bars of history means no lot
+    min_credit_ratio: 0.85        # credit >= this x Black-Scholes put value at RV*
+    min_iv_rv_ratio: 0.80         # IV_atm / RV*
+    min_iv_rank: 20
+    regime_max: cautious          # normal | cautious | stressed | crisis
+    contracts: 1
+    max_new_per_day: 3
+    max_per_name_open: 1
+    max_open_collateral_pct: 20   # % of net liquidation
+    max_lot_collateral_pct: 8     # % of net liquidation, one lot
+    max_spread_pct: 6.0           # of mid; an unknown spread is not a lane lot
+    kill_loss_pct_nlv: 0.4        # realised + marked lane P&L; trips the kill (record-only until a human reset)
+    kill_min_lots: 20             # a negative mean realised P&L per lot after this many closed lots trips it
+
 # --- Liquidity gates ---
 liquidity:
   max_bid_ask_spread_pct: 10.0   # of mid

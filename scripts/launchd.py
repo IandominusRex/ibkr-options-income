@@ -563,8 +563,8 @@ def cmd_check_config(args: argparse.Namespace) -> int:
         problem = importlib.import_module(module).config_error()
         return [f"{block}: {problem}"] if problem else []
 
-    # (block, checker, module that may not exist yet). Section C creates the lane's module;
-    # until then its absence is not a problem.
+    # (block, checker, module that may not exist). The lane's module (Section C) is checked when it
+    # is there; a tree without it is no problem.
     checkers = (
         ("sizing", _sizing, None),
         ("premium_trial", lambda: _single("premium_trial", "src.engine.premium_trial"), None),

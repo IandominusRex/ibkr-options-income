@@ -113,6 +113,9 @@ DETERMINISTIC = sorted(
         # The premium trial (2026-12-08): its rules and its read-only record
         SRC / "engine" / "premium_trial.py",
         SRC / "storage" / "premium_trial.py",
+        # The robust-RV premium lane (week review W-16): its rules and its record
+        SRC / "engine" / "vrp_lane.py",
+        SRC / "storage" / "vrp_lane.py",
     }
 )
 
