@@ -1117,7 +1117,9 @@ last-run date is persisted to `data/eod_scheduler_state.json`, so:
 - **A session the report missed is caught up by the next run** (a kill, a sleeping Mac, a Gateway flap). The next run
   back-fills each missed *trading* session's daily IV bars (it asks IBKR for the last 10 days, so a gap longer than ten
   sessions is not fully filled) and records its decision episodes, then names the missed sessions in its Telegram
-  message. Weekends and market holidays are never counted as missed. **What it does not rebuild:** that day's journal
+  message. **Every run re-records the decision episodes of the five sessions before today as well** (idempotent: a day already
+  recorded writes nothing new), so a session whose own run died, or whose views arrived late, is picked up by a later run; an
+  older session is recorded by hand with `python -m scripts.record_episodes --day YYYY-MM-DD` (§22's scripts table). Weekends and market holidays are never counted as missed. **What it does not rebuild:** that day's journal
   row, mandate state, gate canaries and P7 gate row (they need that day's book), so a missed session leaves those
   gaps for good. The watchdog's `eod` check says when a session's report never completed.
 
@@ -2945,6 +2947,7 @@ record for a human: it never feeds a gate.
 | Command | What it does |
 |---|---|
 | `python -m scripts.episode_report --lever cut\|exits [--since D] [--until D] [--out-dir DIR]` | The decision-episode report above (`plan_cap`, `ease` and `repair` are §23's). Reads the trading DB; writes only its two files; promotes nothing. |
+| `python -m scripts.record_episodes --day YYYY-MM-DD [--day ...]` | Records the decision episodes of the named ET days (the EOD's own function, `record_episodes`) and prints the count per day: the one-off backfill for a session the EOD never recorded, such as 10 and 11 Dec 2026 (week review MM-5). Idempotent on the episode key; nothing before run 2's boundary; writes only `decision_episodes` rows; no IBKR, no Telegram. |
 | `python -m scripts.claude_rungs show\|promote\|demote\|sign-off` | Show, promote, demote and sign off Claude's rungs (`--lever`, `--to`, `--reason`, `--report`, `--by`; every write needs `--yes`). Promotion is refused while anything blocks it. |
 | `python -m scripts.claim_audit sample\|record\|report` | The weekly blinded claim audit above. |
 | `python -m scripts.run_boundary mark --run 1 ...` | Now accepts Run 1 after Run 2 (see §21). |

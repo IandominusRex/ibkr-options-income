@@ -29,7 +29,7 @@ from src.claude.eval.reconcile import reconcile
 from src.claude.eval.sizing_counterfactual import resolve_actions
 from src.claude.runner import write_journal_narrative
 from src.common.config import get_config
-from src.common.market_hours import is_trading_day, today_et
+from src.common.market_hours import is_trading_day, previous_session, today_et
 from src.common.market_hours import next_session as next_trading_session
 from src.common.schemas import (
     AccountSnapshot,
@@ -102,6 +102,20 @@ def missed_sessions(last_completed: date | None, today: date) -> list[date]:
         if is_trading_day(d):
             out.append(d)
         d += timedelta(days=1)
+    return out
+
+
+EPISODE_LOOKBACK_SESSIONS = 5  # week review MM-5: how far back each EOD re-records episodes
+
+
+def last_sessions(today: date, count: int = EPISODE_LOOKBACK_SESSIONS) -> list[date]:
+    """The *count* trading sessions strictly before *today*, newest first (``previous_session``
+    walked *count* times, so weekends and market holidays are skipped)."""
+    out: list[date] = []
+    cur = today
+    for _ in range(count):
+        cur = previous_session(cur)
+        out.append(cur)
     return out
 
 
@@ -1285,7 +1299,10 @@ async def run() -> None:
     #     known. Both are idempotent, so the `eod_rerun` second pass writes and values nothing
     #     twice. A human reads the report (scripts/episode_report.py); nothing in the trading
     #     path ever does.
-    for day in [*missed, today]:  # a missed session's episodes, then today's (R-11)
+    #     Each run looks back five sessions (week review MM-5): a session whose own run was killed
+    #     or skipped, or whose views arrived after its run, is recorded by a later one. The record
+    #     is idempotent on ``episode_key``, so a day already recorded writes nothing new.
+    for day in sorted({*last_sessions(today), *missed, today}):  # oldest first (R-11, MM-5)
         try:
             record_episodes(day)
         except Exception:

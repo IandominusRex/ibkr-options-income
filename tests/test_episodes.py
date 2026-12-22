@@ -559,6 +559,25 @@ def test_recording_twice_writes_each_episode_once(db) -> None:  # noqa: ANN001
     assert len(_rows(db)) == 4
 
 
+def test_a_second_run_writes_nothing_new(db) -> None:  # noqa: ANN001
+    """MM-5: the EOD re-records the last five sessions every run; a day already recorded writes
+    nothing the second time, whether the EOD or the backfill script asks."""
+    from scripts import record_episodes as script
+    from src.orchestrator.eod_report import last_sessions
+
+    _entry(db)
+    _review(db)
+    _blocked(db)
+    today = date(2026, 11, 27)  # the Friday after DAY: five sessions back reaches DAY
+    window = sorted({*last_sessions(today), today})
+    assert DAY in window
+    first = sum(record_episodes(d) for d in window)
+    assert first == 2
+    assert sum(record_episodes(d) for d in window) == 0
+    assert script.main(["--day", DAY.isoformat()]) == 0  # the backfill on a recorded day
+    assert len(_rows(db)) == 2
+
+
 def test_nothing_before_the_run_2_boundary(db) -> None:  # noqa: ANN001
     before = datetime(2026, 11, 17, 15, 0)
     _entry(db, day=date(2026, 11, 17), at=before)

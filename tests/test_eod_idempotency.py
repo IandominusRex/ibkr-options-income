@@ -249,11 +249,33 @@ def test_missed_sessions_get_their_episodes_recorded(db, eod_env, monkeypatch) -
     with patch("src.orchestrator.eod_report.record_episodes") as record:
         await_eod_run(eod_env)
 
-    # Thursday and Friday were missed (the weekend is not), then today.
+    # The five sessions before today (7-11 Dec; Thursday and Friday were the missed ones, the
+    # weekend is not a session), then today.
     assert [c.args[0] for c in record.call_args_list] == [
+        date(2026, 12, 7),
+        date(2026, 12, 8),
+        date(2026, 12, 9),
         date(2026, 12, 10),
         date(2026, 12, 11),
         date(2026, 12, 14),
+    ]
+
+
+def test_the_eod_records_the_last_five_sessions(db, eod_env, monkeypatch) -> None:
+    """MM-5: with nothing missed, the EOD still records the five sessions before today (a
+    holiday is not a session), then today; a session older than that is the backfill script's."""
+    monkeypatch.setattr(eod_env, "_today_et", lambda: date(2026, 12, 28))  # Monday after Christmas
+    _complete_on("2026-12-24T21:16:00+00:00")  # Thursday the 24th (early close) finished
+    with patch("src.orchestrator.eod_report.record_episodes") as record:
+        await_eod_run(eod_env)
+    # Fri 25 Dec is a holiday: the sessions back are 24, 23, 22, 21, 18 Dec.
+    assert [c.args[0] for c in record.call_args_list] == [
+        date(2026, 12, 18),
+        date(2026, 12, 21),
+        date(2026, 12, 22),
+        date(2026, 12, 23),
+        date(2026, 12, 24),
+        date(2026, 12, 28),
     ]
 
 
@@ -262,10 +284,10 @@ def test_a_failed_catch_up_day_does_not_stop_the_rest(db, eod_env, monkeypatch) 
     _complete_on("2026-12-09T21:16:00+00:00")
     with patch(
         "src.orchestrator.eod_report.record_episodes",
-        side_effect=[RuntimeError("boom"), 0, 0],
+        side_effect=[RuntimeError("boom"), 0, 0, 0, 0, 0],
     ) as record:
         await_eod_run(eod_env)
-    assert record.call_count == 3
+    assert record.call_count == 6
 
 
 def test_the_eod_message_names_the_missed_sessions(db, eod_env, monkeypatch) -> None:
@@ -281,10 +303,16 @@ def test_the_eod_message_names_the_missed_sessions(db, eod_env, monkeypatch) -> 
 
 
 def test_a_clean_run_adds_no_missed_line(db, eod_env, monkeypatch) -> None:
+    from src.orchestrator.eod_report import last_sessions
+
     monkeypatch.setattr(eod_env, "_today_et", lambda: date(2026, 12, 14))
     _complete_on("2026-12-11T21:16:00+00:00")  # Friday finished: the weekend is no miss
     with patch("src.orchestrator.eod_report.record_episodes") as record:
         await_eod_run(eod_env)
-    assert [c.args[0] for c in record.call_args_list] == [date(2026, 12, 14)]
+    # Nothing missed, but the five sessions before today are looked at again (idempotent).
+    assert [c.args[0] for c in record.call_args_list] == [
+        *sorted(last_sessions(date(2026, 12, 14))),
+        date(2026, 12, 14),
+    ]
     gate_lines = eod_env._send_eod_telegram.call_args.args[2]
     assert not any("Missed session" in x for x in gate_lines)
