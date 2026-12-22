@@ -253,7 +253,7 @@ def screen_csp_candidates(
     # The robust-RV lane (week review W-16, paper only): the generator tags a put on a lane name
     # that the premium tests alone would refuse, and in mode ``on`` leaves the Rules Engine to
     # decide; in ``record`` the lot keeps its reasons and is only shadowed. A lot that passes every
-    # gate is never tagged or resized. A leveraged ETF, the sleeve and a floor lot are never lane lots.
+    # gate is never tagged or resized, and a lot the premium trial takes is the trial's (I-1). A leveraged ETF, the sleeve and a floor lot are never lane lots.
     lane_cfg = vrp_lane.settings()
     lane_delta_cap: float | None = None
     lane_mode: str = "off"
@@ -508,11 +508,18 @@ def screen_csp_candidates(
         )
         # The robust-RV lane: only a lot the Rules Engine would refuse on a lane-waivable reason
         # (its premium floor, IV/RV or IV rank) is tagged and sized down to the lane's contracts.
+        # In ``record`` the lane changes no order (review I-1, 2026-12-23): a lot the premium trial
+        # will take is the trial's, so it is neither tagged nor resized as a lane lot. (Mode ``on``
+        # turns the trial off, R-9, so the two never meet there.)
+        trial_takes_it = lane_mode == "record" and _trial_covers(
+            reasons, ratio_thin, trial_on, sleeve, floor_lot, quote
+        )
         lane_note: VrpLaneNote | None = None
         if (
             lane_cfg is not None
             and lane_delta_cap is not None
             and not floor_lot
+            and not trial_takes_it
             and (
                 reasons == [REASON_BELOW_FAIR_VALUE] or (not reasons and (ratio_thin or rank_thin))
             )
@@ -538,14 +545,7 @@ def screen_csp_candidates(
         # The premium trial (paper only): a put whose only fault is a thin premium is built as a
         # trial lot, tagged; the Rules Engine alone decides whether it may open. A leveraged ETF is
         # never one.
-        trial_lot = (
-            (reasons == [REASON_BELOW_FAIR_VALUE] or (not reasons and ratio_thin))
-            and trial_on
-            and not sleeve
-            and not floor_lot  # the guaranteed floor is never spent on a thin premium
-            # R1b: a trial lot is a liquid put (the gate's `covers` asks the same question)
-            and premium_trial.trial_spread_ok(quote.bid, quote.ask)
-        )
+        trial_lot = _trial_covers(reasons, ratio_thin, trial_on, sleeve, floor_lot, quote)
         if trial_lot:
             reasons = []
             contracts = min(contracts, get_premium_trial_cfg().contracts)
@@ -642,6 +642,27 @@ def screen_csp_candidates(
     result.passed.sort(key=lambda c: c.roc_pct, reverse=True)
     result.rejected = rank_rejects(rejected, delta_mid=(delta_min + delta_max) / 2)
     return result
+
+
+def _trial_covers(
+    reasons: list[str],
+    ratio_thin: bool,
+    trial_on: bool,
+    sleeve: str | None,
+    floor_lot: bool,
+    quote: OptionQuote,
+) -> bool:
+    """True when the premium trial would take this put: its only fault is a thin premium (or a thin
+    IV/RV), the trial is on for the name, it is not the sleeve and not a floor lot (the guaranteed
+    floor is never spent on a thin premium), and it is a liquid put (R1b: the gate's ``covers``
+    asks the same question)."""
+    return bool(
+        (reasons == [REASON_BELOW_FAIR_VALUE] or (not reasons and ratio_thin))
+        and trial_on
+        and not sleeve
+        and not floor_lot
+        and premium_trial.trial_spread_ok(quote.bid, quote.ask)
+    )
 
 
 def _lane_note(

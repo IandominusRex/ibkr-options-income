@@ -825,7 +825,7 @@ yields to a lane set `on`); the lane is off in live.
   while `effective_mode` is not `off`, a put the engine would refuse on a lane-waivable reason (reasons exactly `[premium_below_fair_value]`, or none
   with IV/RV or IV rank under its floor) is tagged with a `VrpLaneNote` (RV* once per symbol, the lane floor at this strike and DTE; a missing
   input means no note) and sized down to `cfg.contracts`; in `on` its reasons are cleared so the engine decides, in `record` they are kept. **A put
-  that passes every gate is never tagged or resized** (pinned by `test_ordinary_lots_are_byte_identical_with_the_lane_off`). *Engine*
+  that passes every gate is never tagged or resized** (pinned by `test_ordinary_lots_are_byte_identical_with_the_lane_off`), **and in `record` a put the premium trial takes is the trial's (review I-1, 2026-12-23):** no lane note, no resize to the lane's contracts (`_trial_covers` in the generator; mode `on` turns the trial off), and `vrp_lane._is_lane_open` skips any snapshot with `premium_trial` set, so a trial lot never reaches the lane's counts, its kill or the pre-registration's lane lots (`test_a_trial_lot_is_never_a_lane_lot_in_record`). *Engine*
   (`risk_engine.validate_candidates`, decision time and the send-time re-gate): only while the lane is `on` (configured on, P7 gate open, kill clear),
   a covered lot's premium reasons are set aside, it walks after every ordinary and trial put, and it passes only with `vrp_lane.has_room` (the day's
   three lots, one per name, 20% of net liquidation open, the batch's own lane lots counted, else `vrp_lane_limit`); an unreadable `lane_book` waives

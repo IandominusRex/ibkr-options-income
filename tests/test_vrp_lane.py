@@ -990,6 +990,63 @@ def test_the_generator_tags_a_thin_premium_in_record_and_keeps_its_reasons(
     assert rv_star == ["AAPL"]  # RV* once
 
 
+def _trial_on(monkeypatch, contracts: int = 2) -> None:
+    cfg = get_config()
+    block = {**(cfg.risk.get("premium_trial") or {}), "enabled": True, "contracts": contracts}
+    monkeypatch.setattr(cfg, "risk", {**cfg.risk, "premium_trial": block})
+
+
+def test_a_trial_lot_is_never_a_lane_lot_in_record(monkeypatch, lane_universe, rv_star):
+    """Review I-1: with the lane in record and the trial on, a thin put on a lane name is the
+    trial's: its trial size stays, it carries no lane note, and the lane's record never counts it."""
+    open_gate(monkeypatch)
+    set_lane(monkeypatch, mode="record")
+    _trial_on(monkeypatch, contracts=2)
+    result = _screen()
+    (cand,) = result.passed
+    assert cand.premium_trial is True and cand.contracts == 2  # the trial's size, not the lane's 1
+    assert cand.vrp_lane is None
+    assert rv_star == []  # the lane never looked at it
+    assert cand.collateral == cand.strike * 2 * 100
+
+    # Once sent, its order snapshot is a trial lot: it is in no lane count, even for a row that an
+    # earlier build tagged with both the trial and a lane note.
+    both = {
+        "strategy": Strategy.CASH_SECURED_PUT.value,
+        "underlying": "AAPL",
+        "strike": 50.0,
+        "expiry": _EXPIRY.isoformat(),
+        "contracts": 1,
+        "premium_trial": True,
+        "vrp_lane": {"rv_star": 25.0, "min_credit": 2.5, "iv_rv_star": 0.95, "delta_max": 0.25},
+    }
+    with session_scope() as s:
+        s.add(
+            OrderRow(
+                candidate_id="trial-old",
+                state=OrderState.FILLED,
+                filled_qty=1.0,
+                created_at=datetime.now(UTC).replace(tzinfo=None),
+                snapshot=both,
+            )
+        )
+    seed_order("lane-real", underlying="MSFT")
+    assert store.lane_order_ids(today_et() - timedelta(days=3)) == ["lane-real"]
+    book = store.lane_book([short_put("AAPL", 50.0)], today_et())
+    assert book is not None and book.used_today == 1 and dict(book.open_by_name) == {}
+
+
+def test_the_lane_still_tags_a_lot_the_trial_does_not_take(monkeypatch, lane_universe, rv_star):
+    """The trial covers a thin premium or a thin IV/RV, not a thin IV rank: that lot stays the
+    lane's in record (the engine then refuses it, as it does without the lane)."""
+    open_gate(monkeypatch)
+    set_lane(monkeypatch, mode="record")
+    _trial_on(monkeypatch, contracts=2)
+    # a rich credit and IV/RV, but an IV rank under the floor: the trial does not cover it
+    (cand,) = _screen(iv=60.0, hv=20.0, iv_rv=1.5, iv_rank=25.0).passed
+    assert cand.vrp_lane is not None and cand.contracts == 1 and not cand.premium_trial
+
+
 def test_the_generator_clears_the_reasons_in_on_and_leaves_the_engine_to_decide(
     monkeypatch, lane_universe, rv_star
 ):

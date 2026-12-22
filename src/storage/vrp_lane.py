@@ -171,8 +171,15 @@ def last_reset() -> date | None:
 
 
 def _is_lane_open(snapshot: object) -> bool:
+    """A lane lot: an opening put whose frozen snapshot carries a lane note and is not a premium
+    trial lot (review I-1, 2026-12-23: a trial lot is the trial's whatever else its note says, so
+    rows an earlier build tagged with both stay out of the lane's counts and its kill)."""
     snap = snapshot if isinstance(snapshot, dict) else {}
-    return bool(snap.get("vrp_lane")) and snap.get("strategy") == Strategy.CASH_SECURED_PUT.value
+    return (
+        bool(snap.get("vrp_lane"))
+        and not snap.get("premium_trial")
+        and snap.get("strategy") == Strategy.CASH_SECURED_PUT.value
+    )
 
 
 def _short_puts(positions: list[PositionSnapshot]) -> dict[_Contract, float]:

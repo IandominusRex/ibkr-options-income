@@ -555,7 +555,14 @@ def record_lane_actions(
     verdict reasons for a card the generator passed, the generator's own reasons for one it refused:
     *generator_rejects*), and ``vrp_lane.qualifies`` accepts it (regime from its own sizing note,
     leverage from the universe, *net_liq* the account's net liquidation the scan gated with; an
-    unknown *net_liq* qualifies nothing). That is exactly the lot ``on`` would have sent.
+    unknown *net_liq* qualifies nothing). A lot the premium trial takes carries no lane note, so it is
+    never shadowed.
+
+    What the shadow does and does not model (review M-4, 2026-12-23): it records the lots ``on``
+    would have *considered* (the generator's tag, the lane's own ``qualifies`` and the day's
+    ``max_new_per_day``), **not a promise** that ``on`` would have sent them. It does not apply
+    ``max_per_name_open`` across days, ``max_open_collateral_pct``, or, for a generator reject, any
+    gate only the Rules Engine runs (sector caps, budgets, the envelope).
 
     One ``sizing_actions`` row of kind ``vrp_lane_record`` per name per ET day, keyed
     ``csp:<SYM>:vrp_lane_record:<ET day>``, ``deterministic`` the lane's contracts and ``sent`` 0 (it
