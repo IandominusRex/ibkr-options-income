@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from src.common.hedge_view import HpItemView
     from src.mastermind.context import BriefInputs, HpBlock
 
-PROMPT_VERSION = "2026-12-b2.4"
+PROMPT_VERSION = "2026-12-b2.5"
 
 # What the plan can do, true while ``plan_cap`` ships at R0 and ``cut`` at R1: both roles say it.
 _AUTHORITY = (
@@ -93,7 +93,9 @@ def _item_rules(names: Collection[str]) -> list[str]:
         "- reasons: shown fact ids only, at least one for every item.",
         "- falsifier: a shown level id and a direction, above or below: a close beyond that level "
         "that way proves the line wrong. The level facts are the support lines and the SPY gamma "
-        "flip, call wall and put wall.",
+        "flip, call wall and put wall. A name item's falsifier must be one of that name's own "
+        "levels (name.<SYM>.support.* or gex.<SYM>.*): a level on another symbol is removed from "
+        "the item. An index level may be a thesis falsifier, never a name item's.",
     ]
 
 

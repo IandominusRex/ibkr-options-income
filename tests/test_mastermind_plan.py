@@ -156,3 +156,49 @@ def test_probabilities_are_numbers_in_zero_one_for_posed_questions() -> None:
         {"q1", "q2", "q3", "q4", "q5"},
     )
     assert out == {"q1": 0.62, "q5": 0.0}
+
+
+# --- MM-4: a name item is falsified only by its own level (R-17) ---------------------------------
+
+LEVELS = {
+    **SHOWN,
+    "MK3": Fact("gex.SPY.put_wall", "SPY put wall 600.00", (600.0,), level=True),
+    "MK5": Fact("gex.QQQ.put_wall", "QQQ put wall 500.00", (500.0,), level=True),
+    "NM8": Fact("name.QQQ.support.1", "QQQ support $495.00", (495.0, 1.0, 1.0), level=True),
+}
+
+
+def test_an_spy_level_on_an_nvda_item_is_removed_and_the_item_kept() -> None:
+    out = validate_items(
+        [_item(falsifier={"fact": "MK3", "direction": "below"})],
+        shown=LEVELS,
+        names=NAMES,
+        today=TODAY,
+    )
+    (item,) = out.items
+    assert item.symbol == "NVDA" and item.falsifier is None
+    assert out.dropped == {"falsifier_not_own_name": 1}
+    assert out.no_falsifier == 1
+
+
+def test_a_qqq_level_on_a_qqq_item_stays() -> None:
+    for fact in ("MK5", "NM8"):
+        out = validate_items(
+            [_item(symbol="QQQ", falsifier={"fact": fact, "direction": "below"})],
+            shown=LEVELS,
+            names={"QQQ"},
+            today=TODAY,
+        )
+        (item,) = out.items
+        assert item.falsifier == Falsifier(fact, "below", LEVELS[fact].values[0])
+        assert out.dropped == {} and out.no_falsifier == 0
+
+
+def test_a_name_keeps_its_own_support_level() -> None:
+    (item,) = _v([_item()]).items
+    assert item.falsifier is not None and item.falsifier.fact == "NM4"
+
+
+def test_a_thesis_falsifier_may_still_be_an_index_level() -> None:
+    kept, bad = validate_falsifiers([{"fact": "MK3", "direction": "below"}], LEVELS)
+    assert [f.fact for f in kept] == ["MK3"] and bad == 0

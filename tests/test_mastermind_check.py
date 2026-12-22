@@ -485,6 +485,11 @@ def _triggers(monkeypatch: pytest.MonkeyPatch, rows: list[TriggerView]) -> list[
     monkeypatch.setattr(
         trading_read, "triggers_after", lambda after: [t for t in rows if t.trigger_id > after]
     )
+    monkeypatch.setattr(
+        trading_read,
+        "trigger_kinds",
+        lambda ids: {t.trigger_id: t.kind for t in rows if t.trigger_id in set(ids)},
+    )
     return rows
 
 
@@ -708,3 +713,40 @@ def test_two_intraday_amendments_spend_the_intraday_share(mm) -> None:
 def test_an_unreadable_store_reads_as_not_spent(mm) -> None:
     mm.write_bytes(b"this is not a database" * 100)
     assert brief_view.amend_budget_spent(DAY) is False
+
+
+# --------------------------------------------------------------------------- #
+# One index-shock amendment a day (week review MM-4, R-17)
+# --------------------------------------------------------------------------- #
+
+
+def test_a_second_index_shock_starts_no_amendment(plan, monkeypatch) -> None:
+    fake = _fake(monkeypatch, ok(_amend_reply("NVDA", "AMD")))
+    rows = _triggers(monkeypatch, [_trigger(1, "index_shock", ("QQQ",))])
+    amend.run_intraday(MIDDAY)
+    assert len(fake.calls) == 1
+    rows.append(_trigger(2, "index_shock", ("SPY",)))
+    assert amend.run_intraday(MIDDAY) == 0
+    assert len(fake.calls) == 1 and len(_amendments()) == 1 and len(_runs()) == 1
+    assert amend.consumed_trigger_ids(DAY) == {1}  # the ignored one is never recorded
+
+
+def test_a_name_move_after_an_index_shock_still_amends(plan, monkeypatch) -> None:
+    fake = _fake(monkeypatch, ok(_amend_reply("NVDA")))
+    rows = _triggers(monkeypatch, [_trigger(1, "index_shock", ("QQQ",))])
+    amend.run_intraday(MIDDAY)
+    rows += [_trigger(2, "index_shock", ("SPY",)), _trigger(3, "name_move", ("NVDA",))]
+    assert amend.run_intraday(MIDDAY) != 0
+    assert len(fake.calls) == 2
+    first, second = _amendments()
+    assert second.trigger_ids == [3] and second.names == ["NVDA"]
+    ((_, _), (prompt, _)) = fake.calls
+    assert "name_move: detail 3" in prompt and "index_shock" not in prompt.split("FLAGGED")[1][:300]
+
+
+def test_an_index_shock_is_not_ignored_when_none_was_taken_today(plan, monkeypatch) -> None:
+    fake = _fake(monkeypatch, ok(_amend_reply("NVDA", "AMD")))
+    _triggers(monkeypatch, [_trigger(1, "regime", ("QQQ",)), _trigger(2, "index_shock", ("SPY",))])
+    amend.run_intraday(MIDDAY)
+    (amended,) = _amendments()
+    assert len(fake.calls) == 1 and amended.trigger_ids == [1, 2]

@@ -524,7 +524,17 @@ def test_the_amend_prompt_names_only_the_flagged(db) -> None:
         assert absent not in prompt
 
 
+def test_the_prompt_says_a_name_falsifier_is_its_own_level(db) -> None:
+    rule = "A name item's falsifier must be one of that name's own levels"
+    assert rule in prompts.build_brief_prompt(_inputs())
+    assert rule in prompts.build_amend_prompt(_inputs(names=["NVDA"], plan_day=DAY), {"NVDA": "x"})
+    assert (
+        "An index level may be a thesis falsifier, never a name item's."
+        in prompts.build_brief_prompt(_inputs())
+    )
+
+
 def test_the_prompt_hash_is_the_modules_bytes() -> None:
     expected = hashlib.sha256(Path(prompts.__file__).read_bytes()).hexdigest()[:12]
     assert prompts.prompt_hash() == expected
-    assert prompts.PROMPT_VERSION == "2026-12-b2.4"
+    assert prompts.PROMPT_VERSION == "2026-12-b2.5"

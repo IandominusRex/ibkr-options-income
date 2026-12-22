@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -236,3 +237,14 @@ def triggers_after(trigger_id: int) -> list[TriggerView]:
     except Exception:
         log.warning("mastermind: unreadable triggers", exc_info=True)
         return []
+
+
+def trigger_kinds(trigger_ids: Iterable[int]) -> dict[int, str]:
+    """The kind (``regime`` | ``breaker`` | ``index_shock`` | ``name_move``) of each trigger in
+    *trigger_ids* that ``mastermind_triggers`` holds; an unreadable table is an empty map."""
+    ids = sorted({int(i) for i in trigger_ids})
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    rows = _rows(f"SELECT id, kind FROM mastermind_triggers WHERE id IN ({marks})", tuple(ids))
+    return {int(i): str(kind) for i, kind in rows}

@@ -500,7 +500,7 @@ def test_the_roles_say_the_plan_reaches_the_reviewer() -> None:
 
 
 def test_the_prompt_version_was_bumped() -> None:
-    assert prompts.PROMPT_VERSION == "2026-12-b2.4"
+    assert prompts.PROMPT_VERSION == "2026-12-b2.5"
 
 
 def test_the_runner_never_names_ollama() -> None:

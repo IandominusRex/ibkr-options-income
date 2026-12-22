@@ -121,7 +121,8 @@ def validate_items(
     names: Collection[str],
     today: date,
 ) -> Validated:
-    """The brief's ``names`` list, item by item (§9.3)."""
+    """The brief's ``names`` list, item by item (§9.3). A falsifier on another symbol's level is
+    removed and its item kept (``dropped["falsifier_not_own_name"]``, counted in ``no_falsifier``)."""
     dropped: Counter[str] = Counter()
     invalid = no_falsifier = 0
     items: list[PlanItem] = []
@@ -160,6 +161,11 @@ def validate_items(
             dropped["ungrounded"] += 1
             continue
         falsifier = parse_falsifier(entry.get("falsifier"), shown)
+        if falsifier is not None and level_symbol(shown[falsifier.fact].key) != sym:
+            # Another symbol's level (an SPY level on an NVDA item) proves nothing about this
+            # name: the falsifier is removed and the item kept without one (R-17, MM-4).
+            falsifier = None
+            dropped["falsifier_not_own_name"] += 1
         no_falsifier += falsifier is None
         seen.add(sym)
         items.append(

@@ -873,6 +873,13 @@ one change.
   `mastermind.intraday_amendments_per_day` or all amendments reach `amendments_per_day`; `scripts/start.py::_mastermind_due` returns None
   for `amend` while it is true (any failure polls as before). The brief and the check are not gated. A trigger that arrives after the budget
   is spent stays unconsumed. Changes no window key.
+- **MM-4, a name item is falsified only by its own level; one index-shock amendment a day (Task 17).** `plan.validate_items` removes a
+  falsifier whose level belongs to another symbol (`level_symbol(fact.key) != the item's symbol`: an SPY level on an NVDA item), keeps the item
+  with no falsifier, and counts it in `dropped["falsifier_not_own_name"]` and `no_falsifier` (R-17; an index item keeps its own index's level, and
+  a thesis falsifier may still be an index level). `amend.run_intraday` ignores `index_shock` triggers once an amendment has taken one up today
+  (kinds read through `trading_read.trigger_kinds`), and returns 0 when nothing else is left; a name move or a regime change still amends. The
+  prompt's falsifier rule says so and `mastermind.prompts.PROMPT_VERSION` is `2026-12-b2.5`. **Opens the window for B2's `plan_cap`:** the
+  Mastermind prompt hash changes. `plan.py` is not hashed but changes what a plan may hold, so it ships in the same release.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

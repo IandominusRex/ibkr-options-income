@@ -27,13 +27,18 @@ _ET = ZoneInfo("America/New_York")
 MARKET_WIDE = ("regime", "breaker", "index_shock")
 
 
-def consumed_trigger_id(day: date) -> int:
-    """The newest trigger id an amendment for *day* has taken up (0: none)."""
+def consumed_trigger_ids(day: date) -> set[int]:
+    """Every trigger id an amendment for *day* has taken up."""
     with mastermind_session() as s:
         taken = s.scalars(
             select(MmBriefRow.trigger_ids).where(MmBriefRow.kind == "amend", MmBriefRow.day == day)
         ).all()
-    return max((int(i) for ids in taken for i in ids or []), default=0)
+    return {int(i) for ids in taken for i in ids or []}
+
+
+def consumed_trigger_id(day: date) -> int:
+    """The newest trigger id an amendment for *day* has taken up (0: none)."""
+    return max(consumed_trigger_ids(day), default=0)
 
 
 def affected(
@@ -118,7 +123,8 @@ def run_amendment(
 def run_intraday(now: datetime) -> int:
     """The launcher's poll (R-C7): one amendment for the names today's new triggers affect. With
     no brief for today, a spent intraday budget, no new trigger, or none affecting a name, it
-    writes nothing and returns 0.
+    writes nothing and returns 0. An ``index_shock`` trigger is ignored once an amendment has
+    taken one up today.
 
     An amendment amends a brief (spec §9.1, §9.3): on a day with none the triggers stay
     unconsumed and no model is called, so an amendment alone never becomes the day's plan."""
@@ -131,8 +137,14 @@ def run_intraday(now: datetime) -> int:
     with mastermind_session() as s:
         if not governor.calls_left("amend", day, intraday=True, session=s):
             return 0
-    taken = consumed_trigger_id(day)
-    triggers = [t for t in trading_read.triggers_after(taken) if t.day == day]
+    consumed = consumed_trigger_ids(day)
+    triggers = [t for t in trading_read.triggers_after(max(consumed, default=0)) if t.day == day]
+    # One index shock starts one amendment an ET day (R-17): once an amendment has taken up an
+    # ``index_shock`` trigger today, later ones are ignored (a name move still amends).
+    if any(t.kind == "index_shock" for t in triggers) and any(
+        kind == "index_shock" for kind in trading_read.trigger_kinds(consumed).values()
+    ):
+        triggers = [t for t in triggers if t.kind != "index_shock"]
     if not triggers:
         return 0
     names, causes = affected(triggers, brief_view.planned_names(day))
