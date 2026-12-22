@@ -346,6 +346,23 @@ class MarketDataCfg(BaseModel):
     reference_iv_symbols: list[str] = Field(default_factory=lambda: ["SPY"])
     reference_price_symbols: list[str] = Field(default_factory=lambda: ["SPY", "^VIX", "^VXN"])
 
+    # R4 (week review 2026-12-22): the order in which equal-priority names go in a budgeted
+    # intraday cycle. It only breaks ties inside `scan.py::_fetch_priority`'s own ranking (a
+    # retry, a name that cleared the floor and a bigger mover still come first), so the budget
+    # still only demotes. Absent or empty = today's alphabetical order; a name not on the list
+    # goes after the listed ones, alphabetically. A value that is not a list of names reads as
+    # empty (the feature is off; it never raises into the scan).
+    scan_priority: list[str] = Field(default_factory=list)
+
+    @field_validator("scan_priority", mode="before")
+    @classmethod
+    def _scan_priority_upper(cls, v: object) -> list[str]:
+        if v is None:
+            return []
+        if not isinstance(v, list | tuple) or not all(isinstance(x, str) for x in v):
+            return []
+        return [x.strip().upper() for x in v if x.strip()]
+
     @model_validator(mode="after")
     def _enforce_line_budget(self) -> MarketDataCfg:
         """`max_concurrent_lines` is the account's ~100-line market-data cap. A single chain

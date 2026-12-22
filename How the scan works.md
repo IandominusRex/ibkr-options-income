@@ -672,6 +672,13 @@ on the next cycle.
 `_move_ratio()` computes rank 3 **and** is what the gate itself uses as its boolean (`>= 1.0`), so
 the gate and the ranker cannot drift apart about what "moved" means.
 
+**Ties go by a list, then the alphabet (2026-12-22, R4).** Names of equal priority used to go in alphabetical
+order, so on a cycle that could afford only a few fetches the same early-alphabet names won every time. The sort is
+now (priority, position in `market_data.scan_priority`, name): names on the list go first in the order the list gives,
+the rest follow alphabetically. The list only breaks ties. A retry, a name that cleared the floor and a bigger mover
+still outrank a listed name, so the budget still only demotes, and with an empty list the order is the old one. It
+applies only to a budgeted intraday cycle; a manual `/scan` and a cycle with the budget off keep the universe's own order.
+
 Manual `/scan` is never budgeted — it is operator-initiated and expected to sweep in full.
 
 **Contract lookups are cached and take turns (2026-10-10).** Before quoting, each option must be

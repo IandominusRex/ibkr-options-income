@@ -762,12 +762,18 @@ value shown here, because it can only refuse.
   non-IBKR greeks, in paper too (`live_execution.require_ibkr_delta_at_send`, true; absent = true; covered calls keep the paper
   fallback and live keeps `require_ibkr_greeks_when_live`). Both labels are in the Telegram and web reason maps, and the rejected
   order's detail now names the live spread. All six fills in the study week had live IBKR greeks, so the delta rule costs none.
+- **Equal-priority names go in a configured order (R4, Task 6).** `market_data.scan_priority` (list; code default `[]`) breaks ties
+  in a budgeted intraday cycle: the sweep key is (`_fetch_priority`, list position, name) in `scan.py::scan_order_key`, so a retry,
+  a name that cleared the floor and a bigger mover still go first and the budget still only demotes. An empty list or an absent key is
+  the old alphabetical order; the unbudgeted branch is untouched. See `How the scan works.md`.
 - **To apply (operator, private files):** copy these keys from `config/examples/risk_limits.yaml` into your `config/risk_limits.yaml`,
   then `./ibkr restart` after the merge: `cash_secured_put.max_spread_pct: 8.0`, `cash_secured_put.delta_edge_margin: 0.015`,
   `cash_secured_put.delta_edge_margin_non_ibkr: 0.025`, `premium_trial.max_spread_pct: 6.0`, `live_execution.max_live_spread_pct: 10.0`,
   `live_execution.require_ibkr_delta_at_send: true`. **Three of them do nothing until copied:** an absent
   `cash_secured_put.max_spread_pct` means no put-only cap and absent delta margins read 0.0 (the plain band); the other three read
   their shipped values when absent (6.0, 10.0, true).
+  In `config/settings.yaml` under `market_data:` add `scan_priority` (the committed example's list is `[NVDA, QQQ, MSFT, META, GOOGL, AMZN,
+  AAPL, AVGO, PLTR, BAC, V, CRWD, HOOD, MAGS, IGV, HACK, BABA]`); **absent does nothing** (the alphabetical order stays).
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

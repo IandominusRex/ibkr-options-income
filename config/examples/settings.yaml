@@ -209,6 +209,12 @@ market_data:
   # cycle regardless of its length.
   chain_fetch_budget_seconds: 350
 
+  # R4 (week review 2026-12-22): the order equal-priority names go in a budgeted intraday cycle.
+  # It only breaks ties inside the fetch ranking (a retry, a name that cleared the score floor and
+  # a bigger mover still go first), so the budget still only demotes. Empty or absent = alphabetical
+  # order, as before; a name not on the list goes after the listed ones.
+  scan_priority: [NVDA, QQQ, MSFT, META, GOOGL, AMZN, AAPL, AVGO, PLTR, BAC, V, CRWD, HOOD, MAGS, IGV, HACK, BABA]
+
   # Minimum minutes between automatic portfolio snapshots written by the intraday
   # monitor. A `refresh` command ignores this — an operator asking for a fetch
   # gets one. P3-P4 M1; see Web plan/P3-P4-design.md §4.

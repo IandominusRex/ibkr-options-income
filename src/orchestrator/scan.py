@@ -21,7 +21,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Container
+from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -842,6 +842,21 @@ def _move_ratio(
     if symbol in dip_set:  # (c) drop only — opportunistic CSP entry
         ratios.append(-up / cfg.market_data.dip_pull_in_pct)
     return max(ratios, default=0.0)
+
+
+def scan_order_key(
+    priority: Mapping[str, float], rank: Mapping[str, int]
+) -> Callable[[str], tuple[float, int, str]]:
+    """The budgeted sweep's sort key: priority first, then the configured list, then the name.
+
+    ``priority`` is ``_fetch_priority``'s result (a missing name reads -1.0, lowest); ``rank`` is
+    each name's index in ``market_data.scan_priority``. The list only breaks a tie between names
+    of equal priority, so it can reorder the sweep but never lift a name over a higher-priority
+    one: the budget still only demotes. A name off the list ranks after every listed name, then
+    alphabetically, which with an empty list is the order before R4 (2026-12-22).
+    """
+    unlisted = len(rank)
+    return lambda sym: (-priority.get(sym, -1.0), rank.get(sym, unlisted), sym)
 
 
 def _fetch_priority(
@@ -1735,7 +1750,8 @@ async def _run_scan_body(
         # Material first (best-ranked first), then everything else. Immaterial symbols still run
         # analytics + sentiment — they feed the buy-to-own screen and the Claude prompt — but
         # they cost no chain time, so their order is irrelevant.
-        scan_order = sorted(all_symbols, key=lambda sym: (-priority.get(sym, -1.0), sym))
+        rank = {sym: i for i, sym in enumerate(cfg.market_data.scan_priority)}
+        scan_order = sorted(all_symbols, key=scan_order_key(priority, rank))
     else:
         priority = {}
         scan_order = all_symbols
