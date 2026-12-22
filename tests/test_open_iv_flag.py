@@ -185,3 +185,13 @@ def test_the_sizing_report_labels_the_flag_as_a_flag(db):
     text = render(summarize(date(2020, 1, 1)), None)
     assert "open_iv_flag · flag only" in text
     assert "open_iv_flag · sent smaller" not in text
+
+
+def test_a_flag_is_not_a_blocked_lot_on_the_brief_menu(db):
+    """Review I-2: a flag withheld nothing, so the Mastermind's menu of lots Python blocked or
+    trimmed never offers it."""
+    from src.mastermind import trading_read
+
+    assert record_open_iv_flags([_card(atm_pct=55.0, own=0.50)], now=_at(9, 40)) == 1
+    assert len(_flags(db)) == 1
+    assert trading_read.blocked_lots(today_et()) == []

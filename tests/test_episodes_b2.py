@@ -490,7 +490,26 @@ def test_lots_the_brief_was_not_shown_stay_not_asked(db, mm) -> None:  # noqa: A
 
 
 def test_the_unshown_kinds_are_the_ones_the_brief_menu_leaves_out() -> None:
-    assert episodes._UNSHOWN_BLOCKED == set(trading_read._NOT_BLOCKED) - episodes._CLAUDE_KINDS
+    """The two lists are literal sets in two packages (the Mastermind imports nothing of the
+    reasoning layer's eval code); this keeps them in step in both directions (review I-2)."""
+    left_out = episodes._UNSHOWN_BLOCKED | episodes._RECORD_ONLY_KINDS
+    assert left_out == set(trading_read._NOT_BLOCKED) - episodes._CLAUDE_KINDS
+    assert episodes._RECORD_ONLY_KINDS == {"open_iv_flag", "vrp_lane_record"}
+    assert not episodes._UNSHOWN_BLOCKED & episodes._RECORD_ONLY_KINDS
+
+
+def test_record_only_kinds_are_neither_blocked_lots_nor_blocked_episodes(db) -> None:  # noqa: ANN001
+    """Review I-2: an open-IV flag and a lane record are records, not lots Python blocked: no
+    menu item, no ``blocked`` episode (a withheld lot beside them still is both)."""
+    flag = _blocked(db, kind="open_iv_flag", key="flag")
+    lane = _blocked(db, kind="vrp_lane_record", key="lane")
+    real = _blocked(db, key="real")
+    assert [lot.action_id for lot in trading_read.blocked_lots(DAY)] == [real]
+    record_episodes(DAY)
+    assert [r.ref for r in _by_kind(db, "blocked")] == [str(real)]
+    assert str(flag) not in {r.ref for r in _rows(db)} and str(lane) not in {
+        r.ref for r in _rows(db)
+    }
 
 
 def test_before_the_mastermind_ran_nothing_changes(db, caplog) -> None:  # noqa: ANN001

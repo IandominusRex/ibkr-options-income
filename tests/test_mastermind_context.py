@@ -219,6 +219,18 @@ def test_blocked_lots_skip_claudes_own_kinds(db) -> None:
     assert (lots[0].regime, lots[0].reason) == ("cautious", "because")
 
 
+def test_blocked_lots_skip_the_record_only_kinds(db) -> None:
+    """Review I-2: ``open_iv_flag`` (nothing withheld) and ``vrp_lane_record`` (a would-have-opened
+    lot, nothing sent) are records, not lots Python blocked or trimmed."""
+    with db() as s:
+        _sizing(s, "BABA", "open_iv_flag", det=2, sent=2)
+        _sizing(s, "AAPL", "vrp_lane_record", det=1, sent=0)
+        _sizing(s, "SOXL", "regime_budget", det=2, sent=0)
+    assert [(x.underlying, x.kind) for x in trading_read.blocked_lots(DAY)] == [
+        ("SOXL", "regime_budget")
+    ]
+
+
 def test_open_repairs_are_the_days_pending_proposals(db) -> None:
     with db() as s:
         _repair(s, "NVDA")

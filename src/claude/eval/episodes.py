@@ -99,6 +99,9 @@ _CLAUDE_KINDS = frozenset({"claude_cut", "claude_cut_unapplied"})
 # The non-Claude sizing actions the brief's blocked-lot menu leaves out
 # (``src/mastermind/trading_read.py``; a test keeps the two equal): Claude is never asked.
 _UNSHOWN_BLOCKED = frozenset({"cc_breakout_floor"})
+# The record-only ``sizing_actions`` kinds (review I-2, 2026-12-23): neither a menu item nor a
+# ``blocked`` episode, since nothing was withheld (``open_iv_flag``) or sent (``vrp_lane_record``).
+_RECORD_ONLY_KINDS = frozenset({"open_iv_flag", "vrp_lane_record"})
 # The pre-registration this record is read under (R-F5; Task 22 writes it); every row's window
 # names it. The report re-exports it.
 PREREG_VERSION = "b1-v1"
@@ -668,7 +671,7 @@ def _record_blocked(s: Session, day: date, ctx: _Ctx) -> int:
         select(SizingActionRow)
         .where(
             SizingActionRow.action_day == day,
-            SizingActionRow.kind.notin_(_CLAUDE_KINDS),
+            SizingActionRow.kind.notin_(_CLAUDE_KINDS | _RECORD_ONLY_KINDS),
             SizingActionRow.created_at >= ctx.floor,
         )
         .order_by(SizingActionRow.id)

@@ -25,8 +25,17 @@ from src.storage.regime_state import STATE_KEY as REGIME_KEY
 log = logging.getLogger(__name__)
 
 # Kinds of ``sizing_actions`` that are not a lot Python blocked or trimmed (R-C4): Claude's own
-# cuts and the covered-call floor.
-_NOT_BLOCKED = ("claude_cut", "claude_cut_unapplied", "cc_breakout_floor")
+# cuts, the covered-call floor and the two record-only kinds (review I-2, 2026-12-23): an open-IV
+# flag withheld nothing, and a lane record is a would-have-opened lot that sent nothing. A literal
+# here because this package imports nothing from the reasoning layer's eval code;
+# ``tests/test_episodes_b2.py`` keeps ``src/claude/eval/episodes.py``'s copy equal.
+_NOT_BLOCKED = (
+    "claude_cut",
+    "claude_cut_unapplied",
+    "cc_breakout_floor",
+    "open_iv_flag",
+    "vrp_lane_record",
+)
 _ATR_BARS = 60
 _ATR_MIN_BARS = 15
 

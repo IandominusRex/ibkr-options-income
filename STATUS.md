@@ -780,6 +780,10 @@ value shown here, because it can only refuse.
   size or price and has **no enforce key**; refusing on it needs a later ruling, after a record shows flagged lots underperform. `deterministic ==
   sent` and the row is keyed per name, so the counterfactual withholds nothing for it (`scripts/sizing_report.py` labels it "flag only"). It is
   observation for the 12-07 BAC, 11-30 BABA and 12-17 PLTR opening-IV cases.
+  **Record-only kinds are not blocked lots (review I-2, 2026-12-23):** `open_iv_flag` and `vrp_lane_record` are in `src/mastermind/trading_read.py::_NOT_BLOCKED` (so the brief's
+  blocked-lot menu never offers them) and in `src/claude/eval/episodes.py::_RECORD_ONLY_KINDS` (so no B1 `blocked` episode is written for them); a test keeps the two lists in step.
+  **Known, not fixed:** `src/reporting/track_record.py::_load_actions` (a hashed fact-layer module) still counts both kinds among the "sizing limits this run" actions once resolved
+  (it skips only `claude_cut*` and a sold-call `cc_breakout_floor`); changing it opens a new B1 window and is the operator's call.
 - **A trial lot's rank pays for a wide spread (R6, Task 9; R-6).** `premium_trial.rank_spread_penalty` (1.0, `PremiumTrialCfg`, in its `KEYS`):
   among trial lots only, `validate_candidates` walks them by `blended_score - penalty * max(0, spread% - 2)` (`premium_trial.rank_score`) instead of
   score alone, so one lot a day goes to the cleaner market on a near-tie. Ordinary puts still go before every trial lot; 0 or the trial off is the old
