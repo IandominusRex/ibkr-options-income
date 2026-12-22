@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from src.reporting import universe_review as ur
-from src.storage.models import CandidateRow, IVHistoryRow, PriceHistoryRow
+from src.storage.models import IVHistoryRow, PriceHistoryRow, RiskVerdictRow
 
 TODAY = date(2026, 11, 19)
 
@@ -70,6 +70,19 @@ def test_the_outside_share_check_is_one_third() -> None:
     assert ur.list_checks([], tech)["outside_share_ok"] is False
 
 
+def _row(sym, cid, bid, ask, *, reasons=(), stage="generator", at=datetime(2026, 11, 10, 15, 0)):
+    return RiskVerdictRow(
+        candidate_id=cid,
+        run_id="r",
+        symbol=sym,
+        verdict="reject",
+        stage=stage,
+        reasons=list(reasons),
+        liquidity={"bid": bid, "ask": ask, "spread_pct": None, "open_interest": 500},
+        created_at=at,
+    )
+
+
 def test_review_reads_a_name_from_the_database(db, monkeypatch) -> None:
     days = _days(300)
     with db() as s:
@@ -92,19 +105,11 @@ def test_review_reads_a_name_from_the_database(db, monkeypatch) -> None:
         s.add(IVHistoryRow(symbol="AAA", obs_date=TODAY + timedelta(days=1), iv=9.0, flagged=True))
         for i in range(20):
             bid, ask = (1.00, 1.05) if i < 13 else (1.00, 1.40)
-            s.add(
-                CandidateRow(
-                    candidate_id=f"c{i}",
-                    run_id="r",
-                    strategy="csp",
-                    underlying="AAA",
-                    right="P",
-                    strike=95.0,
-                    expiry=TODAY + timedelta(days=30),
-                    payload={"quote_bid": bid, "quote_ask": ask},
-                    created_at=datetime(2026, 11, 10, 15, 0),
-                )
-            )
+            s.add(_row("AAA", f"c{i}", bid, ask))
+        # rows that are not the gate's in-band quotes never count
+        s.add(_row("AAA", "oob", 1.00, 9.0, reasons=["delta_out_of_range"]))
+        s.add(_row("AAA", "gate", 1.00, 9.0, stage="risk_gate"))
+        s.add(_row("AAA", "old", 1.00, 9.0, at=datetime(2026, 8, 1, 15, 0)))
     monkeypatch.setattr(
         ur, "effective_universe", lambda: {"actively_wheeling": ["AAA"], "indexes": ["AAA", "BBB"]}
     )
@@ -168,3 +173,24 @@ def test_the_script_sorts_flagged_names_first_and_writes_a_file(tmp_path, monkey
         .read_text()
         .startswith("# Universe")
     )
+
+
+def test_liquidity_comes_from_the_generator_rows(db) -> None:
+    with db() as s:
+        for i in range(20):
+            s.add(_row("AAA", f"a{i}", 1.00, 1.05))  # 20 tight quotes
+        s.add(_row("AAA", "x", 1.00, 1.05, reasons=["dte_out_of_range"]))  # not in band
+    quotes = ur._quotes(["AAA", "BBB"], TODAY)
+    assert len(quotes["AAA"]) == 20 and "BBB" not in quotes
+    share, counted = ur.liquidity(quotes["AAA"])
+    assert (share, counted) == (1.0, 20)
+
+
+def test_a_name_with_only_wide_quotes_fails(db, monkeypatch) -> None:
+    with db() as s:
+        for i in range(25):
+            s.add(_row("WIDE", f"w{i}", 1.00, 1.60))  # 46 percent of the mid
+    monkeypatch.setattr(ur, "effective_universe", lambda: {"indexes": ["WIDE"]})
+    (name,), _ = ur.review(TODAY)
+    assert name.liquidity_share == 0.0 and name.liquidity_quotes == 25
+    assert "liquidity_fail" in name.flags

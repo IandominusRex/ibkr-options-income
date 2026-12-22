@@ -955,6 +955,9 @@ one change.
   verdict). The rubric is advisory: a name in `community.rubric.operator_keeps` (for example HOOD) reads "REMOVE (kept by operator)". The same six market rows now gate "ADD" (renamed "passes the rubric,
   liquidity and IV/RV", U-5): WATCH caps it, REMOVE makes it too risky. New keys `community.universe_review` (true)
   and `community.rubric.*`. The console does not yet render the section (the run file carries it as `universe`).
+- **U-4 (Task 29): the universe review's liquidity reads the gate's own quotes.** `universe_review._quotes` reads
+  `(bid, ask)` from the in-band `generator` rows' `liquidity` JSON in `risk_verdicts` (14 days kept) instead of the
+  `candidates` payloads. The closing run of `python -m scripts.universe_report` is the operator's.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

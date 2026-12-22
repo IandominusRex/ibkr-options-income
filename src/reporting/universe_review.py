@@ -12,7 +12,8 @@ report never edits the universe. One ``NameReview`` per name:
   the beta fallback (too little history) is ``None`` here, never the fallback figure.
 * ``corr_book`` is the correlation of the name's daily returns with the account's time-weighted
   daily returns (the scoreboard's series); ``None`` below ``MIN_CORR_DAYS`` shared days.
-* ``liquidity_share`` is the share of the name's stored candidate quotes of the last 60 days whose
+* ``liquidity_share`` is the share of the name's quotes (the ``liquidity`` JSON of its in-band
+  ``generator`` rows in ``risk_verdicts``, the gate's own quotes; U-4) of the last 60 days whose
   (ask - bid) / mid is at most 10 percent, a pass at 70 percent or more over at least 20 quotes
   (fewer is ``unmeasured``; a quote with no bid, ask or a non-positive mid is not counted).
 * ``wheel_trades`` / ``wheel_pnl`` are the closed option legs and their realised net P&L.
@@ -39,7 +40,7 @@ from src.common.universe import effective_universe
 from src.reporting import pnl as pnl_mod
 from src.reporting.scoreboard import twr, usd_series
 from src.storage.db import session_scope
-from src.storage.models import CandidateRow, IVHistoryRow, PriceHistoryRow
+from src.storage.models import IVHistoryRow, PriceHistoryRow, RiskVerdictRow
 
 IV_RV_FLOOR = 1.05  # the IV/RV level below which a name is not premium-rich
 MIN_PAIRED_DAYS = 120  # paired IV and HV30 days behind a median
@@ -215,20 +216,32 @@ def _ivs(symbols: Sequence[str], since: date) -> dict[str, dict[date, float]]:
     return out
 
 
+_OUT_OF_BAND = ("delta_out_of_range", "dte_out_of_range")
+
+
 def _quotes(
     symbols: Sequence[str], today: date
 ) -> dict[str, list[tuple[float | None, float | None]]]:
+    """``(bid, ask)`` of each name's in-band ``generator`` rows in ``risk_verdicts`` over the last
+    ``LIQ_DAYS``: the quotes the gate itself judged (a row set aside for ``delta_out_of_range`` or
+    ``dte_out_of_range`` is not a strike the wheel would use, and a row with no ``liquidity`` JSON
+    has no quote). The table keeps only 14 days of generator rows, so in practice this is those 14
+    days, whatever ``LIQ_DAYS`` says."""
     since = datetime.combine(today - timedelta(days=LIQ_DAYS), datetime.min.time())
     out: dict[str, list[tuple[float | None, float | None]]] = defaultdict(list)
     with session_scope() as s:
         rows = s.execute(
-            select(CandidateRow.underlying, CandidateRow.payload).where(
-                CandidateRow.underlying.in_(list(symbols)), CandidateRow.created_at >= since
+            select(RiskVerdictRow.symbol, RiskVerdictRow.reasons, RiskVerdictRow.liquidity).where(
+                RiskVerdictRow.stage == "generator",
+                RiskVerdictRow.symbol.in_(list(symbols)),
+                RiskVerdictRow.created_at >= since,
+                RiskVerdictRow.liquidity.is_not(None),
             )
         ).all()
-    for sym, payload in rows:
-        if isinstance(payload, dict):
-            out[sym].append((_num(payload.get("quote_bid")), _num(payload.get("quote_ask"))))
+    for sym, reasons, liquidity in rows:
+        if not isinstance(liquidity, dict) or any(r in _OUT_OF_BAND for r in reasons or []):
+            continue
+        out[sym].append((_num(liquidity.get("bid")), _num(liquidity.get("ask"))))
     return out
 
 
