@@ -488,6 +488,8 @@ def test_check_config_passes_and_only_warns_on_a_bad_feature_block(monkeypatch, 
     out = capsys.readouterr().out
     assert "warning: regime: x" in out
     assert "config ok" in out
+    # The VRP lane's module is not built yet (Section C): its absence is silent.
+    assert "could not check" not in out
 
 
 def test_check_config_a_checker_that_crashes_only_warns(monkeypatch, capsys):
@@ -504,6 +506,42 @@ def test_check_config_a_checker_that_crashes_only_warns(monkeypatch, capsys):
     assert "warning: sizing: could not check (cannot say)" in out
     assert "warning: premium_trial: trial: bad" in out
     assert "config ok" in out
+
+
+def test_check_config_reads_the_vrp_lane_checker_when_the_module_exists(monkeypatch, capsys):
+    import sys
+    import types
+
+    import scripts.launchd as launchd
+
+    monkeypatch.setattr("src.common.config.get_config", lambda: object())
+    monkeypatch.setattr("src.execution.approval.sizing_config_errors", lambda: [])
+    monkeypatch.setattr("src.engine.premium_trial.config_error", lambda: None)
+    monkeypatch.setitem(
+        sys.modules, "src.engine.vrp_lane", types.SimpleNamespace(config_error=lambda: "lane: bad")
+    )
+    assert launchd.main(["check-config"]) == 0
+    out = capsys.readouterr().out
+    assert "warning: vrp_lane: lane: bad" in out and "config ok" in out
+
+
+def test_check_config_warns_when_a_built_module_misses_a_dependency(monkeypatch, capsys):
+    import sys
+    import types
+
+    import scripts.launchd as launchd
+
+    def broken():
+        raise ModuleNotFoundError("No module named 'nope'", name="nope")
+
+    monkeypatch.setattr("src.common.config.get_config", lambda: object())
+    monkeypatch.setattr("src.execution.approval.sizing_config_errors", lambda: [])
+    monkeypatch.setattr("src.engine.premium_trial.config_error", lambda: None)
+    monkeypatch.setitem(
+        sys.modules, "src.engine.vrp_lane", types.SimpleNamespace(config_error=broken)
+    )
+    assert launchd.main(["check-config"]) == 0
+    assert "warning: vrp_lane: could not check" in capsys.readouterr().out
 
 
 def _ibkr_text() -> str:
@@ -632,6 +670,23 @@ def test_the_fallback_reads_the_paper_port_when_settings_is_unreadable(monkeypat
     def unreadable(name):
         raise FileNotFoundError(name)
 
+    # LIVE_TRADING comes from the environment (the operator's .env is not this test's business).
+    monkeypatch.setenv("LIVE_TRADING", "false")
     monkeypatch.setattr(config_mod, "_load_yaml", unreadable)
     assert launchd._fallback_port() == config_mod.IBKRCfg().paper_port
     assert isinstance(launchd._fallback_recovery_cfg(), config_mod.GatewayRecoveryCfg)
+
+
+def test_the_fallback_port_follows_live_trading_and_the_ibkr_block_alone(monkeypatch):
+    import scripts.launchd as launchd
+    import src.common.config as config_mod
+
+    monkeypatch.setattr(
+        config_mod,
+        "_load_yaml",
+        lambda name: {"ibkr": {"paper_port": 4002, "live_port": 4001}, "spreads": "not read"},
+    )
+    monkeypatch.setenv("LIVE_TRADING", "false")
+    assert launchd._fallback_port() == 4002
+    monkeypatch.setenv("LIVE_TRADING", "true")
+    assert launchd._fallback_port() == 4001

@@ -542,7 +542,7 @@ def cmd_check_config(args: argparse.Namespace) -> int:
     ``./ibkr restart`` runs this before it stops anything: a config that does not load would
     make every service refuse to start, so stopping first would leave the stack down. Only a
     failing ``get_config()`` refuses (R-2); a mistyped typed feature block (sizing, the
-    premium trial, the VRP lane) is printed as ``warning: <block>: <problem>`` and does not (each checker returns those lines).
+    premium trial, the VRP lane) is printed as ``warning: <block>: <problem>`` and does not.
     """
     try:
         from src.common.config import get_config
@@ -563,19 +563,21 @@ def cmd_check_config(args: argparse.Namespace) -> int:
         problem = importlib.import_module(module).config_error()
         return [f"{block}: {problem}"] if problem else []
 
+    # (block, checker, module that may not exist yet). Section C creates the lane's module;
+    # until then its absence is not a problem.
     checkers = (
-        ("sizing", _sizing, False),
-        ("premium_trial", lambda: _single("premium_trial", "src.engine.premium_trial"), False),
-        # Section C creates the lane's module; until then its absence is not a problem.
-        ("vrp_lane", lambda: _single("vrp_lane", "src.engine.vrp_lane"), True),
+        ("sizing", _sizing, None),
+        ("premium_trial", lambda: _single("premium_trial", "src.engine.premium_trial"), None),
+        ("vrp_lane", lambda: _single("vrp_lane", "src.engine.vrp_lane"), "src.engine.vrp_lane"),
     )
-    for block, check, optional in checkers:
+    for block, check, may_be_missing in checkers:
         try:
             problems = check()
-        except ImportError as exc:
-            if optional and isinstance(exc, ModuleNotFoundError):
-                continue
-            print(f"warning: {block}: could not check ({_one_line(exc)})")
+        except ModuleNotFoundError as exc:
+            # A block whose module is not built yet is no problem; a dependency missing
+            # *inside* a built module still is.
+            if may_be_missing is None or exc.name != may_be_missing:
+                print(f"warning: {block}: could not check ({_one_line(exc)})")
             continue
         except Exception as exc:
             print(f"warning: {block}: could not check ({_one_line(exc)})")

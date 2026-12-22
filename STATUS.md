@@ -732,6 +732,11 @@ Fixes from the Opus review of the integrated branch `fix/audit-integrated` (Sect
   check-config` first: a config that does not load prints `config error: <one line>` and the restart is refused with
   nothing stopped (R-2: only that refuses; a mistyped feature block prints `warning: <block>: <problem>` and does not).
   Once the config loads, `restart` starts even when `stop` returned non-zero (R-1), printing the stop failure first.
+- **`stop` never depends on a valid config (O-7, Task 2).** The gateway restarter that `stop` builds for a loaded
+  `com.ibkr.gateway` used to call `get_config()`, so a bad YAML raised partway through the stop. On any failure it now logs
+  one warning and builds from `settings.yaml`'s `gateway_recovery` and `ibkr` blocks alone (paper port unless `LIVE_TRADING`
+  is true; shipped defaults if even those do not read).
+- **To apply:** merge, then `./ibkr restart` (the launcher itself is the change; no private config key).
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
