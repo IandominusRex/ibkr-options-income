@@ -6,7 +6,8 @@
 # the three launchd agents (com.ibkr.supervisor, com.ibkr.watchdog, and the opt-in
 # com.ibkr.gateway) — see that module's docstring and SETUP.md "Run it as a background
 # service (launchd)" for the full design. `logs`/`watchdog`/`autonomy` are handled directly
-# here since they don't touch launchd at all.
+# here since they don't touch launchd at all. `restart` first runs `check-config` so a config
+# that does not load refuses before anything is stopped.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,7 +22,8 @@ Usage: ibkr <command> [args]
   uninstall                  Unload and remove the launchd agents (watchdog included)
   start                      (Re)start the supervisor (and gateway, if installed)
   stop                       Stop the supervisor (and gateway) — the watchdog keeps running
-  restart                    stop, then start (the watchdog is never touched)
+  restart                    check the config, stop, then start (refuses, stopping nothing,
+                              if the config does not load; the watchdog is never touched)
   status                     Agent state/pid plus the watchdog's own health checks
   logs <name>                Tail a log: approval|monitor|api|research|eod|spreads|news|value|mastermind|watchdog|supervisor|community
   watchdog                   Run one watchdog health check now (not through launchd)
@@ -60,7 +62,14 @@ case "${cmd}" in
     ;;
   restart)
     cd "${REPO}"
-    "${PYTHON}" -m scripts.launchd stop "$@"
+    # Validate the config BEFORE stopping anything: a config that does not load makes every
+    # service refuse to start, so stopping first would leave the stack down (O-7).
+    if ! "${PYTHON}" -m scripts.launchd check-config; then
+      echo "restart refused: fix the config error above; nothing was stopped" >&2
+      exit 1
+    fi
+    # The config loads, so start even when stop reports a problem (it prints what it was).
+    "${PYTHON}" -m scripts.launchd stop "$@" || echo "stop reported a problem (above); starting anyway" >&2
     exec "${PYTHON}" -m scripts.launchd start "$@"
     ;;
   logs)

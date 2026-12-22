@@ -270,7 +270,7 @@ log and in the refinement log (Task 24).
 |---|---|---|---|---|---|
 | Rulings R-1..R-26 | accepted (defaults) | - | - | 2026-12-22 | operator go-ahead 2026-12-22; defaults as written |
 | A0 baseline | done | 3ab7ae29 | 8243 passed, 1 skipped (650 s); G5: `111cb790b122 501728c4184c 9d76e1d011b1 b184f937c2f4` | 2026-12-22 | worktree `.claude/worktrees/week-review-a`, branch `fix/week-review-a`; spec and plan added as the first commit |
-| 1 restart validates first | not started | - | - | - | - |
+| 1 restart validates first | done | see git log | `tests/test_launchd.py` 44 passed (8 new: 3 `check_config`, 2 text-inspection, 3 stub-`ibkr` behavioural) | 2026-12-22 | R-1/R-2 accepted. `check-config` also tries `src.engine.vrp_lane.config_error()` (skipped while the module is missing); a checker that crashes warns `could not check`. Extra stub-interpreter tests run a copy of `ibkr` against a fake `.venv/bin/python` |
 | 2 stop needs no config | not started | - | - | - | - |
 | 3 CSP and trial spread caps (R1a, R1b) | not started | - | - | - | - |
 | 4 delta-edge margin (R2) | not started | - | - | - | - |
@@ -330,13 +330,13 @@ log and in the refinement log (Task 24).
   `src.engine.vrp_lane.config_error()`; import each lazily inside a try) and prints any problem as
   `warning: <block>: <problem>` without failing (R-2); prints `config ok` and returns 0.
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_launchd.py`:
+- [x] **Step 1: Write the failing tests** in `tests/test_launchd.py`:
   - `test_check_config_reports_a_bad_file_and_fails`: patch `src.common.config.get_config` to raise `ValueError("spreads: bad")` → `main(["check-config"]) == 1`, stderr contains `spreads: bad`.
   - `test_check_config_passes_and_only_warns_on_a_bad_feature_block`: `get_config` ok, `sizing_config_errors` returns `["regime: x"]` → returns 0, stdout has `warning: regime: x` and `config ok`.
   - `test_restart_checks_the_config_before_stopping`: read the `ibkr` file text; inside the `restart)` branch the `check-config` line comes before the `stop` line, and it exits non-zero on failure (`|| exit 1` or an `if !` block).
   - `test_restart_still_starts_after_a_failed_stop`: the `restart)` branch's `stop` line is followed by `|| ` (R-1) and then `exec ... start`.
-- [ ] **Step 2: Run** `python -m pytest tests/test_launchd.py -q`. Expected: the four new tests FAIL.
-- [ ] **Step 3: Implement** `cmd_check_config` and register `sub.add_parser("check-config", help="Load every config file; exit 1 with the error if one does not load")`. Rewrite the `ibkr` restart branch:
+- [x] **Step 2: Run** `python -m pytest tests/test_launchd.py -q`. Expected: the four new tests FAIL.
+- [x] **Step 3: Implement** `cmd_check_config` and register `sub.add_parser("check-config", help="Load every config file; exit 1 with the error if one does not load")`. Rewrite the `ibkr` restart branch:
   ```bash
   restart)
     cd "${REPO}"
@@ -348,8 +348,8 @@ log and in the refinement log (Task 24).
     exec "${PYTHON}" -m scripts.launchd start "$@"
     ;;
   ```
-- [ ] **Step 4: Run** the file again. Expected: all pass. `bash -n ibkr` exits 0.
-- [ ] **Step 5: Docs** as listed; **Commit** `fix(ops): ./ibkr restart validates the config before stopping anything (O-7)`.
+- [x] **Step 4: Run** the file again. Expected: all pass. `bash -n ibkr` exits 0.
+- [x] **Step 5: Docs** as listed; **Commit** `fix(ops): ./ibkr restart validates the config before stopping anything (O-7)`.
 
 ### Task 2: `stop` never depends on a valid config
 

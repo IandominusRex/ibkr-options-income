@@ -725,6 +725,14 @@ Fixes from the Opus review of the integrated branch `fix/audit-integrated` (Sect
   `iv.live_band_ratio`) falls back to the stored IV; a live IV below it is always used, so a wrong low reading can only
   make those floors stricter. The premium, fair-value and return-on-capital gates were never affected.
 
+## Built (2026-12-22 — week review fixes, Section A: safe restart)
+
+- **`./ibkr restart` validates the config before it stops anything (O-7, Task 1).** A bad `config/spreads.yaml` made `stop`
+  raise, `set -e` skipped `start` and every service stayed stopped. `restart` now runs `python -m scripts.launchd
+  check-config` first: a config that does not load prints `config error: <one line>` and the restart is refused with
+  nothing stopped (R-2: only that refuses; a mistyped feature block prints `warning: <block>: <problem>` and does not).
+  Once the config loads, `restart` starts even when `stop` returned non-zero (R-1), printing the stop failure first.
+
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
 Audit finding A12-F01 (`docs/superpowers/specs/2026-12-15-full-system-audit-design.md`, W-1, severity S1): `next dev` and `next start` listened on every

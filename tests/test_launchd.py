@@ -456,3 +456,134 @@ def test_start_fails_when_a_bootstrapped_gateway_never_opens_its_port(monkeypatc
         launchd, "_wait_for_gateway_port", lambda: (False, "port 4002 not accepting")
     )
     assert launchd.cmd_start(ns) == 1
+
+
+# --- O-7: restart validates the config before it stops anything ------------------------------
+#
+# A bad config/spreads.yaml made `stop` raise (the gateway restarter read get_config()), `set -e`
+# skipped `start`, and every service stayed stopped. `restart` now runs `check-config` first and
+# refuses with nothing stopped; once the config loads it starts even after a failed stop (R-1).
+# Only a config that does not load refuses; a mistyped feature block only warns (R-2).
+
+
+def test_check_config_reports_a_bad_file_and_fails(monkeypatch, capsys):
+    import scripts.launchd as launchd
+
+    def boom():
+        raise ValueError("spreads: bad")
+
+    monkeypatch.setattr("src.common.config.get_config", boom)
+    assert launchd.main(["check-config"]) == 1
+    err = capsys.readouterr().err
+    assert "config error:" in err and "spreads: bad" in err
+
+
+def test_check_config_passes_and_only_warns_on_a_bad_feature_block(monkeypatch, capsys):
+    import scripts.launchd as launchd
+
+    monkeypatch.setattr("src.common.config.get_config", lambda: object())
+    monkeypatch.setattr("src.execution.approval.sizing_config_errors", lambda: ["regime: x"])
+    monkeypatch.setattr("src.engine.premium_trial.config_error", lambda: None)
+    assert launchd.main(["check-config"]) == 0
+    out = capsys.readouterr().out
+    assert "warning: regime: x" in out
+    assert "config ok" in out
+
+
+def test_check_config_a_checker_that_crashes_only_warns(monkeypatch, capsys):
+    import scripts.launchd as launchd
+
+    def crash():
+        raise RuntimeError("cannot say")
+
+    monkeypatch.setattr("src.common.config.get_config", lambda: object())
+    monkeypatch.setattr("src.execution.approval.sizing_config_errors", crash)
+    monkeypatch.setattr("src.engine.premium_trial.config_error", lambda: "trial: bad")
+    assert launchd.main(["check-config"]) == 0
+    out = capsys.readouterr().out
+    assert "warning: sizing: could not check (cannot say)" in out
+    assert "warning: premium_trial: trial: bad" in out
+    assert "config ok" in out
+
+
+def _ibkr_text() -> str:
+    return (Path(__file__).resolve().parents[1] / "ibkr").read_text()
+
+
+def _restart_branch() -> str:
+    text = _ibkr_text()
+    start = text.index("  restart)")
+    return text[start : text.index(";;", start)]
+
+
+def test_restart_checks_the_config_before_stopping():
+    branch = _restart_branch()
+    assert "check-config" in branch and "launchd stop" in branch
+    assert branch.index("check-config") < branch.index("launchd stop")
+    assert "exit 1" in branch[: branch.index("launchd stop")]
+
+
+def test_restart_still_starts_after_a_failed_stop():
+    branch = _restart_branch()
+    stop_line = next(line for line in branch.splitlines() if "launchd stop" in line)
+    assert "||" in stop_line
+    assert branch.index(stop_line) < branch.index("exec")
+    assert "launchd start" in branch[branch.index("exec") :]
+
+
+def _run_restart(tmp_path, statuses: dict[str, int]):
+    """Run a copy of ./ibkr restart against a stub interpreter that only logs its argv.
+
+    Nothing real runs: the stub stands in for .venv/bin/python, so no launchctl, no service.
+    """
+    import os
+    import shutil
+    import stat
+    import subprocess
+
+    shutil.copy(Path(__file__).resolve().parents[1] / "ibkr", tmp_path / "ibkr")
+    py = tmp_path / ".venv" / "bin" / "python"
+    py.parent.mkdir(parents=True)
+    log = tmp_path / "calls.log"
+    py.write_text(
+        "#!/bin/sh\n"
+        f'echo "$@" >> "{log}"\n'
+        'case "$*" in\n'
+        f"  *check-config*) exit {statuses.get('check-config', 0)} ;;\n"
+        f'  *" stop"*) exit {statuses.get("stop", 0)} ;;\n'
+        f'  *" start"*) exit {statuses.get("start", 0)} ;;\n'
+        "esac\nexit 0\n"
+    )
+    py.chmod(py.stat().st_mode | stat.S_IXUSR)
+    r = subprocess.run(
+        ["bash", str(tmp_path / "ibkr"), "restart"],
+        capture_output=True,
+        text=True,
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+    )
+    calls = log.read_text().splitlines() if log.exists() else []
+    return r, calls
+
+
+def test_restart_script_refuses_and_stops_nothing_on_a_bad_config(tmp_path):
+    r, calls = _run_restart(tmp_path, {"check-config": 1})
+    assert r.returncode == 1
+    assert calls == ["-m scripts.launchd check-config"]
+    assert "restart refused" in r.stderr and "nothing was stopped" in r.stderr
+
+
+def test_restart_script_starts_even_when_stop_fails(tmp_path):
+    r, calls = _run_restart(tmp_path, {"stop": 1, "start": 3})
+    assert calls == [
+        "-m scripts.launchd check-config",
+        "-m scripts.launchd stop",
+        "-m scripts.launchd start",
+    ]
+    assert r.returncode == 3
+    assert "starting anyway" in r.stderr
+
+
+def test_restart_script_runs_check_stop_start_in_order(tmp_path):
+    r, calls = _run_restart(tmp_path, {})
+    assert r.returncode == 0
+    assert [c.split()[-1] for c in calls] == ["check-config", "stop", "start"]

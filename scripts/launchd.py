@@ -484,6 +484,62 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     return 0
 
 
+def _one_line(text: object, limit: int = 300) -> str:
+    """*text* on one line (a validation error spans several), cut to *limit*."""
+    line = " ".join(str(text).split()) or "unknown error"
+    return line if len(line) <= limit else line[: limit - 1] + "…"
+
+
+def cmd_check_config(args: argparse.Namespace) -> int:
+    """Load every config file; exit 1 with the error if one does not load (O-7).
+
+    ``./ibkr restart`` runs this before it stops anything: a config that does not load would
+    make every service refuse to start, so stopping first would leave the stack down. Only a
+    failing ``get_config()`` refuses (R-2); a mistyped typed feature block (sizing, the
+    premium trial, the VRP lane) is printed as ``warning: <block>: <problem>`` and does not (each checker returns those lines).
+    """
+    try:
+        from src.common.config import get_config
+
+        get_config()
+    except Exception as exc:
+        print(f"config error: {_one_line(exc)}", file=sys.stderr)
+        return 1
+
+    def _sizing() -> list[str]:
+        from src.execution.approval import sizing_config_errors
+
+        return list(sizing_config_errors())
+
+    def _single(block: str, module: str) -> list[str]:
+        import importlib
+
+        problem = importlib.import_module(module).config_error()
+        return [f"{block}: {problem}"] if problem else []
+
+    checkers = (
+        ("sizing", _sizing, False),
+        ("premium_trial", lambda: _single("premium_trial", "src.engine.premium_trial"), False),
+        # Section C creates the lane's module; until then its absence is not a problem.
+        ("vrp_lane", lambda: _single("vrp_lane", "src.engine.vrp_lane"), True),
+    )
+    for block, check, optional in checkers:
+        try:
+            problems = check()
+        except ImportError as exc:
+            if optional and isinstance(exc, ModuleNotFoundError):
+                continue
+            print(f"warning: {block}: could not check ({_one_line(exc)})")
+            continue
+        except Exception as exc:
+            print(f"warning: {block}: could not check ({_one_line(exc)})")
+            continue
+        for problem in problems:
+            print(f"warning: {_one_line(problem)}")
+    print("config ok")
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     labels = _installed_labels()
     if not labels:
@@ -540,6 +596,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "preflight",
         help="Refuse (exit 1) if a scripts.start process is running that launchd doesn't own",
     ).set_defaults(func=cmd_preflight)
+
+    sub.add_parser(
+        "check-config",
+        help="Load every config file; exit 1 with the error if one does not load",
+    ).set_defaults(func=cmd_check_config)
 
     return p
 
