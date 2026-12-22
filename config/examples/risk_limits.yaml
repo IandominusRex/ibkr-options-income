@@ -437,7 +437,10 @@ regime:
   # Computed each night per governing index and RECORDED only: nothing trades on it until the sleeve and
   # the LES share buys read it behind the `leveraged_entry` switch (ships `record`).
   leveraged_entry:
-    governing: {TQQQ: QQQ, SOXL: SOXX}  # the unleveraged index the signal is computed on, per leveraged ETF
+    governing: {TQQQ: QQQ, SOXL: SOXX, LABU: XBI}  # the unleveraged index the signal is computed on, per leveraged ETF
+    # W-12 (2026-12-23): ETFs with no breadth washout leg (the count is the Nasdaq-100's): LABU has the trend and
+    # pullback legs only. Every entry must be a key of `governing`.
+    pullback_only: [LABU]
     sma_trend: 200                # trend gate: close above its 200-day average
     sma_pullback: 50              # pullback: close under its 50-day average...
     rsi_n: 2                      # ...or RSI(rsi_n) under rsi_max

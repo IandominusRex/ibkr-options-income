@@ -221,3 +221,12 @@ def test_the_manual_buy_loop_runs_in_rth_on_a_live_connection(monkeypatch) -> No
         asyncio.run(svc.envelope_manual_buy_loop(_IB(), interval_minutes=0.0))
     # cycle 1 runs, 2 the connection is down, 3 out of RTH, 4 raises (logged), 5 runs
     assert calls == ["check", "check", "check"]
+
+
+def test_the_eod_les_line_lists_xbi(db, monkeypatch) -> None:
+    from src.orchestrator import eod_report
+    from src.storage.les_state import record_oscillator  # noqa: F401  (the store is initialised)
+
+    section = eod_report._envelope_section()
+    for ix in ("QQQ", "SOXX", "XBI"):
+        assert f"LES {ix}: no signal recorded" in section

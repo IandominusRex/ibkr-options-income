@@ -24,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.analytics.price_data import get_ohlcv, refetch_history
-from src.common.config import get_config
+from src.common.config import get_config, get_regime_cfg
 from src.common.logging import get_logger
 from src.storage.db import init_db
 from src.storage.price_history import latest_bar_date, load_bars
@@ -37,6 +37,8 @@ def _universe_symbols(cfg) -> list[str]:
     symbols = set(u.get("indexes", [])) | set(u.get("watchlist", [])) | set(u.get("would_own", []))
     # the reference symbols (SPY, ^VIX, ^VXN) are fetched too; they never join the universe
     symbols |= {str(s).upper() for s in cfg.market_data.reference_price_symbols}
+    # every Leveraged Entry Signal governing index too (XBI for LABU, W-12), never in the universe
+    symbols |= {str(s).upper() for s in get_regime_cfg().leveraged_entry.governing.values()}
     return sorted(symbols)
 
 

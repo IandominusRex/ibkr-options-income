@@ -1305,7 +1305,7 @@ for you; it replaces that symbol's stored bars with a fresh year in one transact
 the fetch returns too little). It touches no other symbol. Restart the trading service afterwards so its
 in-memory day cache drops the old series.
 
-**Breadth data (risk envelope, 2026-11-14).** The EOD run also records a Nasdaq-100 breadth oscillator and the Leveraged Entry Signal for QQQ and SOXX (recorded only: nothing trades on it yet). After the first restart on this code run `python -m scripts.breadth backfill` once: it loads the thetrading.tools advance/decline history (free, personal-use licence, from 2016-11) and computes the oscillator and today's signals. The system also wants its own nightly count from the Nasdaq-100 constituent list, `config/breadth_constituents.yaml` (committed reference data: 101 tickers as of 2026-11-17; refresh it each quarter, see the §20 checklist). `python -m scripts.breadth refresh-constituents` rewrites it from the Wikipedia Nasdaq-100 article, **but it refuses to write unless it finds 100-102 tickers, and that article had no components table when this was built (2026-11-14)**: if it refuses, write the file by hand from the index provider's list (`as_of`, `source`, `ndx: [...]`) and commit it. Without the file the oscillator runs on the history alone. Repeat the refresh each quarter (the index rebalances in March, June, September and December). `python -m scripts.breadth status` shows what is stored.
+**Breadth data (risk envelope, 2026-11-14).** The EOD run also records a Nasdaq-100 breadth oscillator and the Leveraged Entry Signal for each governing index (QQQ, SOXX and, since 2026-12-23, XBI for LABU, which has the trend and pullback legs only) (recorded; the share buys below are paper only and behind the `leveraged_entry` switch). After the first restart on this code run `python -m scripts.breadth backfill` once: it loads the thetrading.tools advance/decline history (free, personal-use licence, from 2016-11) and computes the oscillator and today's signals. The system also wants its own nightly count from the Nasdaq-100 constituent list, `config/breadth_constituents.yaml` (committed reference data: 101 tickers as of 2026-11-17; refresh it each quarter, see the §20 checklist). `python -m scripts.breadth refresh-constituents` rewrites it from the Wikipedia Nasdaq-100 article, **but it refuses to write unless it finds 100-102 tickers, and that article had no components table when this was built (2026-11-14)**: if it refuses, write the file by hand from the index provider's list (`as_of`, `source`, `ndx: [...]`) and commit it. Without the file the oscillator runs on the history alone. Repeat the refresh each quarter (the index rebalances in March, June, September and December). `python -m scripts.breadth status` shows what is stored.
 
 ---
 
@@ -2404,7 +2404,7 @@ for no released capital; in `record` its would-be refusals are kept on the propo
 **Where you see it (Task 14).** The EOD report ends with a **Risk envelope** block: S10 gross and net beside
 L(t), S10 at +10 vol points, S20, G10, P20, T20 and S-SMH (gross / net), U_ew beside its limit, *cash after
 every ITM put is assigned*, whether it was measured on live or stored IV, and a line per Leveraged Entry Signal
-(QQQ, SOXX: trend, pullback, washout, breadth, tier). When you buy stock in TWS, the account thread gets one
+(QQQ, SOXX, XBI: trend, pullback, washout, breadth, tier). When you buy stock in TWS, the account thread gets one
 line per buy (within one ledger sweep, `ledger.live_sweep_minutes`, during RTH, once the ledger tracks the
 account) with S10 and U_ew before and after and the headroom against tomorrow's L(t); the system never gates
 a manual order. The web API serves the same through `GET /envelope` (`docs/web/api.md`); the API reads
@@ -2585,7 +2585,7 @@ so you can read later what acting on it would have earned.
 
 ### LES share orders (Task 32a, paper only)
 
-The Leveraged Entry Signal can buy and sell TQQQ and SOXL shares **by itself**, in paper only, behind the
+The Leveraged Entry Signal can buy and sell TQQQ, SOXL and LABU shares **by itself**, in paper only, behind the
 `leveraged_entry` switch. It ships at `record`: from 10:00 ET each cycle it writes every would-be buy or sell, with
 the Rules Engine's verdict, to `sizing_actions` (kind `les_record`; `python -m scripts.sizing_report` and the database
 show them) and sends nothing. The LES replay's PASS (`python -m scripts.les_replay`) turns it `on` in paper; in live
@@ -2599,6 +2599,17 @@ names what stopped it. A **sell** of every LES share comes at the first cycle af
 average (a trend break), and is never blocked by the envelope. LES shares are their own book (`orderRef les:<id>`,
 ledger `book="les"`): the wheel never writes a covered call against them, never counts them, and a trim or de-lever
 never sells them. Turn it off with `python -m scripts.envelope switch leveraged_entry off`.
+
+**LABU on XBI (W-12, 2026-12-23).** `regime.leveraged_entry.governing` maps `LABU: XBI` and
+`regime.leveraged_entry.pullback_only: [LABU]` (every entry must be a governing key, or the config refuses to load):
+LABU's signal has the trend and pullback legs only (a 3% tier on a pullback above XBI's 200-day, a sell on a trend
+break), never the Nasdaq-100 breadth washout, which says nothing about biotech. LABU stays CC-only in the universe;
+XBI is not added to it, and `envelope.governing` is unchanged. The EOD price append and `scripts.backfill_prices` now
+take every governing index, so XBI history is kept from the next run. **Your steps after updating (the private files
+are yours):** add `LABU: XBI` to `governing:` and `pullback_only: [LABU]` under `regime: leveraged_entry:` in your
+private `config/risk_limits.yaml` (copy the two lines from `config/examples/risk_limits.yaml`), restart, then run
+`python -m scripts.backfill_prices --refetch XBI` once so XBI has the 201 closes the signal needs. Until then XBI has no
+signal and LABU is never bought. The switch still ships `record`.
 
 ### The bridge hedge (Section J, paper only)
 

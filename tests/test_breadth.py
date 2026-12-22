@@ -439,3 +439,28 @@ def test_the_test_suite_never_reaches_the_breadth_network():
 
     assert factory.get_breadth_provider().history() == []
     assert factory.get_closes_provider().closes(["AAPL"], days=3) == {}
+
+
+def test_the_nightly_run_gives_a_pullback_only_index_no_washout(db, monkeypatch, tmp_path):
+    """W-12: on one deep breadth reading QQQ (TQQQ) reaches the washout tier and XBI (LABU,
+    pullback-only) stays on the pullback tier."""
+    from src.orchestrator import eod_report
+    from src.storage import les_state
+
+    last = date(2026, 11, 13)
+    monkeypatch.setattr(les_state, "CONSTITUENTS_PATH", tmp_path / "missing.yaml")
+    monkeypatch.setattr("src.data.factory.get_breadth_provider", lambda: FakeBreadth([]))
+    monkeypatch.setattr("src.data.factory.get_closes_provider", lambda: FakeCloses({}))
+    monkeypatch.setattr(les_state, "latest_osc", lambda n: [(last, -60.0)])
+    pull = [*np.linspace(100, 200, 298), 197.0, 194.0]  # above both averages, RSI(2) under 5
+    for sym in ("QQQ", "SOXX", "XBI"):
+        seed_bars(sym, pull, last)
+
+    out = eod_report.record_breadth_and_les()
+
+    assert set(out["signals"]) == {"QQQ", "SOXX", "XBI"}
+    assert les_state.latest_signal("QQQ").washout is True
+    assert les_state.latest_signal("QQQ").tier_pct == 6.0
+    xbi = les_state.latest_signal("XBI")
+    assert xbi is not None and xbi.pullback is True and xbi.washout is False
+    assert xbi.tier_pct == 3.0

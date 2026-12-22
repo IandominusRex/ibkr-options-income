@@ -775,7 +775,7 @@ class SizingContext(BaseModel):
     switches: dict[str, str] = Field(
         default_factory=dict
     )  # leveraged_sleeve, index_1x, tech_cap, stacking_rule
-    # The latest Leveraged Entry Signal per governing index (QQQ, SOXX); a signal older than a few
+    # The latest Leveraged Entry Signal per governing index (QQQ, SOXX, XBI); a signal older than a few
     # sessions is left out (the sleeve fails closed on a missing or stale signal).
     les: dict[str, LesSignal] = Field(default_factory=dict)
     # Leveraged names whose below-200-day path holds (bottoming signal + the sigma-drawdown on the

@@ -211,8 +211,15 @@ def _reference_iv_symbols() -> list[str]:
 
 
 def _reference_price_symbols() -> list[str]:
-    """``market_data.reference_price_symbols``: SPY and the VIX family, never in the universe."""
-    return [str(s).upper() for s in get_config().market_data.reference_price_symbols]
+    """``market_data.reference_price_symbols`` (SPY and the VIX family, never in the universe) plus
+    every Leveraged Entry Signal governing index, so XBI (LABU's, W-12) is kept fresh without
+    joining the universe."""
+    from src.analytics.leveraged_entry import les_indexes
+    from src.common.config import get_regime_cfg
+
+    out = [str(s).upper() for s in get_config().market_data.reference_price_symbols]
+    out.extend(les_indexes(get_regime_cfg().leveraged_entry))
+    return list(dict.fromkeys(out))
 
 
 # How far back the IV request reaches: a session the EOD missed (a kill, a sleep, a flap) is
@@ -700,7 +707,8 @@ def _scoreboard_blocks(today: date) -> tuple[list[str] | None, str | None]:
 def _envelope_section() -> str:
     """The risk envelope's EOD lines (risk-envelope Task 14): the day's latest snapshot (the
     live-IV one when it is from the same ET day as the latest stored-IV one, else the stored one,
-    labelled), then the Leveraged Entry Signal for QQQ and SOXX with the newest breadth reading.
+    labelled), then the Leveraged Entry Signal for each governing index (QQQ, SOXX, XBI) with the newest
+    breadth reading (not shown for a pullback-only ETF's index, whose signal has no washout leg).
     MarkdownV2. Never raises: an empty string leaves the report as it was."""
     try:
         from zoneinfo import ZoneInfo
@@ -720,7 +728,20 @@ def _envelope_section() -> str:
             snap = live
         osc = latest_osc(1)
         reading = osc[-1][1] if osc else None
-        les = [format_les_line(latest_signal(ix), index=ix, osc=reading) for ix in ("QQQ", "SOXX")]
+        from src.analytics.leveraged_entry import les_indexes, washout_applies
+        from src.common.config import get_regime_cfg
+
+        lcfg = get_regime_cfg().leveraged_entry
+        les = [
+            format_les_line(
+                latest_signal(ix),
+                index=ix,
+                osc=reading
+                if any(washout_applies(e, lcfg) for e, g in lcfg.governing.items() if g == ix)
+                else None,
+            )
+            for ix in les_indexes(lcfg)
+        ]
         return format_envelope_section(snap, les)
     except Exception:
         logger.exception("EOD: the envelope section failed — sending the report without it")
@@ -822,13 +843,13 @@ def record_breadth_and_les() -> dict[str, Any]:
     constituent list's closes (skipped when the list is missing or fewer than 90% of the names have
     a close on either of the last two days); (3) merge the two (our own wins, and the day is flagged,
     where they differ by more than ``source_gap_flag`` RANA points), compute and store the
-    oscillator; (4) compute and store ``les_signal`` for each governing index (QQQ, SOXX) from the
-    price store. **Record only:** nothing reads the result for sizing yet. Returns a small summary.
+    oscillator; (4) compute and store ``les_signal`` for each governing index (QQQ, SOXX, XBI) from the
+    price store; an index whose every ETF is ``pullback_only`` (XBI for LABU) gets no washout leg. **Record only:** nothing reads the result for sizing yet. Returns a small summary.
     """
     import pandas as pd
 
     from src.analytics.breadth import count_from_closes, merge_counts, oscillator
-    from src.analytics.leveraged_entry import les_signal
+    from src.analytics.leveraged_entry import les_indexes, les_signal, washout_applies
     from src.common.config import get_regime_cfg
     from src.common.schemas import BreadthCount
     from src.data.factory import get_breadth_provider, get_closes_provider
@@ -866,7 +887,7 @@ def record_breadth_and_les() -> dict[str, Any]:
         les_state.record_oscillator(merged, oscillator(merged), flagged)
     recent = les_state.latest_osc(cfg.washout_sessions + 5)
 
-    for index in sorted(set(cfg.governing.values())):
+    for index in les_indexes(cfg):
         bars = load_bars(index, limit=400)
         if not bars:
             continue
@@ -874,7 +895,11 @@ def record_breadth_and_les() -> dict[str, Any]:
             {"Close": [b.close for b in bars]},
             index=pd.DatetimeIndex([b.obs_date for b in bars]),
         )
-        sig = les_signal(frame, recent, cfg, index=index)
+        # a pullback-only ETF's index (XBI for LABU) is given no breadth: no washout leg (W-12)
+        washout_on = any(washout_applies(e, cfg) for e, g in cfg.governing.items() if g == index)
+        sig = les_signal(
+            frame, recent if washout_on else [], cfg, index=index, washout_enabled=washout_on
+        )
         les_state.record_signal(sig)
         summary["signals"][index] = {"asof": str(sig.asof), "tier_pct": sig.tier_pct}
     return summary

@@ -2666,11 +2666,14 @@ class LesCfg(_KeyedCfg):
     sessions; ``trend break`` = ``break_closes`` consecutive closes under the 200-day. ``pace_sessions``
     (one LES buy per ETF per that many sessions) is read by the share buys (Task 32a);
     ``source_gap_flag`` is the RANA-point gap at which the two breadth sources are flagged.
+    ``pullback_only`` lists governed ETFs with no washout tier (the breadth count is the Nasdaq-100's,
+    so it says nothing about LABU's XBI): their signal has the trend and pullback legs only.
     Record only: the signal is stored by the EOD run and nothing trades on it yet.
     """
 
     KEYS: ClassVar[tuple[str, ...]] = (
         "governing",
+        "pullback_only",
         "sma_trend",
         "sma_pullback",
         "rsi_n",
@@ -2684,6 +2687,9 @@ class LesCfg(_KeyedCfg):
     )
 
     governing: dict[str, str] = Field(default_factory=lambda: {"TQQQ": "QQQ", "SOXL": "SOXX"})
+    # W-12 (2026-12-23): leveraged ETFs whose index has no Nasdaq-100 breadth washout leg (LABU on
+    # XBI): pullback and trend legs only. Every entry must be a key of ``governing``.
+    pullback_only: list[str] = Field(default_factory=list)
     sma_trend: int = Field(default=200, ge=2)
     sma_pullback: int = Field(default=50, ge=2)
     rsi_n: int = Field(default=2, ge=2)
@@ -2699,6 +2705,21 @@ class LesCfg(_KeyedCfg):
     @classmethod
     def _upper(cls, v: dict[str, str]) -> dict[str, str]:
         return {str(k).upper(): str(s).upper() for k, s in v.items()}
+
+    @field_validator("pullback_only")
+    @classmethod
+    def _upper_pullback_only(cls, v: list[str]) -> list[str]:
+        return [str(s).upper() for s in v]
+
+    @model_validator(mode="after")
+    def _pullback_only_is_governed(self) -> LesCfg:
+        ungoverned = sorted(set(self.pullback_only) - set(self.governing))
+        if ungoverned:
+            raise ValueError(
+                f"regime.leveraged_entry.pullback_only names {ungoverned}, "
+                "which are not keys of regime.leveraged_entry.governing"
+            )
+        return self
 
 
 class RegimeCfg(_KeyedCfg):

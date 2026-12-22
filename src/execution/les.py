@@ -1,7 +1,8 @@
 """LES share buys and trend-break sells (risk-envelope Task 32a; spec §3.5.1, rulings L1-L7).
 
-The one automatic stock path: TQQQ and SOXL shares on the Leveraged Entry Signal of their
-governing index (QQQ, SOXX), **paper only**, behind the ``leveraged_entry`` switch (ships
+The one automatic stock path: TQQQ, SOXL and LABU shares on the Leveraged Entry Signal of their
+governing index (``regime.leveraged_entry.governing``: QQQ, SOXX, XBI; LABU has the trend and
+pullback legs only, ``pullback_only``), **paper only**, behind the ``leveraged_entry`` switch (ships
 ``record``). Deterministic: no LLM output reaches any of it. Once per intraday cycle after 10:00 ET
 (``run_les_cycle``, hooked beside the capital release in the approval service's loop):
 

@@ -1,7 +1,7 @@
 """The Leveraged Entry Signal, LES (deterministic tier; risk-envelope Task 10a; spec §3.5.1).
 
 Pure and fail-closed: price bars and breadth in, a `LesSignal` out. It is computed per governing
-index G (QQQ for TQQQ, SOXX for SOXL) on each completed daily close. No LLM output reaches it and
+index G (``regime.leveraged_entry.governing``: QQQ for TQQQ, SOXX for SOXL, XBI for LABU) on each completed daily close. No LLM output reaches it and
 nothing in `engine/`, `execution/` or `strategies/` reads it yet: the plan's Task 23 (the sleeve)
 and Task 32a (LES shares) will, behind the `leveraged_entry` switch (ships `record`).
 
@@ -11,6 +11,9 @@ and Task 32a (LES shares) will, behind the `leveraged_entry` switch (ships `reco
 | pullback | trend gate and (RSI(2) < 5 or close < the 50-day average) |
 | washout | pullback and the Nasdaq-100 breadth oscillator <= -40 on any of the last 5 sessions, with a count dated the last session |
 | trend break | the last 2 closes each under that day's 200-day average |
+
+A governed ETF listed in ``pullback_only`` (LABU) has no washout leg: the breadth count is the
+Nasdaq-100's, so its tier is 3.0 on a pullback and 0.0 otherwise (W-12).
 
 `tier_pct` (ruling L4) is 6.0 with the washout, 3.0 on a pullback, else 0.0. The 1.5 tier below the
 200-day is not returned here: no LES share is bought below the trend and the sleeve applies it
@@ -29,6 +32,17 @@ import pandas as pd
 
 from src.common.config import LesCfg
 from src.common.schemas import LesSignal
+
+
+def les_indexes(cfg: LesCfg) -> list[str]:
+    """The governing indexes, sorted and unique (QQQ, SOXX, XBI): what the EOD run records and what
+    its price append must keep fresh."""
+    return sorted(set(cfg.governing.values()))
+
+
+def washout_applies(etf: str, cfg: LesCfg) -> bool:
+    """Whether the breadth washout leg applies to *etf* (False for a ``pullback_only`` name)."""
+    return etf.upper() not in cfg.pullback_only
 
 
 def rsi_series(close: pd.Series, n: int) -> pd.Series:
@@ -71,11 +85,13 @@ def les_signal(
     cfg: LesCfg,
     *,
     index: str = "",
+    washout_enabled: bool = True,
 ) -> LesSignal:
     """The signal for one governing index.
 
     *bars*: daily bars ascending, a ``Close`` column and a date-like index (a ``get_ohlcv`` frame).
     *osc_recent*: ``(date, oscillator)`` pairs, the newest breadth readings (warm-up rows omitted).
+    *washout_enabled* False (a pullback-only ETF's index) skips the washout leg entirely.
     """
     if bars is None or bars.empty or "Close" not in bars.columns:
         return _no_signal(index, None, "no price history")
@@ -115,7 +131,9 @@ def les_signal(
         if last < sma_pull:
             pullback = True
             reasons.append(f"pullback: close {last:.2f} under the 50-day {sma_pull:.2f}")
-        if pullback:
+        if pullback and not washout_enabled:
+            reasons.append("washout: washout leg off for this ETF, pullback tier only")
+        elif pullback:
             washout, why = _washout(bars, osc_recent, cfg)
             reasons.append(why)
         else:

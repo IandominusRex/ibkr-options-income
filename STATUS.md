@@ -7030,3 +7030,14 @@ backstop that only fires at `approval_service` startup — step 1 is still the p
   (R-23: the example is a test fixture; the private `config/universe.yaml` is the live universe); its membership is
   unchanged. The `_NAME_PROSE` edit in `strategist.py` is not here: it changes the reviewer's prompt hash, so it moves
   into the Mastermind release (W-15).
+- **LABU in the Leveraged Entry Signal (Task 31, W-12; paper only, behind the `leveraged_entry` switch, which still ships
+  `record`; no switch changed).** `regime.leveraged_entry.governing` gains `LABU: XBI` in the example and a new
+  `pullback_only` key (`LesCfg.pullback_only`, default `[]`, example `[LABU]`; a name that is not a `governing` key is a
+  config error). `les_indexes(cfg)` and `washout_applies(etf, cfg)` are new in `src/analytics/leveraged_entry.py`;
+  `record_breadth_and_les` computes XBI's signal with the washout leg off and no breadth (trend and pullback only: tier
+  3.0 or 0.0, a trend break still sells), the EOD LES line lists every governing index (QQQ, SOXX, XBI), and the EOD price
+  append and `scripts/backfill_prices.py` take every governing index (XBI joins the reference symbols, not the universe).
+  `envelope.governing` is **not** changed (see the concern in the Progress log: adding LABU there would change the
+  shock measure of a held LABU, and `tests/test_shock_inputs.py` pins the envelope block to its defaults). Operator
+  steps after the merge: add the two keys to the private `risk_limits.yaml`, then
+  `python -m scripts.backfill_prices --refetch XBI`. Until XBI has 201 bars it has no signal and LABU is never bought.

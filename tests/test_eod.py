@@ -1256,3 +1256,22 @@ def test_catch_up_skips_weekends_and_holidays() -> None:
     assert missed_sessions(None, date(2026, 12, 14)) == []
     assert missed_sessions(date(2026, 12, 14), date(2026, 12, 14)) == []
     assert missed_sessions(date(2026, 12, 15), date(2026, 12, 14)) == []
+
+
+@pytest.mark.asyncio
+async def test_the_price_append_includes_every_governing_index(monkeypatch):
+    """XBI (LABU's governing index) is kept fresh without joining the universe (W-12)."""
+    from src.orchestrator import eod_report
+
+    fetched: list[str] = []
+
+    def fake_fetch(sym, period):
+        fetched.append(sym)
+        return []
+
+    monkeypatch.setattr("src.analytics.price_data._fetch_yf_bars", fake_fetch)
+    monkeypatch.setattr("src.storage.price_history.append_bars", lambda sym, bars: 0)
+    assert {"QQQ", "SOXX", "XBI"} <= set(eod_report._reference_price_symbols())
+    await eod_report._append_daily_prices(["AAA"])
+    assert {"AAA", "SPY", "^VIX", "^VXN", "QQQ", "SOXX", "XBI"} <= set(fetched)
+    assert len(fetched) == len(set(fetched))  # each symbol once
