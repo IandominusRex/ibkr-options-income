@@ -3954,6 +3954,31 @@ def config_path(name: str) -> Path:
     return example
 
 
+ARCHIVE_FILE = "universe_archive.yaml"
+_archive_warned = False
+
+
+def archived_tickers() -> frozenset[str]:
+    """The upper-cased ``archived[].ticker`` names of ``config/universe_archive.yaml``: names the
+    operator has ruled out. The weekly community scan leaves them out (W-14 U-1). Nothing else
+    reads the file. A missing or unreadable file reads as the empty set, with one warning per
+    process; it lives here because ``src/community/`` may not import ``yaml``."""
+    global _archive_warned
+    path = CONFIG_DIR / ARCHIVE_FILE
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        return frozenset(
+            str(item["ticker"]).strip().upper()
+            for item in raw.get("archived") or []
+            if isinstance(item, dict) and str(item.get("ticker") or "").strip()
+        )
+    except (OSError, yaml.YAMLError, AttributeError, TypeError):
+        if not _archive_warned:
+            _archive_warned = True
+            log.warning("%s could not be read; no names are left out as archived", path)
+        return frozenset()
+
+
 def _load_yaml(name: str) -> dict[str, Any]:
     path = config_path(name)
     if not path.exists():

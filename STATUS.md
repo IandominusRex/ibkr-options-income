@@ -927,6 +927,14 @@ one change.
   `cb8b9c9f87ad 92a4d5e555aa 9d76e1d011b1 4282ee2f001e` after it (baseline `111cb790b122 501728c4184c 9d76e1d011b1 b184f937c2f4`). Merge date: on merge
   (recorded in the plan's Progress log and in the refinement log).
 
+## Built (2026-12-23 — week review fixes, Section E: the universe review)
+
+- **U-1 (Task 25): the scan reads the archive.** `src/common/config.py::archived_tickers()` returns the upper-cased
+  `archived[].ticker` names of `config/universe_archive.yaml` (a missing or damaged file is the empty set, one
+  warning a process). The weekly community scan adds them to the names already taken, drops them from the forum
+  and saved-page candidates and says in the report how many were left out; a name you type with `--symbols` is
+  still checked. Nothing else reads the file.
+
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
 Audit finding A12-F01 (`docs/superpowers/specs/2026-12-15-full-system-audit-design.md`, W-1, severity S1): `next dev` and `next start` listened on every

@@ -349,3 +349,11 @@ def test_the_shipped_block_matches_the_code_defaults() -> None:
 
 def test_verdicts_are_the_fixed_set() -> None:
     assert {v.value for v in Verdict} == {"ADD", "WATCH", "SKIP", "TOO_RISKY"}
+
+
+def test_an_archived_name_is_never_checked(world, monkeypatch) -> None:
+    monkeypatch.setattr(runner, "archived_tickers", lambda: frozenset({"ACME"}))
+    runner.run(NOW, out_dir=world["out"], send=False)
+    data = json.loads((world["out"] / "runs" / "community-2026-12-11.json").read_text())
+    assert {t["facts"]["symbol"] for t in data["tickers"]} == {"QWE", "NVDA"}
+    assert any("ACME" in n and "archived" in n for n in data["notes"])

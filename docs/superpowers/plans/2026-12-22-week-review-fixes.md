@@ -302,7 +302,7 @@ log and in the refinement log (Task 24).
 | D exit gate | done | 16054700..HEAD | G1 8509 passed, 1 skipped (C exit 8448 + 61 new; 671 s); G2 `ruff check .` clean, `ruff format --check` clean on all 31 touched .py files; G3 `mypy src` clean (482 files); G4 the 13 fences + test_reason_label_parity + test_openapi_current: 205 passed; G5 NEW (window opened by Tasks 15, 17, 23): `cb8b9c9f87ad 92a4d5e555aa 9d76e1d011b1 4282ee2f001e` (context_version changed by Task 15, the Mastermind prompt hash by Task 17, the review hash by Task 23; the roll hash did not change). Real CLAUDE.md untouched; patch `claude-md-D.patch` (docs-table row for the refinement log) applies after `claude-md-task14.patch` | 2026-12-23 | Stacked on fix/week-review-c (unmerged). Operator to-do: after the merge, `python -m scripts.record_episodes --day 2026-12-10 --day 2026-12-11` and note the counts here (Task 20 Step 6); fill the merge date in the window-boundary row and in the refinement log's release 1 row. |
 | Section D window boundary | - | 2026-12-23 | G5 new hashes: `cb8b9c9f87ad 92a4d5e555aa 9d76e1d011b1 4282ee2f001e` | merge date: on merge | - |
 | E0 baseline | done | 94f8eabc | D's exit G1 (8509 passed, 1 skipped) stands as the baseline: this tree is D's final tree (no code changed); G5 (D's new values) `cb8b9c9f87ad 92a4d5e555aa 9d76e1d011b1 4282ee2f001e`; entry checks E1 (`taken=set(marks)` in runner.py:271) and E2 (no `import yaml` in src/community) hold | 2026-12-23 | **Stacked** (operator instruction 2026-12-23): worktree `.claude/worktrees/week-review-e`, branch `fix/week-review-e` created from `fix/week-review-d` (D unmerged). Merge order A, B, C, D, E. Section E is built in two dispatches (Tasks 25-27, 28-29). |
-| 25 U-1 archive | not started | - | - | - | - |
+| 25 U-1 archive | done | see git log | focused: tests/test_archived_tickers.py 2 passed, tests/test_community_run.py (1 new), test_community_fence green | 2026-12-23 | The runner's `_choose` takes a `skip` set (forum names only; typed `--symbols` names are still checked). Header comment of `config/universe_archive.yaml` rewritten (file otherwise untouched); Section F's content copy from the main checkout will overwrite that header, so F must re-apply it. Docs: ARCHITECTURE.md, SETUP.md §24, `How the scan works.md` row, STATUS.md |
 | 26 U-2 retry, logs, timeout | not started | - | - | - | - |
 | 27 U-3 monthly expiry | not started | - | - | - | - |
 | 28 rubric and the current-universe section (U-5) | not started | - | - | - | - |
@@ -979,9 +979,9 @@ Docs: `ARCHITECTURE.md` config section (the archive file is now read), `SETUP.md
 
 **Interfaces:** `def archived_tickers() -> frozenset[str]` in `src/common/config.py` (upper-cased `archived[].ticker` from `CONFIG_DIR / "universe_archive.yaml"`; missing or unreadable → empty, one warning). The runner adds it to `taken` and drops archived names from the forum candidates and the pasted names, with a report note listing how many were left out.
 
-- [ ] **Step 1: Tests:** `test_archived_tickers_reads_the_file`; `test_an_unreadable_archive_is_empty`; `test_an_archived_name_is_never_checked` (TSLA in the forum tally → absent from the report's tickers). `tests/test_community_fence.py` stays green.
-- [ ] **Step 2: Run** (FAIL). **Step 3: Implement.** **Step 4: Run** (pass).
-- [ ] **Step 5: Commit** `fix(community): archived names are left out of the scan (U-1)`.
+- [x] **Step 1: Tests:** `test_archived_tickers_reads_the_file`; `test_an_unreadable_archive_is_empty`; `test_an_archived_name_is_never_checked` (TSLA in the forum tally → absent from the report's tickers). `tests/test_community_fence.py` stays green.
+- [x] **Step 2: Run** (FAIL). **Step 3: Implement.** **Step 4: Run** (pass).
+- [x] **Step 5: Commit** `fix(community): archived names are left out of the scan (U-1)`.
 
 ### Task 26: U-2, a killed scan is retried once; per-step logs; a Yahoo timeout
 

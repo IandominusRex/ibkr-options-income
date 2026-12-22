@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from src.common.config import Config, get_config
+from src.common.config import Config, archived_tickers, get_config
 from src.common.logging import setup_logging
 from src.common.market_hours import minutes_since_open
 from src.community import (
@@ -132,9 +132,18 @@ def _choose(
     marks: dict[str, list[str]],
     typed: Sequence[str],
     notes: list[str],
+    skip: frozenset[str] = frozenset(),
 ) -> tuple[list[TickerTally], list[TickerTally], set[str]]:
-    """``(names to check, names below the bar, names typed in)``."""
+    """``(names to check, names below the bar, names typed in)``. *skip* (the archive's names) is
+    never taken from the forums; a name you type in yourself is still checked."""
     c = cfg.community
+    left_out = sorted({r.symbol for r in rows if r.symbol in skip})
+    if left_out:
+        notes.append(
+            f"{len(left_out)} archived name(s) named in the forums were left out: "
+            f"{', '.join(left_out)}."
+        )
+    rows = [r for r in rows if r.symbol not in skip]
     enough = [r for r in rows if r.selling_people >= c.min_people]
     new = [r for r in enough if r.symbol not in marks][: c.max_tickers]
     mine = [r for r in enough if r.symbol in marks][: c.max_universe_tickers]
@@ -227,6 +236,7 @@ def run(
     today = now.astimezone(_ET).date()
     notes: list[str] = []
 
+    archived = archived_tickers()
     posts, source_reports = _collect(cfg, since)
     if not any(s.name.startswith("r/") and s.status != "failed" for s in source_reports):
         notes.append(
@@ -236,7 +246,7 @@ def run(
     listed = _symbol_list(base, notes)
     rows = extract.tally(posts, listed)
     marks = book.universe_marks(cfg.universe)
-    chosen, below, added = _choose(cfg, rows, listed, marks, symbols, notes)
+    chosen, below, added = _choose(cfg, rows, listed, marks, symbols, notes, archived)
     if listed and not any(row.selling_people >= c.min_people for row in rows):
         notes.append(
             f"No forum name had {c.min_people} or more people saying they sold it this week."
@@ -249,6 +259,13 @@ def run(
         ).items()
         if symbol in listed
     }
+    left_out_pasted = sorted(set(saved) & archived)
+    if left_out_pasted:
+        notes.append(
+            f"{len(left_out_pasted)} archived name(s) from pages you saved were left out: "
+            f"{', '.join(left_out_pasted)}."
+        )
+    saved = {s: found for s, found in saved.items() if s not in archived}
     saved_names = sorted(saved, key=lambda s: (-saved[s][0], s))[: c.max_pasted]
 
     rules = verdict.rules_from(cfg)
@@ -268,7 +285,7 @@ def run(
             base,
             today,
             listed=listed,
-            taken=set(marks) | reserved | leveraged,
+            taken=set(marks) | reserved | leveraged | archived,
             rules=rules,
             nlv=nlv,
             notes=notes,

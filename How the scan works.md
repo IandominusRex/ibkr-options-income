@@ -315,7 +315,7 @@ That is the entire scan set. `indexes:` and `watchlist:` are **not read by the s
 | `actively_wheeling:` | **23** | Yes — a subset of `would_own` | The core rotation. The only names on the sensitive 0.5% gate and the only ones the 120-min net covers. |
 | *(derived)* dip-watch = `would_own` − `actively_wheeling` | **8** | Yes, but cheaply | Names you'd accept assignment on, but don't need checked constantly. Chain-fetched only on a real drop. |
 | `sectors:` / `strike_bands:` | — | Yes, but not for selection | Concentration bucketing and strike-band overrides. |
-| `universe_archive.yaml` | 26 | **No — not loaded by the app at all** | Reasoning kept for tickers you've decided against. |
+| `universe_archive.yaml` | 26 | **Not by the scan loop** (only the weekly community scan reads it, to leave archived names out) | Reasoning kept for tickers you've decided against. |
 
 **Eight tickers are documented but never scanned** — they're in `indexes:`/`watchlist:` but not in
 `would_own`, so unless you hold the stock they never see a chain fetch:

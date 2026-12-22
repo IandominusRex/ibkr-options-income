@@ -322,8 +322,8 @@ SPY, `^VIX` and `^VXN` have price history (the IV sanity check needs the last tw
 scripts.backfill_iv --symbols SPY,SOXX` fills the past year if you want rank history immediately).
 
 Tickers you've decided you'll never trade don't need to stay in `universe.yaml` at all — move them
-to `config/universe_archive.yaml` instead (reference-only, never loaded by the application) so the
-reasoning is easy to find later instead of just disappearing.
+to `config/universe_archive.yaml` instead (reference-only for trading; the weekly community scan reads its tickers and
+leaves them out, §24) so the reasoning is easy to find later instead of just disappearing.
 
 **Adding a new ticker:** After adding a symbol to `universe.yaml`, run the IV and price
 backfills to seed one year of history for it — otherwise IV Rank will be unavailable (IV score
@@ -3144,6 +3144,9 @@ Names reach it three ways:
    the clipboard, keeps only the tickers the page says are being sold (never its text), and says what
    it kept. The next weekly run checks them. Text can also be piped in.
 3. **Forums that allow a script** (the table below). Without a sign-in they carry very little.
+
+Names in `config/universe_archive.yaml` (ones you have ruled out) are left out of all three; the
+report says how many were. A name you type with `--symbols` is still checked.
 
 ### What you get
 
