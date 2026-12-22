@@ -83,13 +83,20 @@ def run_amendment(
         if not calls:
             governor.close_run(run_id, "missing", "budget")
             return run_id
-        inputs = context.build_amend_inputs(at, names)
+        try:
+            inputs = brief.build_inputs_logged(
+                run_id, "amend", lambda: context.build_amend_inputs(at, names)
+            )
+        except brief.FactBuildTimeout as exc:
+            governor.close_run(run_id, "missing", "facts_timeout", str(exc))
+            return run_id
         flagged = {name: causes.get(name, "flagged") for name in inputs.names}
         prompt = prompts.build_amend_prompt(inputs, flagged)
         if brief.oversize(prompt):
             governor.close_run(run_id, "missing", "oversize")
             return run_id
         attempts = brief.call_model(prompt, kind="amend", calls=calls)
+        brief.log_reply(run_id, "amend", prompt, attempts)
         with mastermind_session() as s:
             row = brief.add_attempts(
                 s,
@@ -113,6 +120,8 @@ def run_amendment(
                 )
                 brief.add_items(s, row, validated, at)
                 brief.add_hedge(s, row, inputs, reply, amendment=True)
+                brief.log_validated(run_id, "amend", row)
+        governor.phase(run_id, "amend", "stored")
         brief.finish(run_id, attempts)
     except Exception:
         governor.close_run(run_id, "missing", "error")

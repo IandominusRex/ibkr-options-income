@@ -89,6 +89,10 @@ def test_the_shipped_config_is_off_and_outside_the_repo() -> None:
         MastermindCfg(workdir=str(ROOT / "x"))
     with pytest.raises(ValidationError):
         MastermindCfg(brief_time="5:30")
+    assert cfg.fact_build_timeout_seconds == 180
+    for bad in (29, 901):
+        with pytest.raises(ValidationError):
+            MastermindCfg(fact_build_timeout_seconds=bad)
 
 
 def test_get_config_reads_the_mastermind_block(monkeypatch) -> None:

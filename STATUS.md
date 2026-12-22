@@ -880,6 +880,11 @@ one change.
   (kinds read through `trading_read.trigger_kinds`), and returns 0 when nothing else is left; a name move or a regime change still amends. The
   prompt's falsifier rule says so and `mastermind.prompts.PROMPT_VERSION` is `2026-12-b2.5`. **Opens the window for B2's `plan_cap`:** the
   Mastermind prompt hash changes. `plan.py` is not hashed but changes what a plan may hold, so it ships in the same release.
+- **MM-3, a hang leaves a trace and fails fast (Task 18).** `brief.build_with_deadline(fn, seconds)` runs the fact build in a daemon thread and raises
+  `FactBuildTimeout` past `mastermind.fact_build_timeout_seconds` (new key, 180, `30..900`); `run_brief` and `run_amendment` close the run `missing` with
+  cause `facts_timeout` and call nothing. Every phase writes one INFO line with the run id and kind through `governor.phase` (`start` and `end (<status>[, <cause>])`
+  in `open_run` / `close_run`, so the budget, oversize and error paths log too; `facts built`, `prompt sent`, `reply`, `validated`, `stored` in the call path). The process's root
+  logger already reads `logging.level` (INFO), so the lines reach `logs/mastermind.log` unchanged; `scripts/run_mastermind.py` needed no edit. Changes no window key.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

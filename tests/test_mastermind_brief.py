@@ -506,3 +506,64 @@ def test_the_prompt_version_was_bumped() -> None:
 def test_the_runner_never_names_ollama() -> None:
     for rel in ("src/mastermind/brief.py", "scripts/run_mastermind.py"):
         assert "ollama" not in (ROOT / rel).read_text(encoding="utf-8").lower(), rel
+
+
+# --------------------------------------------------------------------------- #
+# MM-3: a hang leaves a trace and fails fast (week review Task 18)
+# --------------------------------------------------------------------------- #
+
+
+def test_build_with_deadline_returns_the_value_and_reraises_the_error() -> None:
+    assert brief.build_with_deadline(lambda: 7, 5) == 7
+
+    def boom() -> int:
+        raise RuntimeError("disk")
+
+    with pytest.raises(RuntimeError, match="disk"):
+        brief.build_with_deadline(boom, 5)
+
+
+def test_a_hung_fact_build_ends_the_run_missing_facts_timeout(world, monkeypatch) -> None:
+    import time
+
+    monkeypatch.setattr(get_config().mastermind, "fact_build_timeout_seconds", 0.2)
+    monkeypatch.setattr(context, "build_inputs", lambda now: time.sleep(5))
+    fake = _fake(monkeypatch, ok())
+    started = time.monotonic()
+    run_id = brief.run_brief(NOW)
+    assert time.monotonic() - started < 3
+    assert _run(run_id)[:2] == ("missing", "facts_timeout")
+    assert fake.calls == [] and _rows(store.MmBriefRow) == []
+
+    monkeypatch.setattr(context, "build_amend_inputs", lambda now, names: time.sleep(5))
+    from src.mastermind import amend
+
+    run_id = amend.run_amendment(NOW, ["NVDA"], {}, intraday=False)
+    assert _run(run_id)[:2] == ("missing", "facts_timeout")
+
+
+def test_every_phase_logs_a_line(world, monkeypatch, caplog) -> None:
+    _fake(monkeypatch, ok())
+    with caplog.at_level("INFO", logger="src.mastermind"):
+        run_id = brief.run_brief(NOW)
+    lines = [r.getMessage() for r in caplog.records if r.name.startswith("src.mastermind")]
+    tag = f"mastermind run {run_id} (brief): "
+    phases = [m.removeprefix(tag) for m in lines if m.startswith(tag)]
+    assert len(phases) == 7, phases
+    start, facts, sent, reply, validated, stored, end = phases
+    assert start == "start"
+    assert facts.startswith("facts built (5 facts, ") and facts.endswith(" s)")
+    assert sent.startswith("prompt sent (") and sent.endswith(" tokens)")
+    assert reply == "reply (ok, 1234 ms)"
+    assert validated.startswith("validated (1 items, dropped ")
+    assert stored == "stored"
+    assert end == "end (ok)"
+
+
+def test_a_failed_run_logs_its_cause(world, monkeypatch, caplog) -> None:
+    _fake(monkeypatch, usage_limit())
+    with caplog.at_level("INFO", logger="src.mastermind"):
+        run_id = brief.run_brief(NOW)
+    lines = [r.getMessage() for r in caplog.records]
+    assert f"mastermind run {run_id} (brief): end (missing, usage_limit)" in lines
+    assert any("reply (usage_limit, 900 ms)" in m for m in lines)

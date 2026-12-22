@@ -638,6 +638,7 @@ mastermind:
   degrade_model: ""                # on a usage limit only, one retry on this model ("" = none)
   timeout_seconds: 420             # one CLI call (§9.4: 420 s)
   run_timeout_minutes: 20          # the launcher kills a run past this
+  fact_build_timeout_seconds: 180  # the fact build must finish in this, or the run is missing (facts_timeout)
   brief_retries: 1                 # §9.4: brief 1 + 1 retry
   amendments_per_day: 3            # §9.4: all amendments, a day
   intraday_amendments_per_day: 2   # §9.1: <= 2 on a trigger

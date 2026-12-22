@@ -3532,6 +3532,9 @@ class MastermindCfg(BaseModel):
     degrade_model: str = ""  # on a usage limit only, one retry on this model ("" = none)
     timeout_seconds: float = Field(default=420.0, gt=0)  # one CLI call (§9.4: 420 s)
     run_timeout_minutes: int = Field(default=20, ge=1)  # the launcher kills a run past this
+    # The fact build (the data the call is shown) must finish inside this, or the run is recorded
+    # missing with cause facts_timeout instead of hanging until the launcher kills it (MM-3).
+    fact_build_timeout_seconds: int = Field(default=180, ge=30, le=900)
     brief_retries: int = Field(default=1, ge=0, le=1)  # §9.4: brief 1 + 1 retry
     amendments_per_day: int = Field(default=3, ge=0, le=3)  # §9.4: all amendments, a day
     intraday_amendments_per_day: int = Field(default=2, ge=0, le=2)  # §9.1: <= 2 on a trigger

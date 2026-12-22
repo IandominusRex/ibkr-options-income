@@ -13,7 +13,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Mapping, Sequence
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -54,6 +56,47 @@ _REGIME_READS = ("normal", "cautious", "stressed", "crisis")
 BLOCKED_MENU = ("sent", "deterministic")
 REPAIR_MENU = ("take", "skip")
 _MAX_STORED_LOTS = 2**31 - 1  # a count past SQLite's integers would lose the whole plan
+
+
+class FactBuildTimeout(Exception):
+    """The fact build did not finish inside ``mastermind.fact_build_timeout_seconds``."""
+
+
+def build_with_deadline[T](fn: Callable[[], T], seconds: float) -> T:
+    """Run *fn* in a daemon thread and return its result, or raise ``FactBuildTimeout`` once
+    *seconds* have passed (an exception *fn* raised is re-raised here). A build that hangs on a
+    slow read used to hold the run ``running`` until the launcher killed it, leaving no trace of
+    the phase it was in (week review MM-3); the thread is a daemon, so a hung build never keeps
+    the one-shot process alive."""
+    box: dict[str, Any] = {}
+
+    def target() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # handed to the caller's thread
+            box["error"] = exc
+
+    worker = threading.Thread(target=target, name="mastermind-facts", daemon=True)
+    worker.start()
+    worker.join(seconds)
+    if worker.is_alive():
+        raise FactBuildTimeout(f"the fact build took more than {seconds:g} s")
+    if "error" in box:
+        raise box["error"]
+    value: T = box["value"]
+    return value
+
+
+def build_inputs_logged(run_id: int, kind: str, build: Callable[[], BriefInputs]) -> BriefInputs:
+    """The call's inputs, built under the deadline, with the phase line (``facts built``)."""
+    started = time.monotonic()
+    inputs = build_with_deadline(build, get_config().mastermind.fact_build_timeout_seconds)
+    governor.phase(
+        run_id,
+        kind,
+        f"facts built ({len(inputs.facts.facts)} facts, {time.monotonic() - started:.1f} s)",
+    )
+    return inputs
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,23 +391,48 @@ def run_brief(now: datetime) -> int:
         if not calls:
             governor.close_run(run_id, "missing", "budget")
             return run_id
-        inputs = context.build_inputs(at)
+        try:
+            inputs = build_inputs_logged(run_id, "brief", lambda: context.build_inputs(at))
+        except FactBuildTimeout as exc:
+            governor.close_run(run_id, "missing", "facts_timeout", str(exc))
+            return run_id
         prompt = prompts.build_brief_prompt(inputs)
         if oversize(prompt):
             governor.close_run(run_id, "missing", "oversize", f"{tokens(prompt)} tokens")
             return run_id
         attempts = call_model(prompt, kind="brief", calls=calls)
+        log_reply(run_id, "brief", prompt, attempts)
         with mastermind_session() as s:
             row = add_attempts(s, run_id, "brief", inputs, prompt, attempts, at)
             if row is not None:
                 reply = attempts[-1].reply
                 assert reply is not None  # the stored attempt read a reply object
                 _add_plan(s, row, inputs, reply, at)
+                log_validated(run_id, "brief", row)
+        governor.phase(run_id, "brief", "stored")
         finish(run_id, attempts)
     except Exception:
         governor.close_run(run_id, "missing", "error")
         raise
     return run_id
+
+
+def log_reply(run_id: int, kind: str, prompt: str, attempts: Sequence[Attempt]) -> None:
+    """The ``prompt sent`` and ``reply`` phase lines of a call that was made."""
+    governor.phase(run_id, kind, f"prompt sent ({tokens(prompt)} tokens)")
+    last = attempts[-1]
+    governor.phase(
+        run_id,
+        kind,
+        f"reply ({last.cause or 'ok'}, {sum(a.result.latency_ms for a in attempts)} ms)",
+    )
+
+
+def log_validated(run_id: int, kind: str, row: MmBriefRow) -> None:
+    """The ``validated`` phase line: the items kept and what was dropped, by cause."""
+    governor.phase(
+        run_id, kind, f"validated ({row.n_items or 0} items, dropped {dict(row.dropped or {})})"
+    )
 
 
 def finish(run_id: int, attempts: Sequence[Attempt]) -> None:

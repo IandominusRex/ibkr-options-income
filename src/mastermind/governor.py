@@ -9,6 +9,7 @@ is one ``mm_runs`` row.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
@@ -19,7 +20,15 @@ from sqlalchemy.orm import Session
 from src.common.config import get_config
 from src.mastermind.store import MmBriefRow, MmRunRow, mastermind_session
 
+log = logging.getLogger(__name__)
+
 Kind = Literal["brief", "check", "amend"]
+
+
+def phase(run_id: int, kind: str, text: str) -> None:
+    """One INFO line for a phase of a run, always carrying the run id and its kind, so a run that
+    hangs or dies leaves the phase it reached in the log (week review MM-3)."""
+    log.info("mastermind run %d (%s): %s", run_id, kind, text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,7 +102,9 @@ def open_run(kind: Kind, plan_day: date, now: datetime) -> int:
         row = MmRunRow(kind=kind, day=plan_day, started_at=_naive_utc(now), status="running")
         s.add(row)
         s.flush()
-        return int(row.id)
+        run_id = int(row.id)
+    phase(run_id, kind, "start")
+    return run_id
 
 
 def close_run(run_id: int, status: str, cause: str | None = None, detail: str = "") -> None:
@@ -106,3 +117,5 @@ def close_run(run_id: int, status: str, cause: str | None = None, detail: str = 
         row.cause = cause[:20] if cause else None
         row.detail = detail
         row.finished_at = _naive_utc(datetime.now(UTC))
+        kind, stored = str(row.kind), row.cause
+    phase(run_id, kind, f"end ({status}{', ' + stored if stored else ''})")
