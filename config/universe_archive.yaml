@@ -153,3 +153,67 @@ archived:
     reason: >
       Russell 2000 ETF; was dip-watch. Index exposure stays via QQQ (dip-watch) and
       TQQQ/UPRO (actively wheeling).
+
+  - ticker: HIMS
+    date: "2026-12-22"
+    reason: >
+      Hims & Hers; telehealth. Removed with the speculative-name purge (operator, 2026-12-22): last-year
+      realised vol 90%+ and falls of 40-83%; the wheel keeps to solid stocks. May still be
+      considered for the value book on its own merits.
+
+  - ticker: ASTS
+    date: "2026-12-22"
+    reason: >
+      AST SpaceMobile; satellite communications. Removed with the speculative-name purge (operator, 2026-12-22): last-year
+      realised vol 90%+ and falls of 40-83%; the wheel keeps to solid stocks. May still be
+      considered for the value book on its own merits.
+
+  - ticker: SOFI
+    date: "2026-12-22"
+    reason: >
+      SoFi; fintech. Removed with the speculative-name purge (operator, 2026-12-22): last-year
+      realised vol 90%+ and falls of 40-83%; the wheel keeps to solid stocks. May still be
+      considered for the value book on its own merits.
+
+  - ticker: RGTI
+    date: "2026-12-22"
+    reason: >
+      Rigetti; quantum computing. Removed with the speculative-name purge (operator, 2026-12-22): last-year
+      realised vol 90%+ and falls of 40-83%; the wheel keeps to solid stocks. May still be
+      considered for the value book on its own merits.
+
+  - ticker: NBIS
+    date: "2026-12-22"
+    reason: >
+      Nebius; AI cloud. Removed with the speculative-name purge (operator, 2026-12-22): last-year
+      realised vol 90%+ and falls of 40-83%; the wheel keeps to solid stocks. May still be
+      considered for the value book on its own merits.
+
+  - ticker: BE
+    date: "2026-12-22"
+    reason: >
+      Bloom Energy; fuel cells. Removed with the speculative-name purge (operator, 2026-12-22): last-year
+      realised vol 90%+ and falls of 40-83%; the wheel keeps to solid stocks. May still be
+      considered for the value book on its own merits.
+
+  - ticker: RKLB
+    date: "2026-12-22"
+    reason: >
+      Rocket Lab; space launch. Removed with the speculative-name purge (operator, 2026-12-22): last-year
+      realised vol 90%+ and falls of 40-83%; the wheel keeps to solid stocks. May still be
+      considered for the value book on its own merits.
+
+  - ticker: MARA
+    date: "2026-12-22"
+    reason: >
+      MARA Holdings; bitcoin miner. Removed with the speculative-name purge (operator, 2026-12-22): last-year
+      realised vol 90%+ and falls of 40-83%; the wheel keeps to solid stocks. May still be
+      considered for the value book on its own merits.
+
+  - ticker: TSLL
+    date: "2026-12-22"
+    reason: >
+      2x TSLA leveraged ETF; CC-only. Removed with the speculative-name purge (operator, 2026-12-22): last-year
+      realised vol 90%+ and falls of 40-83%; the wheel keeps to solid stocks. May still be
+      considered for the value book on its own merits.
+

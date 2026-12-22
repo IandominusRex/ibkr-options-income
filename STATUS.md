@@ -7018,3 +7018,15 @@ live fills; and both entry-order writers (`sender._auto_queue_candidates`,
 `approval_service._process_button`) now stamp `OrderRow.is_live` — before this they left it at the
 column default `False`, so live entry attempts would have been counted as paper ones. It remains a
 backstop that only fires at `approval_service` startup — step 1 is still the plan.
+
+---
+
+## Built (2026-12-23 — week review fixes, Section F: universe docs and LABU in the Leveraged Entry Signal)
+
+- **Universe docs (Task 30, W-11).** The nine names of the 2026-12-22 speculative-name purge (HIMS, ASTS, SOFI, RGTI,
+  NBIS, BE, RKLB, MARA, TSLL) are in `config/universe_archive.yaml` (26 -> 35 entries, each with its reason), and
+  `docs/archive/UNIVERSE_RESEARCH.md` carries an "Archived — 2026-12-22" section in place of their research entries (it
+  also notes AAPL and MSFT promoted to `actively_wheeling`). `config/examples/universe.yaml` gets a header comment only
+  (R-23: the example is a test fixture; the private `config/universe.yaml` is the live universe); its membership is
+  unchanged. The `_NAME_PROSE` edit in `strategist.py` is not here: it changes the reviewer's prompt hash, so it moves
+  into the Mastermind release (W-15).

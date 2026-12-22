@@ -213,14 +213,6 @@ section below.
 - **Assignment:** Acceptable — AI/defence analytics with real government/commercial revenue  
 - **Notes:** AI narrative keeps IV persistently elevated. IV rank 46.73 is in the "active selling" zone. Frequently appears in options activity reports alongside NVDA/META.
 
-### SOFI — SoFi Technologies
-- **Price (June 2026):** ~$18–19 (up 32% YTD in 2026)  
-- **IV rank (verified June 2026):** **26.64** (Unusual Whales) — currently BELOW the `min_iv_rank: 30` filter  
-- **ATM IV:** ~57.9%; HV20: ~46.8%; implied weekly move ±1.5%  
-- **CC:** ✅ | **CSP:** ✅ (~$1,800–1,900 collateral — most accessible in the universe)  
-- **Assignment:** Acceptable — fintech turnaround story, growing revenue, improving fundamentals  
-- **Notes:** IV rank currently below 30 — the risk engine will correctly filter CSP candidates until IVR recovers. ATM IV of 57.9% is healthy but has been higher. Best accessible-account wheel name.
-
 ### HOOD — Robinhood Markets
 - **Price (June 2026):** ~$90  
 - **IV rank typical range:** 45–80  
@@ -228,15 +220,6 @@ section below.
 - **CC:** ✅ | **CSP:** ✅ (~$9,000 collateral)  
 - **Assignment:** Acceptable — retail brokerage in secular growth phase; crypto/retail activity drives revenue  
 - **Notes:** Elevated IV from crypto correlation and retail trading volume cycles. Appears in active-options lists alongside PLTR and META.
-
-### HIMS — Hims & Hers Health
-- **Price (June 2026):** ~$35  
-- **IV rank typical range:** 55–90  
-- **Implied earnings move:** ±15.99% (verified)  
-- **Monthly premium at 0.30Δ:** ~4–8%  
-- **CC:** ✅ | **CSP:** ✅ (~$3,500 collateral)  
-- **Assignment:** Acceptable with awareness — GLP-1/telehealth growth story; regulatory risk from FDA on compounded drugs  
-- **Notes:** High IV driven by binary regulatory events around GLP-1 drug approvals. Earnings moves are large. Good premiums but require watching FDA calendar.
 
 ### BABA — Alibaba Group (ADR)
 - **Price (June 2026):** ~$133 (+6% on June 2 on AI/UEFA news)  
@@ -277,13 +260,6 @@ _Renamed from "Tier 3" 2026-08-27 — same names, same research, organizational 
 - **CSP:** ❌ — **NEVER**. Same leverage decay risk as SOXL, PLUS binary FDA event risk that can gap -40% in a session.  
 - **Notes:** Even more dangerous than SOXL due to single-drug binary events. Use exclusively as CC income when you already hold shares.
 
-### TSLL — Direxion 2× Tesla Bull ETF
-- **Price (June 2026):** ~$15  
-- **IV typical range:** 90–130%  
-- **CC:** ✅ — low share price means low cost to own 100 shares; high premium  
-- **CSP:** ❌ — leverage decay and TSLA correlation mean assignment is a trap  
-- **Notes:** Low price (~$1,500 to own 100 shares) makes CC entry accessible. Sell short-dated OTM calls only.
-
 ### DPST — Direxion 3× Regional Banks Bull ETF — REMOVED 2026-11-14
 - **Removed 2026-11-14** (risk-envelope ruling E8): out of `indexes`, `would_own`,
   `actively_wheeling` and `leveraged_etfs`. Its `leverage` entry stays in `risk_limits.yaml` and
@@ -295,24 +271,6 @@ _Renamed from "Tier 3" 2026-08-27 — same names, same research, organizational 
   assignment means holding a daily-reset product (SVB-style risk amplified 3×); size small and
   prefer short DTE, alongside TQQQ/UPRO/SOXL. No longer blanket CSP-excluded.  
 - **Notes:** Options liquidity thinner than SOXL/TSLL. Verify OI > 100 before trading.
-
-### MARA — MARA Holdings (Bitcoin miner)
-- **Price (June 2026):** ~$15  
-- **IV typical range:** 90–130%  
-- **Monthly premium at 0.30Δ:** ~6–12%  
-- **CC:** ✅ — bitcoin proxy with exceptional premiums  
-- **CSP:** ⚠️ — in `would_own` (and `actively_wheeling` as of 2026-08-27) but treat as high-risk; BTC can halve in days, taking MARA with it  
-- **Assignment caution:** If assigned, you own a Bitcoin miner that can lose 70%+ in a bear cycle  
-- **Notes:** Premium income is real but so is the risk. The risk engine's `max_pct_per_ticker: 5%` cap limits exposure naturally. Best run as CC-only unless explicitly bullish on BTC.
-
-### RGTI — Rigetti Computing (quantum computing)
-- **Price (June 2026):** ~$8–12  
-- **IV rank (verified):** IV mean ~86%; IV rank 9.52% (currently VERY LOW vs. history — current IV is cheaper than usual)  
-- **Implied earnings move:** ±13.67%  
-- **CC:** ✅ — speculative quantum play; premiums can be very high around catalysts  
-- **CSP:** ⚠️ — in `would_own` (and `actively_wheeling` as of 2026-08-27) with small sizing; very early stage company  
-- **Assignment caution:** Quantum computing is a decade-long bet; assignment means owning a pre-revenue (or very early revenue) company through multi-year development  
-- **Notes:** IV rank at 9.52% means current options are cheap relative to history — not the best time to sell premium. Wait for IV rank > 40 before selling.
 
 ### CRCL — Circle Internet Group (stablecoin/crypto) — ARCHIVED 2026-08-27
 
@@ -368,7 +326,7 @@ were archived 2026-08-28 — see the "Archived — 2026-08-28" section below:**
 
 **Watchlist-only (CC-focused or CC-only):**
 
-- **NBIS, CRWD, TEM, ASTS, IONQ** — high-IV software/AI/space/quantum names for CC (and CSP where in `would_own`). Note overlaps: CRWD/HACK (cybersecurity), IONQ/RGTI (quantum) are correlated theses. NBIS and ASTS moved into `actively_wheeling` 2026-08-27 (see below), CRWD on 2026-10-10; CRM was archived the same day. NET/SNOW/TTD/DDOG were also here but archived 2026-08-28 — user isn't familiar enough with those names to trade them.
+- **CRWD, TEM, IONQ** — high-IV software/AI/quantum names for CC (and CSP where in `would_own`). Note overlap: CRWD/HACK (cybersecurity). CRWD moved into `actively_wheeling` on 2026-10-10; (NBIS and ASTS were also in this group, archived 2026-12-22 — see "Archived — 2026-12-22" below;) CRM was archived the same day. NET/SNOW/TTD/DDOG were also here but archived 2026-08-28 — user isn't familiar enough with those names to trade them.
 
 **Removed 2026-06-12:**
 
@@ -454,7 +412,7 @@ them (see Data quality warning).
   (gas + nuclear) trading as an AI-datacenter power-demand name rather than a sleepy utility;
   IV typically ~45–65%. CC ✅ | CSP ✅. Reintroduces the `utilities` sector, archived 2026-08-28
   with XLU.
-- **BE — Bloom Energy** (`watchlist:`, sector `energy`; risky). Solid-oxide fuel cells sold as
+- **BE — Bloom Energy** (archived 2026-12-22, see "Archived — 2026-12-22" below; was `watchlist:`, sector `energy`; risky). Solid-oxide fuel cells sold as
   on-site datacenter power; violent momentum swings, IV typically ~70–110%. CC ✅ | CSP ✅*
   (*speculative — cap sizing). Gets a `strike_bands: 0.45` override, like ASTS/RGTI, so the
   ~0.25Δ strike is in scope before its IV history is backfilled. Reintroduces the `energy`
@@ -477,6 +435,36 @@ Dip-watch trim, same reference-only treatment as above — moved to
 To bring one back: reverse the process in `config/universe_archive.yaml`'s header comment, and
 update this file plus `src/claude/prompts/strategist.py`'s `_NAME_PROSE` entry (risk prose only; membership is rendered from the universe file) per CLAUDE.md's
 doc-update table.
+
+---
+
+## Archived — 2026-12-22
+
+The speculative-name purge (operator, 2026-12-22; `docs/superpowers/specs/2026-12-22-week-review-after-audit-design.md`
+§9.1). Nine names left the universe and now sit in `config/universe_archive.yaml`, each with its reason; their
+sections and addition-batch entries above were replaced by the one-line entries below. The shared reason is the operator's: last-year realised
+vol 90%+ and falls of 40-83%, and the wheel keeps to solid stocks. Each may still be considered for the value book on
+its own merits. No removed name had an open position. Sector tags stay in `universe.yaml`, marked "dropped
+2026-12-22", so a lot still held keeps its sector; the names' strike-band overrides were removed. Prices and IV ranks
+that were stated for them (June 2026) are no longer kept here. To bring one back, follow the reverse process in
+`config/universe_archive.yaml`'s header comment.
+
+- **HIMS — Hims & Hers** (telehealth): removed with the speculative-name purge; last-year realised vol 90%+ and falls of 40-83%.
+- **ASTS — AST SpaceMobile** (satellite communications): removed with the speculative-name purge; same reason.
+- **SOFI — SoFi** (fintech): removed with the speculative-name purge; same reason.
+- **RGTI — Rigetti** (quantum computing): removed with the speculative-name purge; same reason.
+- **NBIS — Nebius** (AI cloud): removed with the speculative-name purge; same reason.
+- **BE — Bloom Energy** (fuel cells): removed with the speculative-name purge; same reason. (The VST + BE shared-thesis note in "Additions — 2026-10-10" no longer applies.)
+- **RKLB — Rocket Lab** (space launch): removed with the speculative-name purge; same reason. It had no research entry of its own above.
+- **MARA — MARA Holdings** (bitcoin miner): removed with the speculative-name purge; same reason.
+- **TSLL — 2x TSLA leveraged ETF** (CC-only): removed with the speculative-name purge; same reason.
+
+**Promoted the same day:** AAPL and MSFT move from dip-watch into `actively_wheeling` (the operator's universe, spec §9.1;
+the committed example `config/examples/universe.yaml` is a test fixture and still shows them as dip-watch).
+
+**LABU's role changed (2026-12-22/23, W-12):** LABU stays CC-only in the universe (never CSP) and now also has a part in
+the Leveraged Entry Signal, governed by XBI, with the pullback and trend legs only (no washout leg): see
+`ARCHITECTURE.md` and `SETUP.md` §20. This changes no CC/CSP rule above.
 
 ---
 

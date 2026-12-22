@@ -1,3 +1,6 @@
+# NOTE (2026-12-22): this committed example is a TEST FIXTURE. Its lists are read by the tests and are not the live
+# universe; the operator's private, git-ignored config/universe.yaml is. Do not copy membership from here.
+#
 # The scan universe, the CSP "would-own" allowlist, and the "actively wheeling" core.
 #
 # Three concepts, not one:
