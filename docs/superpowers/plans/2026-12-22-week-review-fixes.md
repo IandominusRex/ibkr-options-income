@@ -268,8 +268,8 @@ log and in the refinement log (Task 24).
 
 | Section / task | Status | Commits | Gate | Date | Rulings |
 |---|---|---|---|---|---|
-| Rulings R-1..R-26 | proposed | - | - | 2026-12-22 | awaiting operator |
-| A0 baseline | not started | - | - | - | - |
+| Rulings R-1..R-26 | accepted (defaults) | - | - | 2026-12-22 | operator go-ahead 2026-12-22; defaults as written |
+| A0 baseline | done | 3ab7ae29 | 8243 passed, 1 skipped (650 s); G5: `111cb790b122 501728c4184c 9d76e1d011b1 b184f937c2f4` | 2026-12-22 | worktree `.claude/worktrees/week-review-a`, branch `fix/week-review-a`; spec and plan added as the first commit |
 | 1 restart validates first | not started | - | - | - | - |
 | 2 stop needs no config | not started | - | - | - | - |
 | 3 CSP and trial spread caps (R1a, R1b) | not started | - | - | - | - |
