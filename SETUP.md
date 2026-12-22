@@ -3068,6 +3068,12 @@ runs with **`./ibkr logs mastermind`** (`logs/mastermind.log`). Never run `scrip
   says what the plan can reach: the review of a new put may read it, and in paper that review can lower an automatic put's
   contracts, never raise them. The plan's own cap is only logged while its rung is R0.
   With the Mastermind off it says so and not "no plan".
+* **One health line in the EOD message.** While `mastermind.enabled` is true the end-of-day Telegram message carries one line for the
+  session it reports on (the brief written the evening before, that morning's 08:45 check and the day's amendments), for example
+  `Mastermind: brief ok (late) · check ok · 1 amendment ($0.42) · 9 items · 0 removed`. A brief that landed at or after 07:00 ET on its
+  plan day says `(late)`; a lost one names its cause (`brief missing (usage_limit)`); `record unreadable` means the Mastermind's
+  database could not be read. "removed" counts the sentences, ids and notes the grounding check took out. With the Mastermind off the
+  line is left out.
 * **The reports.** `python -m scripts.episode_report --lever plan_cap|ease|repair` (§22; the file names the window and each
   bar). The pre-registration is fixed once the brief is turned on: a change is a new version file.
 * **The probability guardrail.** `python -m scripts.probability_report [--since D]`: each brief asks a few exogenous questions

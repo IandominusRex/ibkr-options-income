@@ -20,7 +20,7 @@ import re
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -144,6 +144,28 @@ class RunView:
     started_at: datetime | None = None  # aware UTC; only ``latest_run`` fills the times
     finished_at: datetime | None = None
 
+
+@dataclass(frozen=True, slots=True)
+class HealthView:
+    """How one plan day's Mastermind runs stand, for the EOD message's one health line (week
+    review Task 21). ``brief`` and ``check`` are the kind's run status (``ok``, ``missing``,
+    ``running``) or None for no run; ``brief_cause`` is a missing brief's cause."""
+
+    brief: str | None
+    brief_cause: str | None
+    late: bool  # the brief's ``ok`` run finished at or after 07:00 ET on the plan day (R-16)
+    check: str | None
+    amendments: int  # the CLI amendments of the day that did not fail
+    amend_cost_usd: float | None  # their summed cost; None when none was measured
+    items: int  # the names with an item in the day's plan (``planned_names``)
+    grounding_removed: int  # sentences and ids the grounding check removed (see ``health``)
+
+
+_LATE_AFTER = time(7, 0)  # ET on the plan day: the brief that lands after it is late (R-16)
+# The ``dropped`` counts of a brief or amendment row that are the grounding check's removals: an
+# item dropped for an ungrounded note, a cited id the call did not show, a thesis sentence and
+# operator notes it removed.
+_GROUNDING_KEYS = ("ungrounded", "invalid_ids", "thesis_sentences", "notes")
 
 # The brief's positional fact ids and menu refs, which mean nothing outside the call that wrote them.
 _BRIEF_IDS = re.compile(r"\b(?:BK|MK|EV|NM|TR|BL|RP|PQ)\d+\b")
@@ -719,3 +741,63 @@ def runs(since: date) -> list[RunView]:
     except Exception:
         log.warning(_UNREADABLE, exc_info=True)
         return []
+
+
+def health(day: date) -> HealthView | None:
+    """How plan day *day*'s Mastermind stands (week review Task 21), or None when the store is
+    absent or cannot be read.
+
+    The EOD reports on its own session's plan: the brief written the evening before, that
+    morning's check and the day's amendments. ``brief`` is ``ok`` when any brief run ended ``ok``
+    (then ``late`` is true when the earliest ``ok`` run finished at or after 07:00 ET on *day*,
+    R-16: derived, no stored flag), else the newest brief run's status and cause. Amendments are
+    the CLI ``amend`` rows that did not fail, their cost summed over the rows that measured one.
+    ``grounding_removed`` sums ``dropped`` over the day's brief and amendment rows that did not
+    fail, for the keys ``ungrounded``, ``invalid_ids``, ``thesis_sentences`` and ``notes``.
+    """
+    iso = day.isoformat()
+    try:
+        if not _path().exists():
+            return None
+        runs_ = _rows(
+            "SELECT status, cause, finished_at FROM mm_runs WHERE kind = 'brief' AND day = ? "
+            "ORDER BY started_at DESC, id DESC",
+            (iso,),
+        )
+        brief = brief_cause = None
+        late = False
+        if runs_:
+            oks = [r for r in runs_ if r[0] == "ok"]
+            if oks:
+                brief = "ok"
+                finished = [_utc(r[2]) for r in oks if r[2]]
+                cutoff = datetime.combine(day, _LATE_AFTER, tzinfo=_ET)
+                late = bool(finished) and min(finished) >= cutoff
+            else:
+                brief, brief_cause = str(runs_[0][0]), (str(runs_[0][1]) if runs_[0][1] else None)
+        check = run_status(day, "check")
+        rows = _rows(
+            "SELECT kind, cost_usd, dropped FROM mm_briefs "
+            "WHERE day = ? AND backend = 'cli' AND failed = 0",
+            (iso,),
+        )
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return None
+    costs = [float(cost) for kind, cost, _ in rows if kind == "amend" and cost is not None]
+    removed = 0
+    for _, _, raw in rows:
+        counts = _mapping(raw) or {}
+        removed += sum(
+            int(v) for k in _GROUNDING_KEYS if isinstance(v := counts.get(k), int | float)
+        )
+    return HealthView(
+        brief=brief,
+        brief_cause=brief_cause,
+        late=late,
+        check=check,
+        amendments=sum(1 for kind, _, _ in rows if kind == "amend"),
+        amend_cost_usd=sum(costs) if costs else None,
+        items=len(planned_names(day)),
+        grounding_removed=removed,
+    )

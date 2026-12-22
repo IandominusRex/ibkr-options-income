@@ -727,6 +727,23 @@ def _envelope_section() -> str:
         return ""
 
 
+def _mastermind_health_line(day: date) -> str | None:
+    """The Mastermind's one health line for *day*'s EOD message (week review Task 21), or None
+    when the Mastermind is off or the line cannot be built: the message then goes out as it did
+    before. *day* is the session this EOD reports on, whose plan day it is (the brief written the
+    evening before, that morning's check, the day's amendments). Never raises."""
+    try:
+        if not get_config().mastermind.enabled:
+            return None
+        from src.common import brief_view
+        from src.notify.formatters import format_mastermind_health
+
+        return format_mastermind_health(brief_view.health(day))
+    except Exception:
+        logger.exception("EOD: the Mastermind health line failed — sending the report without it")
+        return None
+
+
 async def _send_eod_telegram(
     summary: EODSummary, narrative: str | None, gate_lines: list[str] | None = None
 ) -> None:
@@ -743,7 +760,12 @@ async def _send_eod_telegram(
     thread_id_val = thread_id(cfg.secrets.telegram_thread_account)
     lines, protection = _scoreboard_blocks(summary.date)
     text = format_eod_summary(
-        summary, narrative, scoreboard=lines, protection=protection, gate_lines=gate_lines
+        summary,
+        narrative,
+        scoreboard=lines,
+        protection=protection,
+        gate_lines=gate_lines,
+        mastermind_line=_mastermind_health_line(summary.date),
     )
     section = _envelope_section()
     if section:

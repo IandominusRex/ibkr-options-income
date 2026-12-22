@@ -897,6 +897,12 @@ one change.
   re-recording costs a read. `python -m scripts.record_episodes --day YYYY-MM-DD [--day ...]` records named days (no IBKR, no
   Telegram). **The backfill of 2026-12-10 and 2026-12-11 is the operator's, after the merge (plan Task 20 Step 6): not run, and
   not run against live data in the build.** Changes no window key.
+- **One Mastermind health line a day (Task 21).** `brief_view.health(day)` returns a `HealthView` (brief and check status, a missing brief's
+  cause, `late`, the amendments and their cost, the plan's items, grounding removals; unreadable or absent store: None).
+  `formatters.format_mastermind_health` writes the line and `format_eod_summary(..., mastermind_line=)` places it with the gate lines;
+  `eod_report._mastermind_health_line` is None while `mastermind.enabled` is false and on any failure, so the message is then unchanged.
+  The EOD reports the plan day of its own session (the brief written the evening before, that morning's check, the day's amendments).
+  `late` is derived (R-16): the earliest `ok` brief run finished at or after 07:00 ET on the plan day. Changes no window key.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

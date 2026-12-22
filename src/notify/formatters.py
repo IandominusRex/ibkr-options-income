@@ -45,6 +45,7 @@ from src.common.schemas import (
 )
 
 if TYPE_CHECKING:
+    from src.common.brief_view import HealthView
     from src.reporting.put_day import PutDay
     from src.reporting.scoreboard import Scoreboard
     from src.storage.envelope_switches import ProtectionStatus
@@ -2233,6 +2234,36 @@ def format_protection_status(items: list[ProtectionStatus]) -> str:
     return "\n".join(rows)
 
 
+def format_mastermind_health(h: HealthView | None) -> str:
+    """The Mastermind's one health line for the EOD message (week review Task 21), plain text
+    (``format_eod_summary`` escapes it). The EOD runs after the close of *today*, so *h* is the
+    plan day of that same session: the brief written the evening before, that morning's check and
+    the day's amendments. For example ``Mastermind: brief ok (late) · check ok · 1 amendment
+    ($0.42) · 9 items · 0 removed``. None (the record could not be read) reads ``record
+    unreadable``; a failed brief names its cause: ``brief missing (usage_limit)``.
+    """
+    if h is None:
+        return "Mastermind: record unreadable"
+    if h.brief is None:
+        brief = "no brief run"
+    elif h.brief == "ok":
+        brief = "brief ok (late)" if h.late else "brief ok"
+    elif h.brief == "running":
+        brief = "brief still running"
+    else:
+        brief = f"brief {h.brief} ({h.brief_cause})" if h.brief_cause else f"brief {h.brief}"
+    check = {None: "check not run", "ok": "check ok", "running": "check still running"}.get(
+        h.check, f"check {h.check}"
+    )
+    if h.amendments:
+        cost = f" (${h.amend_cost_usd:.2f})" if h.amend_cost_usd is not None else ""
+        amend = f"{h.amendments} amendment{'s' if h.amendments != 1 else ''}{cost}"
+    else:
+        amend = "no amendments"
+    items = f"{h.items} item{'s' if h.items != 1 else ''}"
+    return f"Mastermind: {brief} · {check} · {amend} · {items} · {h.grounding_removed} removed"
+
+
 def format_eod_summary(
     summary: EODSummary,
     narrative: str | None,
@@ -2240,6 +2271,7 @@ def format_eod_summary(
     scoreboard: list[str] | None = None,
     protection: str | None = None,
     gate_lines: list[str] | None = None,
+    mastermind_line: str | None = None,
 ) -> str:
     """Build the EOD report Telegram MarkdownV2 message (2026-10-14 rebuild).
 
@@ -2247,7 +2279,9 @@ def format_eod_summary(
     since the previous session's close), what happened today (every open, close, expiry,
     assignment and roll decision), the day's biggest movers, and what is coming before the
     next session (macro prints, shorts in the money or expiring, earnings). The narrative is
-    interpretation only and comes last.
+    interpretation only and comes last. *mastermind_line* (``format_mastermind_health``, week
+    review Task 21) is the one health line of the Mastermind, placed with the gate lines; None
+    leaves the message as it was.
     """
     date_str = _md(summary.date.strftime("%a %d %b %Y"))
     acct = summary.account
@@ -2278,7 +2312,9 @@ def format_eod_summary(
         parts += ["", protection]
     if gate_lines:  # the P7 gate and the activation ledger (Run 2 foundations Tasks 17-18)
         parts += [_md(line) for line in gate_lines]
-    if protection or gate_lines:
+    if mastermind_line:
+        parts.append(_md(mastermind_line))
+    if protection or gate_lines or mastermind_line:
         parts.append("")
     parts += ["```", *metrics, "```"]
     if not have_base:
