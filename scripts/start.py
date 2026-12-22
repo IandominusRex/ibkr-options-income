@@ -613,7 +613,8 @@ def _mastermind_due(
 ) -> str | None:
     """Pure decision: the Mastermind run due at *now_et* (aware, ET). The brief, then the check,
     each once on a trading day at or after its time; else an amendment poll inside the intraday
-    window once the last one is ``trigger_poll_minutes`` old. None while disabled."""
+    window once the last one is ``trigger_poll_minutes`` old, unless the day's amendment budget
+    is spent. None while disabled."""
     from src.common.market_hours import is_trading_day
 
     today = now_et.date()
@@ -628,6 +629,13 @@ def _mastermind_due(
     wait = mcfg.trigger_poll_minutes * 60
     if last_amend_poll is not None and now - last_amend_poll < wait:
         return None
+    try:  # a spent budget cannot amend again: no process is started to find that out (MM-2)
+        from src.common import brief_view
+
+        if brief_view.amend_budget_spent(today):
+            return None
+    except Exception:  # unreadable: poll as before
+        log.debug("Mastermind: amendment budget unreadable; polling", exc_info=True)
     return "amend"
 
 

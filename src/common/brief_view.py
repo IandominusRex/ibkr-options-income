@@ -475,6 +475,23 @@ def has_brief(day: date) -> bool:
         return False
 
 
+def amend_budget_spent(day: date) -> bool:
+    """True when plan day *day*'s amendment budget leaves an intraday amendment no call: the
+    ``amend`` rows that carry trigger ids reach ``mastermind.intraday_amendments_per_day`` or all
+    ``amend`` rows reach ``amendments_per_day`` (the governor's own rule, read here with plain
+    SQL). The launcher stops polling on it. False, never raising, when the store cannot be read."""
+    try:
+        cfg = get_config().mastermind
+        rows = _rows(
+            "SELECT trigger_ids FROM mm_briefs WHERE kind = 'amend' AND day = ?", (day.isoformat(),)
+        )
+        caused = sum(1 for (raw,) in rows if _json(raw))
+        return len(rows) >= cfg.amendments_per_day or caused >= cfg.intraday_amendments_per_day
+    except Exception:
+        log.warning(_UNREADABLE, exc_info=True)
+        return False
+
+
 def thesis(day: date) -> tuple[str, str | None, bool | None] | None:
     """``(thesis, regime read, would ease)`` of the newest CLI brief for plan day *day* that did
     not fail, or None."""

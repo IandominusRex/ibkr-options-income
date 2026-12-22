@@ -503,10 +503,10 @@ def test_the_amendment_budget_is_shared_with_intraday(plan, monkeypatch) -> None
         amend.run_intraday(MIDDAY)
     assert len(fake.calls) == 3
     rows.append(_trigger(3))
-    amend.run_intraday(MIDDAY)
+    amend.run_intraday(MIDDAY)  # the intraday share is spent: no run, no row (MM-2)
     amend.run_amendment(NOW, ["NVDA"], {}, intraday=False)
     assert len(fake.calls) == 3
-    assert _runs()[3:] == [("amend", "missing", "budget")] * 2
+    assert _runs()[3:] == [("amend", "missing", "budget")]
     assert [a.trigger_ids for a in _amendments()] == [[], [1], [2]]
 
 
@@ -517,7 +517,7 @@ def test_only_two_amendments_a_day_come_from_triggers(plan, monkeypatch) -> None
         rows.append(_trigger(trigger_id))
         amend.run_intraday(MIDDAY)
     assert len(fake.calls) == 2
-    assert _runs()[-1] == ("amend", "missing", "budget")
+    assert _runs() == [("amend", "ok", None)] * 2  # the third poll opened no run (MM-2)
     amend.run_amendment(NOW, ["NVDA"], {}, intraday=False)  # the third of the day is still free
     assert len(fake.calls) == 3
 
@@ -664,3 +664,47 @@ def test_an_idle_poll_loads_no_prompt_stack() -> None:
         or m.startswith(("src.claude", "src.reporting", "src.mastermind.context"))
     ]
     assert heavy == []
+
+
+# --------------------------------------------------------------------------- #
+# A spent budget stops the polling (week review MM-2)
+# --------------------------------------------------------------------------- #
+
+
+def _intraday_amend_row(created: datetime, ids: list[int]) -> None:
+    _add(
+        store.MmBriefRow(
+            run_id=9, kind="amend", day=DAY, created_at=created, trigger_ids=ids, names=["NVDA"]
+        )
+    )
+
+
+def test_a_spent_budget_opens_no_run(plan, monkeypatch) -> None:
+    fake = _fake(monkeypatch, ok(_amend_reply("NVDA")))
+    _intraday_amend_row(EVENING, [1])
+    _intraday_amend_row(EVENING, [2])
+    _triggers(monkeypatch, [_trigger(3)])
+    assert amend.run_intraday(MIDDAY) == 0
+    assert fake.calls == [] and _runs() == []
+    assert amend.consumed_trigger_id(DAY) == 2  # the trigger stays unconsumed, nothing written
+
+
+def test_the_budget_reads_spent_from_the_intraday_share_or_the_day(mm) -> None:
+    assert brief_view.amend_budget_spent(DAY) is False
+    _intraday_amend_row(EVENING, [])  # a pre-open amendment: no trigger ids
+    _intraday_amend_row(EVENING, [1])
+    assert brief_view.amend_budget_spent(DAY) is False  # 2 of 3 all, 1 of 2 intraday
+    _intraday_amend_row(EVENING, [])
+    assert brief_view.amend_budget_spent(DAY) is True  # all three
+    assert brief_view.amend_budget_spent(PRIOR) is False
+
+
+def test_two_intraday_amendments_spend_the_intraday_share(mm) -> None:
+    _intraday_amend_row(EVENING, [1])
+    _intraday_amend_row(EVENING, [2])
+    assert brief_view.amend_budget_spent(DAY) is True
+
+
+def test_an_unreadable_store_reads_as_not_spent(mm) -> None:
+    mm.write_bytes(b"this is not a database" * 100)
+    assert brief_view.amend_budget_spent(DAY) is False

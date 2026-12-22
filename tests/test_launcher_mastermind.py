@@ -146,6 +146,31 @@ def test_amend_polls_every_five_minutes_inside_the_window_only() -> None:
     assert _due(_at(MON, 9, 30), {"brief": MON}) == "check"
 
 
+def test_the_launcher_stops_polling_once_the_budget_is_spent(monkeypatch) -> None:
+    from src.common import brief_view
+
+    fired = {"check": MON, "brief": MON}
+    monkeypatch.setattr(brief_view, "amend_budget_spent", lambda day: day == MON)
+    assert _due(_at(MON, 10, 0), fired) is None
+    assert _due(_at(MON, 17, 30), fired) is None  # outside the window anyway
+    spawn = _Spawner()
+    proc, *_ = _tick(None, None, fired, None, _at(MON, 10, 0), 1000.0, spawn)
+    assert proc is None and spawn.started == []
+    # the brief and the check are not budget-gated
+    assert _due(_at(MON, 8, 45), {"brief": MON}) == "check"
+    assert _due(_at(MON, 18, 0), {"check": MON}) == "brief"
+
+
+def test_an_unreadable_store_keeps_polling(monkeypatch) -> None:
+    from src.common import brief_view
+
+    def _boom(day):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(brief_view, "amend_budget_spent", _boom)
+    assert _due(_at(MON, 10, 0), {"check": MON, "brief": MON}) == "amend"
+
+
 def test_the_polls_are_timed_by_the_tick() -> None:
     spawn, state = _Spawner(), {"check": MON, "brief": MON}
     proc, started, state, poll = _tick(None, None, state, None, _at(MON, 9, 30), 1000.0, spawn)

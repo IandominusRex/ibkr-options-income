@@ -117,7 +117,8 @@ def run_amendment(
 
 def run_intraday(now: datetime) -> int:
     """The launcher's poll (R-C7): one amendment for the names today's new triggers affect. With
-    no brief for today, no new trigger, or none affecting a name, it writes nothing and returns 0.
+    no brief for today, a spent intraday budget, no new trigger, or none affecting a name, it
+    writes nothing and returns 0.
 
     An amendment amends a brief (spec §9.1, §9.3): on a day with none the triggers stay
     unconsumed and no model is called, so an amendment alone never becomes the day's plan."""
@@ -125,6 +126,11 @@ def run_intraday(now: datetime) -> int:
     day = at.astimezone(_ET).date()
     if not brief_view.has_brief(day):
         return 0
+    # A spent budget opens no run and writes no row (week review MM-2): the check precedes
+    # ``open_run``, or every poll of the rest of the day would add a "missing, budget" run.
+    with mastermind_session() as s:
+        if not governor.calls_left("amend", day, intraday=True, session=s):
+            return 0
     taken = consumed_trigger_id(day)
     triggers = [t for t in trading_read.triggers_after(taken) if t.day == day]
     if not triggers:

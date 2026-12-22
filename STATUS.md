@@ -867,6 +867,12 @@ one change.
   record stale only when it was taken before that. The live refresh lands at 15:45:04 ET, which the old rule (taken before the close) read as
   stale in every post-close build. A record from the day before still reads stale. **Opens the window:** `context_version()` changes (this module is in
   `CONTEXT_MODULES`).
+- **MM-2, a spent amendment budget stops the polling (Task 16).** `amend.run_intraday` reads `governor.calls_left("amend", day, intraday=True)`
+  before `open_run` and returns 0 at 0, so a spent budget writes no `mm_runs` row (each 5-minute poll used to add a `missing`/`budget` run).
+  `brief_view.amend_budget_spent(day)` (plain SQL, `mode=ro`, unreadable reads false) is true when the day's intraday amendments reach
+  `mastermind.intraday_amendments_per_day` or all amendments reach `amendments_per_day`; `scripts/start.py::_mastermind_due` returns None
+  for `amend` while it is true (any failure polls as before). The brief and the check are not gated. A trigger that arrives after the budget
+  is spent stays unconsumed. Changes no window key.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
