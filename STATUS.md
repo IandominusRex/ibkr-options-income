@@ -751,6 +751,11 @@ value shown here, because it can only refuse.
 - **A trial lot must be liquid (R1b, Task 3).** `premium_trial.max_spread_pct` (6.0, `PremiumTrialCfg`, in its `KEYS`): the sizer
   tags no trial lot on a wider or unknown spread and `covers()` refuses one, so the card and the gate agree. A bad value switches
   only the trial off.
+- **An opening put's card sits a margin inside the delta band (R2, Task 4).** `cash_secured_put.delta_edge_margin` (0.015) and
+  `delta_edge_margin_non_ibkr` (0.025; absent = 0.0, the plain band): the generator and `validate_candidates` hold an opening
+  put's delta to `delta_min + m <= |delta| <= delta_max - m` (reason stays `delta_out_of_range`), `m` by the card's
+  `greeks_source` (`strategies/_evaluation.delta_margin`). Covered calls, rolls and sleeve lots keep the plain band, and
+  `validate_live_quote` keeps it too, so the three send rejections that sat within 0.012 of a band edge are not sent.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

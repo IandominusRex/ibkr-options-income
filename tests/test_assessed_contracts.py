@@ -52,7 +52,7 @@ def _quote(
     right: OptionRight = OptionRight.PUT,
     *,
     strike: float = 190.0,
-    delta: float | None = -0.20,
+    delta: float | None = -0.25,
     bid: float | None = 3.0,
     ask: float | None = 3.2,
     expiry: date | None = None,
@@ -106,7 +106,7 @@ def _cand(
     strategy: Strategy = Strategy.CASH_SECURED_PUT,
     score: float = 70.0,
     strike: float = 190.0,
-    delta: float | None = -0.20,
+    delta: float | None = -0.25,
     roc: float = 1.5,
 ) -> TradeCandidate:
     return TradeCandidate(

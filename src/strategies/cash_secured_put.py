@@ -82,8 +82,10 @@ from src.strategies._evaluation import (
     REASON_TECH_CAP,
     REASON_YIELD,
     ScreenResult,
+    delta_margin,
     display_premium,
     liquidity_limits_summary,
+    margin_band,
     rank_rejects,
 )
 from src.strategies._scoring import (
@@ -262,8 +264,11 @@ def screen_csp_candidates(
         delta_abs = abs(quote.delta) if quote.delta is not None else None
         if delta_abs is None:
             reasons.append(REASON_DELTA_MISSING)
-        elif not sleeve and not (delta_min <= delta_abs <= delta_max):
-            reasons.append(REASON_DELTA_RANGE)
+        elif not sleeve:
+            # R2: the card sits a margin inside the band (the send-time check keeps the plain one)
+            lo, hi = margin_band(delta_min, delta_max, delta_margin(quote.greeks_source, csp_cfg))
+            if not (lo <= round(delta_abs, 9) <= hi):
+                reasons.append(REASON_DELTA_RANGE)
 
         dte = quote.dte
         if not sleeve and not (dte_min <= dte <= dte_max):

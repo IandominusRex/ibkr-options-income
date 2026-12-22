@@ -17,6 +17,13 @@ covered_call:
 cash_secured_put:
   delta_min: 0.20
   delta_max: 0.35
+  # How far inside the delta band an opening put's card must sit (week review R2, 2026-12-22): the
+  # three send rejections since 11-18 had card deltas within 0.012 of a band edge, so the card
+  # must be delta_min + margin <= |delta| <= delta_max - margin, in the generator and the Rules
+  # Engine (reason delta_out_of_range). 0.015 for an IBKR delta, 0.025 for a Black-Scholes or Yahoo
+  # one (0.01-0.025 of noise). The send-time check keeps the plain band. Absent = 0.0 (plain band).
+  delta_edge_margin: 0.015
+  delta_edge_margin_non_ibkr: 0.025
   dte_min: 7
   dte_max: 28
   # Hard cap on contracts per single CSP candidate (prevents a single trade from

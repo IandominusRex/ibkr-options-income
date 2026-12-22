@@ -56,7 +56,7 @@ def _candidate(
     roc_pct: float = 2.0,
     annualized_yield_pct: float = 20.0,
     dte: int = 20,
-    delta: float | None = -0.20,
+    delta: float | None = -0.25,
     contracts: int = 1,
     collateral: float = 3_000.0,
     iv_rank: float | None = None,
@@ -132,7 +132,7 @@ def _csp_candidate(
     contracts: int = 1,
     current_iv: float | None = 30.0,
     dte: int = 20,
-    delta: float = -0.20,
+    delta: float = -0.25,
     premium: float = 3.0,
 ) -> TradeCandidate:
     """Build a valid CSP TradeCandidate whose roc/yield clear the configured floors, so only
@@ -348,7 +348,7 @@ class TestValidateCandidates:
             roc_pct=2.0,
             annualized_yield_pct=20.0,
             dte=20,
-            delta=-0.20,
+            delta=-0.25,
             contracts=1,
             collateral=1_000.0,
         )
@@ -569,7 +569,7 @@ class TestValidateCandidates:
         # D1: the CSP budget is `capital.resolve_caps`' deployable cash (excess liquidity
         # minus the reserve), not a flat % of net liquidation. One small CSP well under
         # it must not trip the cap.
-        cand = _candidate(strategy=Strategy.CASH_SECURED_PUT, collateral=4_000.0, delta=-0.20)
+        cand = _candidate(strategy=Strategy.CASH_SECURED_PUT, collateral=4_000.0, delta=-0.25)
         verdicts = validate_candidates([cand], _account(net_liquidation=100_000.0), [])
         assert "csp_allocation_limit" not in verdicts[0].reasons
 
@@ -588,7 +588,7 @@ class TestValidateCandidates:
             strike=570.0,
         )
         cand = _candidate(
-            underlying="ZZTOP", strategy=Strategy.CASH_SECURED_PUT, collateral=4_000.0, delta=-0.20
+            underlying="ZZTOP", strategy=Strategy.CASH_SECURED_PUT, collateral=4_000.0, delta=-0.25
         )
         verdicts = validate_candidates([cand], _account(net_liquidation=100_000.0), [existing_put])
         assert "csp_allocation_limit" in verdicts[0].reasons
@@ -615,7 +615,7 @@ class TestValidateCandidates:
             market_value=-500.0,
         )
         cand = _candidate(
-            underlying="NVDA", strategy=Strategy.CASH_SECURED_PUT, collateral=4_000.0, delta=-0.20
+            underlying="NVDA", strategy=Strategy.CASH_SECURED_PUT, collateral=4_000.0, delta=-0.25
         )
         # Deployable-cash CSP budget = 24,000 (30,000 excess liquidity - a 20% reserve);
         # the existing put's true 60k strike collateral blows straight through it. The same
@@ -693,7 +693,7 @@ class TestValidateCandidates:
         csp = _candidate(
             candidate_id="csp",
             strategy=Strategy.CASH_SECURED_PUT,
-            delta=-0.20,
+            delta=-0.25,
             collateral=4_000.0,  # < 5% of 100k
             underlying="AAPL",
         )
@@ -1197,7 +1197,7 @@ class TestValidateCandidatesDeltaSign:
     """P1-05: delta sign validation prevents wrong-sign data from passing abs() checks."""
 
     def test_put_with_negative_delta_passes(self) -> None:
-        cand = _candidate(delta=-0.20, right=OptionRight.PUT)
+        cand = _candidate(delta=-0.25, right=OptionRight.PUT)
         verdicts = validate_candidates([cand], _account(), [])
         assert "delta_sign_mismatch" not in verdicts[0].reasons
 
@@ -1458,3 +1458,49 @@ def test_a_missing_csp_cap_key_means_no_csp_only_cap(monkeypatch: pytest.MonkeyP
     wide = _candidate().model_copy(update={"quote_bid": 1.00, "quote_ask": 1.09})
     (verdict,) = validate_candidates([wide], _account(), [])
     assert "illiquid_spread_wide" not in verdict.reasons
+
+
+# ---------------------------------------------------------------------------
+# R2 (week review, Section B): a CSP card's delta sits a margin inside the band
+# ---------------------------------------------------------------------------
+
+
+def _delta_verdict(delta: float, greeks_source: str, **kw):
+    cand = _candidate(delta=delta, **kw).model_copy(update={"greeks_source": greeks_source})
+    return validate_candidates([cand], _account(), [])[0]
+
+
+def test_the_engine_applies_the_same_margin() -> None:
+    assert "delta_out_of_range" not in _delta_verdict(-0.215, "ibkr").reasons
+    assert "delta_out_of_range" in _delta_verdict(-0.2149, "ibkr").reasons
+    assert "delta_out_of_range" not in _delta_verdict(-0.335, "ibkr").reasons
+    assert "delta_out_of_range" in _delta_verdict(-0.3351, "ibkr").reasons
+    # a model delta carries the wider margin
+    assert "delta_out_of_range" not in _delta_verdict(-0.225, "black_scholes").reasons
+    assert "delta_out_of_range" in _delta_verdict(-0.2249, "black_scholes").reasons
+    assert "delta_out_of_range" in _delta_verdict(-0.3251, "black_scholes").reasons
+
+
+def test_the_margin_leaves_covered_calls_and_rolls_on_the_plain_band() -> None:
+    cc = _candidate(strategy=Strategy.COVERED_CALL, right=OptionRight.CALL, delta=0.205)
+    roll = _candidate(strategy=Strategy.ROLL, delta=-0.205)
+    for cand in (cc, roll):
+        (verdict,) = validate_candidates([cand], _account(), [])
+        assert "delta_out_of_range" not in verdict.reasons, cand.strategy
+
+
+def test_the_send_time_band_has_no_margin() -> None:
+    # The margin is a card-time buffer: a live delta 0.005 over the plain edge still sends.
+    quote = OptionQuote(
+        underlying="AAPL",
+        right=OptionRight.PUT,
+        strike=150.0,
+        expiry=date.today() + timedelta(days=30),
+        bid=2.95,
+        ask=3.05,
+        delta=-0.205,
+        greeks_source="ibkr",
+    )
+    verdict = validate_live_quote(_candidate(), quote)
+    assert verdict.verdict == Verdict.PASS, verdict.reasons
+    assert "live_delta_out_of_range" not in verdict.reasons

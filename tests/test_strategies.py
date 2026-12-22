@@ -522,9 +522,10 @@ class TestCashSecuredPut:
 
     def test_sorted_by_roc_desc(self):
         # q1 mid=2.20 → roc≈1.29%; q2 mid=4.30 → roc≈2.61%
-        # (same mids, markets narrowed to ~4.5% to sit under the put's 8% spread cap, R1a)
+        # (same mids, markets narrowed to ~4.5% to sit under the put's 8% spread cap, R1a; q2's delta
+        # moved off the band edge, which the R2 margin now refuses)
         q1 = _put_quote(strike=170.0, bid=2.15, ask=2.25, delta=-0.25)
-        q2 = _put_quote(strike=165.0, bid=4.20, ask=4.40, delta=-0.20)
+        q2 = _put_quote(strike=165.0, bid=4.20, ask=4.40, delta=-0.30)
         result = generate_csp_candidates("AAPL", [q1, q2], _account(), _iv(), _tech(), _fund())
         assert len(result) == 2
         assert result[0].roc_pct >= result[1].roc_pct
@@ -579,6 +580,51 @@ class TestCashSecuredPut:
         assert _call_quote().spread_pct and _call_quote().spread_pct > 8.0
         assert len(calls.passed) == 1
         assert not any("illiquid_spread_wide" in r for _, r in calls.rejected)
+
+    @staticmethod
+    def _delta_reasons(delta: float, greeks_source: str) -> list[str] | None:
+        """None when the put passes; else the reasons it was refused with."""
+        quote = _put_quote(delta=delta).model_copy(update={"greeks_source": greeks_source})
+        result = screen_csp_candidates("AAPL", [quote], _account(), _iv(), _tech(), _fund())
+        if result.passed:
+            return None
+        return result.rejected[0][1]
+
+    def test_delta_margin_boundaries_ibkr(self):
+        # R2: band 0.20-0.35, margin 0.015 on IBKR greeks -> 0.215 <= |delta| <= 0.335
+        assert self._delta_reasons(-0.215, "ibkr") is None
+        assert self._delta_reasons(-0.335, "ibkr") is None
+        assert self._delta_reasons(-0.2149, "ibkr") == ["delta_out_of_range"]
+        assert self._delta_reasons(-0.3351, "ibkr") == ["delta_out_of_range"]
+
+    def test_delta_margin_boundaries_black_scholes(self):
+        # 0.025 on a model delta -> 0.225 <= |delta| <= 0.325
+        assert self._delta_reasons(-0.225, "black_scholes") is None
+        assert self._delta_reasons(-0.325, "black_scholes") is None
+        assert self._delta_reasons(-0.2249, "black_scholes") == ["delta_out_of_range"]
+        assert self._delta_reasons(-0.3251, "black_scholes") == ["delta_out_of_range"]
+
+    def test_a_missing_margin_key_reads_zero(self, monkeypatch):
+        cfg = get_config()
+        csp = {
+            k: v
+            for k, v in cfg.risk["cash_secured_put"].items()
+            if not k.startswith("delta_edge_margin")
+        }
+        monkeypatch.setattr(cfg, "risk", {**cfg.risk, "cash_secured_put": csp})
+        assert self._delta_reasons(-0.20, "ibkr") is None
+        assert self._delta_reasons(-0.35, "black_scholes") is None
+        assert self._delta_reasons(-0.1999, "ibkr") == ["delta_out_of_range"]
+
+    def test_delta_margin_function(self):
+        from src.strategies._evaluation import delta_margin
+
+        cfg = {"delta_edge_margin": 0.015, "delta_edge_margin_non_ibkr": 0.025}
+        assert delta_margin("ibkr", cfg) == 0.015
+        assert delta_margin("black_scholes", cfg) == 0.025
+        assert delta_margin("anything-else", cfg) == 0.025
+        assert delta_margin("ibkr", {}) == 0.0
+        assert delta_margin("black_scholes", {"delta_edge_margin": 0.015}) == 0.0
 
     def test_iv_rank_none_scores_neutral_and_tags_card(self):
         # Task 9 (R7): same neutral-scoring rule as the CC generator — a missing IV rank

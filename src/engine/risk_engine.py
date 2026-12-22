@@ -92,6 +92,7 @@ from src.engine.regime_limits import (
 from src.storage import escalation
 from src.storage.premium_trial import trial_book
 from src.storage.slow_breaker import csp_budget_fraction as slow_breaker_fraction
+from src.strategies._evaluation import delta_margin, margin_band
 
 _INCOME_STRATEGIES = (Strategy.COVERED_CALL, Strategy.CASH_SECURED_PUT)
 
@@ -506,16 +507,19 @@ def validate_candidates(
                     reasons.append("delta_sign_mismatch")
                 elif cand.right == OptionRight.CALL and cand.delta < 0:
                     reasons.append("delta_sign_mismatch")
-                elif (
-                    limits
-                    and not is_sleeve
-                    and not (
-                        limits.get("delta_min", 0.0)
-                        <= abs(cand.delta)
-                        <= limits.get("delta_max", 1.0)
+                elif limits and not is_sleeve:
+                    # R2 (week review): an opening put's card sits a margin inside the band,
+                    # as the generator holds it; a call keeps the plain band.
+                    margin = (
+                        delta_margin(cand.greeks_source, limits)
+                        if cand.strategy == Strategy.CASH_SECURED_PUT
+                        else 0.0
                     )
-                ):
-                    reasons.append("delta_out_of_range")
+                    lo, hi = margin_band(
+                        limits.get("delta_min", 0.0), limits.get("delta_max", 1.0), margin
+                    )
+                    if not (lo <= round(abs(cand.delta), 9) <= hi):
+                        reasons.append("delta_out_of_range")
         if is_sleeve:
             window = sleeve_window_reason(
                 sizing,

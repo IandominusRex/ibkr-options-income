@@ -15,7 +15,9 @@ humanizes generator-stage and gate-stage rejections through one table.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from src.common.config import get_config
 from src.common.schemas import TradeCandidate
@@ -124,6 +126,24 @@ def rank_rejects(
         return (len(set(reasons)), delta_gap, -cand.roc_pct)
 
     return sorted(rejects, key=key)
+
+
+def delta_margin(greeks_source: str, csp_cfg: Mapping[str, Any]) -> float:
+    """How far inside the delta band an opening put's card must sit (week review R2).
+
+    ``cash_secured_put.delta_edge_margin`` (0.015) when the card's delta came from IBKR, else
+    ``delta_edge_margin_non_ibkr`` (0.025: a Black-Scholes or Yahoo delta carries 0.01-0.025 of
+    noise). A missing key reads 0.0, the old plain band. The generator and the Rules Engine both
+    call this; the send-time check (``validate_live_quote``) keeps the plain band, so a delta that
+    drifts a little between the card and the send still has room.
+    """
+    key = "delta_edge_margin" if greeks_source == "ibkr" else "delta_edge_margin_non_ibkr"
+    return float(csp_cfg.get(key, 0.0) or 0.0)
+
+
+def margin_band(delta_min: float, delta_max: float, margin: float) -> tuple[float, float]:
+    """The delta band narrowed by *margin* on each side (rounded so 0.20 + 0.015 is 0.215)."""
+    return round(delta_min + margin, 9), round(delta_max - margin, 9)
 
 
 def liquidity_limits_summary(*, enforce_volume: bool, spread_cap: float | None = None) -> str:
