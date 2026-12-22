@@ -259,6 +259,25 @@ def _compute(
     return zone
 
 
+def lane_min_credit(
+    *, spot: float, strike: float, dte: int, rv_star_pct: float, ratio: float
+) -> float | None:
+    """The robust-RV lane's least credit per share (week review W-16): *ratio* times the
+    Black-Scholes put value at volatility RV* (*rv_star_pct*, percent).
+
+    Priced exactly as ``min_credit_for`` prices fair value (``bs_price``, its 5% rate) so the two
+    floors differ only in the volatility and the multiple. It carries no ROC or annualized-yield
+    floor and no ``min_credit_edge_pct`` term: the lane is the case where the ordinary floor is
+    set aside, and the Rules Engine still applies every other gate. None on a non-positive input.
+    """
+    if spot <= 0 or strike <= 0 or dte <= 0 or rv_star_pct <= 0 or ratio <= 0:
+        return None
+    fair = bs_price(spot, strike, dte, rv_star_pct / 100.0, OptionRight.PUT.value)
+    if fair is None or fair <= 0:
+        return None
+    return ratio * fair
+
+
 def min_credit_for(
     spot: float,
     strike: float,

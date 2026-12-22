@@ -18,7 +18,7 @@ from datetime import date, timedelta
 import pytest
 
 from src.analytics.black_scholes import bs_price
-from src.analytics.fair_value import compute_ideal_zone, zone_fit_score
+from src.analytics.fair_value import compute_ideal_zone, lane_min_credit, zone_fit_score
 from src.common.schemas import (
     FundamentalStats,
     IdealZone,
@@ -455,3 +455,42 @@ def test_technical_score_blends_zone_fit_when_weighted(monkeypatch: pytest.Monke
     regime_only = _scoring.technical_score(quote, tech)
     blended = _scoring.technical_score(quote, tech, _zone())
     assert blended < regime_only
+
+
+# --------------------------------------------------------------------------- #
+# The robust-RV lane's floor (week review W-16): a ratio of Black-Scholes at RV*
+# --------------------------------------------------------------------------- #
+
+
+def test_lane_min_credit_is_0_85_of_bs_at_rv_star() -> None:
+    fair = bs_price(200.0, 180.0, 30, 0.28, "P")
+    assert fair is not None and fair > 0
+    got = lane_min_credit(spot=200.0, strike=180.0, dte=30, rv_star_pct=28.0, ratio=0.85)
+    assert got == pytest.approx(0.85 * fair)
+
+
+def test_lane_min_credit_has_no_edge_or_roc_term() -> None:
+    # The ordinary floor adds min_credit_edge_pct and the ROC / yield gates; the lane's does not.
+    fair = bs_price(200.0, 180.0, 30, 0.28, "P")
+    assert fair is not None
+    assert lane_min_credit(
+        spot=200.0, strike=180.0, dte=30, rv_star_pct=28.0, ratio=1.0
+    ) == pytest.approx(fair)
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"spot": 0.0},
+        {"strike": 0.0},
+        {"dte": 0},
+        {"rv_star_pct": 0.0},
+        {"rv_star_pct": -5.0},
+        {"ratio": 0.0},
+        {"ratio": -0.5},
+    ],
+)
+def test_lane_min_credit_rejects_bad_inputs(kw: dict) -> None:
+    args = {"spot": 200.0, "strike": 180.0, "dte": 30, "rv_star_pct": 28.0, "ratio": 0.85}
+    args.update(kw)
+    assert lane_min_credit(**args) is None

@@ -800,6 +800,17 @@ value shown here, because it can only refuse.
   In `config/risk_limits.yaml` under `premium_trial:` add `rank_spread_penalty: 1.0`; **an absent key reads 1.0** (so the reorder applies after the
   restart whether or not you copy it, once the trial is enabled).
 
+## Built (2026-12-22 — week review fixes, Section C: the robust-RV lane)
+
+The lane is a new, narrow exemption under the core invariant (spec §9.4, W-16): deterministic, no LLM, paper only, behind the P7
+gate, every cap in fixed terms, ships `record`. **Tasks 10 and 11 build the pure pieces only; nothing is wired yet** (Task 12 wires them
+into the generator and the gate), so no order changes and the premium trial is untouched.
+
+- **RV* and the lane's floor (Task 10).** `analytics/realized_vol.py::robust_rv(symbol, windows=(20, 60, 120))` is the median of
+  `compute_realized_vol` over each window, None when any window is None (fewer than 121 bars). `analytics/fair_value.py::lane_min_credit`
+  is `ratio` x the Black-Scholes put value at RV* (`bs_price`, the rate `min_credit_for` uses), None on a non-positive input, with no ROC
+  floor and no `min_credit_edge_pct` term. Neither has a caller yet.
+
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
 Audit finding A12-F01 (`docs/superpowers/specs/2026-12-15-full-system-audit-design.md`, W-1, severity S1): `next dev` and `next start` listened on every

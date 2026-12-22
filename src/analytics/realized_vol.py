@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 import math
+import statistics
+from collections.abc import Sequence
 
 from src.analytics.price_data import get_ohlcv
 
@@ -41,3 +43,22 @@ def compute_realized_vol(symbol: str, window: int = 20) -> float | None:
     except Exception as exc:
         log.warning("realized_vol: failed for %s (window=%d): %s", symbol, window, exc)
         return None
+
+
+def robust_rv(symbol: str, windows: Sequence[int] = (20, 60, 120)) -> float | None:
+    """RV*: the median of the annualized realized vol over each of *windows* (percent).
+
+    The robust-RV lane (week review W-16) prices its floor on this instead of HV30: a median of
+    a short, a medium and a long window moves little when one of them is calm or one spikes.
+    Returns None when any window has no value, which is fewer than ``max(windows) + 1`` settled
+    bars (121 for the default): a name without that much history is not a lane name.
+    """
+    values: list[float] = []
+    for window in windows:
+        rv = compute_realized_vol(symbol, window)
+        if rv is None:
+            return None
+        values.append(rv)
+    if not values:
+        return None
+    return float(statistics.median(values))

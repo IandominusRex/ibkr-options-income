@@ -785,6 +785,49 @@ class TestComputeRealizedVol:
         assert rv30 is not None
 
 
+class TestRobustRv:
+    """RV* (week review W-16): the median of HV20, HV60 and HV120."""
+
+    def test_robust_rv_is_the_median_of_the_three_windows(self):
+        from src.analytics.realized_vol import robust_rv
+
+        by_window = {20: 30.0, 60: 40.0, 120: 25.0}
+        with patch(
+            "src.analytics.realized_vol.compute_realized_vol",
+            side_effect=lambda symbol, window=20: by_window[window],
+        ):
+            assert robust_rv("AAPL") == 30.0
+
+    def test_robust_rv_needs_121_bars(self):
+        from src.analytics.realized_vol import robust_rv
+
+        df = pd.DataFrame({"Close": [100.0 + (i % 5) for i in range(120)]})
+        with patch("src.analytics.realized_vol.get_ohlcv", return_value=df):
+            assert robust_rv("AAPL") is None
+        df = pd.DataFrame({"Close": [100.0 + (i % 5) for i in range(121)]})
+        with patch("src.analytics.realized_vol.get_ohlcv", return_value=df):
+            assert robust_rv("AAPL") is not None
+
+    def test_robust_rv_is_none_when_any_window_is_none(self):
+        from src.analytics.realized_vol import robust_rv
+
+        by_window = {20: 30.0, 60: None, 120: 25.0}
+        with patch(
+            "src.analytics.realized_vol.compute_realized_vol",
+            side_effect=lambda symbol, window=20: by_window[window],
+        ):
+            assert robust_rv("AAPL") is None
+
+    def test_robust_rv_takes_its_windows_from_the_caller(self):
+        from src.analytics.realized_vol import robust_rv
+
+        with patch(
+            "src.analytics.realized_vol.compute_realized_vol",
+            side_effect=lambda symbol, window=20: float(window),
+        ):
+            assert robust_rv("AAPL", windows=(10, 30, 50)) == 30.0
+
+
 # --------------------------------------------------------------------------- #
 # C1: iv_rv_ratio populated on IVStats
 # --------------------------------------------------------------------------- #
