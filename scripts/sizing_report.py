@@ -35,6 +35,8 @@ def _label(key: str) -> str:
     if key == "claude_overrides":
         return "Claude's overrides"
     kind, _, split = key.partition(":")
+    if kind == "open_iv_flag":  # a record-only flag: it sent the full size, nothing was withheld
+        return "open_iv_flag · flag only"
     return f"{kind} · {_SPLITS.get(split, split)}"
 
 

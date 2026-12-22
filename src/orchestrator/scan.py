@@ -94,7 +94,12 @@ from src.orchestrator.scan_progress import (
     _Tracker,
     send_scan_results,
 )
-from src.regime.actions import record_cc_timing, record_envelope_verdicts, record_scan_actions
+from src.regime.actions import (
+    record_cc_timing,
+    record_envelope_verdicts,
+    record_open_iv_flags,
+    record_scan_actions,
+)
 from src.regime.context import build_sizing_context
 from src.regime.refresh import refresh_regime, refresh_regime_cached
 from src.storage import review_outcomes
@@ -2011,6 +2016,7 @@ async def _run_scan_body(
                 envelope=gate_envelope,
             )
             record_envelope_verdicts(scored, verdicts, where="scan")  # record mode only (P1)
+            record_open_iv_flags(scored, now=datetime.now(UTC))  # record only (R8); never raises
             verdict_map = {v.candidate_id: v for v in verdicts}
             gate_passed = [
                 c
@@ -2522,6 +2528,7 @@ async def _price_and_gate_ticker(ib: IB, ticker: str) -> TickerPricingResult:
                 envelope=gate_envelope,
             )
             record_envelope_verdicts(scored, verdicts, where="ticker_scan")
+            record_open_iv_flags(scored, now=datetime.now(UTC))  # record only (R8); never raises
             verdict_map = {v.candidate_id: v for v in verdicts}
             min_score = get_config().weights.get("min_candidate_score", 0)
             passed = [

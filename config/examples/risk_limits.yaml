@@ -72,6 +72,14 @@ iv:
   # live IV far below the stored one is a real IV crush and is used (a lower IV only makes the
   # IV-rank and IV/RV floors stricter). Absent key = no band.
   live_band_ratio: 1.5
+  # R8 (week review 2026-12-22), RECORD ONLY: an opening put card made before open_iv_flag_until_et (ET)
+  # whose ATM IV is at least open_iv_flag_ratio x its own contract's IBKR IV, or at least
+  # open_iv_flag_vs_close x the prior close's stored IV, writes one sizing_actions row of kind
+  # open_iv_flag per name per day. It changes no verdict, size or price and has no enforce switch.
+  # An absent key reads these values.
+  open_iv_flag_ratio: 1.10
+  open_iv_flag_vs_close: 1.15
+  open_iv_flag_until_et: "10:00"
 
 # --- The risk envelope (risk-envelope plan Tasks 11-13, 2026-11-14; spec §3.4) ---
 # S10 = the book's loss, % of NLV, if SPY falls 10% in one step (every option fully revalued;

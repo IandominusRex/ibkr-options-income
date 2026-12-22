@@ -774,6 +774,12 @@ value shown here, because it can only refuse.
   `live_greeks_required`, premium collapse) cancels the order through the settle path. Every step is logged in `orders.detail`. Closes, rolls,
   the hedge executor and stock orders are untouched. A 7-minute chase can delay the next order in the same send pass (accepted, R-4). A block
   that does not validate falls back to the old `reprice_*` chase for entries, logged.
+- **The open-IV flag, record only (R8, Task 8).** `regime/actions.py::record_open_iv_flags`, called beside `record_envelope_verdicts` in the scan and
+  the ticker deep-dive, writes one `sizing_actions` row of kind `open_iv_flag` per name per ET day for an opening put card made before 10:00 ET
+  whose ATM IV is at least 1.10x its own IBKR contract IV or at least 1.15x the prior close's stored IV (R-5: either ratio). It changes no verdict,
+  size or price and has **no enforce key**; refusing on it needs a later ruling, after a record shows flagged lots underperform. `deterministic ==
+  sent` and the row is keyed per name, so the counterfactual withholds nothing for it (`scripts/sizing_report.py` labels it "flag only"). It is
+  observation for the 12-07 BAC, 11-30 BABA and 12-17 PLTR opening-IV cases.
 - **To apply (operator, private files):** copy these keys from `config/examples/risk_limits.yaml` into your `config/risk_limits.yaml`,
   then `./ibkr restart` after the merge: `cash_secured_put.max_spread_pct: 8.0`, `cash_secured_put.delta_edge_margin: 0.015`,
   `cash_secured_put.delta_edge_margin_non_ibkr: 0.025`, `premium_trial.max_spread_pct: 6.0`, `live_execution.max_live_spread_pct: 10.0`,
@@ -785,6 +791,8 @@ value shown here, because it can only refuse.
   In `config/settings.yaml` under `execution:` add the `entry_chase:` block as in the example (`interval_seconds: 40`, `max_reprices: 4`,
   `step_pct: 0.25`, `timeout_minutes: 7`, `max_concession_pct: 3.0`, `regate_each_reprice: true`); **an absent block reads those shipped values
   anyway** (so the longer chase is live after the restart whether or not you copy it, while `reprice_enabled` is true).
+  In `config/risk_limits.yaml` under `iv:` add `open_iv_flag_ratio: 1.10`, `open_iv_flag_vs_close: 1.15`, `open_iv_flag_until_et: "10:00"`; **an
+  absent key reads those values** (the flag is record-only, so copying changes nothing but the thresholds).
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 

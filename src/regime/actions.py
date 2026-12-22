@@ -19,14 +19,18 @@ order.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import UTC, datetime, time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
+from src.common.config import get_config
 from src.common.market_hours import today_et
 from src.common.schemas import MarketRegime, Strategy, TradeCandidate
 from src.storage.db import session_scope
+from src.storage.iv_history import prior_iv
 from src.storage.models import SizingActionRow
 
 log = logging.getLogger(__name__)
@@ -436,3 +440,98 @@ def record_cc_timing(*, generator_rejects: list[tuple[TradeCandidate, list[str]]
             )
     except Exception:
         log.warning("covered-call timing actions not recorded", exc_info=True)
+
+
+# R8 (week review 2026-12-22): the open-IV flag's shipped terms. The `iv:` keys of risk_limits.yaml
+# are untyped, so an absent or unreadable one reads these values here.
+_OPEN_IV_RATIO = 1.10
+_OPEN_IV_VS_CLOSE = 1.15
+_OPEN_IV_UNTIL = time(10, 0)
+_ET = ZoneInfo("America/New_York")
+
+
+def _iv_cfg_number(raw: Any, default: float) -> float:
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return v if v > 0 else default
+
+
+def _iv_cfg_time(raw: Any, default: time) -> time:
+    try:
+        h, m = str(raw).split(":")
+        return time(int(h), int(m))
+    except (TypeError, ValueError):
+        return default
+
+
+def record_open_iv_flags(scored: Sequence[TradeCandidate], *, now: datetime) -> int:
+    """Record the opening puts whose IV runs ahead of its own contract or of the prior close (R8).
+
+    For each opening cash-secured put in *scored* made before ``iv.open_iv_flag_until_et`` (10:00
+    ET) on *now*'s day, whose ATM IV (``current_iv``, in percent) is at least
+    ``iv.open_iv_flag_ratio`` (1.10) times the IBKR IV of its own contract (``quote_iv``, only
+    when ``greeks_source == "ibkr"``), or at least ``iv.open_iv_flag_vs_close`` (1.15) times the
+    prior close's stored IV (`prior_iv`), write one ``sizing_actions`` row of kind
+    ``open_iv_flag`` keyed ``csp:<SYM>:open_iv_flag:<ET day>``: one row per name per day.
+
+    **Record only.** ``deterministic`` and ``sent`` are both the card's contracts (a flag is not an
+    action: the counterfactual withholds nothing for it), the card is not touched and no verdict
+    reads the row. The key is per name, never the candidate id, so `link_order` cannot join the
+    row to an order. There is no `enforce` key: refusing on this needs a later ruling. Returns the
+    names recorded; never raises.
+    """
+    try:
+        iv_cfg = get_config().risk.get("iv") or {}
+        ratio = _iv_cfg_number(iv_cfg.get("open_iv_flag_ratio"), _OPEN_IV_RATIO)
+        vs_close = _iv_cfg_number(iv_cfg.get("open_iv_flag_vs_close"), _OPEN_IV_VS_CLOSE)
+        until = _iv_cfg_time(iv_cfg.get("open_iv_flag_until_et"), _OPEN_IV_UNTIL)
+        now_et = now.astimezone(_ET) if now.tzinfo is not None else now.replace(tzinfo=_ET)
+        if now_et.time() >= until:
+            return 0
+        day = today_et().isoformat()
+        closes: dict[str, float | None] = {}
+        written: set[str] = set()
+        for cand in scored:
+            if cand.strategy != Strategy.CASH_SECURED_PUT or cand.underlying in written:
+                continue
+            atm = cand.current_iv  # percent
+            if atm is None or atm <= 0:
+                continue
+            atm_frac = atm / 100.0
+            why: str | None = None
+            own = cand.quote_iv
+            if cand.greeks_source == "ibkr" and own is not None and own > 0:
+                r = atm_frac / own
+                if r >= ratio - 1e-9:
+                    why = (
+                        f"ATM IV {atm:.1f}% is {r:.2f}x the contract's own IBKR IV "
+                        f"{own * 100:.1f}% (flag at {ratio:.2f}x)"
+                    )
+            if why is None:
+                if cand.underlying not in closes:
+                    closes[cand.underlying] = prior_iv(cand.underlying, now_et.date())
+                prev = closes[cand.underlying]
+                if prev is not None:
+                    r2 = atm_frac / prev
+                    if r2 >= vs_close - 1e-9:
+                        why = (
+                            f"ATM IV {atm:.1f}% is {r2:.2f}x the prior close's IV "
+                            f"{prev * 100:.1f}% (flag at {vs_close:.2f}x)"
+                        )
+            if why is None:
+                continue
+            record_action(
+                cand=cand,
+                kind="open_iv_flag",
+                deterministic=cand.contracts,
+                sent=cand.contracts,
+                reason=f"{why}; card made before {until:%H:%M} ET, record only",
+                key=f"csp:{cand.underlying}:open_iv_flag:{day}",
+            )
+            written.add(cand.underlying)
+        return len(written)
+    except Exception:
+        log.warning("open-IV flags not recorded", exc_info=True)
+        return 0

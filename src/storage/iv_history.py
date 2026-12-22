@@ -66,6 +66,28 @@ def latest_iv(symbol: str) -> float | None:
         return None
 
 
+def prior_iv(symbol: str, before: date) -> float | None:
+    """The newest unflagged stored IV observation strictly before *before* (a fraction, 0.85 =
+    85%), or None when there is none. Read-only; never raises (the open-IV flag, R8, calls it from
+    the scan)."""
+    try:
+        with session_scope() as sess:
+            value = sess.execute(
+                select(IVHistoryRow.iv)
+                .where(
+                    IVHistoryRow.symbol == symbol,
+                    IVHistoryRow.obs_date < before,
+                    IVHistoryRow.flagged.is_not(True),
+                )
+                .order_by(IVHistoryRow.obs_date.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+        return float(value) if value is not None and value > 0 else None
+    except Exception:
+        log.debug("prior_iv failed for %s", symbol, exc_info=True)
+        return None
+
+
 def _vol_close(sess: Session, vol_symbol: str, day: date) -> float | None:
     """*vol_symbol*'s close on *day*, else its latest close within the last five days."""
     row = sess.execute(

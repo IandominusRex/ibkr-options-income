@@ -373,6 +373,7 @@ other.
 | `income.min_annualized_yield_pct` | 0.0 | Noise floor only, same history as above (old default 12.0). |
 | `liquidity.min_option_volume` | 10 | Minimum daily option volume. Consider increasing to 50 for multi-contract positions. |
 | `iv.min_iv_rank` | 30 | Only sell premium when IV rank is at least this (when known) |
+| `iv.open_iv_flag_ratio` / `open_iv_flag_vs_close` / `open_iv_flag_until_et` | 1.10 / 1.15 / "10:00" | **Record only** (week review R8). An opening put card made before 10:00 ET whose ATM IV is at least 1.10x its own IBKR contract IV, or at least 1.15x the prior close's stored IV, writes one `open_iv_flag` row per name per day to `sizing_actions` (read it in `scripts/sizing_report.py`). It changes no verdict, size or price; there is no switch to make it refuse. An absent key reads these values. |
 | `live_execution.min_live_premium_ratio` | 0.80 | Send-time floor: reject a fill if the live mid drops below this fraction of the approved premium (IV-crush guard). 0 disables. |
 | `live_execution.require_ibkr_greeks_when_live` | true | In LIVE mode, the delta re-gate requires IBKR-sourced greeks (never the paper yfinance fallback). |
 | `live_execution.max_live_spread_pct` | 10.0 | Send-time cap on the fresh quote's bid-ask spread, % of mid, for an opening put or covered call (a roll is exempt): a wider market refuses the order with `live_spread_wide`. Absent = 10.0; 0 turns it off. |
