@@ -29,6 +29,8 @@ read both before making structural changes.
 | **`ib_async_documentation.md`** | Claude and developers | Authoritative IBKR API reference — consult before guessing any ib_async signature |
 | **`docs/runs/run-2/preregistration-mastermind-b1.md`** | Claude and developers | The pre-registration (`b1-v1`) of the B1 records: the lever metric, the valuation rule, the controls, clustering and inference, the bars by class, promotion and demotion (0.95 over at least 20 clusters, the tail rule, breakers), the windows and the blinded claim audit. Fixed once the B1 restart opens the record window: a change is a new version file |
 | **`docs/runs/run-2/preregistration-mastermind-b2.md`** | Claude and developers | The pre-registration (`b2-v1`) of the B2 records (the Mastermind's brief, record-only): the `plan_cap` lever's bars (at least 60 sessions from the first brief; the plan's cap below what the review alone allowed on at least 10 puts over at least 5 days, with no review or a review that kept the full size; four consecutive passing claim-audit weeks, the newest ended no more than 21 days before the report is built; the holdout is figures only), the `ease` and `repair` records (no bar, never promotable), promotion and demotion, the windows. Fixed once the brief is turned on: a change is a new version file |
+| **`docs/runs/run-2/mastermind-refinement.md`** | Claude and developers | The Mastermind's refinement protocol (week review R-18, D5): the Mastermind is kept as record-only context and improved in scheduled steps so each window measures one fixed version. The Monday review (`python -m scripts.mastermind_issues --week <ISO week>`, which prints the issue sources and writes nothing), the release rule (at most one release every 4 weeks, built only from queued issues, an early release only for a defect that makes a shown fact false, never an edit mid-window), what a release may never change (the pre-registrations' bars, the rungs, the envelope), the release log (date, the four G5 hashes, issues closed) and the issue queue. Not a pre-registration: it changes no bar |
+| **`docs/runs/run-2/preregistration-vrp-lane.md`** | Claude and developers | The pre-registration (`vrp-v1`) of the robust-RV lane's records: the metric (realised P&L per lane lot as % of strike), the valuation, the control (the ordinary puts of the same sessions), the week-cluster bootstrap, the bars (at least 40 resolved lots over at least 20 sessions and 3 calendar weeks; mean at least 0; 5th percentile and worst lot no worse than -6% of strike; win rate at least 70%), no automatic promotion, the kill and the human reset, the windows. Fixed once the first lane lot opens: a change is a new version file |
 | **`docs/runs/`** | Claude and developers | One record per account run (a period of the paper or live account under one rule set, between run-boundary dates): a machine-readable summary, the account curve, attribution, lessons with their status, incidents and what the next run changes. Each run is a folder, `docs/runs/run-N/`: `README.md` is the record, `evidence/logs/` and `evidence/data/` are the committed, scrubbed log excerpts and CSV extracts it cites, and the raw logs and full database copies stay local and git-ignored in `data/runs/run-N/` (two tiers; `MANIFEST.md` there lists them). `docs/runs/README.md` indexes the runs and holds the template. Updated at each run boundary. A record is evidence for a human or the plan, never an input to a gate, weight or size |
 
 ### Mandatory doc-update rule
@@ -420,14 +422,32 @@ jobs** — keep them straight:
   CSP above its ladder zone while a bottom is forming, identified at send time by the tag frozen on
   the card, never when the regime limits are off), because it carries its own guards (the delta 0.25
   cap and one lot per name per 3 sessions).
-  **The premium trial is the other exemption** (operator ruling 2026-12-08; `premium_trial:` in
-  `risk_limits.yaml`; **paper only**; `src/engine/premium_trial.py`): a put the sizer built as a trial
-  lot (`TradeCandidate.premium_trial`, `contracts`) whose **only** reasons are `premium_below_fair_value`
-  and/or `iv_rv_below_minimum` may pass, at most `max_new_per_day` new lots an ET day and
-  `max_open_collateral_pct` of net liquidation open, counted from the orders table and the broker's
-  positions, at decision time and again at send time; an unreadable record waives nothing, a leveraged
-  ETF is never one, and in live it is off. It never displaces an ordinary put on a name, and Claude's
-  cut still applies to it. No other lot is exempt and every other gate still applies.
+  **Two more exemptions, paper only: the premium trial and the robust-RV lane.**
+  *The premium trial* (operator ruling 2026-12-08; `premium_trial:` in `risk_limits.yaml`; `src/engine/premium_trial.py`):
+  a put the sizer built as a trial lot (`TradeCandidate.premium_trial`, `contracts`) whose **only** reasons are
+  `premium_below_fair_value` and/or `iv_rv_below_minimum`, and whose quoted spread is at most
+  `premium_trial.max_spread_pct`, may pass, at most `max_new_per_day` new lots an ET day and
+  `max_open_collateral_pct` of net liquidation open. It is off while `income.vrp_lane.mode` is set `on`.
+  *The robust-RV lane* (operator rulings 2026-12-22; `income.vrp_lane:` in `risk_limits.yaml`;
+  `src/engine/vrp_lane.py`, `src/storage/vrp_lane.py`; pre-registered in `docs/runs/run-2/preregistration-vrp-lane.md`):
+  an opening put on a lane name (`names`, delta at most `delta_max`; `names_low_delta`, at most `delta_max_low`: with the
+  shipped delta band this list cannot open a lot today, review I-3, an operator ruling is pending) of at most `contracts`
+  (shipped 1) whose **only** reasons are `premium_below_fair_value`, `iv_rv_below_minimum` and/or
+  `iv_rank_below_minimum` may pass when
+  its premium is at least `min_credit_ratio` of Black-Scholes fair value at RV* (the median of HV20, HV60 and HV120;
+  fewer than 121 bars refuses), IV/RV* is at least `min_iv_rv_ratio`, its IV rank at least `min_iv_rank`, the regime
+  at most `regime_max` and its spread at most `max_spread_pct`; at most `max_new_per_day` new lots an ET day,
+  `max_per_name_open` per name, `max_lot_collateral_pct` a lot and `max_open_collateral_pct` of net liquidation open.
+  It ships `mode: record` (it records what it would have opened in `sizing_actions`, kind `vrp_lane_record`, and opens
+  nothing; in `record` it changes no order, and a lot the premium trial takes is the trial's, never a lane lot), opens
+  nothing while the P7 gate is shut (hard line 12), and a loss of `kill_loss_pct_nlv` of net liquidation (realised,
+  with an assigned put valued at its expiry close, plus marked) or a negative mean after `kill_min_lots` closed lots
+  sets it record-only until `python -m scripts.vrp_lane reset --yes` (hard lines 5 and 6). An unreadable or
+  mistyped kill record or lane block counts as the lane off.
+  Both: deterministic Python with no LLM output in any term, every cap in fixed terms (hard line 3), counted from the
+  orders table and the broker's positions at decision time and again at send time; an unreadable record waives
+  nothing; a leveraged ETF, a roll and a covered call are never one; off in live. Neither displaces an ordinary put on
+  a name, and Claude's cut still applies to both. No other lot is exempt and every other gate still applies.
 - **`zone_fit` only ranks, and still ships at `0.0`.** The separate `fair_value.zone_fit_score`
   hook blends into `technical_score` under the `zone_fit` weight in `scoring_weights.yaml`, which
   is `0.0` for both strategies — strike placement changes no ranking until a human raises it.

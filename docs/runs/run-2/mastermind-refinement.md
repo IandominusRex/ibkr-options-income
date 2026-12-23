@@ -66,7 +66,7 @@ python -c "from src.claude import fact_context as f; from src.mastermind import 
 
 | Release | Date | `context_version` / review / roll / Mastermind hashes | Issues closed |
 |---|---|---|---|
-| 1 (week review Section D) | on merge | `cb8b9c9f87ad` / `92a4d5e555aa` / `9d76e1d011b1` / `4282ee2f001e` | MM-1 (regime record fresh after the last refresh), MM-2 (a spent amendment budget stops the polling), MM-3 (a hang leaves a trace and fails fast), MM-4 (a name item is falsified only by its own level; one index-shock amendment a day), MM-5 (episodes look back five sessions), the usage-limit recovery and the daily health line, W-11's prose (the reviewer's universe prose follows the purge) and the lane's F7 |
+| 1 (week review Section D) | 2026-12-23 | `cb8b9c9f87ad` / `92a4d5e555aa` / `9d76e1d011b1` / `4282ee2f001e` | MM-1 (regime record fresh after the last refresh), MM-2 (a spent amendment budget stops the polling), MM-3 (a hang leaves a trace and fails fast), MM-4 (a name item is falsified only by its own level; one index-shock amendment a day), MM-5 (episodes look back five sessions), the usage-limit recovery and the daily health line, W-11's prose (the reviewer's universe prose follows the purge) and the lane's F7 |
 
 The hashes of release 1 are those after the plan's Task 23; the Mastermind prompt hash changed with MM-4 (`2026-12-b2.5`), the
 context version with MM-1 and the reviewer's hash with Task 23. The baseline before Section D was
