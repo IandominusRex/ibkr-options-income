@@ -31,6 +31,7 @@ from src.common.config import VrpLaneCfg, get_config, get_vrp_lane_cfg
 from src.common.schemas import Strategy, TradeCandidate
 from src.storage import stabilisation
 from src.storage import vrp_lane as store
+from src.strategies._evaluation import delta_margin
 
 log = logging.getLogger(__name__)
 
@@ -39,10 +40,37 @@ LANE_WAIVABLE = frozenset(
     {"premium_below_fair_value", "iv_rv_below_minimum", "iv_rank_below_minimum"}
 )
 REASON_LIMIT = "vrp_lane_limit"
+# Also set aside, for a ``names_low_delta`` lot only, when its delta sits in the lane's own band
+# (review I-3, operator ruling 2026-12-23): the ordinary band starts above the low-delta cap, so
+# this is the one way such a name can ever open a lot. ``qualifies`` checks the band itself.
+REASON_DELTA = "delta_out_of_range"
 
 _REGIME_ORDER = ("normal", "cautious", "stressed", "crisis")
 
 _warned: set[str] = set()  # config problems already logged by this process
+
+
+def waivable(name: str, cfg: VrpLaneCfg) -> frozenset[str]:
+    """The reasons the lane may set aside for a lot on *name*: the premium ones, plus
+    ``delta_out_of_range`` for a ``names_low_delta`` name (``qualifies`` then holds its delta to the
+    lane band). The main list and any other name never get the delta reason."""
+    if name.upper() in cfg.names_low_delta:
+        return LANE_WAIVABLE | {REASON_DELTA}
+    return LANE_WAIVABLE
+
+
+def low_delta_band(cfg: VrpLaneCfg, name: str, greeks_source: str) -> tuple[float, float] | None:
+    """The delta band of a lane lot on a ``names_low_delta`` name, or None for any other name.
+
+    ``delta_min_low`` plus the same R2 edge margin the ordinary put band uses for this delta's
+    source (0.015 IBKR / 0.025 other: ``cash_secured_put.delta_edge_margin*``), up to
+    ``delta_max_low`` (the cap needs no margin: it is a lane cap, not a band edge). A card's delta
+    must sit inside it; the send-time check uses the plain ``[delta_min_low, delta_max_low]``.
+    """
+    if name.upper() not in cfg.names_low_delta:
+        return None
+    csp_cfg = get_config().risk.get("cash_secured_put", {}) or {}
+    return round(cfg.delta_min_low + delta_margin(greeks_source, csp_cfg), 9), cfg.delta_max_low
 
 
 def config_error() -> str | None:
@@ -94,7 +122,7 @@ def qualifies(
 ) -> str | None:
     """None when *cand* is a lane lot; otherwise a short reason it is not.
 
-    Name, delta cap by list, a cash-secured put and not a roll, leverage 1, at most
+    Name, delta cap by list (a ``names_low_delta`` name also a floor, ``low_delta_band``), a cash-secured put and not a roll, leverage 1, at most
     ``cfg.contracts`` contracts (the lane may lower a size, never raise it), a regime at or under
     ``regime_max``, the frozen lane note, a credit at or over the note's floor, IV over RV* at least
     ``min_iv_rv_ratio``, IV rank at least ``min_iv_rank``, a known put spread at most
@@ -102,10 +130,11 @@ def qualifies(
     input fails (R-13).
     """
     name = cand.underlying.upper()
+    delta_floor = 0.0
     if name in cfg.names:
         delta_cap = cfg.delta_max
     elif name in cfg.names_low_delta:
-        delta_cap = cfg.delta_max_low
+        delta_floor, delta_cap = low_delta_band(cfg, name, cand.greeks_source) or (0.0, 0.0)
     else:
         return "name_not_in_lane"
     if cand.strategy != Strategy.CASH_SECURED_PUT or cand.roll_from is not None:
@@ -116,6 +145,8 @@ def qualifies(
         return "contracts"
     if cand.delta is None or abs(cand.delta) > delta_cap + 1e-9:
         return "delta_over_cap"
+    if round(abs(cand.delta), 9) < delta_floor - 1e-9:
+        return "delta_under_lane_floor"
     if regime is None or str(regime) not in _REGIME_ORDER:
         return "regime_unknown"
     if _REGIME_ORDER.index(str(regime)) > _REGIME_ORDER.index(cfg.regime_max):
@@ -153,17 +184,18 @@ def covers(
     day: date,
     mode: Literal["off", "record", "on"] | None = None,
 ) -> bool:
-    """True when *cand* is a lane lot whose *reasons* are all premium reasons and the lane is on.
+    """True when *cand* is a lane lot whose *reasons* are all ones the lane may set aside and the lane
+    is on: the premium reasons, plus ``delta_out_of_range`` for a low-delta name (``waivable``).
 
     *mode* is ``effective_mode(day)`` when the caller has already read it for the whole pass (the
     gate reads it once, not once per candidate); it is the same answer, asked once.
     """
-    if not reasons or not set(reasons) <= LANE_WAIVABLE:
+    if not reasons:
         return False
     if (effective_mode(day) if mode is None else mode) != "on":
         return False
     cfg = settings()
-    if cfg is None:
+    if cfg is None or not set(reasons) <= waivable(cand.underlying, cfg):
         return False
     return qualifies(cand, leverage=leverage, regime=regime, net_liq=net_liq, cfg=cfg) is None
 

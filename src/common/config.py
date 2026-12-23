@@ -3417,6 +3417,11 @@ class VrpLaneCfg(_KeyedCfg):
     ``kill_loss_pct_nlv`` (realised plus marked lane P&L) and ``kill_min_lots`` (a negative mean after
     that many closed lots) trip a human-reset kill that turns the lane to record-only.
 
+    ``names_low_delta`` lots are held to their own delta band, ``delta_min_low`` to ``delta_max_low``
+    (each narrowed by the R2 edge margin at the floor only): the ordinary put band starts above
+    ``delta_max_low``, so without it the list could never open a lot (review I-3, operator ruling
+    2026-12-23). ``delta_min_low`` must be under ``delta_max_low``.
+
     ``mode`` ships ``record`` (the lane evaluates and writes its record; nothing opens): ``on`` is set
     by hand, only in paper, and only while the P7 stabilisation gate is open (hard line 12). ``off`` and
     ``on`` written bare in YAML load as booleans, so they are read as the words.
@@ -3428,6 +3433,7 @@ class VrpLaneCfg(_KeyedCfg):
         "names",
         "names_low_delta",
         "delta_max",
+        "delta_min_low",
         "delta_max_low",
         "rv_windows",
         "min_credit_ratio",
@@ -3449,6 +3455,7 @@ class VrpLaneCfg(_KeyedCfg):
     names: list[str] = Field(default_factory=lambda: list(_VRP_LANE_NAMES))
     names_low_delta: list[str] = Field(default_factory=lambda: list(_VRP_LANE_NAMES_LOW_DELTA))
     delta_max: float = Field(default=0.25, gt=0, lt=1)
+    delta_min_low: float = Field(default=0.15, gt=0, lt=1)
     delta_max_low: float = Field(default=0.20, gt=0, lt=1)
     rv_windows: list[int] = Field(default_factory=lambda: [20, 60, 120])
     min_credit_ratio: float = Field(default=0.85, gt=0, le=1)
@@ -3491,6 +3498,11 @@ class VrpLaneCfg(_KeyedCfg):
         both = sorted(set(self.names) & set(self.names_low_delta))
         if both:
             raise ValueError(f"vrp_lane.names and names_low_delta both list {both}")
+        if self.delta_min_low >= self.delta_max_low:
+            raise ValueError(
+                f"vrp_lane.delta_min_low {self.delta_min_low} must be under delta_max_low "
+                f"{self.delta_max_low}"
+            )
         return self
 
 

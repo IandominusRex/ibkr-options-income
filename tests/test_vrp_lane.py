@@ -79,24 +79,26 @@ def qualifies(cand: TradeCandidate | None = None, **kw) -> str | None:
 # --------------------------------------------------------------------------- #
 
 
-def test_the_low_delta_list_cannot_open_a_lot_with_the_shipped_band():
-    """Review I-3 (2026-12-23): a lane lot must still sit inside the ordinary put delta band
-    (``delta_out_of_range`` is not lane-waivable), narrowed by the R2 edge margin: 0.015 for an IBKR
-    delta, 0.025 otherwise. With ``cash_secured_put.delta_min`` 0.20 the band's floor is above
-    ``delta_max_low`` (0.20), so no delta satisfies both and ``names_low_delta`` opens nothing today.
-    This fails loudly when someone moves the band or the cap: that is the point (an operator ruling
-    is pending: a lane-specific band, a higher cap, or dropping the list)."""
+def test_the_low_delta_list_has_its_own_band_below_the_ordinary_floor():
+    """Review I-3 (operator ruling 2026-12-23): the ordinary put band starts at ``delta_min`` plus
+    the R2 edge margin (0.215 IBKR / 0.225 other), above ``delta_max_low`` (0.20), so the low-delta
+    list could never open a lot. It now has its own floor, ``delta_min_low`` (0.15), plus the same
+    margin: 0.165-0.20 on an IBKR delta, 0.175-0.20 otherwise, a band wholly under the ordinary one."""
     from src.strategies._evaluation import delta_margin, margin_band
 
     csp = get_config().risk["cash_secured_put"]
-    lane = get_vrp_lane_cfg()
-    for source in ("ibkr", "black_scholes", "yahoo"):
-        lo, hi = margin_band(csp["delta_min"], csp["delta_max"], delta_margin(source, csp))
-        assert lo > lane.delta_max_low, (source, lo)  # no |delta| <= the cap is inside the band
-    # the main list is not empty: 0.215-0.25 on an IBKR delta, 0.225-0.25 otherwise
-    lo_ibkr, _ = margin_band(csp["delta_min"], csp["delta_max"], delta_margin("ibkr", csp))
-    lo_other, _ = margin_band(csp["delta_min"], csp["delta_max"], delta_margin("bs", csp))
-    assert (lo_ibkr, lo_other) == (0.215, 0.225) and lane.delta_max >= 0.25
+    lane = VrpLaneCfg()
+    assert lane.delta_min_low == 0.15 and lane.delta_max_low == 0.20
+    for source, want in (("ibkr", 0.165), ("black_scholes", 0.175), ("yahoo", 0.175)):
+        lo, _ = margin_band(csp["delta_min"], csp["delta_max"], delta_margin(source, csp))
+        assert lo > lane.delta_max_low  # the ordinary band and the lane's never overlap
+        assert vrp_lane.low_delta_band(lane, "NVDA", source) == (want, 0.20)
+    # only the low-delta list has one: the main list and any other name have no lane band
+    assert vrp_lane.low_delta_band(lane, "AAPL", "ibkr") is None
+    assert vrp_lane.low_delta_band(lane, "HOOD", "ibkr") is None
+    assert vrp_lane.low_delta_band(lane, "nvda", "ibkr") == (0.165, 0.20)
+    assert vrp_lane.waivable("NVDA", lane) == vrp_lane.LANE_WAIVABLE | {"delta_out_of_range"}
+    assert vrp_lane.waivable("AAPL", lane) == vrp_lane.LANE_WAIVABLE
 
 
 def test_the_lane_ships_in_record(monkeypatch):
@@ -204,6 +206,9 @@ def test_a_block_that_is_not_a_mapping_never_raises_the_on_check(monkeypatch):
         {"rv_windows": [20, 60, 120, 250]},
         {"rv_windows": [20, 0, 120]},
         {"contracts": 3},
+        {"delta_min_low": 0.0},
+        {"delta_min_low": 0.20},  # not under delta_max_low
+        {"delta_min_low": 0.25, "delta_max_low": 0.20},
         {"max_open_collateral_pct": 45},
         {"min_credit_ratio": 1.2},
         {"regime_max": "calm"},
@@ -266,6 +271,30 @@ def test_qualifies_refuses_a_covered_call():
 
 def test_qualifies_refuses_delta_0_21_on_a_low_delta_name():
     assert qualifies(lane_cand(underlying="NVDA", delta=-0.21)) is not None
+
+
+@pytest.mark.parametrize(
+    "delta, source, ok",
+    [
+        (-0.17, "ibkr", True),
+        (-0.165, "ibkr", True),  # exactly the floor plus the IBKR margin
+        (-0.20, "ibkr", True),
+        (-0.164, "ibkr", False),
+        (-0.15, "ibkr", False),  # the bare floor: the margin keeps the card inside it
+        (-0.201, "ibkr", False),
+        (-0.17, "black_scholes", False),  # a non-IBKR delta needs 0.025: floor 0.175
+        (-0.175, "black_scholes", True),
+        (0.17, "ibkr", True),  # the sign is the broker's convention
+    ],
+)
+def test_qualifies_holds_a_low_delta_name_to_its_own_band(delta, source, ok):
+    cand = lane_cand(underlying="NVDA", delta=delta, greeks_source=source)
+    assert (qualifies(cand) is None) is ok
+
+
+def test_qualifies_gives_the_main_list_no_floor():
+    # the main list keeps its 0.25 cap and no lane floor (its ordinary band is the engine's)
+    assert qualifies(lane_cand(delta=-0.17)) is None
 
 
 def test_qualifies_refuses_delta_0_26():
@@ -356,6 +385,29 @@ def test_covers_only_the_three_premium_reasons(monkeypatch):
         "iv_rv_below_minimum",
         "iv_rank_below_minimum",
     }
+
+
+def test_covers_waives_delta_out_of_range_only_for_a_low_delta_lot_inside_the_lane_band(
+    monkeypatch,
+):
+    set_lane(monkeypatch)
+    open_gate(monkeypatch)
+    low = lane_cand(underlying="NVDA", delta=-0.17)
+    assert covers(["delta_out_of_range"], low)
+    assert covers(["delta_out_of_range", "premium_below_fair_value"], low)
+    # nothing else is waived with it
+    assert not covers(["delta_out_of_range", "dte_out_of_range"], low)
+    assert not covers(["delta_out_of_range", "illiquid_spread_wide"], low)
+    # below the lane floor, above the cap and on a non-IBKR delta under 0.175: not waived
+    assert not covers(["delta_out_of_range"], lane_cand(underlying="NVDA", delta=-0.16))
+    assert not covers(["delta_out_of_range"], lane_cand(underlying="NVDA", delta=-0.21))
+    bs = lane_cand(underlying="NVDA", delta=-0.17, greeks_source="black_scholes")
+    assert not covers(["delta_out_of_range"], bs)
+    # the 0.25-cap list and a name on no list never get it
+    assert not covers(["delta_out_of_range"], lane_cand(delta=-0.17))
+    assert not covers(["delta_out_of_range"], lane_cand(underlying="HOOD", delta=-0.17))
+    # a premium waiver on a low-delta name is unchanged
+    assert covers(["premium_below_fair_value"], lane_cand(underlying="NVDA", delta=-0.19))
 
 
 def test_covers_nothing_unless_the_lane_is_on(monkeypatch):
@@ -612,7 +664,7 @@ from tests.test_engine import _account  # noqa: E402
 
 @pytest.fixture
 def lane_universe(monkeypatch):
-    names = ["AAPL", "MSFT", "GOOGL", "AMZN", "KO", "TQQQ"]
+    names = ["AAPL", "MSFT", "GOOGL", "AMZN", "KO", "NVDA", "TQQQ"]
     monkeypatch.setattr(
         get_config(),
         "universe",
@@ -944,6 +996,159 @@ def test_a_mistyped_lane_block_that_says_on_still_turns_the_trial_off(monkeypatc
     assert vrp_lane.effective_mode(_DAY) == "off"
 
 
+# ---- the low-delta band at the gate (review I-3) ---------------------------- #
+
+_LOW_NOTE = VrpLaneNote(rv_star=25.0, min_credit=2.5, iv_rv_star=0.95, delta_max=0.20)
+
+
+def low_lot(cid: str = "N1", delta: float = -0.17, name: str = "NVDA", **update) -> TradeCandidate:
+    """A lane-tagged put on a low-delta name whose credit clears the ordinary floor too, so the
+    only thing the ordinary gate holds against it is its delta."""
+    fields = {"delta": delta, "vrp_lane": _LOW_NOTE}
+    fields.update(update)
+    return lane_lot(cid, name, premium_short=False, **fields)
+
+
+def test_a_low_delta_put_below_the_ordinary_band_is_a_lane_lot_in_on(monkeypatch, lane_universe):
+    lane_on(monkeypatch)
+    for delta in (-0.17, -0.165, -0.20):
+        (v,) = lane_gate([low_lot(delta=delta)])
+        assert (v.verdict, v.reasons) == (Verdict.PASS, []), delta
+    # together with a thin premium, which is waived too
+    (v,) = lane_gate([lane_lot("N2", "NVDA", delta=-0.17, vrp_lane=_LOW_NOTE)])
+    assert (v.verdict, v.reasons) == (Verdict.PASS, [])
+
+
+def test_a_low_delta_put_is_refused_and_recorded_in_record(monkeypatch, lane_universe):
+    from src.regime.actions import record_lane_actions
+    from src.storage.models import SizingActionRow
+
+    lane_on(monkeypatch, mode="record")
+    lot = low_lot()
+    (v,) = lane_gate([lot])
+    assert (v.verdict, v.reasons) == (Verdict.REJECT, ["delta_out_of_range"])
+    n = record_lane_actions(
+        scored=[lot], verdicts={lot.candidate_id: v}, generator_rejects=[], net_liq=_NET_LIQ
+    )
+    assert n == 1
+    with session_scope() as s:
+        (row,) = s.query(SizingActionRow).filter_by(kind="vrp_lane_record").all()
+        assert (row.deterministic_contracts, row.sent_contracts, row.underlying) == (1, 0, "NVDA")
+        assert "delta_out_of_range" in row.reason
+
+
+@pytest.mark.parametrize("delta", [-0.164, -0.16, -0.15, -0.14, -0.201, -0.21])
+def test_a_low_delta_put_outside_the_lane_band_is_refused_in_on(monkeypatch, lane_universe, delta):
+    lane_on(monkeypatch)
+    (v,) = lane_gate([low_lot(delta=delta)])
+    assert v.verdict == Verdict.REJECT and "delta_out_of_range" in v.reasons
+
+
+def test_a_non_ibkr_delta_needs_the_larger_margin(monkeypatch, lane_universe):
+    lane_on(monkeypatch)
+    (v,) = lane_gate([low_lot(greeks_source="black_scholes")])  # 0.17 < 0.15 + 0.025
+    assert v.reasons == ["delta_out_of_range"]
+    (v,) = lane_gate([low_lot(delta=-0.175, greeks_source="black_scholes")])
+    assert v.verdict == Verdict.PASS
+
+
+def test_the_main_list_and_other_names_still_refuse_delta_0_17(monkeypatch, lane_universe):
+    lane_on(monkeypatch)
+    for name in ("AAPL", "KO"):
+        (v,) = lane_gate([low_lot(name=name, vrp_lane=lane_lot().vrp_lane)])
+        assert v.verdict == Verdict.REJECT and v.reasons == ["delta_out_of_range"], name
+    (v,) = lane_gate([low_lot(vrp_lane=None)])  # untagged: no lane lot
+    assert v.reasons == ["delta_out_of_range"]
+
+
+@pytest.mark.parametrize("why", ["shut_gate", "kill", "live", "off"])
+def test_a_low_delta_put_waits_for_the_lane_to_be_on(monkeypatch, lane_universe, why):
+    lane_on(monkeypatch)
+    if why == "shut_gate":
+        open_gate(monkeypatch, False)
+    elif why == "kill":
+        store.trip("vrp_lane_loss")
+    elif why == "live":
+        monkeypatch.setattr(Config, "is_live", property(lambda self: True))
+    else:
+        set_lane(monkeypatch, mode="off")
+    assert lane_gate([low_lot()])[0].reasons == ["delta_out_of_range"]
+
+
+def test_another_reason_keeps_a_low_delta_lot_out(monkeypatch, lane_universe):
+    lane_on(monkeypatch)
+    soon = date.today() + timedelta(days=3)
+    (v,) = lane_gate([low_lot(next_earnings=soon)])
+    assert v.verdict == Verdict.REJECT and v.reasons != ["delta_out_of_range"]
+    (v,) = lane_gate([low_lot(contracts=2)])  # at most the lane's one contract
+    assert v.verdict == Verdict.REJECT
+    (v,) = lane_gate([low_lot(dte=100)])  # a DTE out of range is not waived with the delta
+    assert v.verdict == Verdict.REJECT and "dte_out_of_range" in v.reasons
+
+
+def test_a_low_delta_lot_counts_against_the_lane_room(monkeypatch, lane_universe):
+    lane_on(monkeypatch)
+    seed_order("old", underlying="NVDA", strike=140.0, days_ago=3)
+    (v,) = lane_gate([low_lot()], [short_put("NVDA", 140.0)])
+    assert v.reasons == ["delta_out_of_range", "vrp_lane_limit"]
+
+
+def _live(delta: float, source: str = "ibkr"):
+    from tests.test_scale_in_gate import quote
+
+    return quote().model_copy(update={"delta": delta, "greeks_source": source})
+
+
+def test_send_time_uses_the_plain_lane_band_for_a_low_delta_lot(monkeypatch, lane_universe):
+    from src.engine.risk_engine import validate_live_quote
+
+    lane_on(monkeypatch)
+    send = send_ctx()
+    # the decision-time gate at send time (with the lane's own re-check) and the live-quote gate
+    assert lane_gate([low_lot()], sizing=send)[0].verdict == Verdict.PASS
+    cand = low_lot()
+    for delta in (
+        -0.17,
+        -0.15,
+        -0.20,
+        -0.16,
+    ):  # plain band 0.15-0.20: drift room under the card's 0.165
+        assert validate_live_quote(cand, _live(delta), sizing=send).verdict == Verdict.PASS, delta
+    for delta in (-0.149, -0.201, -0.25):
+        out = validate_live_quote(cand, _live(delta), sizing=send)
+        assert out.reasons == ["live_delta_out_of_range"], delta
+    # an ordinary lot on a low-delta name, or the main list, keeps the ordinary plain band
+    ordinary = low_lot(vrp_lane=None)
+    assert validate_live_quote(ordinary, _live(-0.17), sizing=send).reasons == [
+        "live_delta_out_of_range"
+    ]
+    main = low_lot(name="AAPL", vrp_lane=lane_lot().vrp_lane)
+    assert validate_live_quote(main, _live(-0.17), sizing=send).reasons == [
+        "live_delta_out_of_range"
+    ]
+    assert validate_live_quote(main, _live(-0.25), sizing=send).verdict == Verdict.PASS
+
+
+def test_send_time_band_is_the_ordinary_one_when_the_lane_is_not_on(monkeypatch, lane_universe):
+    from src.engine.risk_engine import validate_live_quote
+
+    lane_on(monkeypatch)
+    cand = low_lot()
+    for how in ("record", "shut", "kill", "off"):
+        lane_on(monkeypatch)
+        if how == "record":
+            set_lane(monkeypatch, mode="record")
+        elif how == "shut":
+            open_gate(monkeypatch, False)
+        elif how == "kill":
+            store.trip("vrp_lane_loss")
+        else:
+            set_lane(monkeypatch, mode="off")
+        out = validate_live_quote(cand, _live(-0.17), sizing=send_ctx())
+        assert out.reasons == ["live_delta_out_of_range"], how
+        store.reset()
+
+
 # ---- the generator ---------------------------------------------------------- #
 
 
@@ -956,6 +1161,7 @@ def _screen(
     iv_rank: float | None = 50.0,
     bid: float = 0.40,
     ask: float = 0.41,
+    delta: float = -0.25,
     sizing=None,
 ):
     quote = OptionQuote(
@@ -965,7 +1171,7 @@ def _screen(
         expiry=_EXPIRY,
         bid=bid,
         ask=ask,
-        delta=-0.25,
+        delta=delta,
         open_interest=500,
         volume=100,
     )
@@ -1136,6 +1342,82 @@ def test_a_low_delta_name_carries_the_lower_cap(monkeypatch, lane_universe, rv_s
     assert cand.vrp_lane is not None and cand.vrp_lane.delta_max == 0.20
 
 
+def _rich(**kw):
+    """A put whose credit and IV/RV are rich: the delta is the only thing the ordinary gate holds."""
+    return _screen("NVDA", iv=60.0, hv=20.0, iv_rv=1.5, **kw)
+
+
+def test_the_generator_tags_a_low_delta_put_in_record_and_keeps_its_reasons(
+    monkeypatch, lane_universe, rv_star
+):
+    open_gate(monkeypatch)
+    set_lane(monkeypatch, mode="record")
+    result = _rich(delta=-0.17)
+    assert result.passed == []
+    ((cand, reasons),) = result.rejected
+    assert reasons == ["delta_out_of_range"]
+    assert cand.vrp_lane is not None and cand.vrp_lane.delta_max == 0.20 and cand.contracts == 1
+    assert rv_star == ["NVDA"]
+    # a thin premium as well: both lane reasons, still tagged, still kept
+    ((cand, reasons),) = _screen("NVDA", delta=-0.17).rejected
+    assert reasons == ["delta_out_of_range", "premium_below_fair_value"]
+    assert cand.vrp_lane is not None
+
+
+def test_the_generator_clears_a_low_delta_lots_reasons_in_on(monkeypatch, lane_universe, rv_star):
+    lane_on(monkeypatch)
+    (cand,) = _rich(delta=-0.17).passed
+    assert cand.vrp_lane is not None and cand.contracts == 1 and not cand.premium_trial
+    (cand,) = _screen("NVDA", delta=-0.17).passed
+    assert cand.vrp_lane is not None
+
+
+@pytest.mark.parametrize("delta", [-0.14, -0.16, -0.205, -0.21])
+def test_the_generator_does_not_tag_a_put_outside_the_lane_band(
+    monkeypatch, lane_universe, rv_star, delta
+):
+    lane_on(monkeypatch)
+    result = _rich(delta=delta)
+    assert result.passed == []
+    ((cand, reasons),) = result.rejected
+    assert reasons == ["delta_out_of_range"] and cand.vrp_lane is None
+
+
+def test_the_generator_leaves_the_main_list_and_other_names_alone(
+    monkeypatch, lane_universe, rv_star
+):
+    lane_on(monkeypatch)
+    for name in ("AAPL", "KO"):
+        ((cand, reasons),) = _screen(name, iv=60.0, hv=20.0, iv_rv=1.5, delta=-0.17).rejected
+        assert reasons == ["delta_out_of_range"] and cand.vrp_lane is None, name
+    assert rv_star == []
+
+
+def test_a_low_delta_put_in_the_ordinary_band_is_not_a_lane_lot(
+    monkeypatch, lane_universe, rv_star
+):
+    lane_on(monkeypatch)
+    (cand,) = _rich(delta=-0.25).passed  # inside the ordinary 0.215-0.335 band: ordinary, untagged
+    assert cand.vrp_lane is None
+    assert rv_star == []
+
+
+def test_a_trial_lot_is_never_a_low_delta_lane_lot(monkeypatch, lane_universe, rv_star):
+    open_gate(monkeypatch)
+    set_lane(monkeypatch, mode="record")
+    _trial_on(monkeypatch, contracts=2)
+    ((cand, reasons),) = _screen(
+        "NVDA", delta=-0.17
+    ).rejected  # trial does not take an off-band put
+    assert cand.premium_trial is False and reasons[0] == "delta_out_of_range"
+
+
+def test_a_leveraged_etf_is_never_a_low_delta_lane_lot(monkeypatch, lane_universe, rv_star):
+    lane_on(monkeypatch, names_low_delta=["TQQQ"])
+    result = _screen("TQQQ", iv=60.0, hv=20.0, iv_rv=1.5, delta=-0.17)
+    assert all(c.vrp_lane is None for c, _ in result.rejected) and result.passed == []
+
+
 # ---- ordinary lots are untouched -------------------------------------------- #
 
 _STAMP = {"created_at"}  # the card's own clock: the only field two identical runs differ in
@@ -1175,6 +1457,46 @@ def test_ordinary_lots_are_byte_identical_with_the_lane_off(monkeypatch, lane_un
     absent = run()
     assert off == absent
     assert len(off[0]) == 2 and len(off[1]) == 1 and all(v["verdict"] == "pass" for v in off[2])
+
+
+def test_low_delta_lots_are_byte_identical_with_the_lane_off_or_mistyped(
+    monkeypatch, lane_universe
+):
+    """Review I-3: a 0.17 put on a low-delta name, and an ordinary 0.25 one, give the same cards
+    and verdicts with the lane off and with a block that does not load, and RV* is never read."""
+
+    def never(*a, **k):
+        raise AssertionError("RV* is read only for a lot the lane could take")
+
+    monkeypatch.setattr("src.strategies.cash_secured_put.robust_rv", never)
+    open_gate(monkeypatch)
+
+    def run() -> tuple[list, list, list]:
+        passed: list[TradeCandidate] = []
+        rejected: list = []
+        for kw in (
+            {"delta": -0.17},  # the lane's band: the ordinary gate refuses it
+            {"delta": -0.17, "iv": 20.0, "hv": 60.0},  # and a thin premium
+            {"delta": -0.25},  # inside the ordinary band
+        ):
+            r = _screen("NVDA", **{"iv": 60.0, "hv": 20.0, "iv_rv": 1.5, **kw})
+            passed += r.passed
+            rejected += [(c.model_dump(exclude=_STAMP), reasons) for c, reasons in r.rejected]
+        verdicts = [v.model_dump() for v in lane_gate(passed)]
+        return [c.model_dump(exclude=_STAMP) for c in passed], rejected, verdicts
+
+    set_lane(monkeypatch, mode="off")
+    off = run()
+    set_lane(monkeypatch, mode="on", delta_min_low="not a number")  # does not load: lane off
+    assert vrp_lane.settings() is None
+    mistyped = run()
+    assert off == mistyped
+    assert len(off[0]) == 1 and len(off[1]) == 2
+    assert [reasons for _, reasons in off[1]] == [
+        ["delta_out_of_range"],
+        ["delta_out_of_range", "premium_below_fair_value"],
+    ]
+    assert all(c["vrp_lane"] is None for c, _ in off[1])
 
 
 # ---- the record-mode recorder ----------------------------------------------- #

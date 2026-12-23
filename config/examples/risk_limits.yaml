@@ -61,12 +61,14 @@ income:
     mode: record                  # off | record | on
     start_date: 2026-12-23        # first ET session the lane may evaluate (null = at once)
     names: [AAPL, MSFT, GOOGL, AMZN, META, V, BAC, QQQ, MAGS]   # held to delta_max
-    # NOTE (review I-3, 2026-12-23): with cash_secured_put.delta_min 0.20 and the R2 edge margin (0.015 IBKR / 0.025 other)
-    # the ordinary put band starts at 0.215, above delta_max_low (0.20), and delta_out_of_range is not lane-waivable: so
-    # this list can open NO lot today. It waits on an operator ruling (a lane-specific band, a higher cap, or dropping the
-    # list); tests/test_vrp_lane.py::test_the_low_delta_list_cannot_open_a_lot_with_the_shipped_band pins the fact.
-    names_low_delta: [NVDA, AVGO, CRWD, VST, PLTR]              # held to delta_max_low
+    # NOTE (review I-3, operator ruling 2026-12-23): the ordinary put band starts at cash_secured_put.delta_min 0.20 plus the
+    # R2 edge margin (0.015 IBKR / 0.025 other) = 0.215, above delta_max_low, so names_low_delta has its OWN band:
+    # delta_min_low + the same margin, up to delta_max_low (0.165-0.20 on an IBKR delta, 0.175-0.20 otherwise). For these names
+    # only, a put inside that band may have delta_out_of_range set aside (in `on`; in `record` it is only shadowed). At send
+    # time the plain lane band [delta_min_low, delta_max_low] applies. The main list (`names`) and every other name are unchanged.
+    names_low_delta: [NVDA, AVGO, CRWD, VST, PLTR]              # held to delta_min_low..delta_max_low
     delta_max: 0.25
+    delta_min_low: 0.15           # floor of names_low_delta's lane band (must be under delta_max_low)
     delta_max_low: 0.20
     rv_windows: [20, 60, 120]     # RV* is their median; fewer than 121 bars of history means no lot
     min_credit_ratio: 0.85        # credit >= this x Black-Scholes put value at RV*

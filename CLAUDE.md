@@ -430,8 +430,10 @@ jobs** — keep them straight:
   `max_open_collateral_pct` of net liquidation open. It is off while `income.vrp_lane.mode` is set `on`.
   *The robust-RV lane* (operator rulings 2026-12-22; `income.vrp_lane:` in `risk_limits.yaml`;
   `src/engine/vrp_lane.py`, `src/storage/vrp_lane.py`; pre-registered in `docs/runs/run-2/preregistration-vrp-lane.md`):
-  an opening put on a lane name (`names`, delta at most `delta_max`; `names_low_delta`, at most `delta_max_low`: with the
-  shipped delta band this list cannot open a lot today, review I-3, an operator ruling is pending) of at most `contracts`
+  an opening put on a lane name (`names`, delta at most `delta_max`; `names_low_delta`, at most `delta_max_low` and at least `delta_min_low`
+  plus the R2 edge margin: for these names only, `delta_out_of_range` is also set aside when the delta sits in that band, because the
+  ordinary band starts above their cap, review I-3, operator ruling 2026-12-23; at send time the plain band
+  `[delta_min_low, delta_max_low]` applies) of at most `contracts`
   (shipped 1) whose **only** reasons are `premium_below_fair_value`, `iv_rv_below_minimum` and/or
   `iv_rank_below_minimum` may pass when
   its premium is at least `min_credit_ratio` of Black-Scholes fair value at RV* (the median of HV20, HV60 and HV120;

@@ -332,7 +332,10 @@ def validate_candidates(
     collateral, the batch's own lane lots counted). Otherwise it keeps its reasons, plus
     ``vrp_lane_limit`` when the lane's room stopped it. An unreadable lane record waives nothing; at
     send time the queued batch does not count against itself, exactly as for the trial. In ``record``
-    (and off, shut gate, kill, live) the lane waives nothing.
+    (and off, shut gate, kill, live) the lane waives nothing. For a ``names_low_delta`` name only,
+    ``delta_out_of_range`` is also set aside when its delta sits in the lane's own band
+    (``vrp_lane.low_delta_band``: ``delta_min_low`` plus the R2 margin up to ``delta_max_low``; review
+    I-3, operator ruling 2026-12-23): ``vrp_lane.covers`` checks it through ``qualifies``.
     """
     if not candidates:
         return []
@@ -1101,6 +1104,28 @@ class _EnvelopeCheck:
         self.room, self.inputs = with_added(self.room, self.inputs, [candidate_line(cand)])
 
 
+def _lane_plain_band(candidate: TradeCandidate) -> tuple[float, float] | None:
+    """The plain send-time delta band of a lane lot on a ``names_low_delta`` name, else None.
+
+    The candidate must carry its frozen lane note, the name must be on the low-delta list and the
+    lane must be ``on`` today; anything unreadable gives None (the ordinary band, which refuses it).
+    """
+    if candidate.vrp_lane is None or candidate.strategy != Strategy.CASH_SECURED_PUT:
+        return None
+    try:
+        cfg = vrp_lane.settings()
+        if (
+            cfg is None
+            or candidate.underlying.upper() not in cfg.names_low_delta
+            or vrp_lane.effective_mode(today_et()) != "on"
+        ):
+            return None
+        return cfg.delta_min_low, cfg.delta_max_low
+    except Exception:
+        log.warning("vrp lane: send-time band unreadable — ordinary band applies", exc_info=True)
+        return None
+
+
 def validate_live_quote(
     candidate: TradeCandidate,
     quote: OptionQuote,
@@ -1180,9 +1205,17 @@ def validate_live_quote(
 
     if quote.delta is not None and is_income:
         limits = _strategy_limits(candidate.strategy)
-        if limits and not (
-            limits.get("delta_min", 0.0) <= abs(quote.delta) <= limits.get("delta_max", 1.0)
-        ):
+        delta_lo = limits.get("delta_min", 0.0) if limits else 0.0
+        delta_hi = limits.get("delta_max", 1.0) if limits else 1.0
+        # A lane lot on a low-delta name was approved against the lane's own band (review I-3), so its
+        # plain send-time band is the lane's too: ``[delta_min_low, delta_max_low]`` with the same
+        # drift room the ordinary plain band keeps (no R2 margin). Only while the lane is ``on``:
+        # in any other state the ordinary band refuses it. The lane's ``qualifies`` re-check in
+        # ``validate_candidates`` binds as well.
+        lane_band = _lane_plain_band(candidate)
+        if lane_band is not None:
+            delta_lo, delta_hi = lane_band
+        if limits and not (delta_lo <= abs(quote.delta) <= delta_hi):
             reasons.append("live_delta_out_of_range")
 
     # F2: reject when the live mid has collapsed below a floor relative to the approved

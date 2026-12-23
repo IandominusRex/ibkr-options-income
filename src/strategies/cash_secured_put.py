@@ -514,6 +514,15 @@ def screen_csp_candidates(
         trial_takes_it = lane_mode == "record" and _trial_covers(
             reasons, ratio_thin, trial_on, sleeve, floor_lot, quote
         )
+        # Review I-3 (operator ruling 2026-12-23): a low-delta name's put whose delta sits in the
+        # lane's own band (below the ordinary one) may have ``delta_out_of_range`` set aside too.
+        lane_reasons = reasons
+        delta_lane = False
+        if lane_cfg is not None and lane_delta_cap is not None and delta_abs is not None:
+            band = vrp_lane.low_delta_band(lane_cfg, symbol, quote.greeks_source)
+            if band is not None and band[0] <= round(delta_abs, 9) <= band[1] + 1e-9:
+                delta_lane = REASON_DELTA_RANGE in reasons
+                lane_reasons = [r for r in reasons if r != REASON_DELTA_RANGE]
         lane_note: VrpLaneNote | None = None
         if (
             lane_cfg is not None
@@ -521,7 +530,8 @@ def screen_csp_candidates(
             and not floor_lot
             and not trial_takes_it
             and (
-                reasons == [REASON_BELOW_FAIR_VALUE] or (not reasons and (ratio_thin or rank_thin))
+                lane_reasons == [REASON_BELOW_FAIR_VALUE]
+                or (not lane_reasons and (ratio_thin or rank_thin or delta_lane))
             )
         ):
             if not lane_rv:

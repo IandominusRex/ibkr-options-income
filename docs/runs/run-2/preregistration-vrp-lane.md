@@ -20,7 +20,8 @@ the new window's first lot. No code enforces that: it is your rule.
 A change to any key of the `income.vrp_lane:` block, to `analytics/realized_vol.py::robust_rv`, to
 `analytics/fair_value.py::lane_min_credit` or to `src/engine/vrp_lane.py` is a new window (section 10).
 
-Change list at `vrp-v1`: empty.
+Change list at `vrp-v1`: 2026-12-23, before any lane lot opened and before `mode: on` (operator ruling, review I-3): the
+new key `income.vrp_lane.delta_min_low` (0.15) and the low-delta band of section 2. No metric, control, bar or rule changed.
 
 ## 2. What is measured
 
@@ -29,13 +30,15 @@ Change list at `vrp-v1`: empty.
 | Lane lots, `on` | Opening cash-secured puts the lane let through: real paper fills, found by the `vrp_lane` note frozen on the order (`src/storage/vrp_lane.py::lane_order_ids`) | Yes |
 | `vrp_lane_record`, `record` | One `sizing_actions` row per name per day for a put the lane would have opened and did not (`src/regime/actions.py::record_lane_actions`), valued by `src/claude/eval/sizing_counterfactual.py` | Never |
 
-**Stated plainly (review I-3, 2026-12-23): `names_low_delta` opens nothing today.** A lane lot must still sit inside the
-ordinary put delta band, which the generator and the Rules Engine narrow by the R2 edge margin (0.015 for an IBKR delta,
-0.025 otherwise): with `cash_secured_put.delta_min` 0.20 the band starts at 0.215 (0.225), above `delta_max_low` (0.20),
-and `delta_out_of_range` is not a reason the lane waives, so no delta satisfies both. Only `names` (cap 0.25, a window of
-0.215 to 0.25 on an IBKR delta) can produce a lane lot, so every count, rate and bar of this file is about those names. A
-lane-specific band, a higher `delta_max_low` or dropping the list is **your ruling** (a new version file); until then the
-list is inert, pinned by `tests/test_vrp_lane.py::test_the_low_delta_list_cannot_open_a_lot_with_the_shipped_band`.
+**The low-delta band (review I-3, operator ruling 2026-12-23).** The ordinary put delta band, which the generator and the
+Rules Engine narrow by the R2 edge margin (0.015 for an IBKR delta, 0.025 otherwise), starts at 0.215 (0.225) with
+`cash_secured_put.delta_min` 0.20, above `delta_max_low` (0.20); `delta_out_of_range` is not otherwise a reason the lane
+waives, so before this change `names_low_delta` could open nothing. Those names now have their own band: a lane lot on
+one of them sits at `delta_min_low` (0.15) plus the same R2 margin up to `delta_max_low` (0.20), i.e. 0.165 to 0.20 on an
+IBKR delta and 0.175 to 0.20 otherwise, and for them only `delta_out_of_range` is set aside inside that band (`names`,
+window 0.215 to 0.25 on an IBKR delta, and every other name are unchanged). At send time the plain band 0.15 to 0.20
+applies. No lane lot had opened when this was written, so it is a change inside `vrp-v1` (listed in section 1), not a new
+version. It is pinned by `tests/test_vrp_lane.py` (the band, both gates, byte-identical when off).
 
 A lane lot is a put on a lane name (`names` held to `delta_max`, `names_low_delta` to `delta_max_low`) whose only
 failing reasons were `premium_below_fair_value`, `iv_rv_below_minimum` and/or `iv_rank_below_minimum`, whose credit was

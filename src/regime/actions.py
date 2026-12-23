@@ -602,7 +602,7 @@ def record_lane_actions(
                 break
             if cand.vrp_lane is None or name in done:
                 continue
-            if not reasons or not set(reasons) <= vrp_lane.LANE_WAIVABLE:
+            if not reasons or not set(reasons) <= vrp_lane.waivable(name, cfg):
                 continue
             note = cand.sizing
             leverage = max(
