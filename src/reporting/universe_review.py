@@ -14,8 +14,15 @@ report never edits the universe. One ``NameReview`` per name:
   daily returns (the scoreboard's series); ``None`` below ``MIN_CORR_DAYS`` shared days.
 * ``liquidity_share`` is the share of the name's quotes (the ``liquidity`` JSON of its in-band
   ``generator`` rows in ``risk_verdicts``, the gate's own quotes; U-4) of the last 60 days whose
-  (ask - bid) / mid is at most 10 percent, a pass at 70 percent or more over at least 20 quotes
-  (fewer is ``unmeasured``; a quote with no bid, ask or a non-positive mid is not counted).
+  (ask - bid) / mid is within **the name's own cap** (``spread_cap_pct``), over at least 20 quotes
+  (fewer is ``unmeasured``; a quote with no bid, ask or a non-positive mid is not counted). The
+  cap is the one an opening put must clear: ``liquidity.max_bid_ask_spread_pct`` and
+  ``cash_secured_put.max_spread_pct`` for a name on ``liquidity.tight_symbols`` (QQQ), their
+  ``other_`` counterparts for every other name (operator ruling 2026-12-23).
+* ``session_share`` is the share of the ET sessions in that look-back with any in-band quote
+  (``sessions`` of them) on which at least one quote was within the cap: whether the wheel could
+  have traded the name that day. ``liquidity_fail`` reads this (below 70 percent), not
+  ``liquidity_share``, because a chain with many dead strikes and one good one is tradable.
 * ``wheel_trades`` / ``wheel_pnl`` are the closed option legs and their realised net P&L.
 
 Flags: ``iv_rv_below_1_05``, ``iv_rv_unmeasured``, ``liquidity_fail``, ``unmeasured``. The list
@@ -30,12 +37,14 @@ import statistics
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
+from src.analytics.liquidity import csp_spread_cap, liquidity_spread_cap
 from src.analytics.shock_inputs import betas
-from src.common.config import get_regime_cfg
+from src.common.config import get_config, get_regime_cfg
 from src.common.universe import effective_universe
 from src.reporting import pnl as pnl_mod
 from src.reporting.scoreboard import twr, usd_series
@@ -48,8 +57,8 @@ MIN_CORR_DAYS = 20  # shared days behind a correlation with the book
 HV_WINDOW = 30
 LIQ_DAYS = 60  # the look-back of the candidate quotes
 LIQ_MIN_QUOTES = 20
-LIQ_MAX_SPREAD = 0.10  # (ask - bid) / mid
-LIQ_PASS_SHARE = 0.70
+LIQ_MAX_SPREAD = 0.10  # (ask - bid) / mid; the default cap, a name's own comes from the config
+LIQ_PASS_SHARE = 0.70  # of the ET sessions with at least one quote within the name's cap
 OUTSIDE_SHARE_MIN = 1.0 / 3.0
 
 _LISTS = ("actively_wheeling", "would_own", "watchlist", "indexes", "leveraged_etfs")
@@ -68,6 +77,10 @@ class NameReview:
     wheel_trades: int
     wheel_pnl: float
     flags: tuple[str, ...]
+    # The tradability reading (2026-12-23); defaults keep a hand-built row without them valid.
+    session_share: float | None = None
+    sessions: int = 0
+    spread_cap_pct: float = LIQ_MAX_SPREAD * 100.0
 
 
 # ---------------------------------------------------------------- pure helpers
@@ -86,9 +99,12 @@ def iv_rv_median(iv_by_day: Mapping[date, float], rv_by_day: Mapping[date, float
     return float(statistics.median(ratios))
 
 
-def liquidity(quotes: Sequence[tuple[float | None, float | None]]) -> tuple[float | None, int]:
-    """``(share of tight quotes, quotes counted)`` from ``(bid, ask)`` pairs. A quote with no bid,
-    no ask or a non-positive mid is not counted; the share is ``None`` below ``LIQ_MIN_QUOTES``."""
+def liquidity(
+    quotes: Sequence[tuple[float | None, float | None]], cap: float = LIQ_MAX_SPREAD
+) -> tuple[float | None, int]:
+    """``(share of quotes within *cap*, quotes counted)`` from ``(bid, ask)`` pairs; *cap* is a
+    fraction of the mid (the name's own, ``spread_cap``). A quote with no bid, no ask or a
+    non-positive mid is not counted; the share is ``None`` below ``LIQ_MIN_QUOTES``."""
     counted = tight = 0
     for bid, ask in quotes:
         if bid is None or ask is None or bid < 0 or ask <= 0 or ask < bid:
@@ -97,11 +113,46 @@ def liquidity(quotes: Sequence[tuple[float | None, float | None]]) -> tuple[floa
         if mid <= 0:
             continue
         counted += 1
-        if (ask - bid) / mid <= LIQ_MAX_SPREAD:
+        if (ask - bid) / mid <= cap:
             tight += 1
     if counted < LIQ_MIN_QUOTES:
         return None, counted
     return tight / counted, counted
+
+
+def session_share(
+    quotes: Sequence[tuple[date, float | None, float | None]], cap: float = LIQ_MAX_SPREAD
+) -> tuple[float | None, int]:
+    """``(share of sessions with a quote within *cap*, sessions)`` from ``(ET date, bid, ask)``.
+
+    A session counts when any of its quotes is countable (two-sided, positive mid, as in
+    ``liquidity``); it passes when one of them is within *cap*. ``None`` with no counted session.
+    """
+    seen: set[date] = set()
+    ok: set[date] = set()
+    for day, bid, ask in quotes:
+        if bid is None or ask is None or bid < 0 or ask <= 0 or ask < bid:
+            continue
+        mid = (bid + ask) / 2.0
+        if mid <= 0:
+            continue
+        seen.add(day)
+        if (ask - bid) / mid <= cap:
+            ok.add(day)
+    if not seen:
+        return None, 0
+    return len(ok) / len(seen), len(seen)
+
+
+def spread_cap(symbol: str) -> float:
+    """The name's own spread cap as a fraction of mid: the cap an opening put must clear, the
+    tighter of ``liquidity.max_bid_ask_spread_pct`` and ``cash_secured_put.max_spread_pct`` under
+    the name's tier (``liquidity.tight_symbols``; the ``other_`` keys for any other name)."""
+    caps = [liquidity_spread_cap(symbol)]
+    csp = csp_spread_cap(symbol, get_config().risk.get("cash_secured_put", {}) or {})
+    if csp is not None:
+        caps.append(csp)
+    return min(caps) / 100.0
 
 
 def hv30_series(closes: Mapping[date, float]) -> dict[date, float]:
@@ -145,8 +196,12 @@ def correlation(xs: Mapping[date, float], ys: Mapping[date, float]) -> float | N
     return cov / math.sqrt(va * vb)
 
 
-def flags_for(iv_rv: float | None, liquidity_share: float | None) -> tuple[str, ...]:
-    """The review's flags for one name (see the module docstring)."""
+def flags_for(
+    iv_rv: float | None, liquidity_share: float | None, session_share: float | None
+) -> tuple[str, ...]:
+    """The review's flags for one name (see the module docstring). ``liquidity_fail`` reads the
+    share of sessions with a quote within the name's cap; ``liquidity_share`` ``None`` (under
+    ``LIQ_MIN_QUOTES`` quotes) is ``unmeasured`` whatever the sessions say."""
     flags: list[str] = []
     if iv_rv is None:
         flags.append("iv_rv_unmeasured")
@@ -154,7 +209,7 @@ def flags_for(iv_rv: float | None, liquidity_share: float | None) -> tuple[str, 
         flags.append("iv_rv_below_1_05")
     if liquidity_share is None:
         flags.append("unmeasured")
-    elif liquidity_share < LIQ_PASS_SHARE:
+    elif session_share is None or session_share < LIQ_PASS_SHARE:
         flags.append("liquidity_fail")
     return tuple(flags)
 
@@ -219,30 +274,56 @@ def _ivs(symbols: Sequence[str], since: date) -> dict[str, dict[date, float]]:
 _OUT_OF_BAND = ("delta_out_of_range", "dte_out_of_range")
 
 
-def _quotes(
+_ET = ZoneInfo("America/New_York")
+
+
+def _et_date(created_at: datetime) -> date:
+    """The ET date of a stored ``created_at`` (naive values are UTC, as the models write them)."""
+    stamp = created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
+    return stamp.astimezone(_ET).date()
+
+
+def _quote_rows(
     symbols: Sequence[str], today: date
-) -> dict[str, list[tuple[float | None, float | None]]]:
-    """``(bid, ask)`` of each name's in-band ``generator`` rows in ``risk_verdicts`` over the last
+) -> dict[str, list[tuple[date, float | None, float | None]]]:
+    """``(ET date, bid, ask)`` of each name's in-band ``generator`` rows in ``risk_verdicts`` over the last
     ``LIQ_DAYS``: the quotes the gate itself judged (a row set aside for ``delta_out_of_range`` or
     ``dte_out_of_range`` is not a strike the wheel would use, and a row with no ``liquidity`` JSON
     has no quote). The table keeps only 14 days of generator rows, so in practice this is those 14
     days, whatever ``LIQ_DAYS`` says."""
     since = datetime.combine(today - timedelta(days=LIQ_DAYS), datetime.min.time())
-    out: dict[str, list[tuple[float | None, float | None]]] = defaultdict(list)
+    out: dict[str, list[tuple[date, float | None, float | None]]] = defaultdict(list)
     with session_scope() as s:
         rows = s.execute(
-            select(RiskVerdictRow.symbol, RiskVerdictRow.reasons, RiskVerdictRow.liquidity).where(
+            select(
+                RiskVerdictRow.symbol,
+                RiskVerdictRow.reasons,
+                RiskVerdictRow.liquidity,
+                RiskVerdictRow.created_at,
+            ).where(
                 RiskVerdictRow.stage == "generator",
                 RiskVerdictRow.symbol.in_(list(symbols)),
                 RiskVerdictRow.created_at >= since,
                 RiskVerdictRow.liquidity.is_not(None),
             )
         ).all()
-    for sym, reasons, liquidity in rows:
+    for sym, reasons, liquidity, created_at in rows:
         if not isinstance(liquidity, dict) or any(r in _OUT_OF_BAND for r in reasons or []):
             continue
-        out[sym].append((_num(liquidity.get("bid")), _num(liquidity.get("ask"))))
+        out[sym].append(
+            (_et_date(created_at), _num(liquidity.get("bid")), _num(liquidity.get("ask")))
+        )
     return out
+
+
+def _quotes(
+    symbols: Sequence[str], today: date
+) -> dict[str, list[tuple[float | None, float | None]]]:
+    """``(bid, ask)`` of each name's in-band quotes (``_quote_rows`` without the session date)."""
+    return {
+        sym: [(bid, ask) for _day, bid, ask in rows]
+        for sym, rows in _quote_rows(symbols, today).items()
+    }
 
 
 def _num(v: object) -> float | None:
@@ -270,7 +351,7 @@ def review(today: date) -> tuple[list[NameReview], dict[str, object]]:
     year_ago = today - timedelta(days=365)
     closes = _closes([*symbols], year_ago - timedelta(days=60))
     ivs = _ivs(symbols, year_ago)
-    quotes = _quotes(symbols, today)
+    quote_rows = _quote_rows(symbols, today)
     record = _wheel_record()
     spy_betas, spy_fallback = betas(symbols, vs="SPY")
     qqq_betas, qqq_fallback = betas(symbols, vs="QQQ")
@@ -283,7 +364,10 @@ def review(today: date) -> tuple[list[NameReview], dict[str, object]]:
         sym_closes = closes.get(sym, {})
         rv = {d: v for d, v in hv30_series(sym_closes).items() if d >= year_ago}
         iv_rv = iv_rv_median(ivs.get(sym, {}), rv)
-        share, counted = liquidity(quotes.get(sym, []))
+        cap = spread_cap(sym)
+        rows = quote_rows.get(sym, [])
+        share, counted = liquidity([(bid, ask) for _day, bid, ask in rows], cap)
+        sess_share, sessions = session_share(rows, cap)
         trades, total = record.get(sym, (0, 0.0))
         out.append(
             NameReview(
@@ -297,7 +381,10 @@ def review(today: date) -> tuple[list[NameReview], dict[str, object]]:
                 liquidity_quotes=counted,
                 wheel_trades=trades,
                 wheel_pnl=total,
-                flags=flags_for(iv_rv, share),
+                flags=flags_for(iv_rv, share, sess_share),
+                session_share=sess_share,
+                sessions=sessions,
+                spread_cap_pct=round(cap * 100.0, 4),
             )
         )
     return out, checks

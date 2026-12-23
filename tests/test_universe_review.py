@@ -37,11 +37,13 @@ def test_hv30_of_a_known_series() -> None:
 
 
 def test_flags_follow_the_iv_rv_and_liquidity_rules() -> None:
-    assert ur.flags_for(1.02, 0.9) == ("iv_rv_below_1_05",)
-    assert ur.flags_for(1.30, 0.65) == ("liquidity_fail",)
-    assert ur.flags_for(1.30, None) == ("unmeasured",)
-    assert ur.flags_for(1.30, 0.70) == ()  # a pass at exactly 70 percent
-    assert ur.flags_for(None, 0.9) == ("iv_rv_unmeasured",)
+    # 2026-12-23: the liquidity flag reads the share of sessions with a quote within the name's cap
+    # (the third argument), not the share of quotes
+    assert ur.flags_for(1.02, 0.9, 0.9) == ("iv_rv_below_1_05",)
+    assert ur.flags_for(1.30, 0.65, 0.65) == ("liquidity_fail",)
+    assert ur.flags_for(1.30, None, None) == ("unmeasured",)
+    assert ur.flags_for(1.30, 0.70, 0.70) == ()  # a pass at exactly 70 percent
+    assert ur.flags_for(None, 0.9, 0.9) == ("iv_rv_unmeasured",)
 
 
 def test_liquidity_needs_twenty_quotes_and_seventy_percent_tight() -> None:
@@ -49,10 +51,10 @@ def test_liquidity_needs_twenty_quotes_and_seventy_percent_tight() -> None:
     wide = (1.00, 1.30)  # 26 percent of the mid
     share, counted = ur.liquidity([tight] * 19)
     assert (share, counted) == (None, 19)
-    assert ur.flags_for(1.3, share) == ("unmeasured",)
+    assert ur.flags_for(1.3, share, 1.0) == ("unmeasured",)
     share, counted = ur.liquidity([tight] * 13 + [wide] * 7)
     assert counted == 20 and share == pytest.approx(0.65)
-    assert ur.flags_for(1.3, share) == ("liquidity_fail",)
+    assert ur.flags_for(1.3, share, share) == ("liquidity_fail",)
     # a quote with no bid or ask, or a crossed one, is not counted
     share, counted = ur.liquidity([tight] * 20 + [(None, 1.0), (1.0, None), (2.0, 1.0)])
     assert counted == 20 and share == 1.0
@@ -120,7 +122,11 @@ def test_review_reads_a_name_from_the_database(db, monkeypatch) -> None:
     assert a.list_name == "actively_wheeling"
     assert a.iv_rv_median is not None and 0.9 < a.iv_rv_median < 1.2
     assert a.liquidity_quotes == 20 and a.liquidity_share == pytest.approx(0.65)
-    assert "liquidity_fail" in a.flags
+    # all 20 quotes sit in one ET session and 13 of them are tight: the session is tradable, so
+    # the flag (which reads sessions since 2026-12-23) is not raised although 35% of the quotes
+    # are wide
+    assert a.sessions == 1 and a.session_share == 1.0
+    assert "liquidity_fail" not in a.flags
     assert a.beta_spy is None  # no SPY history: the fallback beta is not shown as a measurement
     assert a.wheel_trades == 0 and a.wheel_pnl == 0.0
     assert by["BBB"].list_name == "indexes" and "unmeasured" in by["BBB"].flags

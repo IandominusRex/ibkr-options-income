@@ -129,7 +129,7 @@ def _reject_reason(
         return "unpriced"
     # Volume is an entry-quality filter; a roll re-places existing exposure, so only the
     # quote and open-interest gates apply to the new leg.
-    failures = liquidity_failures(quote, enforce_volume=False)
+    failures = liquidity_failures(quote, enforce_volume=False, tiered=False)
     if failures:
         return failures[0]
     if new_mid - old_mid < floor - _EPS:

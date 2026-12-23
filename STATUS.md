@@ -967,6 +967,31 @@ one change.
   `(bid, ask)` from the in-band `generator` rows' `liquidity` JSON in `risk_verdicts` (14 days kept) instead of the
   `candidates` payloads. The closing run of `python -m scripts.universe_report` is the operator's.
 
+## Built (2026-12-23 — liquidity tiers: QQQ keeps the tight spread caps, every other name a looser one)
+
+Operator ruling 2026-12-23 ("make the liquidity rule more flexible for names other than QQQ; QQQ is the most traded"), from a
+read-only study of the last 14 days of in-band opening-put quotes: single names' put spreads cluster between 8% and 12% of mid, and
+raising the opening-put cap from 8% to 12% for them takes the name-days with at least one tradable strike from 78 to 118 (megacaps
+from about half the days to every day); 15% adds almost nothing, and loosening open interest or volume adds no day.
+
+- **Four keys, one helper.** `liquidity.tight_symbols` (ships `[QQQ]`), `liquidity.other_max_bid_ask_spread_pct` (12.0),
+  `cash_secured_put.other_max_spread_pct` (12.0), `live_execution.other_max_live_spread_pct` (15.0). A name on the tight list keeps
+  10 / 8 / 10; every other name uses 12 / 12 / 15 (covered calls and puts at the liquidity gate, an opening put at the card and the
+  Rules Engine's `illiquid_spread_wide` mirror, the send-time `live_spread_wide`). `analytics/liquidity.py::tiered_spread_cap` decides
+  the cap, and the generator, `validate_candidates` and `validate_live_quote` all read it, so they cannot disagree. A missing
+  `other_` key means the ordinary cap (nothing changes); an empty or missing tight list with an `other_` key set means every name is
+  loose. Open interest (100), volume (10), the premium trial's and the lane's 6%, rolls (the roll policy's new-leg check passes
+  `tiered=False`), capital release, hedge and spreads caps are unchanged. `score_liquidity` keeps its single scale (the ordinary
+  cap), so ranking is unchanged.
+- **Private copies.** Your `risk_limits.yaml` needs the four keys (copy them from `config/examples/risk_limits.yaml`) and a
+  `./ibkr restart`; until then every name keeps today's caps.
+- **The universe review measures tradability.** Each name is read against its own cap (QQQ 8% for a put, any other name 12%); the
+  report adds `spread cap`, `quotes in cap (n)` and `sessions with a quote in cap (n)`, and `liquidity_fail` now reads the share of
+  ET sessions with at least one in-band quote within the cap (under 70%), not the share of quotes. `unmeasured` is still under 20
+  quotes. Existing tests that pinned the old metric or the old AAPL caps were changed (the `aapl_on_the_tight_list` fixture).
+- **Not changed:** the Mastermind and reviewer hashes (`cb8b9c9f87ad 92a4d5e555aa 9d76e1d011b1 4282ee2f001e`). Live caveat: a 12%
+  put pays a wider give-up at the mid, which the R1a fill-rate study (64% below 8%, 33% above) priced; watch fills in `sizing_report`.
+
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
 Audit finding A12-F01 (`docs/superpowers/specs/2026-12-15-full-system-audit-design.md`, W-1, severity S1): `next dev` and `next start` listened on every

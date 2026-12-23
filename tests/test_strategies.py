@@ -542,7 +542,7 @@ class TestCashSecuredPut:
         assert "illiquid" not in reasons
         assert cand.open_interest == 5
 
-    def test_csp_spread_cap_boundary(self):
+    def test_csp_spread_cap_boundary(self, aapl_on_the_tight_list):
         # R1a: an opening put's spread is held to cash_secured_put.max_spread_pct (8.0), under
         # the global 10% every other strategy keeps. Exactly 8.00% passes; 8.01% is refused.
         ok = _put_quote(bid=1.92, ask=2.08)  # (0.16 / 2.00) = 8.00%
@@ -555,7 +555,9 @@ class TestCashSecuredPut:
         assert rejected[0].quote_bid == 1.9199
         assert rejected[1].count("illiquid_spread_wide") == 1
 
-    def test_csp_spread_cap_is_one_reason_when_the_global_cap_also_fails(self):
+    def test_csp_spread_cap_is_one_reason_when_the_global_cap_also_fails(
+        self, aapl_on_the_tight_list
+    ):
         # 12% fails the global 10% (liquidity_failures) and the CSP's 8%: one reason, not two.
         result = screen_csp_candidates(
             "AAPL", [_put_quote(bid=1.88, ask=2.12)], _account(), _iv(), _tech(), _fund()

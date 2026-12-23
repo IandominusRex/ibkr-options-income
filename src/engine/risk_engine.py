@@ -18,7 +18,11 @@ import logging
 from collections.abc import Mapping
 from datetime import date
 
-from src.analytics.liquidity import csp_spread_pct, csp_spread_wide
+from src.analytics.liquidity import (
+    csp_spread_pct,
+    csp_spread_wide,
+    live_spread_cap,
+)
 from src.common import hedge_view
 from src.common.books import (
     HEDGE_CLAUDE_PREFIX,
@@ -437,7 +441,10 @@ def validate_candidates(
             # the quote frozen on the card. A card with no quote adds nothing (the generator
             # already refused a put without a two-sided market); covered calls and rolls are out.
             if cand.strategy == Strategy.CASH_SECURED_PUT and csp_spread_wide(
-                cand.quote_bid, cand.quote_ask, risk.get("cash_secured_put", {}) or {}
+                cand.quote_bid,
+                cand.quote_ask,
+                risk.get("cash_secured_put", {}) or {},
+                cand.underlying,
             ):
                 reasons.append("illiquid_spread_wide")
             if cand.roc_pct < income.get("min_roc_pct", 1.0):
@@ -1197,7 +1204,7 @@ def validate_live_quote(
     # R1c (week review): the spread must not have widened past the send-time cap since the card
     # (an opening put or a covered call; a roll is exempt, R-3). Two-sided quotes only: a missing
     # market is `live_no_mid` above. A missing key reads the shipped 10.0; 0 or null turns it off.
-    spread_cap = live_cfg.get("max_live_spread_pct", 10.0)
+    spread_cap = live_spread_cap(candidate.underlying, live_cfg)
     if is_income and spread_cap:
         live_spread = csp_spread_pct(quote.bid, quote.ask)
         if live_spread is not None and live_spread > float(spread_cap):

@@ -1434,7 +1434,7 @@ def test_rules_engine_rejects_a_spreads_book_underlying() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_the_engine_mirrors_the_csp_spread_cap() -> None:
+def test_the_engine_mirrors_the_csp_spread_cap(aapl_on_the_tight_list) -> None:
     # bid 1.00 / ask 1.09 is an 8.6% spread: over the CSP's 8.0, under the global 10.
     wide = _candidate().model_copy(update={"quote_bid": 1.00, "quote_ask": 1.09})
     (verdict,) = validate_candidates([wide], _account(), [])
@@ -1547,7 +1547,7 @@ def _cc(**kw) -> TradeCandidate:
     return _candidate(strategy=Strategy.COVERED_CALL, right=OptionRight.CALL, delta=0.25, **kw)
 
 
-def test_send_refuses_a_widened_csp_quote_in_paper() -> None:
+def test_send_refuses_a_widened_csp_quote_in_paper(aapl_on_the_tight_list) -> None:
     # fresh bid 1.00 / ask 1.12: an 11.3% spread against the 10.0 send-time cap; the card's
     # premium is matched to the mid so the collapse floor is not what refuses it
     cand = _candidate().model_copy(update={"premium": 1.06})
@@ -1596,7 +1596,9 @@ def test_the_ibkr_delta_rule_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) 
         assert validate_live_quote(_candidate(), quote).verdict == Verdict.PASS
 
 
-def test_a_missing_live_keys_read_the_shipped_values(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_missing_live_keys_read_the_shipped_values(
+    monkeypatch: pytest.MonkeyPatch, aapl_on_the_tight_list
+) -> None:
     from src.common.config import get_config
 
     cfg = get_config()

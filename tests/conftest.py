@@ -1444,3 +1444,14 @@ def seed_net_liq_high(value: float, days_ago: int = 0) -> None:
                 positions=[],
             )
         )
+
+
+@pytest.fixture
+def aapl_on_the_tight_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold AAPL to the ordinary (tight) spread caps, as every name was before the liquidity tiers
+    (2026-12-23): the tests that pin the 10% / 8% / 10% numbers on AAPL ask for this."""
+    from src.common.config import get_config
+
+    cfg = get_config()
+    block = {**cfg.risk["liquidity"], "tight_symbols": ["QQQ", "AAPL"]}
+    monkeypatch.setattr(cfg, "risk", {**cfg.risk, "liquidity": block})

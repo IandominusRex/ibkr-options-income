@@ -33,7 +33,9 @@ def _row(n: NameReview) -> tuple[str, ...]:
         _f(n.beta_spy, ".2f"),
         _f(n.beta_qqq, ".2f"),
         _f(n.corr_book, ".2f"),
+        f"{n.spread_cap_pct:g}%",
         "n/a" if n.liquidity_share is None else f"{n.liquidity_share:.0%} ({n.liquidity_quotes})",
+        "n/a" if n.session_share is None else f"{n.session_share:.0%} ({n.sessions})",
         f"{n.wheel_trades} / {n.wheel_pnl:+,.0f}",
         ", ".join(n.flags) or "-",
     )
@@ -46,7 +48,9 @@ HEADER = (
     "beta SPY",
     "beta QQQ",
     "corr book",
-    "liquidity (quotes)",
+    "spread cap",
+    "quotes in cap (n)",
+    "sessions with a quote in cap (n)",
     "wheel trades / P&L",
     "flags",
 )
@@ -59,6 +63,12 @@ def render(names: list[NameReview], checks: dict[str, object], today: date) -> s
         f"# Universe review, {today.isoformat()}",
         "",
         "Read-only. The `universe.yaml` edit is the operator's. `n/a` is unmeasured, never zero.",
+        "",
+        "Liquidity is read against each name's own spread cap (the opening-put cap: QQQ and any name on "
+        "`liquidity.tight_symbols` keep the tight one, every other name the looser `other_` one). "
+        "`quotes in cap` is the share of the gate's in-band quotes within the cap (at least 20 quotes, "
+        "else unmeasured); `sessions with a quote in cap` is the share of ET sessions on which at least "
+        "one in-band quote was within it, and a share under 70% flags `liquidity_fail`.",
         "",
         "| " + " | ".join(HEADER) + " |",
         "|" + "|".join("---" for _ in HEADER) + "|",

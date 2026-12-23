@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.analytics.liquidity import liquidity_spread_cap
 from src.common.config import get_config
 from src.common.schemas import TradeCandidate
 
@@ -146,7 +147,9 @@ def margin_band(delta_min: float, delta_max: float, margin: float) -> tuple[floa
     return round(delta_min + margin, 9), round(delta_max - margin, 9)
 
 
-def liquidity_limits_summary(*, enforce_volume: bool, spread_cap: float | None = None) -> str:
+def liquidity_limits_summary(
+    *, enforce_volume: bool, spread_cap: float | None = None, symbol: str | None = None
+) -> str:
     """Render the active liquidity thresholds for the aggregate rejection WARNING line.
 
     Task 7: the tally already shows granular ``illiquid_*`` counts (e.g. ``illiquid_oi_low=12``)
@@ -155,10 +158,12 @@ def liquidity_limits_summary(*, enforce_volume: bool, spread_cap: float | None =
     numbers, so a config change is reflected in the log without a code change. ``enforce_volume``
     reports whether the N19 day-volume gate was active this cycle (time-aware — off before
     ``liquidity.morning_volume_cutoff_et``). ``spread_cap`` is a strategy's own, tighter spread
-    cap (the put's ``cash_secured_put.max_spread_pct``); the summary shows the tighter of the two.
+    cap (the put's ``cash_secured_put.max_spread_pct``, tiered by name); the summary shows the
+    tighter of the two. ``symbol`` picks the name's tier of the global cap
+    (``liquidity.tight_symbols``).
     """
     cfg = get_config().risk["liquidity"]
-    spread = cfg["max_bid_ask_spread_pct"]
+    spread = liquidity_spread_cap(symbol)
     if spread_cap is not None:
         spread = min(spread, float(spread_cap))
     gate_state = "volume gate on" if enforce_volume else "volume gate off (pre-cutoff)"

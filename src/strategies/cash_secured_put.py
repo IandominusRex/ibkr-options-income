@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from src.analytics.fair_value import compute_ideal_zone, lane_min_credit, zone_for_contract
 from src.analytics.liquidity import (
+    csp_spread_cap,
     csp_spread_wide,
     liquidity_failures,
     score_liquidity,
@@ -309,7 +310,9 @@ def screen_csp_candidates(
         reasons.extend(liquidity_failures(quote, enforce_volume=enforce_volume))
         # R1a (week review): an opening put is held to its own, tighter spread cap. The same name
         # as the global code, once; the engine mirrors it from the frozen bid and ask.
-        if "illiquid_spread_wide" not in reasons and csp_spread_wide(quote.bid, quote.ask, csp_cfg):
+        if "illiquid_spread_wide" not in reasons and csp_spread_wide(
+            quote.bid, quote.ask, csp_cfg, quote.underlying
+        ):
             reasons.append("illiquid_spread_wide")
 
         # Price the contract for display even when it failed above; the reasons list tells the
@@ -645,7 +648,9 @@ def screen_csp_candidates(
             result.evaluated,
             ", ".join(f"{k}={v}" for k, v in sorted(tally.items())) or "none",
             liquidity_limits_summary(
-                enforce_volume=enforce_volume, spread_cap=csp_cfg.get("max_spread_pct")
+                enforce_volume=enforce_volume,
+                spread_cap=csp_spread_cap(symbol, csp_cfg),
+                symbol=symbol,
             ),
         )
 

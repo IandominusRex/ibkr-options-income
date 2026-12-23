@@ -845,7 +845,7 @@ and **every** one a quote fails is emitted (not just the first):
 |---|---|
 | `illiquid_no_quote` | No usable bid/ask at all — can't measure a spread |
 | `illiquid_zero_bid` | Bid is 0 with a positive ask (no buyer at any price; spread is 200% by construction) |
-| `illiquid_spread_wide` | Spread wider than `risk_limits.yaml → liquidity.max_bid_ask_spread_pct` |
+| `illiquid_spread_wide` | Spread wider than `risk_limits.yaml → liquidity.max_bid_ask_spread_pct` (10%), or `liquidity.other_max_bid_ask_spread_pct` (12%) for a name not on `liquidity.tight_symbols` (QQQ); an opening put is also held to `cash_secured_put.max_spread_pct` (8%) / `other_max_spread_pct` (12%) |
 | `illiquid_oi_missing` | Open interest not reported by the data source |
 | `illiquid_oi_low` | Open interest below `liquidity.min_open_interest` |
 | `illiquid_volume_missing` | Day volume not reported (only checked when the N19 volume gate is active) |

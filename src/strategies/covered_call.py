@@ -363,7 +363,7 @@ def screen_cc_candidates(
             symbol,
             result.evaluated,
             ", ".join(f"{k}={v}" for k, v in sorted(tally.items())) or "none",
-            liquidity_limits_summary(enforce_volume=enforce_volume),
+            liquidity_limits_summary(enforce_volume=enforce_volume, symbol=symbol),
         )
 
     result.passed.sort(key=lambda c: c.roc_pct, reverse=True)

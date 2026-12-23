@@ -2340,7 +2340,9 @@ async def test_no_nested_session_inside_the_write_session(monkeypatch, tmp_path)
     assert [(n, d) for n, d in seen if d != 0] == []
 
 
-async def test_send_refuses_a_widened_spread_and_says_so(monkeypatch, tmp_path):
+async def test_send_refuses_a_widened_spread_and_says_so(
+    monkeypatch, tmp_path, aapl_on_the_tight_list
+):
     """R1c end to end: a fresh market wider than the send-time cap sends nothing, and the
     order's detail names the live spread in plain words."""
     _db_setup(tmp_path, monkeypatch)
