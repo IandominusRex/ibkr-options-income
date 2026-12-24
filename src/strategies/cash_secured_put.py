@@ -42,6 +42,7 @@ from src.engine.regime_limits import (
     active,
     bottoming_guard,
     bottoming_tag,
+    ceiling_kind,
     class_multipliers,
     floor_left,
     leverage_factor,
@@ -367,9 +368,11 @@ def screen_csp_candidates(
                 contracts = 1  # display a 1-lot; the reason records that it does not fit
         if sizing is not None and contracts >= 1:
             # The per-trade ceiling (regime fraction, and the leveraged-ETF factor): a ceiling of
-            # zero is the regime stopping the name outright.
+            # zero stops the name outright, labelled by which of the two did it (as the gate does).
             if ceiling == 0:
-                reasons.append(REASON_REGIME_CEILING)
+                reasons.append(
+                    ceiling_kind(sizing, symbol, hard_max, contracts) or REASON_REGIME_CEILING
+                )
             else:
                 contracts = min(contracts, ceiling)
         sleeve_from: int | None = None

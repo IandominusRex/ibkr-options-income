@@ -23,7 +23,7 @@ from the gap between the wall clock and the monotonic clock. Nothing here touche
 | 5 Sleep-killed runs keep their retry | done | task 5 commit | 89 passed (host_power, scheduler, launcher); ruff, mypy clean | 2026-12-25 | No `slept` flag in the EOD state file: nothing would read it. SleepClock reads both clocks itself, so scripts/start.py still has no run-loop `time.monotonic()` (its existing test) |
 | 6 Battery alert | done | task 6 commit | 111 passed (watchdog, host_power, store isolation); ruff, mypy clean | 2026-12-25 | The `power` check does not stop the dead man's ping (a warning, not a failure). Tests stub `pmset` to AC power rather than refusing it |
 | 7 /regime shows why | done | task 7 commit | 250 passed (every regime test file); ruff, mypy clean; checked read-only on the live regime state | 2026-12-25 | |
-| 8 Leveraged label | | | | | |
+| 8 Leveraged label | done | task 8 commit | 96 passed (sleeve, sizing integration, wiring, limits); ruff, mypy clean | 2026-12-25 | |
 | 9 Docs and gate | | | | | |
 
 ## Design (approved)
@@ -178,10 +178,10 @@ Test `tests/test_host_power.py`, `tests/test_watchdog.py`.
 
 **Files:** Modify `src/strategies/cash_secured_put.py`. Test `tests/test_leveraged_sleeve.py`.
 
-- [ ] **Step 1: Failing test:** a TQQQ put outside the sleeve in a normal regime carries `leveraged_ceiling`
+- [x] **Step 1: Failing test:** a TQQQ put outside the sleeve in a normal regime carries `leveraged_ceiling`
   and not `regime_ceiling`; in a regime whose per-trade fraction is zero it still says `regime_ceiling`.
-- [ ] **Step 2:** Run; expect failure. **Step 3:** Use `ceiling_kind(...)`, as the Rules Engine already does.
-- [ ] **Step 4:** Run; expect pass. **Step 5:** Commit `fix(csp): label a leveraged-ETF block as such`.
+- [x] **Step 2:** Run; expect failure. **Step 3:** Use `ceiling_kind(...)`, as the Rules Engine already does.
+- [x] **Step 4:** Run; expect pass. **Step 5:** Commit `fix(csp): label a leveraged-ETF block as such`.
 
 ### Task 9: Docs and gate
 

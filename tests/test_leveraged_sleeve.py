@@ -216,7 +216,9 @@ def test_the_sleeve_switch_off_closes_it():
     off = ctx(on=False)
     assert rl.sleeve_tier(off, "TQQQ") == 0.0 and not rl.sleeve_lot(off, "TQQQ")
     assert rl.per_trade_cap(off, "TQQQ", 10) == 0
-    assert "regime_ceiling" in reasons_of(screen(off))
+    # the leveraged-ETF rule stops it, not the regime: the card must say which (2026-12-25)
+    assert "leveraged_ceiling" in reasons_of(screen(off))
+    assert "regime_ceiling" not in reasons_of(screen(off))
     assert gate([sleeve_card()], off)["sl"].verdict == Verdict.REJECT
     on = ctx()
     assert rl.per_trade_cap(on, "TQQQ", 10) > 0
