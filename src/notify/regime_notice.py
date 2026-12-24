@@ -17,9 +17,16 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 
-from src.analytics.regime import ORDER
-from src.common.config import RegimeCfg, get_config, get_regime_cfg
-from src.common.schemas import MarketRegime, OrderState, RegimeChange, RegimeState, Strategy
+from src.analytics.regime import ORDER, classify_base
+from src.common.config import RegimeCfg, RegimeThresholdsCfg, get_config, get_regime_cfg
+from src.common.schemas import (
+    IndexRegime,
+    MarketRegime,
+    OrderState,
+    RegimeChange,
+    RegimeState,
+    Strategy,
+)
 from src.notify.robust_bot import RobustBot as Bot
 from src.notify.sender import thread_id
 from src.storage.db import session_scope
@@ -41,6 +48,67 @@ def _limits(regime: MarketRegime, cfg: RegimeCfg) -> str:
     else:
         cap = f"at most {daily} new CSP{'' if daily == 1 else 's'} today"
     return f"CSP budget {budget:.0%}, per-trade {per_trade:.0%}, {cap}"
+
+
+def holding_reasons(ir: IndexRegime, th: RegimeThresholdsCfg) -> list[str]:
+    """What keeps the daily base above normal, each with what would lift it.
+
+    Mirrors ``analytics/regime.py::classify_base`` over the inputs the base was classified from:
+    a stale or missing field is never a reason. Today's reading can sit below the base, held by
+    the easing rule (``regime/refresh.py``); that is a reason of its own.
+    """
+    inp = ir.inputs
+    stale = set(inp.stale)
+    out: list[str] = []
+    vol = None if "vol" in stale else inp.vol
+    if vol is not None:
+        if vol >= th.vol_cautious:
+            out.append(f"VIX {vol:.1f}: clears below {th.vol_cautious:g}")
+        pct = None if "vol_pct_1y" in stale else inp.vol_pct_1y
+        if pct is not None and pct >= th.vol_pct_cautious and vol >= th.vol_pct_min_vol:
+            out.append(
+                f"VIX at the {pct:.0f}th percentile of the year: clears below the "
+                f"{th.vol_pct_cautious:g}th, or with VIX under {th.vol_pct_min_vol:g}"
+            )
+    term = None if "term_ratio" in stale else inp.term_ratio
+    if term is not None and term >= th.term_stressed:
+        out.append(f"VIX/VIX3M {term:.2f}: clears below {th.term_stressed:.2f}")
+
+    close = None if "index_close" in stale else inp.index_close
+    if "index_close" not in stale:  # the slow rules: any of them adds one notch
+        dd = None if "drawdown_52w_pct" in stale else inp.drawdown_52w_pct
+        if dd is not None and dd >= th.slow_drawdown_pct:
+            line = f"{dd:.1f}% below the 52-week high"
+            if close is not None and dd < 100:
+                clears = close / (1 - dd / 100) * (1 - th.slow_drawdown_pct / 100)
+                line = f"closed {close:.2f}, {line}: a close above {clears:.2f} clears it"
+            out.append(line)
+        if close is not None and inp.sma200 is not None and close < inp.sma200:
+            out.append(
+                f"closed {close:.2f}, under the 200-day average: a close above "
+                f"{inp.sma200:.2f} clears it"
+            )
+        if (
+            close is not None
+            and inp.sma50 is not None
+            and close < inp.sma50
+            and inp.ret_1m_pct is not None
+            and inp.ret_1m_pct <= th.slow_ret_1m_pct
+        ):
+            out.append(
+                f"closed {close:.2f}, under the 50-day average {inp.sma50:.2f} with "
+                f"{inp.ret_1m_pct:+.1f}% on the month: a close above the average clears it, "
+                f"and so does a month better than {th.slow_ret_1m_pct:+.1f}%"
+            )
+
+    today, _ = classify_base(inp, th)
+    if ORDER.index(today) < ORDER.index(ir.base):
+        out.append(
+            f"today's reading is only {today.value}: easing waits for {th.ease_contango_days} "
+            f"closes in a row with VIX below VIX3M (now {inp.contango_streak}) and "
+            f"{th.min_days_in_regime} days at {ir.base.value} (since {ir.base_since:%a %d %b})"
+        )
+    return out
 
 
 def format_regime_change(c: RegimeChange, cfg: RegimeCfg, *, working_opens: int) -> str:
@@ -181,6 +249,8 @@ def format_regime_status(
             lines.append("  " + ", ".join(facts))
         if inp.stale:
             lines.append("  stale inputs: " + ", ".join(inp.stale))
+        if ir.base != MarketRegime.NORMAL:
+            lines.extend(f"  Held by: {reason}." for reason in holding_reasons(ir, cfg.thresholds))
     lines.append("")
     lines.append("Tech-linked names follow the stricter of the two; every other name follows SPY.")
     if not cfg.enabled:

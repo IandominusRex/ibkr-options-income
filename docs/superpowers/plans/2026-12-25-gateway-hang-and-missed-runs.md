@@ -22,7 +22,7 @@ from the gap between the wall clock and the monotonic clock. Nothing here touche
 | 4 Say what was not fetched | done | task 4 commit | 252 passed (notify, retries, scan); mypy clean | 2026-12-25 | `unfetched_summary(fetched, failed)` takes the two counts rather than the ScanResult, so scan_retries imports nothing from scan |
 | 5 Sleep-killed runs keep their retry | done | task 5 commit | 89 passed (host_power, scheduler, launcher); ruff, mypy clean | 2026-12-25 | No `slept` flag in the EOD state file: nothing would read it. SleepClock reads both clocks itself, so scripts/start.py still has no run-loop `time.monotonic()` (its existing test) |
 | 6 Battery alert | done | task 6 commit | 111 passed (watchdog, host_power, store isolation); ruff, mypy clean | 2026-12-25 | The `power` check does not stop the dead man's ping (a warning, not a failure). Tests stub `pmset` to AC power rather than refusing it |
-| 7 /regime shows why | | | | | |
+| 7 /regime shows why | done | task 7 commit | 250 passed (every regime test file); ruff, mypy clean; checked read-only on the live regime state | 2026-12-25 | |
 | 8 Leveraged label | | | | | |
 | 9 Docs and gate | | | | | |
 
@@ -167,12 +167,12 @@ Test `tests/test_host_power.py`, `tests/test_watchdog.py`.
 
 **Interfaces (produces):** `holding_reasons(ir: IndexRegime, th: RegimeThresholdsCfg) -> list[str]`.
 
-- [ ] **Step 1: Failing tests:** under the 200-day names the close and the average that clears it; a 10%
+- [x] **Step 1: Failing tests:** under the 200-day names the close and the average that clears it; a 10%
   drawdown names the price that clears it (52-week high x 0.9); over a grid of inputs `holding_reasons` is
   non-empty exactly when `classify_base` is above normal; a regime held only by the easing rule says what it is
   waiting for; a stale input is never given as a reason.
-- [ ] **Step 2:** Run; expect failure. **Step 3:** Implement. **Step 4:** Run; expect pass.
-- [ ] **Step 5:** Commit `feat(regime): /regime says what holds the regime`.
+- [x] **Step 2:** Run; expect failure. **Step 3:** Implement. **Step 4:** Run; expect pass.
+- [x] **Step 5:** Commit `feat(regime): /regime says what holds the regime`.
 
 ### Task 8: Leveraged label
 

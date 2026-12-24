@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import itertools
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.analytics.regime import classify_base
 from src.common.config import RegimeCfg
 from src.common.schemas import (
     IndexRegime,
@@ -16,6 +18,7 @@ from src.common.schemas import (
     RegimeInputs,
     RegimeState,
 )
+from src.notify.regime_notice import format_regime_status, holding_reasons
 
 N = MarketRegime.NORMAL
 C = MarketRegime.CAUTIOUS
@@ -431,3 +434,70 @@ async def test_cancelled_flips_are_marked_sent_without_a_message(monkeypatch):
     monkeypatch.setattr(regime_notice, "Bot", NoBot)
     assert await regime_notice.send_regime_changes() == 2
     assert unsent_changes() == []
+
+
+# --------------------------------------------------------------------------- #
+# 2026-12-25: /regime says what holds the regime, and what would lift it.
+# --------------------------------------------------------------------------- #
+
+_TH = RegimeCfg().thresholds
+
+
+def _held(base: MarketRegime | None = None, **inputs) -> IndexRegime:
+    """An index whose daily base is what its inputs classify to, unless *base* says otherwise."""
+    inp = RegimeInputs(**inputs)
+    base = classify_base(inp, _TH)[0] if base is None else base
+    return _ir("SPY", base).model_copy(update={"inputs": inp})
+
+
+def test_under_the_200_day_names_the_close_and_the_average():
+    (line,) = holding_reasons(_held(vol=15.0, index_close=734.44, sma200=736.75), _TH)
+    assert "734.44" in line and "a close above 736.75 clears it" in line
+
+
+def test_a_drawdown_names_the_price_that_clears_it():
+    ir = _held(vol=15.0, index_close=677.26, sma200=600.0, drawdown_52w_pct=10.8)
+    (line,) = holding_reasons(ir, _TH)
+    assert "10.8% below" in line and "a close above 683.33 clears it" in line
+
+
+def test_there_is_a_reason_exactly_when_the_inputs_are_not_normal():
+    grid = itertools.product(
+        [None, 15.0, 21.0, 24.0, 30.0, 40.0],  # vol
+        [None, 50.0, 95.0],  # vol_pct_1y
+        [None, 0.9, 1.02, 1.2],  # term_ratio
+        [90.0, 110.0],  # index_close, against averages of 100
+        [-8.0, 0.0],  # ret_1m_pct
+        [5.0, 12.0],  # drawdown_52w_pct
+        [[], ["vol"], ["index_close"], ["term_ratio"], ["drawdown_52w_pct"]],  # stale
+    )
+    for vol, pct, term, close, ret, dd, stale in grid:
+        ir = _held(
+            vol=vol,
+            vol_pct_1y=pct,
+            term_ratio=term,
+            index_close=close,
+            sma50=100.0,
+            sma200=100.0,
+            ret_1m_pct=ret,
+            drawdown_52w_pct=dd,
+            stale=stale,
+        )
+        assert bool(holding_reasons(ir, _TH)) == (ir.base != N), ir.inputs
+
+
+def test_a_regime_held_only_by_the_easing_rule_says_what_it_waits_for():
+    (line,) = holding_reasons(_held(base=S, vol=15.0, term_ratio=0.9, contango_streak=1), _TH)
+    assert "3 closes" in line and "(now 1)" in line
+    assert "2 days at stressed" in line and "Wed 21 Oct" in line
+
+
+def test_the_status_shows_what_holds_a_raised_base():
+    state = RegimeState(
+        as_of=NOW,
+        spy=_held(vol=15.0, index_close=734.44, sma200=736.75),
+        qqq=_ir("QQQ", N),  # a normal base prints no reason
+    )
+    text = format_regime_status(state, RegimeCfg(), suspended=False)
+    assert text.count("Held by:") == 1
+    assert "736.75" in text
