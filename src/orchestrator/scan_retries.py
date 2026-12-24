@@ -18,6 +18,16 @@ from src.storage.system_settings import get_setting, set_setting
 _KEY = "scan_fetch_retries"
 
 
+def unfetched_summary(fetched: int, failed: int) -> str | None:
+    """What to say when most of a cycle's chain fetches failed, else None.
+
+    Half or more of those tried, and at least two: one name failing is retried and is no outage.
+    Said in place of "no candidates", which is what a mostly failed cycle used to look like."""
+    if failed < 2 or failed < fetched:
+        return None
+    return f"{failed} of {fetched + failed} option chains were not fetched"
+
+
 def take_retries(failed: Iterable[str], *, limit: int, today: date) -> set[str]:
     """Of the names in *failed*, those still inside today's retry limit. Each one returned has
     spent one retry. A missing or damaged record, or another day's, counts as none spent."""

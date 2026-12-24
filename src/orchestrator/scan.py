@@ -94,7 +94,7 @@ from src.orchestrator.scan_progress import (
     _Tracker,
     send_scan_results,
 )
-from src.orchestrator.scan_retries import take_retries
+from src.orchestrator.scan_retries import take_retries, unfetched_summary
 from src.regime.actions import (
     record_cc_timing,
     record_envelope_verdicts,
@@ -2330,6 +2330,9 @@ async def _run_scan_body(
             send_account_snapshot=send_account_snapshot,
         ),
         include_buy_list=include_buy_list,
+        empty_headline=unfetched_summary(
+            result.provenance.chain_ibkr, result.provenance.chain_failed
+        ),
     )
 
     log.info(

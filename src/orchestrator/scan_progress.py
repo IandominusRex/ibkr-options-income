@@ -258,6 +258,7 @@ async def send_scan_results(
     per_symbol_skip: dict[str, list[str]],
     sends: SendDeps,
     include_buy_list: bool = True,
+    empty_headline: str | None = None,
 ) -> None:
     """Send a finished scan's results and drive the ``notify`` stage of the tracker.
 
@@ -309,6 +310,7 @@ async def send_scan_results(
             near_misses=cc_near_misses,
             near_miss_more=cc_near_miss_more,
             assessed_text=cc_assessed_text,
+            empty_headline=empty_headline,
         )
         await sends.send_candidates(
             result.csp_candidates,
@@ -323,6 +325,7 @@ async def send_scan_results(
             near_misses=csp_near_misses,
             near_miss_more=csp_near_miss_more,
             assessed_text=csp_assessed_text,
+            empty_headline=empty_headline,
         )
         if include_buy_list:
             await sends.send_buy_list(result.buy_candidates, chat_id, suppress_unchanged=intraday)

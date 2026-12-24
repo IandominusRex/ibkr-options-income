@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.common.schemas import FundamentalStats, IVStats, MarketConditions, TechnicalStats
-from src.orchestrator.scan_retries import take_retries
+from src.orchestrator.scan_retries import take_retries, unfetched_summary
 from src.storage.scan_state import get_scan_state
 from src.storage.system_settings import set_setting
 from tests.test_scan_timeout import _make_account
@@ -100,3 +100,17 @@ async def test_past_the_limit_a_failed_fetch_is_stamped(monkeypatch: pytest.Monk
     assert (await _scan(monkeypatch, {"MSFT"})).retry_symbols == ["MSFT"]
     assert (await _scan(monkeypatch, {"MSFT"})).retry_symbols == []
     assert _scanned_at("MSFT") is not None
+
+
+@pytest.mark.parametrize(
+    "fetched, failed, said",
+    [
+        (1, 14, "14 of 15 option chains were not fetched"),
+        (5, 5, "5 of 10 option chains were not fetched"),
+        (0, 1, None),  # one name failing is retried; it is no outage
+        (7, 3, None),
+        (0, 0, None),  # every chain skipped: nothing was asked
+    ],
+)
+def test_what_a_cycle_says_it_did_not_fetch(fetched: int, failed: int, said: str | None) -> None:
+    assert unfetched_summary(fetched, failed) == said

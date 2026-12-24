@@ -19,7 +19,7 @@ from the gap between the wall clock and the monotonic clock. Nothing here touche
 | 1 No answer is a timeout | done | task 1 commit | 39 passed (bounded, timeout, cache, roll) | 2026-12-25 | |
 | 2 A failed fetch is retried | done | task 2 commit | 207 passed (retries, notify, timeout, materiality, sweep); mypy clean | 2026-12-25 | |
 | 3 Restart a stuck Gateway | done | task 3 commit | 148 passed (gateway, notify) + 105 fence tests; mypy clean | 2026-12-25 | If the Gateway is silent the broker's open-order list may not answer: the database count (wheel, hedge) then decides, which does not see a spreads order |
-| 4 Say what was not fetched | | | | | |
+| 4 Say what was not fetched | done | task 4 commit | 252 passed (notify, retries, scan); mypy clean | 2026-12-25 | `unfetched_summary(fetched, failed)` takes the two counts rather than the ScanResult, so scan_retries imports nothing from scan |
 | 5 Sleep-killed runs keep their retry | | | | | |
 | 6 Battery alert | | | | | |
 | 7 /regime shows why | | | | | |
@@ -124,11 +124,11 @@ Test `tests/test_gateway_recovery_loop.py`, `tests/test_gateway_control.py`.
 fetched" when failed >= 2 and failed x 2 >= fetched + failed, else None;
 `send_candidates(..., empty_headline: str | None = None)`.
 
-- [ ] **Step 1: Failing tests:** 14 of 15 and 5 of 10 give text; 1 of 1, 3 of 10 and all-skipped give None; the
+- [x] **Step 1: Failing tests:** 14 of 15 and 5 of 10 give text; 1 of 1, 3 of 10 and all-skipped give None; the
   empty-screen line carries the headline and not "no candidates"; the intraday loop posts one warning per 30
   minutes; a cycle with failures and no fetch does not set `SCAN_COMPLETED_KEY`; an all-skipped cycle does.
-- [ ] **Step 2:** Run; expect failure. **Step 3:** Implement. **Step 4:** Run; expect pass.
-- [ ] **Step 5:** Commit `feat(scan): report chains that were not fetched`.
+- [x] **Step 2:** Run; expect failure. **Step 3:** Implement. **Step 4:** Run; expect pass.
+- [x] **Step 5:** Commit `feat(scan): report chains that were not fetched`.
 
 ### Task 5: Sleep-killed runs keep their retry
 

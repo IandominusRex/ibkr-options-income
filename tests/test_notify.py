@@ -3192,3 +3192,75 @@ async def test_run_intraday_scan_queues_failed_fetches_with_the_unreached(db):
         await _run_intraday_scan(ib_scan, AsyncMock(), "123", bot_data)
 
     assert bot_data["pending_retry_symbols"] == {"NVDA", "XLF"}
+
+
+async def test_the_empty_screen_line_can_say_what_was_not_fetched(
+    mock_bot_cls, monkeypatch, tmp_path
+):
+    """2026-12-24: 'no candidates this cycle' was what 14 failed fetches of 15 looked like."""
+    _db_setup(tmp_path, monkeypatch)
+    _mock_cfg(monkeypatch)
+    mock_cls, mock_instance = mock_bot_cls
+
+    with patch("src.notify.sender.Bot", mock_cls):
+        await send_candidates(
+            [], [], **_cc_kwargs(empty_headline="14 of 15 option chains were not fetched")
+        )
+
+    text = mock_instance.send_message.call_args.kwargs["text"]
+    assert "14 of 15 option chains were not fetched" in text
+    assert "no candidates" not in text
+
+
+def _fetch_result(fetched: int, failed: int):
+    from src.orchestrator.scan import ScanResult
+
+    result = ScanResult(total_symbols=20)
+    result.provenance.chain_ibkr = fetched
+    result.provenance.chain_failed = failed
+    result.provenance.chain_skipped = 20 - fetched - failed
+    return result
+
+
+async def _cycles_of(results, bot_data):
+    from src.notify.approval_service import _run_intraday_scan
+
+    ib_scan = MagicMock()
+    ib_scan.isConnected.return_value = True
+    bot = AsyncMock()
+    with (
+        patch("src.orchestrator.scan.run_scan", AsyncMock(side_effect=results)),
+        patch("src.notify.approval_service._update_pending_order_notifications", AsyncMock()),
+    ):
+        for _ in results:
+            await _run_intraday_scan(ib_scan, bot, "123", bot_data)
+    return [
+        c.kwargs["text"]
+        for c in bot.send_message.call_args_list
+        if "not fetched" in c.kwargs.get("text", "")
+    ]
+
+
+async def test_mostly_failed_cycles_warn_once_in_half_an_hour(db):
+    warnings = await _cycles_of([_fetch_result(1, 14), _fetch_result(1, 14)], {})
+    assert len(warnings) == 1
+    assert "14 of 15 option chains were not fetched" in warnings[0]
+
+
+async def test_a_quiet_or_mostly_good_cycle_warns_nothing(db):
+    assert await _cycles_of([_fetch_result(0, 0), _fetch_result(7, 3)], {}) == []
+
+
+@pytest.mark.parametrize(
+    "fetched, failed, completed", [(0, 3, False), (1, 14, True), (0, 0, True), (5, 0, True)]
+)
+async def test_a_cycle_that_fetched_nothing_it_tried_is_not_a_completed_scan(
+    db, fetched, failed, completed
+):
+    """The watchdog's scan_loop check reads this stamp: a hung Gateway must age it."""
+    from src.notify.approval_service import SCAN_COMPLETED_KEY
+    from src.storage.system_settings import get_setting, set_setting
+
+    set_setting(SCAN_COMPLETED_KEY, "")
+    await _cycles_of([_fetch_result(fetched, failed)], {})
+    assert bool(get_setting(SCAN_COMPLETED_KEY)) is completed

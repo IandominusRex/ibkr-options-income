@@ -87,6 +87,7 @@ from src.notify.command_drain import drain_once
 from src.notify.regime_notice import format_regime_status
 from src.notify.robust_bot import RobustBot
 from src.notify.sender import thread_id
+from src.orchestrator.scan_retries import unfetched_summary
 from src.regime.refresh import refresh_regime_cached
 from src.storage.approvals import expire_stale_approvals
 from src.storage.claude_rungs import enforce_live_rungs, sync_breaker_demotions
@@ -2021,6 +2022,28 @@ async def _note_intraday_skip(bot_data: dict, bot: object, chat_id: str, reason:
         logger.exception("Intraday loop: failed to send overrun warning")
 
 
+async def _warn_unfetched(bot_data: dict, bot: object, chat_id: str, summary: str) -> None:
+    """Warn that most of a cycle's chains were not fetched, at most once per
+    ``_OVERRUN_WARN_INTERVAL``. Never raises."""
+    logger.warning("Intraday loop: %s", summary)
+    now = datetime.now(UTC)
+    last = bot_data.get("_unfetched_warn_at")
+    if last is not None and (now - last) < _OVERRUN_WARN_INTERVAL:
+        return
+    bot_data["_unfetched_warn_at"] = now
+    try:
+        await bot.send_message(  # type: ignore[attr-defined]
+            chat_id=chat_id,
+            message_thread_id=thread_id(get_config().secrets.telegram_thread_scan),
+            text=(
+                f"⚠️ {summary} this cycle. They are retried next cycle. If this repeats, "
+                "check ./ibkr logs approval."
+            ),
+        )
+    except Exception:
+        logger.exception("Intraday loop: failed to send the not-fetched warning")
+
+
 def _make_editor(bot: object, chat_id: str, message_id: int) -> Callable[[str], Awaitable[None]]:
     """Build a ``dashboard_callback``/``progress_callback`` that edits one Telegram message
     in place. Shared by the manual ``/scan`` command and the intraday loop's live progress
@@ -2325,10 +2348,17 @@ async def _run_intraday_scan(
                     len(result.buy_candidates),
                     get_autonomy_level().value,
                 )
+                fetched = result.provenance.chain_ibkr
+                failed = result.provenance.chain_failed
+                summary = unfetched_summary(fetched, failed)
+                if summary:
+                    await _warn_unfetched(bot_data, bot, chat_id, summary)
                 # Watchdog heartbeat (Task 5 consumes this): a completed intraday scan cycle,
                 # distinct from MONITOR_HEARTBEAT_KEY (the always-on position monitor's
-                # heartbeat) — this one only advances when a scan actually finishes.
-                set_setting(SCAN_COMPLETED_KEY, datetime.now(UTC).isoformat())
+                # heartbeat) — this one only advances when a scan actually finishes. A cycle
+                # that tried to fetch and got nothing at all did not: the watchdog must see it.
+                if fetched or not failed:
+                    set_setting(SCAN_COMPLETED_KEY, datetime.now(UTC).isoformat())
     except Exception:
         logger.exception("Intraday loop: scan failed")
     finally:

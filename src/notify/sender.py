@@ -192,6 +192,7 @@ async def send_candidates(
     near_misses: list[tuple[TradeCandidate, list[str]]] | None = None,
     near_miss_more: int = 0,
     assessed_text: str | None = None,
+    empty_headline: str | None = None,
 ) -> bool:
     """Send one Telegram message per candidate; persist the message_id to DB.
 
@@ -237,7 +238,8 @@ async def send_candidates(
     status_msg_key = hash_key.replace("_hash", "_status_msg_id")
     if not candidates:
         suffix = f"  {empty_reason}" if empty_reason else ""
-        line = f"{icon} {label} — no candidates this cycle{suffix}"
+        # *empty_headline* replaces "no candidates" when the cycle mostly could not look.
+        line = f"{icon} {label} — {empty_headline or 'no candidates this cycle'}{suffix}"
         # Near-miss: show the top few contracts that *failed* the gate this cycle (plain text —
         # the status message has no parse_mode) so a quiet screen still names the closest trades.
         # `near_miss_more` is how many further rejected contracts aren't shown — surfaced as a
