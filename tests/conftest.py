@@ -1358,6 +1358,15 @@ def _forbid_real_gateway_restart(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _plugged_in(monkeypatch):
+    """No test reads this Mac's real power source: a suite run on battery must not change what
+    the watchdog's checks report. ``tests/test_host_power.py`` puts its own output in."""
+    import src.ops.host_power as host_power
+
+    monkeypatch.setattr(host_power, "_run_pmset", lambda: "Now drawing from 'AC Power'\n")
+
+
+@pytest.fixture(autouse=True)
 def _blank_flex_secrets(monkeypatch):
     """Keep the test session network-isolated from the IBKR Flex Web Service (Task 10, F9b).
 

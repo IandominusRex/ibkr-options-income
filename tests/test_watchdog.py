@@ -270,6 +270,7 @@ def test_run_checks_composes_every_check_and_gates_monitor_outside_rth(monkeypat
         "iv_history",
         "api_port",
         "restarts",
+        "power",
     ]
     monitor = next(c for c in checks if c.name == "monitor")
     assert monitor.ok is True  # outside RTH the monitor heartbeat is never checked
@@ -819,3 +820,41 @@ def test_the_new_watchdog_keys_ship_with_their_defaults():
 
     cfg = WatchdogCfg()
     assert cfg.restart_alert_count == 5 and cfg.gap_alert_minutes == 30
+
+
+def test_a_mac_on_battery_is_a_failing_check():
+    from src.ops import watchdog
+
+    assert watchdog.power_check(on_battery=False).ok
+    check = watchdog.power_check(on_battery=True)
+    assert not check.ok
+    assert check.detail.startswith("power: the Mac is on battery")
+
+
+def test_the_battery_alert_is_said_once_a_day():
+    from src.ops import watchdog
+
+    check = watchdog.power_check(on_battery=True)
+    alerts, state = watchdog.decide_alerts([check], {}, NOW, realert_minutes=60)
+    assert [name for name, _ in alerts] == ["power"]
+    later = NOW + timedelta(hours=2)
+    assert watchdog.decide_alerts([check], state, later, realert_minutes=60)[0] == []
+
+
+def test_a_battery_does_not_stop_the_dead_mans_ping(monkeypatch, tmp_path):
+    """The outside switch says "this machine stopped checking in"; a battery is a warning."""
+    from src.common.config import get_config
+    from src.ops import watchdog
+
+    monkeypatch.setattr(watchdog, "STATE_PATH", tmp_path / "watchdog_state.json")
+    monkeypatch.setattr(get_config().watchdog, "deadman_url", "https://example.invalid/ping")
+    monkeypatch.setattr(
+        watchdog, "run_checks", lambda now, cfg: [watchdog.power_check(on_battery=True)]
+    )
+    monkeypatch.setattr(watchdog, "send_telegram", lambda msg: True)
+    pinged: list[str] = []
+    monkeypatch.setattr(watchdog.httpx, "get", lambda url, timeout: pinged.append(url))
+
+    watchdog.main()
+
+    assert pinged == ["https://example.invalid/ping"]

@@ -7,12 +7,27 @@ A busy loop (a restart back-off, killing a hung child) moves both and is not one
 
 from __future__ import annotations
 
+import subprocess
 import time
 
 # A gap below this is scheduling noise or a small clock correction, not a sleep.
 SLEEP_GAP_SECONDS = 60.0
 # A dark wake lasts seconds to a few minutes. A retry of a lost run waits for longer than that.
 AWAKE_BEFORE_RETRY_SECONDS = 300.0
+
+
+def _run_pmset() -> str:
+    return subprocess.run(
+        ["pmset", "-g", "batt"], capture_output=True, text=True, timeout=5, check=False
+    ).stdout
+
+
+def on_battery() -> bool:
+    """True when the Mac says it is drawing from its battery. False when that cannot be told."""
+    try:
+        return "Now drawing from 'Battery Power'" in _run_pmset()
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 class SleepClock:

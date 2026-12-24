@@ -21,7 +21,7 @@ from the gap between the wall clock and the monotonic clock. Nothing here touche
 | 3 Restart a stuck Gateway | done | task 3 commit | 148 passed (gateway, notify) + 105 fence tests; mypy clean | 2026-12-25 | If the Gateway is silent the broker's open-order list may not answer: the database count (wheel, hedge) then decides, which does not see a spreads order |
 | 4 Say what was not fetched | done | task 4 commit | 252 passed (notify, retries, scan); mypy clean | 2026-12-25 | `unfetched_summary(fetched, failed)` takes the two counts rather than the ScanResult, so scan_retries imports nothing from scan |
 | 5 Sleep-killed runs keep their retry | done | task 5 commit | 89 passed (host_power, scheduler, launcher); ruff, mypy clean | 2026-12-25 | No `slept` flag in the EOD state file: nothing would read it. SleepClock reads both clocks itself, so scripts/start.py still has no run-loop `time.monotonic()` (its existing test) |
-| 6 Battery alert | | | | | |
+| 6 Battery alert | done | task 6 commit | 111 passed (watchdog, host_power, store isolation); ruff, mypy clean | 2026-12-25 | The `power` check does not stop the dead man's ping (a warning, not a failure). Tests stub `pmset` to AC power rather than refusing it |
 | 7 /regime shows why | | | | | |
 | 8 Leveraged label | | | | | |
 | 9 Docs and gate | | | | | |
@@ -156,10 +156,10 @@ Test `tests/test_host_power.py`, `tests/test_watchdog.py`.
 **Interfaces (produces):** `on_battery() -> bool` (False when `pmset` is missing or unreadable);
 `power_check() -> Check` named `power`, re-alerting once per ET day like `iv_history`.
 
-- [ ] **Step 1: Failing tests:** "Battery Power" output reads True, "AC Power" and a failing command read False;
+- [x] **Step 1: Failing tests:** "Battery Power" output reads True, "AC Power" and a failing command read False;
   the check fails on battery and is in `run_checks`; it re-alerts only on a new ET date.
-- [ ] **Step 2:** Run; expect failure. **Step 3:** Implement; conftest refuses the real `pmset` suite-wide.
-- [ ] **Step 4:** Run; expect pass. **Step 5:** Commit `feat(watchdog): alert when the Mac is on battery`.
+- [x] **Step 2:** Run; expect failure. **Step 3:** Implement; conftest refuses the real `pmset` suite-wide.
+- [x] **Step 4:** Run; expect pass. **Step 5:** Commit `feat(watchdog): alert when the Mac is on battery`.
 
 ### Task 7: /regime shows why
 

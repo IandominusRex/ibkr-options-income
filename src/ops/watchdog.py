@@ -34,6 +34,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from src.common.market_hours import is_new_entry_window, is_rth, is_trading_day, today_et
+from src.ops.host_power import on_battery
 from src.storage.iv_history import latest_obs_dates
 from src.storage.system_settings import (
     EOD_COMPLETED_KEY,
@@ -529,15 +530,33 @@ def _et_date(dt: datetime) -> date:
     return dt.astimezone(_ET).date()
 
 
+# Warnings of a risk rather than of a failure: they alert, and leave the dead man's ping alone.
+_WARNING_ONLY = frozenset({"power"})
+
+
+def power_check(*, on_battery: bool) -> Check:
+    """A Mac on battery sleeps, lid closed or idle, and a sleeping Mac runs nothing: on
+    2026-12-23 that cost the end-of-day report and the brief. Alerts once per ET day."""
+    if not on_battery:
+        return Check("power", True, "")
+    return Check(
+        "power",
+        False,
+        "power: the Mac is on battery. If it sleeps, the end-of-day report and the brief are "
+        "missed or run late. Plug it in and keep the lid open.",
+    )
+
+
 def _alert_due(name: str, prev: dict, now: datetime, *, realert_minutes: int) -> bool:
     """Whether a still-failing check is due to alert again this cycle.
 
     Every check re-sends on a fixed ``realert_minutes`` cadence, *except* the data checks,
-    ``iv_history``, ``econ_actuals`` and ``mastermind_brief`` (a missed brief stays missed over a
-    weekend): the brief's checks table says iv_history is "evaluated
+    ``iv_history``, ``econ_actuals``, ``mastermind_brief`` (a missed brief stays missed over a
+    weekend) and ``power``: the brief's checks table says iv_history is "evaluated
     once per day and reported in one message" — the shared ``realert_minutes`` (default 60) would
     otherwise re-fire them roughly hourly all day (and all weekend), which is not "once per day".
-    Both instead re-alert only once the ET calendar date has advanced past the last alert's date.
+    Those instead re-alert only once the ET calendar date has advanced past the last alert's
+    date.
     """
     if not prev.get("failing"):
         return True  # fresh ok→fail transition always alerts
@@ -545,7 +564,7 @@ def _alert_due(name: str, prev: dict, now: datetime, *, realert_minutes: int) ->
     if last_alert is None:
         return True
     last_alert_dt = datetime.fromisoformat(last_alert)
-    if name in ("iv_history", "econ_actuals", "mastermind_brief"):
+    if name in ("iv_history", "econ_actuals", "mastermind_brief", "power"):
         return _et_date(now) != _et_date(last_alert_dt)
     return now - last_alert_dt >= timedelta(minutes=realert_minutes)
 
@@ -730,6 +749,7 @@ def run_checks(now: datetime, cfg: WatchdogCfg) -> list[Check]:
             )
         )
     checks.append(restart_count_check(now, limit=cfg.restart_alert_count))
+    checks.append(power_check(on_battery=on_battery()))
 
     return checks
 
@@ -792,7 +812,7 @@ def main() -> int:
 
         _save_state(new_state)
 
-        if cfg.deadman_url and all(c.ok for c in checks):
+        if cfg.deadman_url and all(c.ok for c in checks if c.name not in _WARNING_ONLY):
             try:
                 httpx.get(cfg.deadman_url, timeout=5)
             except httpx.HTTPError:
