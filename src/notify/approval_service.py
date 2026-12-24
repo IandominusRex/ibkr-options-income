@@ -1974,6 +1974,14 @@ async def _command_drain_loop(ib: IB | None, bot: object, chat_id: str, interval
 # ---------------------------------------------------------------------------
 
 
+# A scan the consecutive-timeout breaker aborts this many cycles running means the Gateway has
+# stopped answering, which only a restart clears.
+_ABORTS_BEFORE_RESTART = 2
+_OPEN_ORDERS_TIMEOUT_SECONDS = 10.0
+_STALL_CAP_ADVICE = (
+    "it keeps stalling. Check the Gateway window and the IBKR login, then run ./ibkr restart."
+)
+
 # S9 — throttle the operator-facing overrun warning so a persistently overrunning scan doesn't
 # spam Telegram every cycle; the per-session counters (surfaced in /status) carry the full tally.
 _OVERRUN_WARN_INTERVAL = timedelta(minutes=30)
@@ -2058,7 +2066,7 @@ async def _notify_scan_blocked(
 
     ``recovery_note`` (2026-10-02) replaces the default "forcing a reconnect" line with what
     was actually done instead — the outcome of an automatic Gateway restart on an Error 10197
-    block (``_restart_gateway_for_competing_session``). Plain text; escaped here.
+    block (``_restart_gateway``). Plain text; escaped here.
     """
     logger.error("Intraday loop: scan BLOCKED — %s | %s", reason, detail)
     retry_line = ""
@@ -2096,8 +2104,9 @@ async def _notify_scan_blocked(
             logger.exception("Intraday loop: failed to send scan-blocked notice")
 
 
-async def _restart_gateway_for_competing_session(bot_data: dict) -> tuple[str, bool]:
-    """Restart the IBC-managed Gateway after an Error 10197 block.
+async def _restart_gateway(bot_data: dict, *, cap_advice: str | None = None) -> tuple[str, bool]:
+    """Restart the IBC-managed Gateway: after an Error 10197 block, or when it has stopped
+    answering (``_recover_from_stalled_scan``). Both share one daily cap and cooldown.
 
     Returns ``(operator message, whether a restart was actually attempted)``.
 
@@ -2116,7 +2125,7 @@ async def _restart_gateway_for_competing_session(bot_data: dict) -> tuple[str, b
             cfg = get_config()
             restarter = GatewayRestarter(cfg.gateway_recovery, port=cfg.ibkr_port)
             bot_data["gateway_restarter"] = restarter
-        outcome = await asyncio.to_thread(restarter.restart)
+        outcome = await asyncio.to_thread(restarter.restart, cap_advice=cap_advice)
         return outcome.message, outcome.attempted
     except Exception:
         logger.exception("Intraday loop: automatic Gateway restart failed")
@@ -2124,6 +2133,57 @@ async def _restart_gateway_for_competing_session(bot_data: dict) -> tuple[str, b
             "Automatic Gateway restart failed unexpectedly (see logs/system-approval.log).",
             False,
         )
+
+
+async def _working_order_count(ib_scan: IB) -> int | None:
+    """Orders that may be working at the broker, or None when that cannot be told."""
+    try:
+        from src.hedge.store import working_orders as hedge_working_orders
+        from src.storage.orders import count_orders_at_broker
+
+        known = count_orders_at_broker() + len(hedge_working_orders())
+    except Exception:
+        logger.exception("Stalled scan: could not read the working orders")
+        return None
+    try:  # the broker lists every client's orders, the spreads service's too
+        trades = await asyncio.wait_for(
+            ib_scan.reqAllOpenOrdersAsync(), _OPEN_ORDERS_TIMEOUT_SECONDS
+        )
+        known = max(known, sum(1 for t in trades if not t.isDone()))
+    except Exception:
+        logger.warning("Stalled scan: the broker did not list open orders", exc_info=True)
+    return known
+
+
+async def _recover_from_stalled_scan(ib_scan: IB, bot_data: dict) -> tuple[str | None, bool]:
+    """What to do about a scan the timeout breaker aborted: ``(operator note, restart
+    attempted)``.
+
+    A Gateway that stops answering is not cleared by a socket reconnect (2026-12-24: lookups
+    hung for hours while every data farm reported OK; only a restart helped). The first aborted
+    scan returns ``(None, False)``, so the caller reconnects as before. The second in a row
+    restarts the Gateway, unless an order may be working or that cannot be checked.
+    """
+    streak = bot_data.get("scan_abort_streak", 0) + 1
+    bot_data["scan_abort_streak"] = streak
+    if streak < _ABORTS_BEFORE_RESTART:
+        return None, False
+    working = await _working_order_count(ib_scan)
+    if working is None:
+        return (
+            "Not restarting IB Gateway: could not check for working orders. Run ./ibkr restart.",
+            False,
+        )
+    if working:
+        return (
+            f"Not restarting IB Gateway: {working} order(s) still working. Once they are done, "
+            "run ./ibkr restart.",
+            False,
+        )
+    note, attempted = await _restart_gateway(bot_data, cap_advice=_STALL_CAP_ADVICE)
+    if attempted:
+        bot_data["scan_abort_streak"] = 0
+    return note, attempted
 
 
 async def _force_scan_reconnect(ib_scan: IB) -> None:
@@ -2231,18 +2291,22 @@ async def _run_intraday_scan(
                 # message names the symptom precisely and points at the log for the specific
                 # codes this run saw — unlike the pre-scan block, which diagnoses the code.
                 threshold = get_config().market_data.max_consecutive_chain_timeouts
+                note, restarted = await _recover_from_stalled_scan(ib_scan, bot_data)
                 await _notify_scan_blocked(
                     bot,
                     chat_id,
-                    "IBKR data farm stopped responding mid-scan",
+                    "IBKR stopped answering mid-scan",
                     f"{threshold} option\\-chain fetches timed out back\\-to\\-back, so the "
-                    f"run was aborted instead of grinding the rest of the universe\\. If this "
-                    f"keeps repeating, check logs/system\\-approval\\.log for Error 10197 "
-                    f"\\(competing live session — close the other IBKR login\\) or Error 1100 "
-                    f"\\(Gateway lost its link to IBKR — restart Gateway\\)\\.",
+                    f"run was aborted instead of grinding the rest of the universe\\. A second "
+                    f"such cycle in a row restarts IB Gateway\\. If it keeps repeating, check "
+                    f"logs/system\\-approval\\.log for Error 10197 \\(competing live session\\) "
+                    f"or Error 1100 \\(Gateway lost its link to IBKR\\)\\.",
                     retry_symbols=result.unreached_symbols,
+                    recovery_note=note,
                 )
-                await _force_scan_reconnect(ib_scan)
+                if not restarted:
+                    # A Gateway restart already dropped every socket; AutoReconnect is on it.
+                    await _force_scan_reconnect(ib_scan)
                 await _note_intraday_skip(
                     bot_data,
                     bot,
@@ -2250,6 +2314,7 @@ async def _run_intraday_scan(
                     "circuit breaker aborted scan (data farm not responding)",
                 )
             else:
+                bot_data["scan_abort_streak"] = 0
                 bot_data["intraday_scans_run"] = bot_data.get("intraday_scans_run", 0) + 1
                 if include_buy_list:
                     set_setting(_BUY_LIST_SENT_DATE_KEY, datetime.now(_ET).date().isoformat())
@@ -2655,9 +2720,7 @@ async def _intraday_scan_loop(
                 recovery_note: str | None = None
                 restarted = False
                 if 10197 in probe.error_codes:
-                    recovery_note, restarted = await _restart_gateway_for_competing_session(
-                        bot_data
-                    )
+                    recovery_note, restarted = await _restart_gateway(bot_data)
                 await _notify_scan_blocked(
                     bot,
                     chat_id,

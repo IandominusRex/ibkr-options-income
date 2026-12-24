@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.ibkr.market_data import ProbeHealth
@@ -53,7 +54,7 @@ async def _run_one_blocked_cycle(probe: ProbeHealth, restart_result: tuple[str, 
         patch.object(approval_service, "_check_profit_takes", AsyncMock()),
         patch.object(approval_service, "_check_loss_exits", AsyncMock()),
         patch.object(approval_service, "_update_pending_order_notifications", AsyncMock()),
-        patch.object(approval_service, "_restart_gateway_for_competing_session", restart),
+        patch.object(approval_service, "_restart_gateway", restart),
         patch.object(approval_service, "_force_scan_reconnect", reconnect),
         patch("src.ibkr.market_data.probe_market_data_health", AsyncMock(return_value=probe)),
     ):
@@ -117,22 +118,132 @@ async def test_non_10197_block_keeps_the_old_reconnect(tmp_path, monkeypatch):
 
 async def test_helper_reuses_one_restarter_across_cycles():
     """Cooldown/daily-cap state must survive between cycles, so one instance in bot_data."""
-    from src.notify.approval_service import _restart_gateway_for_competing_session
+    from src.notify.approval_service import _restart_gateway
 
     restarter = MagicMock()
     restarter.restart.return_value = RestartOutcome(True, True, "Restarted.", 1)
     bot_data: dict = {"gateway_restarter": restarter}
-    assert await _restart_gateway_for_competing_session(bot_data) == ("Restarted.", True)
-    assert await _restart_gateway_for_competing_session(bot_data) == ("Restarted.", True)
+    assert await _restart_gateway(bot_data) == ("Restarted.", True)
+    assert await _restart_gateway(bot_data) == ("Restarted.", True)
     assert restarter.restart.call_count == 2
     assert bot_data["gateway_restarter"] is restarter
 
 
 async def test_helper_never_raises():
-    from src.notify.approval_service import _restart_gateway_for_competing_session
+    from src.notify.approval_service import _restart_gateway
 
     restarter = MagicMock()
     restarter.restart.side_effect = RuntimeError("launchctl exploded")
-    msg, attempted = await _restart_gateway_for_competing_session({"gateway_restarter": restarter})
+    msg, attempted = await _restart_gateway({"gateway_restarter": restarter})
     assert attempted is False
     assert "failed unexpectedly" in msg
+
+
+# --------------------------------------------------------------------------- #
+# 2026-12-25: a Gateway that stops answering. Two aborted scans in a row restart it.
+# --------------------------------------------------------------------------- #
+
+
+def _aborted() -> Any:
+    from src.orchestrator.scan import ScanResult
+
+    return ScanResult(aborted_unhealthy=True, unreached_symbols=["XLF"])
+
+
+def _clean(**kw: Any) -> Any:
+    from src.orchestrator.scan import ScanResult
+
+    return ScanResult(**kw)
+
+
+async def _cycles(results: list[Any], *, open_trades: int = 0) -> tuple[Any, Any, list[Any]]:
+    """Run one intraday scan per result; ``(restarter, reconnect, the notices' recovery notes)``."""
+    import src.notify.approval_service as approval_service
+
+    working = [SimpleNamespace(isDone=lambda: False) for _ in range(open_trades)]
+    ib_scan = MagicMock()
+    ib_scan.isConnected.return_value = True
+    ib_scan.reqAllOpenOrdersAsync = AsyncMock(return_value=working)
+    restarter = MagicMock()
+    restarter.restart.return_value = RestartOutcome(True, True, "Restarted.", 1)
+    bot_data: dict = {"gateway_restarter": restarter}
+    blocked, reconnect = AsyncMock(), AsyncMock()
+    with (
+        patch("src.orchestrator.scan.run_scan", AsyncMock(side_effect=results)),
+        patch.object(approval_service, "_update_pending_order_notifications", AsyncMock()),
+        patch.object(approval_service, "_notify_scan_blocked", blocked),
+        patch.object(approval_service, "_force_scan_reconnect", reconnect),
+    ):
+        for _ in results:
+            await approval_service._run_intraday_scan(ib_scan, AsyncMock(), "1", bot_data)
+    return restarter, reconnect, [c.kwargs.get("recovery_note") for c in blocked.await_args_list]
+
+
+async def test_the_first_aborted_scan_only_reconnects():
+    restarter, reconnect, notes = await _cycles([_aborted()])
+    restarter.restart.assert_not_called()
+    reconnect.assert_awaited_once()
+    assert notes == [None]
+
+
+async def test_the_second_aborted_scan_in_a_row_restarts_the_gateway():
+    restarter, reconnect, notes = await _cycles([_aborted(), _aborted()])
+    restarter.restart.assert_called_once()
+    assert "./ibkr restart" in restarter.restart.call_args.kwargs["cap_advice"]
+    reconnect.assert_awaited_once()  # the first cycle's; a restart drops every socket itself
+    assert notes == [None, "Restarted."]
+
+
+async def test_after_a_restart_the_count_starts_again():
+    restarter, _, _ = await _cycles([_aborted(), _aborted(), _aborted()])
+    restarter.restart.assert_called_once()
+
+
+async def test_a_clean_scan_resets_the_count():
+    restarter, _, _ = await _cycles([_aborted(), _clean(), _aborted()])
+    restarter.restart.assert_not_called()
+
+
+async def test_a_lease_skipped_cycle_is_no_evidence_either_way():
+    restarter, _, _ = await _cycles([_aborted(), _clean(lease_skipped=True), _aborted()])
+    restarter.restart.assert_called_once()
+
+
+async def test_no_restart_while_the_broker_shows_a_working_order():
+    restarter, reconnect, notes = await _cycles([_aborted(), _aborted()], open_trades=1)
+    restarter.restart.assert_not_called()
+    assert reconnect.await_count == 2
+    assert "1 order(s) still working" in notes[1]
+
+
+async def test_no_restart_while_the_database_shows_a_working_order():
+    with patch("src.storage.orders.count_orders_at_broker", return_value=2):
+        restarter, _, notes = await _cycles([_aborted(), _aborted()])
+    restarter.restart.assert_not_called()
+    assert "2 order(s) still working" in notes[1]
+
+
+async def test_no_restart_when_the_orders_cannot_be_read():
+    with patch("src.storage.orders.count_orders_at_broker", side_effect=RuntimeError("locked")):
+        restarter, _, notes = await _cycles([_aborted(), _aborted()])
+    restarter.restart.assert_not_called()
+    assert "could not check" in notes[1]
+
+
+def test_only_orders_that_may_be_working_at_the_broker_are_counted():
+    from src.common.schemas import OrderState
+    from src.storage.db import session_scope
+    from src.storage.models import OrderRow
+    from src.storage.orders import count_orders_at_broker
+
+    rows = [
+        (OrderState.SUBMITTED, None),
+        (OrderState.PARTIAL, "cancel not confirmed after 30s"),
+        (OrderState.PARTIAL, "rest cancelled"),
+        (OrderState.QUEUED, None),
+        (OrderState.FILLED, None),
+    ]
+    with session_scope() as s:
+        for i, (state, detail) in enumerate(rows):
+            s.add(OrderRow(candidate_id=f"c{i}", state=state, detail=detail, snapshot={}))
+    assert count_orders_at_broker() == 2

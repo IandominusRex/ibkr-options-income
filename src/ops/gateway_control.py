@@ -126,7 +126,9 @@ class GatewayRestarter:
 
     # --- public ------------------------------------------------------------------------
 
-    def restart(self) -> RestartOutcome:
+    def restart(self, *, cap_advice: str | None = None) -> RestartOutcome:
+        """One rate-limited restart. *cap_advice* replaces what the operator is told once the
+        day's cap is spent (the default speaks of a competing login, the 10197 case)."""
         cfg = self._cfg
         if not cfg.enabled:
             return RestartOutcome(False, False, "Automatic Gateway restart is disabled.")
@@ -141,9 +143,13 @@ class GatewayRestarter:
                 False,
                 False,
                 f"Gateway already restarted {self._count}/{cfg.max_restarts_per_day} times "
-                "today and the block keeps coming back, so another session is still holding "
-                "the market data. Find and log out of it (IBKR Mobile, the IBKR website, "
-                "another TWS/Gateway), then restart IB Gateway.",
+                "today and "
+                + (
+                    cap_advice
+                    or "the block keeps coming back, so another session is still holding "
+                    "the market data. Find and log out of it (IBKR Mobile, the IBKR website, "
+                    "another TWS/Gateway), then restart IB Gateway."
+                ),
                 self._count,
             )
         if self._last_restart is not None:

@@ -218,3 +218,13 @@ def test_stop_reports_a_group_that_survives_sigkill():
     ok, detail = r.stop()
     assert not ok and "4242" in detail
     assert w.signals == [(4242, signal.SIGTERM), (4242, signal.SIGKILL)]
+
+
+def test_the_cap_message_takes_the_callers_advice():
+    """The cap message named a competing login; a stalled Gateway needs other advice."""
+    r = FakeWorld().restarter(cooldown_minutes=0, max_restarts_per_day=1)
+    assert r.restart().attempted
+    capped = r.restart(cap_advice="it keeps stalling. Run ./ibkr restart.")
+    assert "1/1" in capped.message
+    assert "it keeps stalling. Run ./ibkr restart." in capped.message
+    assert "another session" not in capped.message

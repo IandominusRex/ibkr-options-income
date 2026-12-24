@@ -18,7 +18,7 @@ from the gap between the wall clock and the monotonic clock. Nothing here touche
 | Baseline | running | e6665111 | | 2026-12-25 | Progress is recorded in this table, not a separate scratch ledger |
 | 1 No answer is a timeout | done | task 1 commit | 39 passed (bounded, timeout, cache, roll) | 2026-12-25 | |
 | 2 A failed fetch is retried | done | task 2 commit | 207 passed (retries, notify, timeout, materiality, sweep); mypy clean | 2026-12-25 | |
-| 3 Restart a stuck Gateway | | | | | |
+| 3 Restart a stuck Gateway | done | task 3 commit | 148 passed (gateway, notify) + 105 fence tests; mypy clean | 2026-12-25 | If the Gateway is silent the broker's open-order list may not answer: the database count (wheel, hedge) then decides, which does not see a spreads order |
 | 4 Say what was not fetched | | | | | |
 | 5 Sleep-killed runs keep their retry | | | | | |
 | 6 Battery alert | | | | | |
@@ -107,13 +107,13 @@ Test `tests/test_gateway_recovery_loop.py`, `tests/test_gateway_control.py`.
 `_restart_gateway(bot_data, *, cap_advice=None)` (renamed from `_restart_gateway_for_competing_session`);
 `_recover_from_stalled_scan(ib_scan, bot_data) -> tuple[str | None, bool]`; `_ABORTS_BEFORE_RESTART = 2`.
 
-- [ ] **Step 1: Failing tests:** first aborted cycle only reconnects; the second in a row restarts and skips the
+- [x] **Step 1: Failing tests:** first aborted cycle only reconnects; the second in a row restarts and skips the
   reconnect; a clean cycle resets the count; a lease-skipped cycle leaves it; a working order (broker or
   database) blocks the restart and says so; a failed order check blocks it too.
-- [ ] **Step 2:** Run; expect failure. **Step 3:** Implement. Working orders = the larger of
+- [x] **Step 2:** Run; expect failure. **Step 3:** Implement. Working orders = the larger of
   `reqAllOpenOrdersAsync()` (10 s bound, ignored if silent) and `count_orders_at_broker()` plus
   `src.hedge.store.working_orders()`.
-- [ ] **Step 4:** Run; expect pass. **Step 5:** Commit `feat(scan): restart a Gateway that stops answering`.
+- [x] **Step 4:** Run; expect pass. **Step 5:** Commit `feat(scan): restart a Gateway that stops answering`.
 
 ### Task 4: Say what was not fetched
 

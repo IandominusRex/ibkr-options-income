@@ -88,6 +88,22 @@ _WORKING_STATES = (OrderState.QUEUED, OrderState.SUBMITTED, OrderState.PARTIAL)
 _UNCONFIRMED_CANCEL = "cancel not confirmed"
 
 
+def count_orders_at_broker() -> int:
+    """Orders that may be working at IBKR right now: submitted, or a partial whose cancel is not
+    confirmed. A queued order has not been sent; a confirmed partial has nothing left."""
+    with session_scope() as s:
+        rows = (
+            s.query(OrderRow.state, OrderRow.detail)
+            .filter(OrderRow.state.in_([OrderState.SUBMITTED, OrderState.PARTIAL]))
+            .all()
+        )
+    return sum(
+        1
+        for state, detail in rows
+        if state == OrderState.SUBMITTED or (detail or "").startswith(_UNCONFIRMED_CANCEL)
+    )
+
+
 def _unfilled(row: OrderRow, total: float) -> float:
     """What *row* may still fill: the whole order less its fills, but nothing for a partial whose
     cancel the broker confirmed (its fills are already positions or shares)."""
