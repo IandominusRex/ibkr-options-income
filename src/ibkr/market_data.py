@@ -29,6 +29,7 @@ from src.common.market_hours import today_et
 from src.common.schemas import OptionQuote, OptionRight, PositionSnapshot
 from src.ibkr.contracts import (
     REQUEST_TIMEOUT_SECONDS,
+    NoAnswerError,
     bounded,
     build_option,
     qualify_options,
@@ -1090,8 +1091,8 @@ async def get_option_chain_quotes_async(ib: IB, symbol: str) -> list[OptionQuote
         timeout=REQUEST_TIMEOUT_SECONDS,
         what=f"{symbol} option chain parameters",
     )
-    if chains is None:  # no answer in time: the symbol is skipped this pass, like an empty chain
-        return []
+    if chains is None:  # silence, not an empty chain: the scan counts it as a timeout
+        raise NoAnswerError(f"{symbol} option chain parameters: no answer from IBKR (timed out)")
     store = contract_cache.get_contract_cache()
     if store is not None:
         try:
@@ -1127,6 +1128,7 @@ async def get_option_chain_quotes_async(ib: IB, symbol: str) -> list[OptionQuote
         chunk_size=md.chain_batch_size,
         throttle_seconds=md.request_throttle_seconds,
         chunk_timeout_seconds=md.qualify_timeout_seconds,
+        raise_if_silent=True,
     )
     if not qualified:
         log.warning("No qualified option contracts for %s", symbol)

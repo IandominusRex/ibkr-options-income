@@ -28,6 +28,14 @@ QUALIFY_TIMEOUT_SECONDS: Final = 20.0
 REQUEST_TIMEOUT_SECONDS: Final = 20.0
 
 
+class NoAnswerError(ValueError, TimeoutError):
+    """IBKR did not answer within the bound: the Gateway is silent, not saying no.
+
+    A ``TimeoutError``, so the scan counts it towards its consecutive-timeout breaker (a hung
+    Gateway on 2026-12-24 looked like fourteen bad tickers and reset it). Also a ``ValueError``,
+    which is what these calls raised before, so a caller that skips on that still does."""
+
+
 async def bounded[T](awaitable: Awaitable[T], *, timeout: float, what: str) -> T | None:
     """Await *awaitable* for at most *timeout* seconds. A request that is still out then is
     cancelled, a warning names *what* and the result is ``None``: the caller takes the path it
@@ -90,9 +98,19 @@ def qualify_options(ib: IB, contracts: list[Option]) -> list[Option]:
 
 async def qualify_stock_async(ib: IB, symbol: str, *, timeout: float | None = None) -> Stock:
     """Async variant of qualify_stock — runs on the ib_async loop thread. Bounded: an IBKR that
-    never answers raises the same ``ValueError`` as one that has no such contract."""
+    never answers raises ``NoAnswerError``, one that has no such contract a plain ``ValueError``."""
     contract = build_stock(symbol)
-    first = await qualify_one_async(ib, contract, timeout=timeout)
+    wait = QUALIFY_TIMEOUT_SECONDS if timeout is None else timeout
+    try:
+        result = await asyncio.wait_for(ib.qualifyContractsAsync(contract), timeout=wait)
+    except TimeoutError:
+        log.warning("qualify %s: no answer from IBKR within %.0fs (timed out)", symbol, wait)
+        raise NoAnswerError(
+            f"Could not qualify stock contract for {symbol!r}: "
+            f"no answer from IBKR within {wait:.0f}s (timed out)"
+        ) from None
+    items = result if isinstance(result, list) else [result]
+    first = items[0] if items else None
     if first is None or not getattr(first, "conId", None):
         raise ValueError(f"Could not qualify stock contract for {symbol!r}")
     return cast(Stock, first)
@@ -154,6 +172,7 @@ async def qualify_options_async(
     throttle_seconds: float = 0.25,
     chunk_timeout_seconds: float = 20.0,
     cache: ContractCache | None | _UseDefault = USE_DEFAULT,
+    raise_if_silent: bool = False,
 ) -> list[Option]:
     """Async variant of qualify_options — runs on the ib_async loop thread.
 
@@ -174,6 +193,9 @@ async def qualify_options_async(
     said don't exist are skipped for the rest of the ET day. Only misses are sent, in the same
     chunked, paced, timeout-bounded way. Any cache error falls back to asking IBKR. Returns the
     qualified input contracts in input order, each filled in place.
+
+    *raise_if_silent* raises ``NoAnswerError`` when something was asked, IBKR answered none of it
+    and the cache supplied nothing, so a silent Gateway is not read as an empty chain.
     """
     if not contracts:
         return []
@@ -208,6 +230,7 @@ async def qualify_options_async(
     fresh: list[Option] = []
     missing: list[Option] = []
     unconfirmed: list[Key] = []  # Error-200 answers still waiting for a qualified sibling
+    answered_count = 0  # requests IBKR answered at all, "no such contract" included
     # No errorEvent (a bare test double) = no 200s seen = nothing remembered as missing.
     error_event = getattr(ib, "errorEvent", None)
     if error_event is not None:
@@ -219,6 +242,7 @@ async def qualify_options_async(
             wait = get_config().market_data.qualify_lock_wait_seconds
             async with contract_cache.contract_details_slot(lock_path, wait):
                 answers = await _qualify_each(ib, chunk, chunk_timeout_seconds)
+            answered_count += len(answers)
             if len(answers) < len(chunk):
                 log.warning(
                     "qualify_options_async: chunk %d-%d — %d of %d answered within %.0fs, "
@@ -266,6 +290,12 @@ async def qualify_options_async(
             len(to_ask),
             len(fresh),
             len(missing),
+        )
+
+    if raise_if_silent and to_ask and not hits and answered_count == 0:
+        raise NoAnswerError(
+            f"qualify options {to_ask[0].symbol}: no answer from IBKR for any of "
+            f"{len(to_ask)} contracts (timed out)"
         )
 
     good_ids = {id(c) for c in hits} | {id(c) for c in fresh}

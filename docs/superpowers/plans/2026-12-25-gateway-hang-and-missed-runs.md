@@ -15,8 +15,8 @@ from the gap between the wall clock and the monotonic clock. Nothing here touche
 
 | Task | Status | Commit | Gate | Date | Rulings |
 |---|---|---|---|---|---|
-| Baseline | | | | | |
-| 1 No answer is a timeout | | | | | |
+| Baseline | running | e6665111 | | 2026-12-25 | Progress is recorded in this table, not a separate scratch ledger |
+| 1 No answer is a timeout | done | task 1 commit | 39 passed (bounded, timeout, cache, roll) | 2026-12-25 | |
 | 2 A failed fetch is retried | | | | | |
 | 3 Restart a stuck Gateway | | | | | |
 | 4 Say what was not fetched | | | | | |
@@ -69,15 +69,15 @@ Test `tests/test_bounded_ibkr.py`, `tests/test_scan_timeout.py`.
 `qualify_options_async(..., raise_if_silent: bool = False)`, which raises it when something was asked, nothing
 answered and the cache supplied nothing.
 
-- [ ] **Step 1: Failing tests** for: an unanswered stock qualify raises `NoAnswerError` matching "timed out"; an
+- [x] **Step 1: Failing tests** for: an unanswered stock qualify raises `NoAnswerError` matching "timed out"; an
   empty answer raises `ValueError` that is not a `TimeoutError`; silent option qualification returns `[]` by
   default and raises with `raise_if_silent=True`; silent chain parameters raise from
   `get_option_chain_quotes_async`; two names raising `NoAnswerError` in a row set `aborted_unhealthy`.
-- [ ] **Step 2:** Run them; expect failures on the missing name.
-- [ ] **Step 3:** Implement. `qualify_stock_async` calls `asyncio.wait_for` itself so it can tell silence from an
+- [x] **Step 2:** Run them; expect failures on the missing name.
+- [x] **Step 3:** Implement. `qualify_stock_async` calls `asyncio.wait_for` itself so it can tell silence from an
   empty answer. `_fetch_chain` gets an `except NoAnswerError` clause before `except TimeoutError` that returns
   `ChainStatus.TIMEOUT` and says "no answer from IBKR, timed out".
-- [ ] **Step 4:** Run them; expect pass. **Step 5:** Commit `fix(ibkr): an unanswered lookup is a timeout`.
+- [x] **Step 4:** Run them; expect pass. **Step 5:** Commit `fix(ibkr): an unanswered lookup is a timeout`.
 
 ### Task 2: A failed fetch is retried
 

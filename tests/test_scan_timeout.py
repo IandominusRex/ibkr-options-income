@@ -20,6 +20,7 @@ from src.common.schemas import (
     MarketConditions,
     TechnicalStats,
 )
+from src.ibkr.contracts import NoAnswerError
 
 
 def _make_account() -> AccountSnapshot:
@@ -166,7 +167,8 @@ async def test_timeout_logs_error_and_continues(tmp_path, monkeypatch, caplog):
 
 
 @pytest.mark.asyncio
-async def test_consecutive_timeouts_abort_the_scan(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failure", ["hangs", "no_answer"])
+async def test_consecutive_timeouts_abort_the_scan(tmp_path, monkeypatch, failure):
     """A half-dead socket times out on EVERY symbol — the circuit breaker must abort the run
     after max_consecutive_chain_timeouts rather than grinding through the whole universe."""
     _db_setup(tmp_path, monkeypatch)
@@ -200,6 +202,8 @@ async def test_consecutive_timeouts_abort_the_scan(tmp_path, monkeypatch):
 
     async def _hangs_forever(ib, symbol):
         calls.append(symbol)
+        if failure == "no_answer":  # a lookup IBKR never answered (2026-12-24)
+            raise NoAnswerError(f"qualify {symbol}: no answer")
         await asyncio.sleep(3600)
 
     monkeypatch.setattr(scanmod, "get_option_chain_quotes_async", _hangs_forever)

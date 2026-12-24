@@ -49,6 +49,7 @@ from src.common.schemas import (
     TechnicalStats,
     TradeCandidate,
 )
+from src.ibkr.contracts import NoAnswerError
 from src.ibkr.market_data import drain_market_data_lines
 from src.strategies._evaluation import ScreenResult
 
@@ -165,6 +166,11 @@ async def _fetch_chain(
     symbol_start = time.monotonic()
     try:
         quotes = await asyncio.wait_for(fetch_chain(ib, symbol), timeout=symbol_timeout_seconds)
+    except NoAnswerError as exc:  # before TimeoutError: it is one, with its own cause
+        log.error("scan: option chain for %s — no answer from IBKR, timed out: %s", symbol, exc)
+        drain_market_data_lines(ib)
+        errors.append(f"{symbol} — no answer from IBKR, timed out")
+        return [], ChainStatus.TIMEOUT
     except TimeoutError:
         log.error(
             "scan: option chain for %s exceeded symbol_timeout_seconds=%.0f "

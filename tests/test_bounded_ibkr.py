@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -197,3 +198,64 @@ def test_the_account_log_line_does_not_carry_the_account_id() -> None:
             and "NetLiq" in node.args[0].value
         ):
             raise AssertionError(f"balances logged above DEBUG at line {node.lineno}")
+
+
+# --------------------------------------------------------------------------- #
+# 2026-12-25: silence is not a "no". An unanswered lookup is a timeout, so the
+# scan's breaker sees it (the hung Gateway of 2026-12-24 reset it 14 times).
+# --------------------------------------------------------------------------- #
+
+
+class _SaysNothing:
+    """IBKR answered: there is no such contract."""
+
+    async def qualifyContractsAsync(self, *c: Any) -> Any:
+        return [None]
+
+
+async def test_an_unanswered_stock_qualify_is_a_timeout_not_a_refusal() -> None:
+    with pytest.raises(contracts.NoAnswerError, match="timed out") as err:
+        await contracts.qualify_stock_async(_NeverAnswers(), "AAPL", timeout=0.05)
+    assert isinstance(err.value, TimeoutError)
+    assert isinstance(err.value, ValueError)  # callers that catch the old error still do
+
+
+async def test_an_answered_unknown_symbol_is_not_a_timeout() -> None:
+    with pytest.raises(ValueError, match="Could not qualify stock contract") as err:
+        await contracts.qualify_stock_async(_SaysNothing(), "NOPE", timeout=1)
+    assert not isinstance(err.value, TimeoutError)
+
+
+async def test_silent_option_qualification_raises_only_when_asked_to() -> None:
+    option = contracts.build_option("AAPL", date(2027, 1, 15), 100.0, "P")
+    kw: dict[str, Any] = {"chunk_timeout_seconds": 0.05, "throttle_seconds": 0, "cache": None}
+    assert await contracts.qualify_options_async(_NeverAnswers(), [option], **kw) == []
+    with pytest.raises(contracts.NoAnswerError):
+        await contracts.qualify_options_async(
+            _NeverAnswers(), [option], raise_if_silent=True, **kw
+        )
+    # an answer of "no such contract" is an answer
+    assert (
+        await contracts.qualify_options_async(
+            _SaysNothing(), [option], raise_if_silent=True, **kw
+        )
+        == []
+    )
+
+
+async def test_silent_chain_parameters_raise_no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.ibkr.market_data as md
+
+    stock = SimpleNamespace(symbol="AAPL", secType="STK", conId=1)
+
+    async def _stock(ib: Any, symbol: str) -> Any:
+        return stock
+
+    async def _spot(ib: Any, s: Any, symbol: str) -> float:
+        return 100.0
+
+    monkeypatch.setattr(md, "qualify_stock_async", _stock)
+    monkeypatch.setattr(md, "_resolve_spot_async", _spot)
+    monkeypatch.setattr(md, "REQUEST_TIMEOUT_SECONDS", 0.05)
+    with pytest.raises(contracts.NoAnswerError, match="chain parameters"):
+        await md.get_option_chain_quotes_async(_NeverAnswers(), "AAPL")
