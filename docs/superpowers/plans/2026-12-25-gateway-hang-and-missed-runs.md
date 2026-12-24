@@ -17,7 +17,7 @@ from the gap between the wall clock and the monotonic clock. Nothing here touche
 |---|---|---|---|---|---|
 | Baseline | running | e6665111 | | 2026-12-25 | Progress is recorded in this table, not a separate scratch ledger |
 | 1 No answer is a timeout | done | task 1 commit | 39 passed (bounded, timeout, cache, roll) | 2026-12-25 | |
-| 2 A failed fetch is retried | | | | | |
+| 2 A failed fetch is retried | done | task 2 commit | 207 passed (retries, notify, timeout, materiality, sweep); mypy clean | 2026-12-25 | |
 | 3 Restart a stuck Gateway | | | | | |
 | 4 Say what was not fetched | | | | | |
 | 5 Sleep-killed runs keep their retry | | | | | |
@@ -89,13 +89,13 @@ Test `tests/test_scan_retries.py`.
 `ScanResult.retry_symbols: list[str]`; `market_data.max_fetch_retries_per_day: int = 3`. State lives in
 `system_settings` key `scan_fetch_retries` as `{"day": iso, "counts": {symbol: n}}`.
 
-- [ ] **Step 1: Failing tests:** three retries then none, the count resets next ET day; a damaged record starts
+- [x] **Step 1: Failing tests:** three retries then none, the count resets next ET day; a damaged record starts
   over; `limit=0` never retries; a scan whose fetch errors returns the name in `retry_symbols` and writes no
   `last_scanned_at` for it; past the limit it is stamped as before; the intraday queue is
   `unreached_symbols | retry_symbols`.
-- [ ] **Step 2:** Run; expect failure. **Step 3:** Implement: TIMEOUT and ERROR outcomes go to a `failed` list
+- [x] **Step 2:** Run; expect failure. **Step 3:** Implement: TIMEOUT and ERROR outcomes go to a `failed` list
   instead of `fetched`; after the loop, names past the limit are added back to `fetched`.
-- [ ] **Step 4:** Run; expect pass. **Step 5:** Commit `fix(scan): a failed fetch does not count as a scan`.
+- [x] **Step 4:** Run; expect pass. **Step 5:** Commit `fix(scan): a failed fetch does not count as a scan`.
 
 ### Task 3: Restart a stuck Gateway
 

@@ -2222,7 +2222,7 @@ async def _run_intraday_scan(
                 bot_data, bot, chat_id, "another process holds the scan lease"
             )
         else:
-            _save_retry_queue(bot_data, set(result.unreached_symbols))
+            _save_retry_queue(bot_data, set(result.unreached_symbols) | set(result.retry_symbols))
             if result.aborted_unhealthy:
                 # Circuit breaker fired mid-sweep: the socket went half-dead after the
                 # pre-scan probe passed. Notify and force a reconnect (same recovery path).

@@ -138,6 +138,8 @@ market_data:
   health_probe_symbol: "SPY"
   health_probe_timeout_seconds: 15
   max_consecutive_chain_timeouts: 3
+  # A name whose chain fetch failed is retried next cycle, at most this many times a day.
+  max_fetch_retries_per_day: 3
   # S1 safety net: force a full option-chain fetch for a symbol once it hasn't been refreshed in
   # this many minutes. 0 disables it. Checked PER SYMBOL (2026-08-27), not "sweep the whole core
   # together the moment the single stalest one crosses the line" — that old rule let one quiet

@@ -94,6 +94,7 @@ from src.orchestrator.scan_progress import (
     _Tracker,
     send_scan_results,
 )
+from src.orchestrator.scan_retries import take_retries
 from src.regime.actions import (
     record_cc_timing,
     record_envelope_verdicts,
@@ -191,6 +192,9 @@ class ScanResult:
     # a partial abort doesn't silently strand symbols outside the materiality gate's normal
     # triggers (2026-08-28).
     unreached_symbols: list[str] = field(default_factory=list)
+    # Symbols whose chain fetch failed (timeout or error) and are still inside today's retry
+    # limit: unstamped, and queued by the intraday loop beside ``unreached_symbols``.
+    retry_symbols: list[str] = field(default_factory=list)
     # Intraday telemetry (S1/S5): how many symbols were fetched this cycle vs the universe
     # size, and whether the Claude review was reused. `material_count` also feeds the
     # "N/M names moved <X%" clause appended to a quiet cycle's empty-screen diagnostic.
@@ -1803,6 +1807,9 @@ async def _run_scan_body(
     analytics_map: dict[str, tuple[IVStats, TechnicalStats, FundamentalStats]] = {}
     # symbol → (spot at fetch, when THIS symbol was fetched); the scan_state baseline.
     fetched: dict[str, tuple[float, datetime]] = {}
+    # The same for a fetch that failed, held back until the retry limit is read (None when
+    # there is no spot to stamp).
+    failed_stamps: dict[str, tuple[float, datetime] | None] = {}
     # Half-dead-socket circuit breaker (N-fix 2026-06-24): count consecutive chain-fetch
     # timeouts. A live socket that hangs on one symbol (pacing, a non-existent weekly chain)
     # recovers on the next; a socket that has lost its IBKR data farm times out on *every*
@@ -1910,6 +1917,9 @@ async def _run_scan_body(
             )
             break
 
+        if outcome.chain_status in (ChainStatus.TIMEOUT, ChainStatus.ERROR):
+            failed_stamps[symbol] = None
+
         if outcome.analytics is None:
             continue  # analytics failed — nothing to accumulate for this symbol
         _iv_stats, tech_stats, _fund_stats = outcome.analytics
@@ -1929,8 +1939,13 @@ async def _run_scan_body(
         # Only fetched symbols update their baseline so slow drift accrues from the last *fetch*.
         # The timestamp is taken here, per symbol, rather than once for the whole run — see
         # `_persist_scan_state`.
+        # A failed fetch is not a scan: its stamp waits for the retry limit below.
         if outcome.did_fetch and tech_stats.price:
-            fetched[symbol] = (tech_stats.price, datetime.now(UTC))
+            stamp = (tech_stats.price, datetime.now(UTC))
+            if symbol in failed_stamps:
+                failed_stamps[symbol] = stamp
+            else:
+                fetched[symbol] = stamp
 
         cc_candidates.extend(outcome.cc_passed)
         csp_candidates.extend(outcome.csp_passed)
@@ -1954,6 +1969,23 @@ async def _run_scan_body(
         await tracker.add_error(
             f"fetch budget reached — {len(over_budget)} symbol(s) deferred to the next cycle"
         )
+
+    # A failed fetch is retried next cycle, a few times a day; past that it is stamped like any
+    # scanned name. Names an abort already queued as unreached are left to that queue.
+    unreached = set(result.unreached_symbols)
+    retry = take_retries(
+        [s for s in failed_stamps if s not in unreached],
+        limit=cfg.market_data.max_fetch_retries_per_day,
+        today=today_et(),
+    )
+    result.retry_symbols = sorted(retry)
+    fetched.update(
+        {
+            s: stamp
+            for s, stamp in failed_stamps.items()
+            if stamp is not None and s not in retry and s not in unreached
+        }
+    )
 
     # --- 5. Buy-to-own recommendations ---
     result.buy_candidates = generate_buy_candidates(would_own, holdings_symbols, analytics_map)

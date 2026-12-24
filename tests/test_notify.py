@@ -3173,3 +3173,22 @@ def test_auto_trade_notification_shows_premium_and_yield():
     assert "\\$970 credit" in text
     assert "ROC 1\\.31%" in text
     assert "Ann\\. 53\\.2%" in text
+
+
+async def test_run_intraday_scan_queues_failed_fetches_with_the_unreached(db):
+    """A fetch that failed is retried next cycle beside whatever was never reached."""
+    from src.notify.approval_service import _run_intraday_scan
+    from src.orchestrator.scan import ScanResult
+
+    ib_scan = MagicMock()
+    ib_scan.isConnected.return_value = True
+    bot_data: dict = {}
+    result = ScanResult(retry_symbols=["NVDA"], unreached_symbols=["XLF"])
+
+    with (
+        patch("src.orchestrator.scan.run_scan", AsyncMock(return_value=result)),
+        patch("src.notify.approval_service._update_pending_order_notifications", AsyncMock()),
+    ):
+        await _run_intraday_scan(ib_scan, AsyncMock(), "123", bot_data)
+
+    assert bot_data["pending_retry_symbols"] == {"NVDA", "XLF"}

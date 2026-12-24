@@ -273,6 +273,9 @@ class MarketDataCfg(BaseModel):
     health_probe_symbol: str = "SPY"
     health_probe_timeout_seconds: float = 15.0
     max_consecutive_chain_timeouts: int = 3
+    # A failed chain fetch is not a scan: it is retried next cycle, at most this many times a
+    # name an ET day (src/orchestrator/scan_retries.py).
+    max_fetch_retries_per_day: int = 3
 
     # S1 — intraday materiality gate. The 15-min loop re-runs the same scan body ~26×/session;
     # re-fetching the full universe chain (80% of wall-clock) every cycle is wasteful when only

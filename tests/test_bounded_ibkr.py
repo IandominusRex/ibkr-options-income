@@ -231,14 +231,10 @@ async def test_silent_option_qualification_raises_only_when_asked_to() -> None:
     kw: dict[str, Any] = {"chunk_timeout_seconds": 0.05, "throttle_seconds": 0, "cache": None}
     assert await contracts.qualify_options_async(_NeverAnswers(), [option], **kw) == []
     with pytest.raises(contracts.NoAnswerError):
-        await contracts.qualify_options_async(
-            _NeverAnswers(), [option], raise_if_silent=True, **kw
-        )
+        await contracts.qualify_options_async(_NeverAnswers(), [option], raise_if_silent=True, **kw)
     # an answer of "no such contract" is an answer
     assert (
-        await contracts.qualify_options_async(
-            _SaysNothing(), [option], raise_if_silent=True, **kw
-        )
+        await contracts.qualify_options_async(_SaysNothing(), [option], raise_if_silent=True, **kw)
         == []
     )
 
