@@ -24,7 +24,8 @@ from the gap between the wall clock and the monotonic clock. Nothing here touche
 | 6 Battery alert | done | task 6 commit | 111 passed (watchdog, host_power, store isolation); ruff, mypy clean | 2026-12-25 | The `power` check does not stop the dead man's ping (a warning, not a failure). Tests stub `pmset` to AC power rather than refusing it |
 | 7 /regime shows why | done | task 7 commit | 250 passed (every regime test file); ruff, mypy clean; checked read-only on the live regime state | 2026-12-25 | |
 | 8 Leveraged label | done | task 8 commit | 96 passed (sleeve, sizing integration, wiring, limits); ruff, mypy clean | 2026-12-25 | |
-| 9 Docs and gate | | | | | |
+| 9 Docs and gate | done | docs commit | 8691 passed, 1 skipped (baseline 8635 passed, 2 failed: both read source that was being edited mid-run, both pass now); ruff, mypy clean | 2026-12-25 | |
+| Final review | self-review (no agent spawned) | d67e8a6e | same gate | 2026-12-25 | Only intraday runs spend the day's retries (a manual `/scan` queues nothing). The not-fetched warning promises a retry only for timeouts and errors. Deferred: a silent `/scan TICKER` existence check still says the ticker was not found |
 
 ## Design (approved)
 
@@ -187,9 +188,9 @@ Test `tests/test_host_power.py`, `tests/test_watchdog.py`.
 
 **Files:** `ARCHITECTURE.md`, `STATUS.md`, `SETUP.md`.
 
-- [ ] **Step 1:** Add `host_power.py` and `scan_retries.py` to the folder guide, the new config key, the restart
+- [x] **Step 1:** Add `host_power.py` and `scan_retries.py` to the folder guide, the new config key, the restart
   trigger, the sleep rule, the `power` check, and troubleshooting rows. STATUS.md records the limits: the
   restart needs the breaker to fire, so a cycle with fewer than 3 names cannot trigger it; `deadman_url` pings
   only while every check passes.
-- [ ] **Step 2:** Run the full gate; expect no new failures against the baseline.
-- [ ] **Step 3:** Commit `docs: stuck-Gateway, sleep and regime display changes`.
+- [x] **Step 2:** Run the full gate; expect no new failures against the baseline.
+- [x] **Step 3:** Commit `docs: stuck-Gateway, sleep and regime display changes`.
