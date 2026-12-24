@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import scripts.start as start
+from src.ops.host_power import SleepClock
 
 _ET = ZoneInfo("America/New_York")
 
@@ -422,7 +423,7 @@ class _ExitedPopen(_FakePopen):
         return self._rc
 
 
-def _retry_tick(proc, start_time, now_s, *, now_et, started, state=None):
+def _retry_tick(proc, start_time, now_s, *, now_et, started, state=None, clock=None):
     def fake_start():
         new = _FakePopen(pid=2000 + len(started), alive_after_sigterm=False)
         started.append(new)
@@ -438,6 +439,7 @@ def _retry_tick(proc, start_time, now_s, *, now_et, started, state=None):
         eod_mm=15,
         eod_timeout_minutes=60,
         start_fn=fake_start,
+        sleep_clock=clock,
     )
 
 
@@ -554,3 +556,66 @@ def test_an_old_state_file_without_retried_on_loads(monkeypatch, tmp_path):
     assert start._read_eod_retry() == (None, None)
     state.write_text("not json{")
     assert start._read_eod_retry() == (None, None)
+
+
+# --------------------------------------------------------------------------- #
+# 2026-12-25: a run that straddled a sleep keeps its retry, and the retry waits
+# for a Mac that has stayed awake (dark wakes last seconds to minutes).
+# --------------------------------------------------------------------------- #
+
+
+def _woke_at(wall: float, clock: SleepClock | None = None, mono: float = 100.0) -> SleepClock:
+    """A clock that has just seen the host come back from an hour's sleep at *wall*."""
+    clock = clock or SleepClock()
+    clock.tick(wall - 3600.0, mono)
+    clock.tick(wall, mono + 10.0)
+    return clock
+
+
+def _killed_across_a_sleep(monkeypatch, tmp_path) -> tuple[SleepClock, float, list]:
+    monkeypatch.setattr(start, "EOD_STATE_FILE", tmp_path / "eod_scheduler_state.json")
+    monkeypatch.setattr(start, "STOP_GRACE_SECONDS", 0.01)
+    start._write_eod_last_run(_MON)
+    t0 = 1_000_000.0
+    clock = _woke_at(t0 + 4000.0)
+    started: list = []
+    hung = _FakePopen(alive_after_sigterm=True)
+    proc, _, _ = _retry_tick(
+        hung, t0, t0 + 4000.0, now_et=_at(_MON, 17, 30), started=started, clock=clock
+    )
+    assert proc is None and started == []
+    return clock, t0 + 4000.0, started
+
+
+def test_an_eod_killed_across_a_sleep_spends_no_retry(monkeypatch, tmp_path):
+    clock, killed_at, started = _killed_across_a_sleep(monkeypatch, tmp_path)
+    assert start._read_eod_retry() == (None, killed_at)
+    _retry_tick(
+        None, None, killed_at + 1200, now_et=_at(_MON, 17, 50), started=started, clock=clock
+    )
+    assert len(started) == 1
+    assert start._read_eod_retry() == (_MON, None)
+
+
+def test_the_restored_retry_waits_for_five_awake_minutes(monkeypatch, tmp_path):
+    clock, killed_at, started = _killed_across_a_sleep(monkeypatch, tmp_path)
+    woke = killed_at + 1200
+    clock.tick(killed_at + 10, 120.0)
+    _woke_at(woke, clock, mono=130.0)  # asleep again, then another wake
+    _retry_tick(None, None, woke + 60, now_et=_at(_MON, 17, 51), started=started, clock=clock)
+    assert started == []  # a dark wake: not yet
+    _retry_tick(None, None, woke + 300, now_et=_at(_MON, 17, 55), started=started, clock=clock)
+    assert len(started) == 1
+
+
+def test_a_retry_that_also_sleeps_is_restored_again(monkeypatch, tmp_path):
+    clock, killed_at, started = _killed_across_a_sleep(monkeypatch, tmp_path)
+    t1 = killed_at + 1200
+    proc, began, _ = _retry_tick(
+        None, None, t1, now_et=_at(_MON, 17, 50), started=started, clock=clock
+    )
+    clock.tick(t1 + 10, 200.0)
+    _woke_at(t1 + 5000, clock, mono=210.0)
+    started[0]._alive_after_sigterm = True
+    _retry_tick(proc, began, t1 + 5000, now_et=_at(_MON, 19, 10), started=started, clock=clock)
+    assert start._read_eod_retry()[0] is None

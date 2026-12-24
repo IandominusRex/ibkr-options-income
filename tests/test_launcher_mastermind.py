@@ -14,6 +14,7 @@ import pytest
 
 import scripts.start as start
 from src.common.config import MastermindCfg
+from src.ops.host_power import SleepClock
 
 _ET = ZoneInfo("America/New_York")
 
@@ -89,9 +90,17 @@ def _due(now: datetime, state: dict | None = None, *, poll=None, clock=10_000.0,
     return start._mastermind_due(now, state or {}, poll, clock, cfg)
 
 
-def _tick(proc, started, state, poll, now: datetime, clock: float, spawn, cfg=ON):
+def _tick(proc, started, state, poll, now: datetime, clock: float, spawn, cfg=ON, sleep=None):
     return start._mastermind_tick(
-        proc, started, state, poll, now_et=now, now=clock, mcfg=cfg, start_fn=spawn
+        proc,
+        started,
+        state,
+        poll,
+        now_et=now,
+        now=clock,
+        mcfg=cfg,
+        start_fn=spawn,
+        sleep_clock=sleep,
     )
 
 
@@ -618,3 +627,43 @@ def test_r12s_retry_passes_the_plan_day_too(monkeypatch) -> None:
     proc.running = False
     _tick(proc, started, state, poll, _at(FRI, 17, 36), 360.0, spawn)
     assert spawn.kinds == ["brief", "brief"] and spawn.plan_days == [None, MON]
+
+
+# 2026-12-25: a brief lost to a sleep keeps its retry, and waits for an awake Mac.
+
+
+def _brief_lost_to_a_sleep(monkeypatch, spawn: _Spawner):
+    monkeypatch.setattr(start, "_brief_status", lambda plan_day: "missing")
+    sleep = SleepClock()
+    sleep.tick(0.0, 0.0)
+    proc, started, state, poll = _tick(
+        None, None, {"check": MON}, None, _at(MON, 17, 30), 0.0, spawn, sleep=sleep
+    )
+    sleep.tick(3600.0, 10.0)  # asleep for most of the hour
+    proc, started, state, poll = _tick(
+        proc, started, state, poll, _at(MON, 18, 30), 3600.0, spawn, sleep=sleep
+    )
+    return sleep, state, poll
+
+
+def test_a_brief_lost_to_a_sleep_runs_once_the_mac_stays_awake(monkeypatch) -> None:
+    spawn = _Spawner(ignores_sigterm=True)
+    sleep, state, poll = _brief_lost_to_a_sleep(monkeypatch, spawn)
+    assert spawn.started[0].killed and spawn.kinds == ["brief"]
+    assert state["brief_slept"] == MON and "brief_retry" not in state
+    assert start._read_mastermind_state()["brief_slept"] == MON
+
+    _tick(None, None, state, poll, _at(MON, 18, 32), 3720.0, spawn, sleep=sleep)
+    assert spawn.kinds == ["brief"]  # two minutes awake: not yet
+    _, _, state, _ = _tick(None, None, state, poll, _at(MON, 18, 36), 3960.0, spawn, sleep=sleep)
+    assert spawn.kinds == ["brief", "brief"]
+    assert spawn.plan_days[-1] == TUE
+    assert state["brief_retry"] == MON and "brief_slept" not in state
+
+
+def test_a_brief_lost_to_a_sleep_is_dropped_after_the_check_time(monkeypatch) -> None:
+    spawn = _Spawner(ignores_sigterm=True)
+    sleep, state, poll = _brief_lost_to_a_sleep(monkeypatch, spawn)
+    state = {**state, "check": TUE}
+    _tick(None, None, state, poll, _at(TUE, 8, 50), 60_000.0, spawn, sleep=sleep)
+    assert spawn.kinds == ["brief"]

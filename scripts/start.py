@@ -155,6 +155,7 @@ STALE_KILL_GRACE_SECONDS = 5.0
 # Add project root to path so src.common is importable before any install
 sys.path.insert(0, str(PROJECT_ROOT))
 from src.common.logging import setup_logging  # noqa: E402
+from src.ops.host_power import AWAKE_BEFORE_RETRY_SECONDS, SleepClock  # noqa: E402
 
 setup_logging("launcher")
 log = logging.getLogger("launcher")
@@ -520,6 +521,7 @@ def _eod_tick(
     eod_mm: int,
     eod_timeout_minutes: float,
     start_fn=None,
+    sleep_clock: SleepClock | None = None,
 ) -> tuple[subprocess.Popen | None, float | None, date | None]:
     """The scheduler loop's full per-iteration EOD decision: supervise any running EOD (killing
     one that hung past *eod_timeout_minutes*), then start a new one if none is running and one
@@ -535,9 +537,14 @@ def _eod_tick(
     ``EOD_RETRY_DELAY_MINUTES`` after it failed (``_eod_should_retry``). The failure time and
     the spent retry (``retried_on``) are kept in the state file, so a launcher restart in
     between neither forgets the failure nor retries twice. A second failure is not retried.
+
+    **A run lost to a sleep (2026-12-25)** spends no retry: the failure was the host's, and on
+    2026-12-23 the one retry went to a dark wake and was killed the same way. Any retry also
+    waits until the host has stayed awake for ``AWAKE_BEFORE_RETRY_SECONDS``.
     """
     if start_fn is None:
         start_fn = _start_eod
+    began = eod_start_time
     eod_proc, eod_start_time, failed = _supervise_eod_outcome(
         eod_proc, eod_start_time, eod_timeout_minutes, now
     )
@@ -545,6 +552,9 @@ def _eod_tick(
         return eod_proc, eod_start_time, eod_last_run
     if failed and eod_last_run is not None:
         retried_on, _ = _read_eod_retry()
+        if sleep_clock is not None and began is not None and sleep_clock.slept_since(began):
+            log.warning("The Mac slept during the EOD run — its retry is kept")
+            retried_on = None
         _try_write_eod_state(eod_last_run, retried_on, now)
     if _eod_should_fire(now_et, eod_last_run, eod_hh, eod_mm):
         eod_proc = start_fn()
@@ -553,7 +563,8 @@ def _eod_tick(
         _write_eod_last_run(eod_last_run)
     elif eod_last_run == now_et.date():
         retried_on, failed_at = _read_eod_retry()
-        if _eod_should_retry(now_et, eod_last_run, retried_on, failed_at, now):
+        awake = sleep_clock is None or sleep_clock.awake_for(now) >= AWAKE_BEFORE_RETRY_SECONDS
+        if awake and _eod_should_retry(now_et, eod_last_run, retried_on, failed_at, now):
             log.warning("EOD failed earlier today — running it once more")
             eod_proc = start_fn()
             eod_start_time = now
@@ -597,7 +608,7 @@ def _read_mastermind_state() -> MastermindState:
     except (OSError, ValueError):
         return {}
     out: MastermindState = {}
-    for kind in ("brief", "check", "brief_retry"):
+    for kind in ("brief", "check", "brief_retry", "brief_slept"):
         try:
             out[kind] = date.fromisoformat(raw[kind])
         except (KeyError, TypeError, ValueError):
@@ -726,6 +737,34 @@ def _brief_status(plan_day: date) -> str | None:
         return None
 
 
+def _brief_slot_open(now_et: datetime, day: date, mcfg) -> tuple[date, bool]:
+    """``(plan_day, still_useful)`` for the brief spawned on *day*: its plan day is the next
+    session, and a brief is still of use while that day's check time is ahead."""
+    from src.common.market_hours import next_session
+
+    plan_day = next_session(day)
+    hh, mm = (int(p) for p in mcfg.check_time.split(":"))
+    check = datetime(plan_day.year, plan_day.month, plan_day.day, hh, mm, tzinfo=now_et.tzinfo)
+    return plan_day, now_et < check
+
+
+def _brief_slept_retry_due(
+    now_et: datetime,
+    state: MastermindState,
+    now: float,
+    sleep_clock: SleepClock | None,
+    mcfg,
+) -> bool:
+    """Run a brief that was lost to a sleep, once the host has stayed awake."""
+    day = state.get("brief")
+    if day is None or state.get("brief_slept") != day:
+        return False
+    if sleep_clock is not None and sleep_clock.awake_for(now) < AWAKE_BEFORE_RETRY_SECONDS:
+        return False
+    plan_day, useful = _brief_slot_open(now_et, day, mcfg)
+    return useful and _brief_status(plan_day) != "ok"
+
+
 def _brief_retry_due(now_et: datetime, state: MastermindState, killed: bool, mcfg) -> bool:
     """Pure-ish decision (R-12, 2026-12-16): run the brief once more the same plan day.
 
@@ -734,18 +773,11 @@ def _brief_retry_due(now_et: datetime, state: MastermindState, killed: bool, mcf
     brief's day) is still ahead, and the brief was killed or ended ``missing`` (the Mastermind's
     run record says so: an ``ok`` run, no record and an unreadable store all read as no retry).
     """
-    from src.common.market_hours import next_session
-
     day = state.get("brief")
     if day is None or state.get("brief_retry") == day:
         return False
-    plan_day = next_session(day)
-    hh, mm = (int(p) for p in mcfg.check_time.split(":"))
-    if now_et >= datetime(
-        plan_day.year, plan_day.month, plan_day.day, hh, mm, tzinfo=now_et.tzinfo
-    ):
-        return False
-    return killed or _brief_status(plan_day) == "missing"
+    plan_day, useful = _brief_slot_open(now_et, day, mcfg)
+    return useful and (killed or _brief_status(plan_day) == "missing")
 
 
 def _latest_brief_run(plan_day: date):
@@ -803,6 +835,7 @@ def _mastermind_tick(
     now: float,
     mcfg,
     start_fn=None,
+    sleep_clock: SleepClock | None = None,
 ) -> tuple[subprocess.Popen | None, float | None, MastermindState, float | None]:
     """One scheduler-loop pass for the Mastermind: supervise a running run, then spawn at most
     one that is due. A brief or check slot is marked used when it is spawned, so neither a kill
@@ -819,23 +852,40 @@ def _mastermind_tick(
     ``usage_retry_until_et`` on its plan day (``_usage_retry_due``), apart from R-12's one retry
     and with no cap on the count. The time of the last one is ``brief_usage_retry`` in the state
     (and the state file), so a restart does not retry early; an ``ok`` brief is never retried.
+
+    **A brief lost to a sleep (2026-12-25)** spends no retry: it is noted as ``brief_slept`` and
+    run once the host has stayed awake, while the check time is still ahead.
     """
     if start_fn is None:
         start_fn = _start_mastermind
     ended = proc is not None
+    began = start_time
     proc, start_time, killed = _supervise_mastermind(
         proc, start_time, mcfg.run_timeout_minutes, now
     )
     if proc is not None:
         return proc, start_time, state, last_poll
+    slept = (
+        ended and sleep_clock is not None and began is not None and sleep_clock.slept_since(began)
+    )
+    if slept and mcfg.enabled and state.get("brief") is not None:
+        plan_day, useful = _brief_slot_open(now_et, state["brief"], mcfg)
+        if useful and _brief_status(plan_day) != "ok":
+            log.warning("The Mac slept during the brief — it runs again once the Mac stays awake")
+            state = {k: v for k, v in state.items() if k != "brief_retry"}
+            state["brief_slept"] = state["brief"]
+            _try_write_mastermind_state(state)
     kind = _mastermind_due(now_et, state, last_poll, now, mcfg)
     retry = False
     retry_day: date | None = None  # a retry's plan day goes to the child (review C-1)
-    if kind is None and mcfg.enabled and ended and _brief_retry_due(now_et, state, killed, mcfg):
-        from src.common.market_hours import next_session
+    if kind is None and mcfg.enabled:
+        if _brief_slept_retry_due(now_et, state, now, sleep_clock, mcfg) or (
+            ended and not slept and _brief_retry_due(now_et, state, killed, mcfg)
+        ):
+            from src.common.market_hours import next_session
 
-        kind, retry = "brief", True
-        retry_day = next_session(state["brief"])
+            kind, retry = "brief", True
+            retry_day = next_session(state["brief"])
     usage = False
     if kind is None and mcfg.enabled and state.get("brief") is not None:
         from src.common.market_hours import next_session
@@ -860,14 +910,19 @@ def _mastermind_tick(
         if usage:
             state = {**state, "brief_usage_retry": now}
         elif retry:
-            state = {**state, "brief_retry": state["brief"]}
+            state = {k: v for k, v in state.items() if k != "brief_slept"}
+            state["brief_retry"] = state["brief"]
         else:
             state = {**state, kind: now_et.date()}
-        try:
-            _write_mastermind_state(state)
-        except OSError:
-            log.warning("%s: could not save the scheduler state", MASTERMIND_LABEL, exc_info=True)
+        _try_write_mastermind_state(state)
     return proc, now, state, last_poll
+
+
+def _try_write_mastermind_state(state: MastermindState) -> None:
+    try:
+        _write_mastermind_state(state)
+    except OSError:
+        log.warning("%s: could not save the scheduler state", MASTERMIND_LABEL, exc_info=True)
 
 
 # --- Community scan scheduling --------------------------------------------
@@ -1146,8 +1201,11 @@ def main() -> None:
             ccfg.run_time_et,
         )
 
+    sleep_clock = SleepClock()
     while True:
         time.sleep(10)
+        if sleep_clock.tick():
+            log.warning("The Mac was asleep and has woken")
         for name in active:
             proc = procs[name]
             if proc is None:
@@ -1181,6 +1239,7 @@ def main() -> None:
                 eod_hh=eod_hh,
                 eod_mm=eod_mm,
                 eod_timeout_minutes=eod_timeout_minutes,
+                sleep_clock=sleep_clock,
             )
 
         if not args.no_mastermind:
@@ -1193,6 +1252,7 @@ def main() -> None:
                     now_et=datetime.now(_ET),
                     now=time.time(),
                     mcfg=mcfg,
+                    sleep_clock=sleep_clock,
                 )
             except Exception:
                 # a scheduling fault must never take the daemons' supervisor down

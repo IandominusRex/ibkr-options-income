@@ -20,7 +20,7 @@ from the gap between the wall clock and the monotonic clock. Nothing here touche
 | 2 A failed fetch is retried | done | task 2 commit | 207 passed (retries, notify, timeout, materiality, sweep); mypy clean | 2026-12-25 | |
 | 3 Restart a stuck Gateway | done | task 3 commit | 148 passed (gateway, notify) + 105 fence tests; mypy clean | 2026-12-25 | If the Gateway is silent the broker's open-order list may not answer: the database count (wheel, hedge) then decides, which does not see a spreads order |
 | 4 Say what was not fetched | done | task 4 commit | 252 passed (notify, retries, scan); mypy clean | 2026-12-25 | `unfetched_summary(fetched, failed)` takes the two counts rather than the ScanResult, so scan_retries imports nothing from scan |
-| 5 Sleep-killed runs keep their retry | | | | | |
+| 5 Sleep-killed runs keep their retry | done | task 5 commit | 89 passed (host_power, scheduler, launcher); ruff, mypy clean | 2026-12-25 | No `slept` flag in the EOD state file: nothing would read it. SleepClock reads both clocks itself, so scripts/start.py still has no run-loop `time.monotonic()` (its existing test) |
 | 6 Battery alert | | | | | |
 | 7 /regime shows why | | | | | |
 | 8 Leveraged label | | | | | |
@@ -139,14 +139,14 @@ Test `tests/test_host_power.py`, `tests/test_start_scheduler.py`, `tests/test_la
 `.awake_for(wall) -> float`; `SLEEP_GAP_SECONDS = 60.0`; `AWAKE_BEFORE_RETRY_SECONDS = 300.0`;
 `_eod_tick(..., sleep_clock=None)`, `_mastermind_tick(..., sleep_clock=None)`.
 
-- [ ] **Step 1: Failing tests:** a busy loop (wall and monotonic both advance) is no sleep; a wall gap the
+- [x] **Step 1: Failing tests:** a busy loop (wall and monotonic both advance) is no sleep; a wall gap the
   monotonic clock missed is one; an EOD killed across a sleep records no spent retry, waits 20 minutes and 300
   awake seconds, then runs; a retry that also sleeps is restored again; without a sleep the old one-retry rule
   holds; a brief killed across a sleep is spawned after 300 awake seconds while the check time is ahead, and not
   after it.
-- [ ] **Step 2:** Run; expect failure. **Step 3:** Implement; the state files gain `slept` (EOD) and
+- [x] **Step 2:** Run; expect failure. **Step 3:** Implement; the state files gain `slept` (EOD) and
   `brief_slept` (Mastermind). **Step 4:** Run; expect pass.
-- [ ] **Step 5:** Commit `fix(start): a run killed across a sleep keeps its retry`.
+- [x] **Step 5:** Commit `fix(start): a run killed across a sleep keeps its retry`.
 
 ### Task 6: Battery alert
 
