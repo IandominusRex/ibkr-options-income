@@ -39,8 +39,11 @@ def test_a_limit_of_zero_never_retries() -> None:
     assert take_retries(["NVDA"], limit=0, today=DAY) == set()
 
 
-async def _scan(monkeypatch: pytest.MonkeyPatch, failing: set[str]) -> Any:
-    """One full (non-intraday) scan of AAPL and MSFT; the names in *failing* raise."""
+async def _scan(
+    monkeypatch: pytest.MonkeyPatch, failing: set[str], *, intraday: bool = True
+) -> Any:
+    """One full sweep of AAPL and MSFT (the loop's, or with *intraday* off a manual ``/scan``);
+    the names in *failing* raise."""
     import src.orchestrator.scan as scanmod
     from src.common.config import get_config
 
@@ -78,7 +81,9 @@ async def _scan(monkeypatch: pytest.MonkeyPatch, failing: set[str]) -> Any:
         "send_buy_list": AsyncMock(),
     }.items():
         monkeypatch.setattr(scanmod, name, value)
-    return await scanmod.run_scan(mock_ib, bot=object(), chat_id="123")
+    return await scanmod.run_scan(
+        mock_ib, bot=object(), chat_id="123", intraday=intraday, force_full_sweep=intraday
+    )
 
 
 def _scanned_at(symbol: str) -> Any:
@@ -100,6 +105,19 @@ async def test_past_the_limit_a_failed_fetch_is_stamped(monkeypatch: pytest.Monk
     assert (await _scan(monkeypatch, {"MSFT"})).retry_symbols == ["MSFT"]
     assert (await _scan(monkeypatch, {"MSFT"})).retry_symbols == []
     assert _scanned_at("MSFT") is not None
+
+
+async def test_a_manual_scan_spends_none_of_the_days_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``/scan`` queues nothing, so running it during an outage must not use up the loop's."""
+    from src.common.config import get_config
+
+    monkeypatch.setattr(get_config().market_data, "max_fetch_retries_per_day", 1)
+    for _ in range(2):
+        await _scan(monkeypatch, {"MSFT"}, intraday=False)
+    assert _scanned_at("MSFT") is None
+    assert (await _scan(monkeypatch, {"MSFT"})).retry_symbols == ["MSFT"]
 
 
 @pytest.mark.parametrize(

@@ -2036,8 +2036,8 @@ async def _warn_unfetched(bot_data: dict, bot: object, chat_id: str, summary: st
             chat_id=chat_id,
             message_thread_id=thread_id(get_config().secrets.telegram_thread_scan),
             text=(
-                f"⚠️ {summary} this cycle. They are retried next cycle. If this repeats, "
-                "check ./ibkr logs approval."
+                f"⚠️ {summary} this cycle. Timed-out and errored ones are retried next cycle, "
+                "a few times a day. If this repeats, check ./ibkr logs approval."
             ),
         )
     except Exception:

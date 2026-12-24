@@ -1971,12 +1971,15 @@ async def _run_scan_body(
         )
 
     # A failed fetch is retried next cycle, a few times a day; past that it is stamped like any
-    # scanned name. Names an abort already queued as unreached are left to that queue.
+    # scanned name. Names an abort already queued as unreached are left to that queue. Only the
+    # intraday loop queues retries, so only its runs spend them: a manual /scan just leaves the
+    # name unstamped.
     unreached = set(result.unreached_symbols)
-    retry = take_retries(
-        [s for s in failed_stamps if s not in unreached],
-        limit=cfg.market_data.max_fetch_retries_per_day,
-        today=today_et(),
+    failed = [s for s in failed_stamps if s not in unreached]
+    retry = (
+        take_retries(failed, limit=cfg.market_data.max_fetch_retries_per_day, today=today_et())
+        if intraday
+        else set(failed)
     )
     result.retry_symbols = sorted(retry)
     fetched.update(
