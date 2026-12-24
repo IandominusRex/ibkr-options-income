@@ -992,6 +992,31 @@ from about half the days to every day); 15% adds almost nothing, and loosening o
 - **Not changed:** the Mastermind and reviewer hashes (`cb8b9c9f87ad 92a4d5e555aa 9d76e1d011b1 4282ee2f001e`). Live caveat: a 12%
   put pays a wider give-up at the mid, which the R1a fill-rate study (64% below 8%, 33% above) priced; watch fills in `sizing_report`.
 
+## Built (2026-12-25 — stuck Gateway, missed runs and regime display)
+
+After a day of a hung Gateway (2026-12-24) and an EOD report and brief lost to a sleeping Mac (2026-12-23). Plan:
+`docs/superpowers/plans/2026-12-25-gateway-hang-and-missed-runs.md`.
+
+- An IBKR lookup with no answer is a **timeout** (it was an error, which reset the breaker every time).
+- A failed chain fetch is **retried**, not counted as scanned (at most 3 a name a day), and a mostly failed cycle
+  says how many chains were not fetched instead of "no candidates".
+- Two aborted scans in a row **restart the Gateway**, unless an order may be working.
+- A run killed across a sleep **keeps its retry**; the watchdog warns when the Mac is on **battery**.
+- `/regime` names the rule holding the regime and what would lift it; a TQQQ or SOXL put stopped by the
+  leveraged-ETF rule is labelled so.
+
+**Limits.**
+- The restart needs the breaker to fire: a cycle that fetches fewer than three names cannot trigger it, and a
+  scan that fails outright before its first chain is not counted.
+- The pre-scan health probe (SPY) can pass on a hung Gateway, as it did on 2026-12-24; the breaker is what
+  catches that.
+- A silent `/scan TICKER` existence check still says the ticker was not found.
+- A silent Gateway may not list open orders either; the database then decides, and it does not see a spreads order.
+- A retry after a sleep still needs the Mac awake: nothing here wakes it.
+- `watchdog.deadman_url` is empty. It pings only while every check passes, and `econ_actuals` fails at present
+  (the Nasdaq calendar no longer answers the program), so setting it before that is fixed would alert at once.
+- **Not built:** FRED economic figures and yfinance earnings dates to replace the Nasdaq calendar (needs a FRED key).
+
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
 Audit finding A12-F01 (`docs/superpowers/specs/2026-12-15-full-system-audit-design.md`, W-1, severity S1): `next dev` and `next start` listened on every

@@ -392,7 +392,10 @@ A third override sweeps **only specific named symbols**, regardless of movement:
   for the full "Scan blocked" story), everything from the start of the failing run onward is
   never reached that cycle. Those symbols carry forward as the retry queue
   and get forced through the gate on the *next* intraday cycle — a targeted retry, not a second
-  full sweep, since everything else that cycle already fetched is fresh in `scan_state`. If that
+  full sweep, since everything else that cycle already fetched is fresh in `scan_state`. A name whose
+  fetch **failed** (timed out or errored) joins the same queue, at most
+  `market_data.max_fetch_retries_per_day` (3) times a day, and its baseline is not stamped until
+  then. If that
   retry also gets cut short, the still-unreached subset carries forward again; symbols that make
   it through drop out of the queue. The queue is persisted in `system_settings`
   (`intraday_pending_retry_symbols`), so a restart doesn't drop it. The queue is intraday-loop state only
