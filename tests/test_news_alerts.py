@@ -48,6 +48,24 @@ def test_pick_primary_by_rank() -> None:
     assert AL.pick_primary([], ["reuters.com"]) is None
 
 
+def test_the_card_names_the_configured_reaction_window() -> None:
+    """The column was headed "15m" whatever ``news.reaction.window_min`` said."""
+    from src.news.render import render_card
+    from src.news.schemas import CardPayload, GridRow
+
+    p = CardPayload(
+        kind="macro_print",
+        title="CPI hot",
+        emoji="🔴",
+        when=datetime(2026, 10, 14, 12, 30, tzinfo=UTC),
+        grid=[GridRow(asset="stocks", textbook="🔴")],
+        reaction_min=30,
+    )
+    assert "Actual (30m)" in render_card(p).text
+    old = CardPayload.model_validate({**p.model_dump(), "reaction_min": None})
+    assert "Actual (15m)" in render_card(old).text  # cards stored before the field existed
+
+
 def test_macro_card_has_textbook_grid_and_pending_actual(news_db) -> None:
     from src.news.store.models import EconEventRow
     from src.news.store.session import news_session
@@ -79,7 +97,7 @@ def test_macro_card_has_textbook_grid_and_pending_actual(news_db) -> None:
     assert p.headline_line.startswith("CPI m/m 0.4% vs 0.3% est")
     stocks = next(g for g in p.grid if g.asset == "stocks")
     assert stocks.textbook == "🔴" and stocks.actual is None
-    assert p.grid_note == "📈 reaction in ~15 min"
+    assert p.grid_note == "📈 reaction in ~15 min" and p.reaction_min == 15
 
 
 def test_cluster_already_posted_becomes_update(news_db) -> None:

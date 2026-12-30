@@ -88,6 +88,7 @@ def _macro_card(c: AlertCandidate, ctx: AlertContext) -> CardPayload:
         headline_line=line,
         grid=[GridRow(asset=a, textbook=prior.arrows[a] if prior else None) for a in ASSETS],
         grid_note=f"📈 reaction in ~{ctx.cfg.news.reaction.window_min} min",
+        reaction_min=ctx.cfg.news.reaction.window_min,
         facts=build_macro_facts(evs, reaction=None, backdrop=ctx.backdrop),
         critical=c.critical,
         event_keys=c.event_keys,

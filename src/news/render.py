@@ -58,7 +58,7 @@ def fmt_when(dt: datetime) -> str:
 def _grid(p: CardPayload) -> list[str]:
     if not p.grid:
         return []
-    rows = [f"{'':<9} {'📘 Textbook':<12} 📈 Actual (15m)"]
+    rows = [f"{'':<9} {'📘 Textbook':<12} 📈 Actual ({p.reaction_min or 15}m)"]
     for g in p.grid:
         rows.append(
             f"{esc(g.asset.title()):<9} {esc(g.textbook or '·'):<12} {esc(g.actual or '·')}"

@@ -9,7 +9,7 @@ export type DigestItem = { text: string; read?: string | null; verdict?: Verdict
 export type DigestSection = { title: string; items: DigestItem[] };
 export type CardPayload = {
   kind: string; subject?: string | null; title: string; emoji: string; when: string;
-  headline_line?: string | null; facts_line?: string | null; grid: GridRow[]; grid_note?: string | null;
+  headline_line?: string | null; facts_line?: string | null; grid: GridRow[]; grid_note?: string | null; reaction_min?: number | null;
   explanation?: Explanation | null; trimmed?: boolean; llm_note?: string | null; regime?: string | null;
   sections: DigestSection[]; links: SourceLink[]; image_url?: string | null; updates: string[];
 };

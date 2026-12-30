@@ -36,6 +36,11 @@ describe("NewsCard", () => {
     expect(sentence.textContent).not.toMatch(/\d+ minutes/);
   });
 
+  it("names the reaction window the card was built with", () => {
+    render(<NewsCard post={{ ...POST, payload: { ...POST.payload, reaction_min: 30 } }} />);
+    expect(screen.getByRole("button", { name: "Actual (30m)" })).toBeInTheDocument();
+  });
+
   it("renders two identical update lines without a duplicate-key warning", () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     const same = "🔄 Update: SPY -2.0%";

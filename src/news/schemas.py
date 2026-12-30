@@ -293,6 +293,8 @@ class CardPayload(BaseModel):
     facts_line: str | None = None
     grid: list[GridRow] = Field(default_factory=list)
     grid_note: str | None = None
+    # ``news.reaction.window_min`` when the card was built; None on cards stored before the field.
+    reaction_min: int | None = None
     facts: FactSheet | None = None
     explanation: Explanation | None = None
     trimmed: bool = False
