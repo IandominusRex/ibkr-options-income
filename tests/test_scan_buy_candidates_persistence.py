@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from src.common.schemas import (
     AccountSnapshot,
     BuyCandidate,
@@ -144,3 +146,25 @@ async def test_single_ticker_scan_does_not_displace_the_full_scan(tmp_path, monk
     with dbmod.session_scope() as s:
         run_ids = {r.run_id for r in s.query(BuyCandidateRow).all()}
     assert any(rid.startswith("scan-NVDA-") for rid in run_ids)
+
+
+async def test_a_silent_gateway_is_not_an_unknown_ticker(tmp_path, monkeypatch):
+    """``/scan AAPL`` against a Gateway that never answered replied "ticker not found on IBKR"
+    (the qualify helper's no-answer error is also a ValueError)."""
+    import src.orchestrator.scan as scanmod
+    from src.ibkr.contracts import NoAnswerError
+
+    bot = AsyncMock()
+    monkeypatch.setattr(
+        "src.ibkr.contracts.qualify_stock_async",
+        AsyncMock(side_effect=NoAnswerError("no answer from IBKR within 20s (timed out)")),
+    )
+    await scanmod.run_ticker_scan(MagicMock(), "AAPL", bot=bot, chat_id="1", progress_msg_id=1)
+    text = bot.edit_message_text.await_args.kwargs["text"]
+    assert "did not answer" in text and "not found" not in text
+
+    monkeypatch.setattr(
+        "src.ibkr.contracts.qualify_stock_async", AsyncMock(side_effect=ValueError("no such"))
+    )
+    with pytest.raises(scanmod.TickerNotFoundError):
+        await scanmod.run_ticker_scan(MagicMock(), "ZZZZ", bot=bot, chat_id="1", progress_msg_id=1)

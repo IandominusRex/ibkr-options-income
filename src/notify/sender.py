@@ -435,6 +435,7 @@ class _CutPlan:
     # Frozen on the order for the send-time re-read (src/execution/approval.py), which reads no
     # rung, switch or breaker: "apply" only where the plan input may change a size now.
     plan_input: Literal["record", "apply"] = "record"
+    plan_input_why: str | None = None  # why it is "record", for the send row's label
 
 
 def _load_cut_day() -> _CutDay | None:
@@ -581,6 +582,7 @@ def _plan_claude_cut(
     # order, what the send-time re-read may do. It is pure: asking it raises no alert.
     applies, why = _cut_may_apply(c, cfg, day, is_live=is_live, rung_applied=rung_applied)
     send_input: Literal["record", "apply"] = "apply" if plan_applied and applies else "record"
+    send_why = None if send_input == "apply" else (why or "rung_r0")
 
     def _record(applied: bool, why: str | None) -> plan_caps.PlanCapRecord:
         return plan_caps.PlanCapRecord(
@@ -617,6 +619,7 @@ def _plan_claude_cut(
                 else "a later cycle had no review and kept the deterministic size",
                 plan_record=_record(False, rung_why),
                 plan_input=send_input,
+                plan_input_why=send_why,
             )
         return _CutPlan(
             c,
@@ -627,6 +630,7 @@ def _plan_claude_cut(
             "",
             plan_record=_record(False, rung_why),
             plan_input=send_input,
+            plan_input_why=send_why,
         )
     plan_bound = plan_applied and n_both < n_review
     detail = review.size_reason if review is not None and review.size_reason else "no reason given"
@@ -646,6 +650,7 @@ def _plan_claude_cut(
             f"{why}: Claude suggested {n}: {detail}",
             plan_record=_record(False, why),
             plan_input=send_input,
+            plan_input_why=send_why,
         )
     announce = n > 0 or c.candidate_id not in day.zeroed_by_name.get(c.underlying, set())
     if n == 0:
@@ -656,7 +661,16 @@ def _plan_claude_cut(
     rec = _record(True, None if plan_applied else "rung_r0")
     if n == 0:
         return _CutPlan(
-            c, False, "claude_cut", c.contracts, 0, detail, announce, rec, plan_input=send_input
+            c,
+            False,
+            "claude_cut",
+            c.contracts,
+            0,
+            detail,
+            announce,
+            rec,
+            plan_input=send_input,
+            plan_input_why=send_why,
         )
     cut = c.model_copy(
         update={
@@ -666,7 +680,16 @@ def _plan_claude_cut(
         }
     )
     return _CutPlan(
-        cut, True, "claude_cut", c.contracts, n, detail, announce, rec, plan_input=send_input
+        cut,
+        True,
+        "claude_cut",
+        c.contracts,
+        n,
+        detail,
+        announce,
+        rec,
+        plan_input=send_input,
+        plan_input_why=send_why,
     )
 
 
@@ -793,7 +816,12 @@ async def _auto_queue_candidates(
                         minutes=get_config().mastermind.pause_minutes
                     )
                     hit = mastermind_triggers.recent(name, since)
-                    if hit is not None and not plan_view.amended_since(name, hit):
+                    if (
+                        hit is not None
+                        and not plan_view.amended_since(name, hit)
+                        # nothing left to wait for once the day's amendments are used
+                        and not plan_view.amend_budget_spent(hit.astimezone(_ET).date())
+                    ):
                         try:
                             with s.begin_nested():
                                 plan_caps.record(  # the availability log says why the lot waited
@@ -850,9 +878,13 @@ async def _auto_queue_candidates(
                 # not read a rung, so the sender's reading travels with the order. No reading
                 # (the cut config or the day record unreadable) is "record".
                 send_input = plan.plan_input if plan is not None else "record"
-                candidate = candidate.model_copy(update={"plan_input": send_input})
+                frozen = {
+                    "plan_input": send_input,
+                    "plan_input_why": plan.plan_input_why if plan is not None else "unreadable",
+                }
+                candidate = candidate.model_copy(update=frozen)
                 if plan is not None:
-                    plan.candidate = plan.candidate.model_copy(update={"plan_input": send_input})
+                    plan.candidate = plan.candidate.model_copy(update=frozen)
             if plan is not None and not plan.send:
                 # Claude's cut to zero is applied: nothing is queued, the override is recorded.
                 record_action(

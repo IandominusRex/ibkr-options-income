@@ -905,6 +905,9 @@ class WatchdogCfg(BaseModel):
     # many hours of the newest session close (it runs the next morning). Checked only while the
     # private config/value.yaml exists (Part 6, ruling 15).
     value_grace_hours: int = 26
+    # The value process beats ``value_drain_heartbeat`` after every pass over its command queue;
+    # older than this alerts. The nightly run holds the queue (111 minutes at most in 40 nights).
+    value_drain_max_age_minutes: int = Field(default=180, ge=30)
     # One supervised service restarted this many times within an hour by the launcher is a crash
     # loop (audit A13-F04, R-16); read from data/launcher_restarts.json.
     restart_alert_count: int = Field(default=5, ge=2)

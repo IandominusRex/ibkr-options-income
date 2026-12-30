@@ -71,7 +71,7 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -443,10 +443,60 @@ def _eod_timeout_minutes() -> int:
     return get_config().scheduler.eod_timeout_minutes
 
 
+class _Child(NamedTuple):
+    pid: int
+    started: str  # ps's start time: a pid alone may since belong to another process
+
+
+def _process_table() -> dict[int, tuple[int, str]]:
+    """``{pid: (ppid, start time)}``. Never the command lines: the Gateway's holds the login."""
+    try:
+        out = subprocess.run(
+            ["ps", "-axo", "pid=,ppid=,lstart="], capture_output=True, text=True, timeout=10
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    table: dict[int, tuple[int, str]] = {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            table[int(parts[0])] = (int(parts[1]), parts[2].strip())
+    return table
+
+
+def _descendants(pid: int) -> list[_Child]:
+    """Every process under *pid*, which must be this launcher's own child (else nothing)."""
+    table = _process_table()
+    if table.get(pid, (0, ""))[0] != os.getpid():
+        return []
+    out: list[_Child] = []
+    level = {pid}
+    while level:
+        level = {p for p, (parent, _) in table.items() if parent in level}
+        out += [_Child(p, table[p][1]) for p in sorted(level)]
+    return out
+
+
+def _end_orphans(children: list[_Child]) -> list[int]:
+    """SIGTERM what is left of *children*, read before their parent was stopped: a run killed
+    while it waits on ``claude -p`` leaves that call running, and spending usage, on its own (the
+    signal reaches the parent only). Returns the pids signalled."""
+    if not children:
+        return []
+    table = _process_table()
+    left = [c.pid for c in children if table.get(c.pid, (0, ""))[1] == c.started]
+    for pid in left:
+        log.info("Ending PID %d, left behind by the process just stopped", pid)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGTERM)
+    return left
+
+
 def _kill_hung_eod(proc: subprocess.Popen, grace_seconds: float, label: str = "EOD") -> None:
     """Escalate a hung one-shot (the EOD report, or a Mastermind run): SIGTERM, then SIGKILL if
-    it hasn't exited after *grace_seconds*. Mirrors ``_stop_all``'s termination sequence for the
-    supervised daemons."""
+    it hasn't exited after *grace_seconds*, then whatever it had started (``_end_orphans``).
+    Mirrors ``_stop_all``'s termination sequence for the supervised daemons."""
+    children = _descendants(proc.pid)
     proc.terminate()
     try:
         proc.wait(timeout=grace_seconds)
@@ -460,6 +510,7 @@ def _kill_hung_eod(proc: subprocess.Popen, grace_seconds: float, label: str = "E
         proc.kill()
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=5)
+    _end_orphans(children)
 
 
 def _supervise_eod_outcome(
@@ -1122,6 +1173,8 @@ def main() -> None:
     def _stop_all(signum, frame):
         log.info("Received signal %s — stopping all daemons…", signum)
         targets: list[subprocess.Popen] = []
+        running = [p for p in (*procs.values(), eod_proc, mm_proc, community_proc) if p]
+        children = [c for p in running if p.poll() is None for c in _descendants(p.pid)]
         for name, proc in procs.items():
             if proc and proc.poll() is None:
                 log.info("Terminating %s (PID %d)", name, proc.pid)
@@ -1158,6 +1211,7 @@ def main() -> None:
                 proc.kill()
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     proc.wait(timeout=5)
+        _end_orphans(children)
         sys.exit(0)
 
     signal.signal(signal.SIGINT, _stop_all)

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
@@ -52,6 +53,10 @@ REGIMES_KEY = "mastermind_trigger_regimes"
 INDEXES = ("SPY", "QQQ")
 _ATR_BARS = 60
 _ATR_MIN_BARS = 15
+# How long one detection may spend fetching prices. Each held name is one blocking download inside
+# the intraday cycle, with only the provider's own ~10 s timeout: past this the names left are
+# checked in the next cycle, so a slow provider cannot hold back the scan.
+PRICE_BUDGET_SECONDS = 60.0
 
 
 def _naive_utc(at: datetime) -> datetime:
@@ -212,9 +217,22 @@ def _atr14(bars: Sequence[Bar]) -> float | None:
     return value if value > 0 else None
 
 
-def _index_shocks(at: datetime, day: date, cfg: MastermindCfg) -> list[int]:
+def _over_budget(deadline: float, left: Sequence[str]) -> bool:
+    if time.monotonic() < deadline:
+        return False
+    log.warning(
+        "Mastermind triggers: price budget of %.0fs used; not checked this cycle: %s",
+        PRICE_BUDGET_SECONDS,
+        ", ".join(left),
+    )
+    return True
+
+
+def _index_shocks(at: datetime, day: date, cfg: MastermindCfg, deadline: float) -> list[int]:
     out: list[int] = []
-    for index in INDEXES:
+    for i, index in enumerate(INDEXES):
+        if _over_budget(deadline, INDEXES[i:]):
+            break
         try:  # one index's bad data never hides the other's
             bars = _bars_before(index, day)
             if not bars or bars[-1].close <= 0:
@@ -242,9 +260,12 @@ def _held_names() -> list[str]:
     return sorted({(p.underlying or p.symbol).upper() for p in snapshot.positions if p.position})
 
 
-def _name_moves(at: datetime, day: date, cfg: MastermindCfg) -> list[int]:
+def _name_moves(at: datetime, day: date, cfg: MastermindCfg, deadline: float) -> list[int]:
     out: list[int] = []
-    for name in _held_names():
+    names = _held_names()
+    for i, name in enumerate(names):
+        if _over_budget(deadline, names[i:]):
+            break
         try:  # one name's bad data never hides another's
             bars = _bars_before(name, day)
             atr = _atr14(bars)
@@ -277,16 +298,17 @@ def detect(now: datetime) -> list[int]:
     except Exception:
         log.warning("Mastermind triggers: not run", exc_info=True)
         return []
-    finders: tuple[Callable[[datetime, date, MastermindCfg], list[int]], ...] = (
-        _regime_changes,
-        _breakers,
-        _index_shocks,
-        _name_moves,
+    deadline = time.monotonic() + PRICE_BUDGET_SECONDS
+    finders: tuple[tuple[str, Callable[[], list[int]]], ...] = (
+        ("regime", lambda: _regime_changes(at, day, cfg)),
+        ("breaker", lambda: _breakers(at, day, cfg)),
+        ("index_shock", lambda: _index_shocks(at, day, cfg, deadline)),
+        ("name_move", lambda: _name_moves(at, day, cfg, deadline)),
     )
     out: list[int] = []
-    for find in finders:
+    for kind, find in finders:
         try:
-            out += find(at, day, cfg)
+            out += find()
         except Exception:
-            log.warning("Mastermind triggers: %s failed", find.__name__, exc_info=True)
+            log.warning("Mastermind triggers: %s failed", kind, exc_info=True)
     return out

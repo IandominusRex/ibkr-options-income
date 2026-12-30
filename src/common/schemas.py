@@ -886,6 +886,9 @@ class TradeCandidate(BaseModel):
     # the plan's cap may lower the size ("apply") or is only recorded ("record"); "off" for every
     # other order. The executor never reads a rung itself.
     plan_input: Literal["off", "record", "apply"] = "off"
+    # Why a "record" order's plan input is not applied (``cut_applies``'s reason, frozen with it);
+    # None on an "apply" order and on every order before 2026-12-30. A label on the record only.
+    plan_input_why: str | None = None
     # CSP only: a premium-trial lot (``premium_trial:`` in risk_limits.yaml, paper only). The
     # sizer sets it on a put whose only fault is a premium under the fair-value floor or an IV/RV
     # ratio under the minimum; the Rules Engine alone decides whether it may open.
@@ -1992,7 +1995,7 @@ class LedgerClose(BaseModel):
     codes: str
 
 
-LedgerBookName = Literal["system", "manual", "spreads", "value"]
+LedgerBookName = Literal["system", "manual", "spreads", "value", "les"]
 
 
 class LedgerTrade(BaseModel):

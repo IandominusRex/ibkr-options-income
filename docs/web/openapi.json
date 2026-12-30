@@ -2552,7 +2552,8 @@
                     "system",
                     "manual",
                     "spreads",
-                    "value"
+                    "value",
+                    "les"
                   ],
                   "type": "string"
                 },
@@ -2747,7 +2748,8 @@
                     "system",
                     "manual",
                     "spreads",
-                    "value"
+                    "value",
+                    "les"
                   ],
                   "type": "string"
                 },
@@ -2937,7 +2939,8 @@
                     "system",
                     "manual",
                     "spreads",
-                    "value"
+                    "value",
+                    "les"
                   ],
                   "type": "string"
                 },
@@ -11204,7 +11207,8 @@
               "system",
               "manual",
               "spreads",
-              "value"
+              "value",
+              "les"
             ],
             "title": "Book",
             "default": "manual"
@@ -11869,7 +11873,8 @@
               "system",
               "manual",
               "spreads",
-              "value"
+              "value",
+              "les"
             ],
             "title": "Book"
           },
@@ -12045,7 +12050,8 @@
                   "system",
                   "manual",
                   "spreads",
-                  "value"
+                  "value",
+                  "les"
                 ]
               },
               {

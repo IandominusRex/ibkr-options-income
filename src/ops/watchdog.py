@@ -34,6 +34,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from src.common.market_hours import is_new_entry_window, is_rth, is_trading_day, today_et
+from src.common.value_commands import VALUE_DRAIN_HEARTBEAT_KEY
 from src.ops.host_power import on_battery
 from src.storage.iv_history import latest_obs_dates
 from src.storage.system_settings import (
@@ -477,6 +478,52 @@ def mastermind_brief_check(
     )
 
 
+def mastermind_preopen_check(
+    now_et: datetime,
+    *,
+    check_time: str,
+    run_timeout_minutes: int,
+    status: Callable[[date], str | None],
+) -> Check:
+    """The newest 08:45 pre-open check that is due has an ``ok`` run (2026-12-30). A check is due
+    ``mastermind.check_time`` (ET) on a trading day, for that same day, and is given one run's
+    timeout (it is not retried). A failed one showed only on the plan card, in the log and in
+    ``mm_runs``. *status* is ``brief_view.run_status(day, "check")``; it runs, and ends ``ok``,
+    on a day with no plan too. Amendments are not checked: most days have none, and one that
+    fails is asked again by the next poll."""
+    hh, mm = (int(p) for p in check_time.split(":"))
+    grace = timedelta(minutes=run_timeout_minutes)
+    day = now_et.date()
+    for _ in range(14):
+        due = datetime(day.year, day.month, day.day, hh, mm, tzinfo=now_et.tzinfo) + grace
+        if is_trading_day(day) and now_et >= due:
+            break
+        day -= timedelta(days=1)
+    else:
+        return Check("mastermind_check", True, "")
+    state = status(day)
+    if state == "ok":
+        return Check("mastermind_check", True, "")
+    shown = "no run recorded" if state is None else f"its run reads {state}"
+    return Check(
+        "mastermind_check",
+        False,
+        f"mastermind_check: the {day:%a %d %b} pre-open check did not complete ({shown}). "
+        "See ./ibkr logs mastermind",
+    )
+
+
+def value_drain_check(
+    iso: str | None, now: datetime, *, max_age_min: int, expected: bool
+) -> Check | None:
+    """The value process still reads its command queue (2026-12-30): a hung one left a card's
+    approval waiting with no alert until the nightly check failed a day later. The night holds the
+    drain while it runs (111 minutes at most so far), so *max_age_min* is well above that."""
+    if not expected:
+        return None
+    return heartbeat_check("value_drain", iso, now, max_age_min=max_age_min)
+
+
 RESTART_WINDOW_MINUTES = 60
 
 
@@ -531,6 +578,9 @@ def _et_date(dt: datetime) -> date:
 
 
 # Warnings of a risk rather than of a failure: they alert, and leave the dead man's ping alone.
+_ONCE_A_DAY = frozenset(
+    {"iv_history", "econ_actuals", "mastermind_brief", "mastermind_check", "power"}
+)
 _WARNING_ONLY = frozenset({"power"})
 
 
@@ -551,8 +601,8 @@ def _alert_due(name: str, prev: dict, now: datetime, *, realert_minutes: int) ->
     """Whether a still-failing check is due to alert again this cycle.
 
     Every check re-sends on a fixed ``realert_minutes`` cadence, *except* the data checks,
-    ``iv_history``, ``econ_actuals``, ``mastermind_brief`` (a missed brief stays missed over a
-    weekend) and ``power``: the brief's checks table says iv_history is "evaluated
+    ``iv_history``, ``econ_actuals``, ``mastermind_brief`` and ``mastermind_check`` (a missed run
+    stays missed over a weekend) and ``power``: the brief's checks table says iv_history is "evaluated
     once per day and reported in one message" — the shared ``realert_minutes`` (default 60) would
     otherwise re-fire them roughly hourly all day (and all weekend), which is not "once per day".
     Those instead re-alert only once the ET calendar date has advanced past the last alert's
@@ -564,7 +614,7 @@ def _alert_due(name: str, prev: dict, now: datetime, *, realert_minutes: int) ->
     if last_alert is None:
         return True
     last_alert_dt = datetime.fromisoformat(last_alert)
-    if name in ("iv_history", "econ_actuals", "mastermind_brief", "power"):
+    if name in _ONCE_A_DAY:
         return _et_date(now) != _et_date(last_alert_dt)
     return now - last_alert_dt >= timedelta(minutes=realert_minutes)
 
@@ -667,6 +717,14 @@ def run_checks(now: datetime, cfg: WatchdogCfg) -> list[Check]:
     value = value_check(now, grace_hours=cfg.value_grace_hours, expected=value_expected())
     if value is not None:
         checks.append(value)
+    drain = value_drain_check(
+        get_setting(VALUE_DRAIN_HEARTBEAT_KEY) or None,
+        now,
+        max_age_min=cfg.value_drain_max_age_minutes,
+        expected=value_expected(),
+    )
+    if drain is not None:
+        checks.append(drain)
 
     if full_cfg.news.enabled:
         checks.append(
@@ -746,6 +804,14 @@ def run_checks(now: datetime, cfg: WatchdogCfg) -> list[Check]:
                 brief_time=full_cfg.mastermind.brief_time,
                 run_timeout_minutes=full_cfg.mastermind.run_timeout_minutes,
                 status=lambda plan_day: brief_view.run_status(plan_day, "brief"),
+            )
+        )
+        checks.append(
+            mastermind_preopen_check(
+                now_et,
+                check_time=full_cfg.mastermind.check_time,
+                run_timeout_minutes=full_cfg.mastermind.run_timeout_minutes,
+                status=lambda day: brief_view.run_status(day, "check"),
             )
         )
     checks.append(restart_count_check(now, limit=cfg.restart_alert_count))

@@ -560,3 +560,59 @@ async def test_a_pause_record_that_fails_loses_nothing_else(h, monkeypatch) -> N
     _trigger(1, "TQQQ")
     await h.queue([_csp("c1"), _csp("c2", underlying="SOXL")], [])
     assert _sent(h) == ["c2"]  # the paused lot waits; the rest of the batch is queued
+
+
+async def test_a_spent_amendment_budget_ends_the_pause(h, mm, monkeypatch) -> None:
+    """Nothing can answer the trigger once the day's intraday amendments are used: the lot waited
+    out ``pause_minutes`` (or the next full scan) for an amendment that could not come."""
+    monkeypatch.setattr(get_config().mastermind, "intraday_amendments_per_day", 1)
+    _planned(monkeypatch)
+    _rungs(monkeypatch, plan=True)
+    _trigger(5, "TQQQ")
+    day = (datetime.now(UTC) - timedelta(minutes=5)).astimezone(ZoneInfo("America/New_York")).date()
+    assert plan_view.amend_budget_spent(day) is False
+    await h.queue([_csp("c1", contracts=10)], [])
+    assert _sent(h) == [] and _paused(h) == ["c1"]
+    with store.mastermind_session() as s:  # another name's amendment spends the day's only one
+        s.add(
+            store.MmBriefRow(
+                run_id=1,
+                kind="amend",
+                day=day,
+                created_at=datetime.now(UTC).replace(tzinfo=None),
+                names=["NVDA"],
+                trigger_ids=[99],
+            )
+        )
+    assert plan_view.amend_budget_spent(day) is True
+    await h.queue([_csp("c1", contracts=10)], [])
+    assert _sent(h) == ["c1"]
+
+
+def test_the_trading_side_budget_agrees_with_the_launchers(mm, monkeypatch) -> None:
+    monkeypatch.setattr(get_config().mastermind, "amendments_per_day", 2)
+    monkeypatch.setattr(get_config().mastermind, "intraday_amendments_per_day", 2)
+    for _ in range(3):
+        assert plan_view.amend_budget_spent(DAY) is brief_view.amend_budget_spent(DAY)
+        with store.mastermind_session() as s:
+            s.add(store.MmBriefRow(run_id=1, kind="amend", day=DAY, names=["NVDA"]))
+    assert plan_view.amend_budget_spent(DAY) is True
+
+
+def test_a_slow_price_feed_cannot_hold_the_intraday_cycle(world, monkeypatch, caplog) -> None:
+    """Every held name is one blocking download inside the cycle: past the budget the rest wait for
+    the next cycle instead of delaying the scan."""
+    clock = [0.0]
+    asked: list[str] = []
+
+    class Slow(Provider):
+        def get_intraday(self, symbol, *, interval="1m", days=1):
+            asked.append(symbol)
+            clock[0] += mastermind_triggers.PRICE_BUDGET_SECONDS
+            return super().get_intraday(symbol, interval=interval, days=days)
+
+    monkeypatch.setattr("src.data.factory.get_intraday_price_provider", Slow)
+    monkeypatch.setattr(mastermind_triggers.time, "monotonic", lambda: clock[0])
+    mastermind_triggers.detect(NOW)
+    assert asked == ["SPY"]
+    assert "price budget" in caplog.text

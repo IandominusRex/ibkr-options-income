@@ -394,7 +394,7 @@ def _trim_to_plan(
                     review_cut=old,
                     with_plan=n,
                     applied=apply,
-                    why=None if n >= old else ("rung_r0" if not apply else None),
+                    why=(candidate.plan_input_why or "rung_r0") if n < old and not apply else None,
                 ),
                 session,
             )

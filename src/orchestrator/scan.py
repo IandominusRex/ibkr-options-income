@@ -2685,7 +2685,7 @@ async def run_ticker_scan(
     Raises:
         TickerNotFoundError: if *ticker* cannot be qualified as an IBKR Stock.
     """
-    from src.ibkr.contracts import qualify_stock_async
+    from src.ibkr.contracts import NoAnswerError, qualify_stock_async
     from src.notify.formatters import format_ticker_scan_result
 
     loop = asyncio.get_running_loop()
@@ -2693,6 +2693,14 @@ async def run_ticker_scan(
     # 1. Validate the ticker exists on IBKR.
     try:
         await qualify_stock_async(ib, ticker)
+    except NoAnswerError:  # before ValueError: it is one, but silence says nothing of the name
+        await _ticker_edit_msg(
+            bot,
+            chat_id,
+            progress_msg_id,
+            f"❌ *{ticker}* — IBKR did not answer\\. Check the Gateway, then try again\\.",
+        )
+        return
     except ValueError as exc:
         raise TickerNotFoundError(ticker) from exc
 

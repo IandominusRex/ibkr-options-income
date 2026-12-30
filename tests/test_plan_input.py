@@ -236,6 +236,28 @@ def test_send_time_record_leaves_the_order_and_logs_it(db, monkeypatch) -> None:
         assert (rec.phase, rec.with_plan, rec.applied, rec.why) == ("send", 0, False, "rung_r0")
 
 
+def test_a_record_only_send_says_which_condition_kept_it_so(db, monkeypatch) -> None:
+    """Every record-only send read ``rung_r0``, though the paper switch, live mode or a tripped
+    breaker may have been the reason frozen on the order."""
+    _send_plan(monkeypatch, PlanCap("no_adds", 0, 9))
+    for i, why in enumerate(("breaker", "paper_record_only")):
+        cand = _csp(f"w{i}", contracts=5).model_copy(
+            update={"plan_input": "record", "plan_input_why": why}
+        )
+        with db() as s:
+            approval._trim_to_plan(s, _order(s, cand), cand, today_et())
+            rec = s.query(PlanCapRecordRow).filter_by(candidate_id=f"w{i}").one()
+            assert rec.why == why
+
+
+async def test_the_queue_freezes_why_the_plan_input_is_record_only(h, monkeypatch) -> None:
+    _plan(monkeypatch, {"TQQQ": PlanCap("no_adds", 0, 12)})
+    _rungs(monkeypatch, plan=False)
+    await h.queue([_csp("c1", contracts=10)], [_review("c1", None)])
+    (order,) = h.orders()
+    assert order.snapshot["plan_input_why"] == "rung_r0"
+
+
 def test_send_time_apply_charges_the_other_orders_and_trims(db, monkeypatch) -> None:
     _send_plan(monkeypatch, PlanCap("hold", 3, 9))
     other = _csp("c0", contracts=2)

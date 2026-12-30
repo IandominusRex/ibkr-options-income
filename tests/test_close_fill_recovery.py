@@ -376,3 +376,83 @@ async def test_a_new_sale_of_the_same_contract_can_be_closed_again(tmp_path, mon
         _close_ib(filled=True), _pos(), bid=0.48, ask=0.52, reason=CloseReason.LOSS_EXIT
     )
     assert again.status == "filled"
+
+
+# --- part fills of a close (2026-12-30) --------------------------------------------------
+
+
+def _part(exec_id: str, shares: float, price: float, minutes_ago: float):
+    f = _buy_exec(exec_id=exec_id)
+    f.execution.shares = shares
+    f.execution.price = price
+    f.execution.time = datetime.now(UTC) - timedelta(minutes=minutes_ago)
+    f.commissionReport.commission = shares * 0.65
+    return f
+
+
+async def test_a_part_filled_close_is_topped_up_once(tmp_path, monkeypatch):
+    """The rest of a partial close that fills after the executor gave up used to be booked by
+    nothing: the short stayed open in the record for the contracts the account had bought back."""
+    rec, dbmod = _recon_setup(tmp_path, monkeypatch, state="partial")
+    with dbmod.session_scope() as s:
+        order = s.get(OrderRow, 23)
+        order.filled_qty, order.avg_fill_price = 4.0, 0.50
+        s.add(
+            FillRow(
+                order_id=23,
+                candidate_id="entry-tqqq",
+                action="BUY",
+                filled_qty=4.0,
+                avg_price=0.50,
+                close_reason="loss_exit",
+                ib_exec_id="buy-1",
+            )
+        )
+    ib = MagicMock()
+    ib.reqExecutionsAsync = AsyncMock(
+        return_value=[_part("buy-2", 6.0, 0.55, 0.5), _part("buy-1", 4.0, 0.50, 1.5)]
+    )
+    ib.reqAllOpenOrdersAsync = AsyncMock(return_value=[])
+
+    await rec.reconcile_orphan_fills(ib, AsyncMock(), "99999")
+    await rec.reconcile_orphan_fills(ib, AsyncMock(), "99999")  # a replay adds nothing
+
+    with dbmod.session_scope() as s:
+        order = s.get(OrderRow, 23)
+        buys = s.query(FillRow).filter_by(action="BUY").order_by(FillRow.id).all()
+        assert [(b.filled_qty, b.avg_price, b.ib_exec_id) for b in buys] == [
+            (4.0, 0.50, "buy-1"),
+            (6.0, 0.55, "buy-2"),
+        ]
+        assert buys[1].candidate_id == "entry-tqqq" and buys[1].close_reason == "loss_exit"
+        assert abs(buys[1].commission - 3.9) < 1e-9
+        assert (order.state, order.filled_qty) == (OrderState.FILLED, 10.0)
+        assert abs(order.avg_fill_price - 0.53) < 1e-9
+
+
+async def test_a_recovered_close_that_leaves_the_short_open_is_partial(tmp_path, monkeypatch):
+    """Four of ten bought back is not a filled close. A row that was still working keeps the
+    marker that blocks a second close until the broker says the rest is gone."""
+    rec, dbmod = _recon_setup(tmp_path, monkeypatch, state="submitted")
+    ib = MagicMock()
+    ib.reqExecutionsAsync = AsyncMock(return_value=[_part("buy-1", 4.0, 0.50, 0.5)])
+
+    await rec.reconcile_orphan_fills(ib, AsyncMock(), "99999")
+
+    with dbmod.session_scope() as s:
+        order = s.get(OrderRow, 23)
+        assert (order.state, order.filled_qty) == (OrderState.PARTIAL, 4.0)
+        assert order.detail.startswith("cancel not confirmed")
+
+
+async def test_a_recovered_part_close_the_broker_had_ended_does_not_block(tmp_path, monkeypatch):
+    rec, dbmod = _recon_setup(tmp_path, monkeypatch, state="cancelled")
+    ib = MagicMock()
+    ib.reqExecutionsAsync = AsyncMock(return_value=[_part("buy-1", 4.0, 0.50, 0.5)])
+
+    await rec.reconcile_orphan_fills(ib, AsyncMock(), "99999")
+
+    with dbmod.session_scope() as s:
+        order = s.get(OrderRow, 23)
+        assert order.state == OrderState.PARTIAL
+        assert "cancel not confirmed" not in order.detail

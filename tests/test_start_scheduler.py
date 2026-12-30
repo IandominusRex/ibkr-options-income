@@ -8,7 +8,11 @@ is the same `subprocess.Popen` pattern used for the supervised daemons.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import signal
+import time
 from datetime import date, datetime
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -619,3 +623,61 @@ def test_a_retry_that_also_sleeps_is_restored_again(monkeypatch, tmp_path):
     started[0]._alive_after_sigterm = True
     _retry_tick(proc, began, t1 + 5000, now_et=_at(_MON, 19, 10), started=started, clock=clock)
     assert start._read_eod_retry()[0] is None
+
+
+# --- a killed run takes the `claude -p` it was waiting on with it (2026-12-30) ------------------
+
+
+def _parent_with_child(tmp_path) -> tuple[start.subprocess.Popen, int]:
+    """A real process holding a real child, as a run blocked on a headless call is."""
+    pid_file = tmp_path / "child.pid"
+    code = (
+        "import subprocess, sys, time\n"
+        "c = subprocess.Popen(['sleep', '60'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(c.pid))\n"
+        "time.sleep(60)\n"
+    )
+    proc = start.subprocess.Popen([start.sys.executable, "-c", code])
+    deadline = time.monotonic() + 10
+    while not (pid_file.exists() and pid_file.read_text()):
+        assert time.monotonic() < deadline, "the parent never started its child"
+        time.sleep(0.02)
+    return proc, int(pid_file.read_text())
+
+
+def _gone(pid: int) -> bool:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_killing_a_hung_run_also_ends_the_call_it_was_waiting_on(tmp_path):
+    proc, child = _parent_with_child(tmp_path)
+    try:
+        start._kill_hung_eod(proc, grace_seconds=5.0)
+        assert proc.poll() is not None
+        assert _gone(child), "the child outlived its parent"
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(child, signal.SIGKILL)
+
+
+def test_a_pid_that_now_belongs_to_another_process_is_left_alone(tmp_path, monkeypatch):
+    """The child is matched by its start time too: a reused pid is never signalled."""
+    proc, child = _parent_with_child(tmp_path)
+    try:
+        kids = start._descendants(proc.pid)
+        assert [k.pid for k in kids] == [child]
+        start._end_orphans([k._replace(started="another process") for k in kids])
+        assert not start._end_orphans([])
+        os.kill(child, 0)  # still there
+    finally:
+        for pid in (child, proc.pid):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        proc.wait(timeout=5)

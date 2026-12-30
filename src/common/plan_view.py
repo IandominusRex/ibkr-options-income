@@ -149,6 +149,28 @@ def amended_since(symbol: str, since: datetime) -> bool:
     return False
 
 
+def amend_budget_spent(day: date) -> bool:
+    """True when plan day *day* has no intraday amendment left (the governor's own rule, read here
+    with plain SQL as ``brief_view.amend_budget_spent`` does for the launcher): the sender's pause
+    waits for an amendment, and none can come. False when unreadable, which keeps the pause."""
+    try:
+        con = _connect()
+        if con is None:
+            return False
+        with con:
+            rows = con.execute(
+                "SELECT trigger_ids FROM mm_briefs WHERE kind = 'amend' AND day = ?",
+                (day.isoformat(),),
+            ).fetchall()
+        con.close()
+        cfg = get_config().mastermind
+        caused = sum(1 for (raw,) in rows if raw and json.loads(raw))
+        return len(rows) >= cfg.amendments_per_day or caused >= cfg.intraday_amendments_per_day
+    except Exception:
+        log.warning("plan_view: mastermind.db unreadable: the pause stands", exc_info=True)
+        return False
+
+
 def hp_amended_since(menu_id: int, since: datetime, now: datetime | None = None) -> bool:
     """True when a CLI amendment for today's ET date that did not fail, written after *since*
     (aware or naive UTC), carried a letter for paper put budget menu *menu_id* (the hedge side sends

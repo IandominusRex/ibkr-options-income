@@ -858,3 +858,56 @@ def test_a_battery_does_not_stop_the_dead_mans_ping(monkeypatch, tmp_path):
     watchdog.main()
 
     assert pinged == ["https://example.invalid/ping"]
+
+
+def test_mastermind_preopen_check_missing_check():
+    """The 08:45 check only showed on the plan card, in the log and in ``mm_runs`` when it failed."""
+    from src.ops.watchdog import mastermind_preopen_check
+
+    def check(now_et, status):
+        return mastermind_preopen_check(
+            now_et, check_time="08:45", run_timeout_minutes=20, status=status
+        )
+
+    tue = datetime(2026, 12, 8, 9, 30, tzinfo=_ET)
+    seen: list = []
+    c = check(tue, lambda d: seen.append(d) or None)
+    assert c.ok is False and c.name == "mastermind_check" and "Tue 08 Dec" in c.detail
+    assert seen == [datetime(2026, 12, 8).date()]
+    assert "missing" in check(tue, lambda d: "missing").detail
+    assert check(tue, lambda d: "ok").ok is True
+
+    # Not due until 08:45 plus one run's timeout; before that the previous session's is the newest.
+    seen.clear()
+    early = datetime(2026, 12, 7, 8, 50, tzinfo=_ET)  # Monday
+    assert check(early, lambda d: seen.append(d) or "ok").ok is True
+    assert seen == [datetime(2026, 12, 4).date()]  # Friday
+
+
+def test_value_drain_check():
+    from src.ops.watchdog import value_drain_check
+
+    def at(minutes: float) -> str:
+        return (NOW - timedelta(minutes=minutes)).isoformat()
+
+    assert value_drain_check(at(5), NOW, max_age_min=180, expected=True).ok is True
+    stale = value_drain_check(at(200), NOW, max_age_min=180, expected=True)
+    assert stale.ok is False and stale.name == "value_drain" and "200 min" in stale.detail
+    assert value_drain_check(None, NOW, max_age_min=180, expected=True).ok is False
+    assert value_drain_check(None, NOW, max_age_min=180, expected=False) is None
+
+
+def test_the_new_checks_follow_their_switches(monkeypatch):
+    from src.common import brief_view
+    from src.common.config import get_config
+    from src.ops import watchdog
+
+    monkeypatch.setattr(brief_view, "run_status", lambda day, kind: "ok")
+    monkeypatch.setattr(get_config().mastermind, "enabled", False)
+    names = {c.name for c in _run_checks_with(monkeypatch, spreads_enabled=False)}
+    assert not names & {"mastermind_check", "value_drain"}
+    monkeypatch.setattr(get_config().mastermind, "enabled", True)
+    monkeypatch.setattr(watchdog, "value_expected", lambda: True)
+    monkeypatch.setattr(watchdog, "value_check", lambda *a, **k: None)
+    names = {c.name for c in _run_checks_with(monkeypatch, spreads_enabled=False)}
+    assert {"mastermind_check", "value_drain"} <= names

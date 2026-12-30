@@ -132,16 +132,16 @@ class LedgerAnnotation:
 
 
 def _merge_book(books: Iterable[str]) -> str:
-    """One order's book from its executions: spreads, then value, then system, else manual."""
+    """One order's book from its executions: spreads, then value, les, system, else manual."""
     seen = set(books)
-    for name in ("spreads", "value", "system"):
+    for name in ("spreads", "value", "les", "system"):
         if name in seen:
             return name
     return "manual"
 
 
 def _book_name(value: str) -> LedgerBookName:
-    if value in ("spreads", "value", "system"):
+    if value in ("spreads", "value", "les", "system"):
         return value  # type: ignore[return-value]
     return "manual"
 
@@ -676,19 +676,20 @@ def basis_walk(trades: list[LedgerTrade], lots: list[LedgerStockLot]) -> list[Le
 
 
 def _unrealized(symbol: str, has_open: bool, snapshot: PortfolioSnapshot | None) -> float | None:
+    """The account's marked P&L on *symbol*, every book's (as ``stock_realized`` is); None when
+    any of its positions has no mark, or it is open and none is in the snapshot."""
     if snapshot is None:
         return None
     marks = [
         p.unrealized_pnl
         for p in snapshot.positions
-        if p.unrealized_pnl is not None
-        and (
-            (p.sec_type == "OPT" and p.underlying == symbol)
-            or (p.sec_type == "STK" and p.symbol == symbol)
-        )
+        if (p.sec_type == "OPT" and p.underlying == symbol)
+        or (p.sec_type == "STK" and p.symbol == symbol)
     ]
+    if any(m is None for m in marks):
+        return None  # a partial sum is never the name's figure
     if marks:
-        return sum(marks)
+        return sum(m for m in marks if m is not None)
     return None if has_open else 0.0
 
 
@@ -723,6 +724,7 @@ def build_tickers(
         sym_lots = [lot for lot in every_lot if lot.book != "value"]
         open_lots = [lot for lot in sym_lots if abs(lot.remaining) > _EPS]
         shares = sum(lot.remaining for lot in open_lots)
+        open_any = any(abs(lot.remaining) > _EPS for lot in every_lot)
         currency = (
             ts[0].currency
             if ts
@@ -748,7 +750,7 @@ def build_tickers(
                 stock_realized=stock_realized,
                 dividends_net=dividends,
                 total_realized=option_net + stock_realized + dividends,
-                unrealized=_unrealized(sym, bool(open_trades) or shares > _EPS, snapshot),
+                unrealized=_unrealized(sym, bool(open_trades) or open_any, snapshot),
                 n_trades=len(ts),
                 n_open=len(open_trades),
                 n_closed=len(closed),

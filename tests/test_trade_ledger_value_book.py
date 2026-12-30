@@ -8,10 +8,11 @@ because the ledger is the account's truth.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
+from src.common.schemas import PortfolioSnapshot, PositionSnapshot
 from src.reporting.trade_ledger import _merge_book, group_orders
 from tests.conftest import OWNER
 from tests.test_trade_ledger_book import WHEEL, _book
@@ -111,3 +112,52 @@ def test_the_trades_route_filters_by_the_value_book(client, api_db) -> None:
     assert body["n"] == 1 and body["trades"][0]["underlying"] == "MU"
     assert body["trades"][0]["book"] == "value" and body["filters"]["book"] == "value"
     assert client.get("/ledger/trades?book=bogus", headers=OWNER).status_code == 422
+
+
+# --- the LES book, and marks that are not there (2026-12-30) -----------------------------
+
+
+def test_an_les_execution_keeps_its_book() -> None:
+    assert _merge_book(["les"]) == "les"
+    assert _merge_book(["system", "les"]) == "les"
+    (trade,), _ = trades_of(
+        ex("TQQQ 20NOV26 90 P", "2026-10-01, 10:00:00", -1, 2.0, codes="O", book="les")
+    )
+    assert trade.book == "les"
+
+
+def _snap(*marks: tuple[str, float | None]) -> PortfolioSnapshot:
+    return PortfolioSnapshot(
+        captured_at=datetime(2025, 10, 9, 15, tzinfo=UTC),
+        source="monitor",
+        positions=[
+            PositionSnapshot(
+                symbol="AMZN",
+                sec_type=kind,
+                position=1,
+                avg_cost=1.0,
+                underlying="AMZN",
+                unrealized_pnl=pnl,
+            )
+            for kind, pnl in marks
+        ],
+    )
+
+
+def test_a_name_held_only_by_the_value_book_is_not_marked_zero() -> None:
+    """The wheel holds nothing, so the old "is anything open" test read the name as flat and its
+    missing mark as 0.0."""
+    _, _, _, (t,), summary = _book([VALUE_BUY], date(2025, 10, 9), snapshot=_snap())
+    assert t.shares_held == 0
+    assert t.unrealized is None and summary.unrealized_usd is None
+
+
+def test_one_unmarked_position_leaves_the_name_unmarked() -> None:
+    """A partial sum is never reported as the name's unrealized (the summary already refuses one)."""
+    snap = _snap(("STK", 40.0), ("OPT", None))
+    _, _, _, (t,), _ = _book([VALUE_BUY], date(2025, 10, 9), snapshot=snap)
+    assert t.unrealized is None
+    _, _, _, (t,), _ = _book(
+        [VALUE_BUY], date(2025, 10, 9), snapshot=_snap(("STK", 40.0), ("OPT", -5.0))
+    )
+    assert t.unrealized == 35.0

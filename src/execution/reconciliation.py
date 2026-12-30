@@ -480,12 +480,9 @@ async def reconcile_orphan_fills(ib: IB, bot: object, chat_id: str) -> None:
         if _is_stock_order_id(candidate_id):
             return False
         if state == OrderState.PARTIAL:
-            # An entry or a roll that went ``partial`` may have more executions than it recorded.
-            # (A partial close is not topped up here.)
+            # An order that went ``partial`` may have more executions than it recorded.
             placed = created.get(order_id)
-            return not candidate_id.startswith(_CLOSE_PREFIX) and (
-                placed is None or now - placed <= _TOPUP_WINDOW
-            )
+            return placed is None or now - placed <= _TOPUP_WINDOW
         return order_id not in already_filled
 
     orphans = [o for o in orphans if _eligible(o)]
@@ -529,7 +526,10 @@ async def reconcile_orphan_fills(ib: IB, bot: object, chat_id: str) -> None:
             candidate_id,
             ib_order_id,
             created[order_id],
-            [f for f in fills if _claimable(f, ib_order_id)],
+            # A top-up reads its own booked executions too: quantity says what is in, not ids.
+            fills
+            if _state == OrderState.PARTIAL
+            else [f for f in fills if _claimable(f, ib_order_id)],
             claimed_exec_ids,
             is_live,
             bot,
@@ -643,6 +643,13 @@ async def _recover_close_fill(
     the only pass that can record it. The fill goes on the short it closes. A close still
     SUBMITTED from an earlier ET day with no execution was a DAY order that ended unfilled:
     mark it CANCELLED so it stops blocking the next close of that position.
+
+    A ``partial`` close is topped up with what its FillRows do not hold yet (2026-12-30), as an
+    entry is. A close always asks for the whole short, so it is ``filled`` when the short it
+    closes is flat in the record, and ``partial`` while contracts of it are still open; a row that
+    was still working then keeps the ``cancel not confirmed`` marker (a second close stays
+    blocked until ``resolve_stale_submitted`` hears from the broker). A short the system did not
+    open has no record to measure against and reads ``filled``.
     """
     contract = _parse_close_id(candidate_id)
     if contract is None:
@@ -663,34 +670,34 @@ async def _recover_close_fill(
                     )
         return False
 
-    total_qty = sum(float(getattr(f.execution, "shares", 0.0) or 0.0) for f in matched)
-    if total_qty <= 0:
-        return False
-    notional = sum(
-        float(getattr(f.execution, "shares", 0.0) or 0.0)
-        * float(getattr(f.execution, "price", 0.0) or 0.0)
-        for f in matched
-    )
-    avg_price = notional / total_qty
-    commission = 0.0
-    for f in matched:
-        cr = getattr(f, "commissionReport", None)
-        c = getattr(cr, "commission", None) if cr is not None else None
-        if c:
-            commission += float(c)
-    exec_id = getattr(matched[-1].execution, "execId", None)
+    matched.sort(key=lambda f: _as_utc(getattr(f.execution, "time", None)) or _EPOCH)
     underlying, expiry, strike, right = contract
     with session_scope() as s:
         order = s.get(OrderRow, order_id)
-        if order is None or order.state not in _RECOVERABLE_STATES:
+        if order is None or order.state not in _ENTRY_RECOVERY_STATES:
             return False
-        fill_candidate = (
-            open_short_candidate_id(s, underlying, right, strike, expiry) or candidate_id
+        booked = s.execute(
+            select(FillRow.filled_qty, FillRow.avg_price, FillRow.candidate_id).where(
+                FillRow.order_id == order_id, FillRow.action == "BUY"
+            )
+        ).all()
+        booked_qty = sum(float(q or 0.0) for q, _, _ in booked)
+        booked_notional = sum(float(q or 0.0) * float(p or 0.0) for q, p, _ in booked)
+        new = _unrecorded(matched, booked_qty)
+        total_qty = sum(n[0] for n in new)
+        if total_qty <= 1e-9:
+            return False
+        notional = sum(n[0] * n[1] for n in new)
+        avg_price = notional / total_qty
+        commission = sum(n[3] for n in new)
+        exec_id = next((n[2] for n in reversed(new) if n[2] is not None), None)
+        short_id = open_short_candidate_id(s, underlying, right, strike, expiry)
+        fill_candidate = str(booked[0][2]) if booked else (short_id or candidate_id)
+        was_working = order.state == OrderState.SUBMITTED or (order.detail or "").startswith(
+            _UNCONFIRMED
         )
-        order.state = OrderState.FILLED
-        order.filled_qty = total_qty
-        order.avg_fill_price = avg_price
-        order.detail = "Recovered close fill from reqExecutions"
+        order.filled_qty = booked_qty + total_qty
+        order.avg_fill_price = (booked_notional + notional) / order.filled_qty
         s.add(
             FillRow(
                 order_id=order_id,
@@ -704,6 +711,16 @@ async def _recover_close_fill(
                 is_live=is_live,
             )
         )
+        s.flush()
+        still_open = open_short_candidate_id(s, underlying, right, strike, expiry) == fill_candidate
+        if not still_open:
+            order.state = OrderState.FILLED
+            order.detail = "Recovered close fill from reqExecutions"
+        else:
+            order.state = OrderState.PARTIAL
+            order.detail = "Recovered part of the close from reqExecutions"
+            if was_working:
+                order.detail = f"{_UNCONFIRMED}; {order.detail}"
     claimed_exec_ids.update(
         e for f in matched if (e := getattr(f.execution, "execId", None)) is not None
     )

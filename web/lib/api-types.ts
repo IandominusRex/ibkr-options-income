@@ -4227,7 +4227,7 @@ export interface components {
              * @default manual
              * @enum {string}
              */
-            book: "system" | "manual" | "spreads" | "value";
+            book: "system" | "manual" | "spreads" | "value" | "les";
         };
         /** LedgerSummary */
         LedgerSummary: {
@@ -4447,7 +4447,7 @@ export interface components {
              * Book
              * @enum {string}
              */
-            book: "system" | "manual" | "spreads" | "value";
+            book: "system" | "manual" | "spreads" | "value" | "les";
             /** Rolled From */
             rolled_from?: string | null;
             /** Rolled To */
@@ -4489,7 +4489,7 @@ export interface components {
             /** Outcome */
             outcome?: ("Open" | "Pending" | "Expired" | "Assigned" | "Called away" | "Exercised" | "Bought back" | "Sold" | "Rolled") | null;
             /** Book */
-            book?: ("system" | "manual" | "spreads" | "value") | null;
+            book?: ("system" | "manual" | "spreads" | "value" | "les") | null;
             /** Tag */
             tag?: string | null;
             /** Since */
@@ -8782,7 +8782,7 @@ export interface operations {
                 symbol?: string | null;
                 right?: ("C" | "P") | null;
                 outcome?: ("Open" | "Pending" | "Expired" | "Assigned" | "Called away" | "Exercised" | "Bought back" | "Sold" | "Rolled") | null;
-                book?: ("system" | "manual" | "spreads" | "value") | null;
+                book?: ("system" | "manual" | "spreads" | "value" | "les") | null;
                 tag?: string | null;
                 since?: string | null;
                 until?: string | null;
@@ -8820,7 +8820,7 @@ export interface operations {
                 symbol?: string | null;
                 right?: ("C" | "P") | null;
                 outcome?: ("Open" | "Pending" | "Expired" | "Assigned" | "Called away" | "Exercised" | "Bought back" | "Sold" | "Rolled") | null;
-                book?: ("system" | "manual" | "spreads" | "value") | null;
+                book?: ("system" | "manual" | "spreads" | "value" | "les") | null;
                 tag?: string | null;
                 since?: string | null;
                 until?: string | null;
@@ -8887,7 +8887,7 @@ export interface operations {
         parameters: {
             query?: {
                 days?: number;
-                book?: ("system" | "manual" | "spreads" | "value") | null;
+                book?: ("system" | "manual" | "spreads" | "value" | "les") | null;
                 symbol?: string | null;
                 limit?: number;
             };
