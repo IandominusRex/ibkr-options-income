@@ -233,10 +233,12 @@ class EconScheduleItem(BaseModel):
 
 
 class EconActualItem(BaseModel):
-    """A released (or scheduled) value from Nasdaq's economic calendar, US rows only.
+    """A released (or scheduled) value from an economic calendar, US rows only.
 
     ``et_day``/``et_time`` are the US Eastern date and HH:MM the release belongs to, after the
-    backend's D+1 correction (spec §5.1). ``et_time`` is None for untimed rows.
+    Nasdaq backend's D+1 correction (spec §5.1). ``et_time`` is None for untimed rows.
+    ``check_previous`` marks a row whose title was mapped from the source's own naming: its actual
+    may be used only when its ``previous`` or ``revised`` reading is the schedule's.
     """
 
     title: str
@@ -245,6 +247,8 @@ class EconActualItem(BaseModel):
     actual: str | None = None
     consensus: str | None = None
     previous: str | None = None
+    revised: str | None = None
+    check_previous: bool = False
 
 
 @runtime_checkable

@@ -462,14 +462,20 @@ def _no_network_for_regime(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_network_for_calendar(monkeypatch):
-    """The news calendar's one network touch point refuses in every test
-    (``src.data.nasdaq_backend._fetch``: curl, or httpx without it). A test that needs a response
+    """The news calendars' two network touch points refuse in every test
+    (``src.data.nasdaq_backend._fetch``: curl, or httpx without it; and
+    ``src.data.yahoo_econ_backend._fetch_day``: yfinance). A test that needs a response
     patches the same seam; tests never reach the network."""
 
     def refuse(url: str) -> tuple[int, bytes]:
         raise ConnectionError("tests never touch the network")
 
     monkeypatch.setattr("src.data.nasdaq_backend._fetch", refuse)
+
+    def refuse_day(day: date) -> None:
+        raise ConnectionError("tests never touch the network")
+
+    monkeypatch.setattr("src.data.yahoo_econ_backend._fetch_day", refuse_day)
 
 
 @pytest.fixture(autouse=True)

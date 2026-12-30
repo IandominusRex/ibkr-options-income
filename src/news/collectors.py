@@ -77,6 +77,17 @@ def _event_key(scheduled_at: datetime, title: str) -> str:
     return f"{scheduled_at.astimezone(UTC):%Y-%m-%dT%H:%M}|{title}"
 
 
+def _same_series(ours: str | None, row: EconActualItem) -> bool:
+    """False when *row*'s title was mapped from its source's own naming and its last reading is
+    not the schedule's: another series, or another unit. A blank last reading may be a zero (the
+    source cannot tell the two apart), so it agrees with a zero only."""
+    want = parse_value(ours)
+    if not row.check_previous or want is None:
+        return True
+    readings = [v for v in (parse_value(row.previous), parse_value(row.revised)) if v is not None]
+    return want in readings if readings else want == 0
+
+
 def actual_row(
     event: EconEventRow, hhmm: str, rows: Sequence[EconActualItem], pb: Playbook
 ) -> EconActualItem | None:
@@ -85,7 +96,11 @@ def actual_row(
     series). Where several answer (month on month and year on year share a title), the one whose
     previous reading, else consensus, is the schedule's; if that leaves several, none: rather a
     missing actual than another release's figure."""
-    timed = [a for a in rows if a.et_time == hhmm and a.actual is not None]
+    timed = [
+        a
+        for a in rows
+        if a.et_time == hhmm and a.actual is not None and _same_series(event.previous, a)
+    ]
     title = norm_event_title(event.title)
     found = [a for a in timed if norm_event_title(a.title) == title]
     if not found and event.playbook_key:

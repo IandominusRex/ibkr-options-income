@@ -524,7 +524,7 @@ data:
   bulk_price_provider: yfinance
   # News service sources (config/news.yaml, SETUP.md §17). One backend each today.
   econ_schedule_provider: forexfactory     # weekly US release schedule (no actuals)
-  econ_actuals_provider: nasdaq            # actuals; date key offset in news.sources
+  econ_actuals_provider: nasdaq            # actuals: Nasdaq, then Yahoo's calendar on a day Nasdaq gives nothing ("yahoo" = Yahoo only)
   earnings_calendar_provider: nasdaq       # timing + consensus EPS (Finnhub adds actuals)
   intraday_price_provider: yfinance        # 1-min bars incl. pre/post for the 📈 reaction
 

@@ -203,9 +203,18 @@ def get_econ_actuals_provider() -> EconActualsProvider:
     cfg = get_config()
     name = cfg.data.econ_actuals_provider
     if name == "nasdaq":
+        # Nasdaq's calendar refused the program from 2026-12-16; Yahoo answers when it has nothing.
         from src.data.nasdaq_backend import NasdaqEconActualsProvider
+        from src.data.yahoo_econ_backend import FirstAnswer, YahooEconActualsProvider
 
-        return NasdaqEconActualsProvider(cfg.news.sources.nasdaq_econ_date_offset_days)
+        return FirstAnswer(
+            NasdaqEconActualsProvider(cfg.news.sources.nasdaq_econ_date_offset_days),
+            YahooEconActualsProvider(),
+        )
+    if name == "yahoo":
+        from src.data.yahoo_econ_backend import YahooEconActualsProvider
+
+        return YahooEconActualsProvider()
     raise ValueError(f"Unknown data.econ_actuals_provider backend: {name!r}")
 
 

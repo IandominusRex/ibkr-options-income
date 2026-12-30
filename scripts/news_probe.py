@@ -67,6 +67,12 @@ def main() -> None:
     print(
         f"nasdaq econ date offset: inferred {off} (configured {cfg.news.sources.nasdaq_econ_date_offset_days})"
     )
+    from src.data.yahoo_econ_backend import YahooEconActualsProvider
+
+    for d in sorted(ff_by_day):
+        rows = YahooEconActualsProvider().actuals(d)
+        filled = sum(1 for r in rows if r.actual is not None)
+        print(f"yahoo economic calendar {d}: {len(rows)} mapped releases, {filled} with a figure")
 
     for feed in cfg.news.sources.rss_feeds:
         res = factory.get_feed_provider().fetch(feed.url)
