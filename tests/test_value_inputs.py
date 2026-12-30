@@ -381,7 +381,13 @@ def test_market_facts_come_from_the_provider_and_never_raise(monkeypatch) -> Non
 
 def test_the_regime_is_spys_effective_regime_or_unknown(monkeypatch) -> None:
     state = SimpleNamespace(spy=SimpleNamespace(effective=MarketRegime.CAUTIOUS))
-    monkeypatch.setattr("src.storage.regime_state.load_regime_state", lambda: state)
+    asked: list[object] = []
+    monkeypatch.setattr(
+        "src.storage.regime_state.load_regime_state", lambda s=None: asked.append(s) or state
+    )
     assert vi.load_regime() == "cautious"
-    monkeypatch.setattr("src.storage.regime_state.load_regime_state", lambda: None)
+    own = object()  # the API passes its own read-only session
+    assert vi.load_regime(own) == "cautious"
+    assert asked == [None, own]
+    monkeypatch.setattr("src.storage.regime_state.load_regime_state", lambda s=None: None)
     assert vi.load_regime() == "unknown"

@@ -77,7 +77,7 @@ def _research(tmp_path, monkeypatch, *, filings: bool = True) -> None:
     engine.dispose()
     monkeypatch.setattr(vi, "_resolve_path", lambda: str(path))
     vi.reset_engine()
-    monkeypatch.setattr(vi, "load_regime", lambda: "normal")
+    monkeypatch.setattr(vi, "load_regime", lambda session=None: "normal")
     monkeypatch.setattr(vi, "fetch_market_facts", lambda symbol: MarketFacts())
 
 

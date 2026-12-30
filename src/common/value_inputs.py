@@ -479,11 +479,12 @@ def current_fingerprint_parts(session: Session, symbol: str) -> dict[str, Any]:
     }
 
 
-def load_regime() -> str:
-    """SPY's effective market regime, or "unknown" when none is recorded."""
+def load_regime(session: Session | None = None) -> str:
+    """SPY's effective market regime, or "unknown" when none is recorded; read through *session*
+    when one is given (the API's read-only one)."""
     from src.storage.regime_state import load_regime_state
 
-    state = load_regime_state()
+    state = load_regime_state(session)
     return state.spy.effective.value if state is not None else "unknown"
 
 

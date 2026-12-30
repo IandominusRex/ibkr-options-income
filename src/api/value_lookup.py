@@ -30,6 +30,7 @@ from src.api.models.commands import CommandKind
 from src.api.models.value import ValueTickerResponse
 from src.api.news_db import news_read_session
 from src.api.routers.value import file_out, side_blocks, stored_response
+from src.api.trading_db import trading_session
 from src.common import value_inputs as vi
 from src.common.config import get_config
 from src.common.value_freshness import is_current, rules_digest
@@ -181,7 +182,8 @@ def lookup(symbol: str, user: User, *, now: datetime | None = None) -> ValueTick
         # Read before the inputs, as the night does: a filing landing in between only makes the
         # file stale once.
         parts = vi.current_fingerprint_parts(rs, sym)
-    regime = vi.load_regime()
+    with trading_session() as ts:
+        regime = vi.load_regime(ts)
     version = cfg.value.ruleset_version
     digest = rules_digest(cfg.value.rules.model_dump(mode="json"))
     today = now.astimezone(ZoneInfo(cfg.scheduler.timezone)).date()

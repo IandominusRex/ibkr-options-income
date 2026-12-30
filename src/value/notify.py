@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from src.value.cards import Card
 
 log = logging.getLogger(__name__)
+_logged: set[str] = set()  # card keys whose text this process has logged (a retry logs nothing)
+_refused: set[str] = set()  # card keys whose refusal it has warned of
 
 
 async def send(messages: list[str]) -> int:
@@ -43,16 +45,21 @@ async def send(messages: list[str]) -> int:
 
 async def send_cards(cards: list[Card]) -> list[str]:
     """Post each card (an inline keyboard of one row when it has buttons). Returns the keys that
-    were sent, in order; a card that fails is left out, so the outbox posts it again next tick."""
+    were sent, in order; a card that fails is left out, so the outbox posts it again next tick. A
+    card Telegram refuses never blocks the ones behind it; when Telegram cannot be reached the rest
+    wait for the next tick. A card's text is logged once."""
     s = get_config().secrets
     for c in cards:
-        log.info("value card %s: %s", c.key, c.text.replace("\n", " | "))
+        if c.key not in _logged:
+            _logged.add(c.key)
+            log.info("value card %s: %s", c.key, c.text.replace("\n", " | "))
     if not cards or not s.telegram_bot_token or not s.telegram_chat_id:
         return []
     thread = (s.telegram_thread_value or "").strip()
     sent: list[str] = []
     try:
         from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
+        from telegram.error import BadRequest, Forbidden
 
         async with Bot(token=s.telegram_bot_token) as bot:
             for c in cards:
@@ -68,13 +75,19 @@ async def send_cards(cards: list[Card]) -> list[str]:
                     if c.buttons
                     else None
                 )
-                await bot.send_message(
-                    chat_id=s.telegram_chat_id,
-                    text=c.text,
-                    message_thread_id=int(thread) if thread.isdigit() else None,
-                    reply_markup=markup,
-                )
+                try:
+                    await bot.send_message(
+                        chat_id=s.telegram_chat_id,
+                        text=c.text,
+                        message_thread_id=int(thread) if thread.isdigit() else None,
+                        reply_markup=markup,
+                    )
+                except (BadRequest, Forbidden) as exc:  # this card's own fault: the next may pass
+                    level = logging.DEBUG if c.key in _refused else logging.WARNING
+                    _refused.add(c.key)
+                    log.log(level, "value card %s refused by Telegram: %s", c.key, exc)
+                    continue
                 sent.append(c.key)
-    except Exception:  # noqa: BLE001 - a failed card is retried at the next tick
-        log.exception("value card send failed")
+    except Exception as exc:  # noqa: BLE001 - a failed card is retried at the next tick
+        log.warning("value cards not sent (%d of %d went out): %s", len(sent), len(cards), exc)
     return sent

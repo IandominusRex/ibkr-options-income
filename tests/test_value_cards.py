@@ -282,3 +282,65 @@ def test_send_cards_never_raises(monkeypatch) -> None:
     monkeypatch.setattr(telegram, "Bot", Fine)
     assert asyncio.run(notify.send_cards([card])) == ["trim:abc"]
     assert sent_to[0]["message_thread_id"] == 58 and sent_to[0]["reply_markup"] is not None
+
+
+def _posting(monkeypatch, send_message) -> None:
+    import telegram
+
+    import src.value.notify as notify
+
+    secrets = SimpleNamespace(
+        telegram_bot_token="t", telegram_chat_id="1", telegram_thread_value="58"
+    )
+    monkeypatch.setattr(notify, "get_config", lambda: SimpleNamespace(secrets=secrets))
+    monkeypatch.setattr(notify, "_logged", set())
+
+    class FakeBot:
+        def __init__(self, token: str) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a) -> None:
+            return None
+
+        async def send_message(self, **kw) -> None:
+            await send_message(**kw)
+
+    monkeypatch.setattr(telegram, "Bot", FakeBot)
+
+
+def test_a_card_telegram_refuses_never_blocks_the_ones_behind_it(monkeypatch) -> None:
+    import telegram.error
+
+    import src.value.notify as notify
+
+    async def send(**kw) -> None:
+        if kw["text"] == "bad":
+            raise telegram.error.BadRequest("message is too long")
+
+    _posting(monkeypatch, send)
+    two = [cards.Card(key="a", text="bad"), cards.Card(key="b", text="good")]
+    assert asyncio.run(notify.send_cards(two)) == ["b"]
+
+
+def test_a_dead_network_is_tried_once_a_tick_and_each_card_logged_once(monkeypatch, caplog) -> None:
+    import telegram.error
+
+    import src.value.notify as notify
+
+    tried: list[str] = []
+
+    async def send(**kw) -> None:
+        tried.append(kw["text"])
+        raise telegram.error.NetworkError("no route")
+
+    _posting(monkeypatch, send)
+    two = [cards.Card(key="a", text="first"), cards.Card(key="b", text="second")]
+    with caplog.at_level("INFO", logger=notify.__name__):
+        assert asyncio.run(notify.send_cards(two)) == []
+        assert asyncio.run(notify.send_cards(two)) == []
+    assert tried == ["first", "first"]
+    assert sum("value card a:" in r.getMessage() for r in caplog.records) == 1
+    assert not any(r.exc_info for r in caplog.records)
