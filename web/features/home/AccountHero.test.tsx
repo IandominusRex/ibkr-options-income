@@ -252,6 +252,19 @@ describe("AccountHero", () => {
       expect(screen.queryByText("Delayed")).toBeNull();
     });
   });
+  it("keeps the range chips when one range fails, so another can be chosen without a reload", async () => {
+    renderWithQuery(<AccountHero />, { "/portfolio/value?range=3m": body("3m") });
+    expect(await screen.findByText(/Account value is unavailable right now/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "3M" }));
+    expect(await screen.findByText("$101,500.00")).toBeInTheDocument();
+  });
+  it("names the range, not the whole history, when only the range is empty", async () => {
+    const quiet = body("1d");
+    quiet.series = { ...quiet.series, points: [] };
+    renderWithQuery(<AccountHero />, { "/portfolio/value": quiet });
+    expect(await screen.findByText("Nothing recorded in this range yet.")).toBeInTheDocument();
+    expect(screen.queryByText("No account history yet.")).toBeNull();
+  });
   it("says there is no history yet instead of drawing an empty frame", async () => {
     const empty = body("1m");
     empty.series = { ...empty.series, points: [], latest: null, change: null, change_pct: null };

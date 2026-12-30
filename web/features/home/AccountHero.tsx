@@ -43,11 +43,29 @@ export function AccountHero({ now }: { now?: Date } = {}) {
     refetchInterval: 60_000,
   });
 
+  // Drawn in the error state too: a range that fails must not take away the way to another one.
+  const rangeChips = (
+    <SegmentedControl
+      label="Chart range"
+      appearance="quiet"
+      options={RANGES}
+      value={range}
+      onChange={(r) => {
+        setHover(null);
+        setRange(r);
+      }}
+      className="max-md:flex max-md:min-w-0 max-md:flex-1 max-md:justify-between"
+    />
+  );
+
   if (isError && !data) {
     return (
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-muted">Account value is unavailable right now. This page keeps retrying.</p>
-        <RefreshButton scope="broker" />
+      <div>
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-sm text-muted">Account value is unavailable right now. This page keeps retrying.</p>
+          <RefreshButton scope="broker" />
+        </div>
+        <div className="mt-2 flex">{rangeChips}</div>
       </div>
     );
   }
@@ -113,23 +131,15 @@ export function AccountHero({ now }: { now?: Date } = {}) {
         )}
       </div>
       {series.points.length === 0 ? (
-        <p className="mt-6 text-sm text-muted">No account history yet.</p>
+        <p className="mt-6 text-sm text-muted">
+          {series.latest === null ? "No account history yet." : "Nothing recorded in this range yet."}
+        </p>
       ) : (
         <HeroChart points={series.points} onHover={setHover} />
       )}
       {/* On a phone the range chips spread across the row and the calendar button sits at its end. */}
       <div className="mt-2 flex items-center justify-between gap-x-3">
-        <SegmentedControl
-          label="Chart range"
-          appearance="quiet"
-          options={RANGES}
-          value={range}
-          onChange={(r) => {
-            setHover(null);
-            setRange(r);
-          }}
-          className="max-md:flex max-md:min-w-0 max-md:flex-1 max-md:justify-between"
-        />
+        {rangeChips}
         {/* The daily realised P&L calendar. The chart library's licence link lives on More (Credits),
             not here, so the corner of the chart stays for the thing people use. */}
         <RealisedCalendarButton now={now} />
