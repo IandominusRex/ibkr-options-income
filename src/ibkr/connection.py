@@ -387,11 +387,70 @@ class AutoReconnect:
         finally:
             self._reconnecting = False
 
+    def start(self) -> None:
+        """Start waiting for the Gateway now, for a connection that never came up (startup)."""
+        if not self._ib.isConnected():
+            self._on_disconnect()
+
     def stop(self) -> None:
         """Disable reconnection (call before an intentional disconnect)."""
         self._stopped = True
         with contextlib.suppress(Exception):
             self._ib.disconnectedEvent -= self._on_disconnect
+
+
+async def connect_or_watch(
+    ib: IB,
+    host: str,
+    port: int,
+    client_id: int,
+    *,
+    timeout: float,
+    label: str,
+    market_data_type: int = 1,
+    retries: int | None = None,
+    backoff_base: float | None = None,
+) -> AutoReconnect:
+    """Connect a long-lived service's *ib*, or keep trying in the background when it cannot.
+
+    A Gateway that is down at startup is treated like one that drops later: the bounded startup
+    attempts run first (``connect_with_retry``), then the returned ``AutoReconnect`` keeps waiting,
+    so the caller starts its loops either way and each one checks ``ib.isConnected()``. Never
+    raises for a refused or timed-out connect."""
+    connected = True
+    try:
+        await connect_with_retry(
+            ib,
+            host,
+            port,
+            client_id,
+            timeout=timeout,
+            label=label,
+            retries=retries,
+            backoff_base=backoff_base,
+        )
+    except Exception as exc:  # noqa: BLE001 - any failed connect is waited out, not fatal
+        connected = False
+        log.warning(
+            "[%s] IBKR is not answering at startup (port=%s, clientId=%s: %s) — "
+            "connecting in the background once the Gateway is back",
+            label,
+            port,
+            client_id,
+            exc,
+        )
+    reconnect = AutoReconnect(
+        ib,
+        host,
+        port,
+        client_id,
+        market_data_type=market_data_type,
+        backoff_base=2.0 if backoff_base is None else backoff_base,
+        label=label,
+    )
+    if not connected:
+        reconnect.start()
+    return reconnect
 
 
 # ---------------------------------------------------------------------------

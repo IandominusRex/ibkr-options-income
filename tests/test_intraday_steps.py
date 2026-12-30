@@ -151,14 +151,21 @@ async def test_a_failed_alert_never_breaks_the_step() -> None:
 
 
 async def _run_loop(
-    *, hang_capture: bool, slow_profit_take: bool, hang_probe: bool = False
+    *,
+    hang_capture: bool,
+    slow_profit_take: bool,
+    hang_probe: bool = False,
+    exec_up: bool = True,
+    seen: dict[str, tuple[object, ...]] | None = None,
 ) -> tuple[AsyncMock, dict[str, int]]:
     """Drive ``_intraday_scan_loop`` until the position audit (the last read-only step) has run."""
     calls: dict[str, int] = {}
 
     def counted(name: str, *, hang: bool = False, sleep: float = 0.0) -> AsyncMock:
-        async def _impl(*_a: object, **_k: object) -> None:
+        async def _impl(*a: object, **_k: object) -> None:
             calls[name] = calls.get(name, 0) + 1
+            if seen is not None:
+                seen[name] = a
             if hang:
                 await asyncio.Event().wait()
             if sleep:
@@ -169,7 +176,7 @@ async def _run_loop(
     ib_scan = MagicMock()
     ib_scan.isConnected.return_value = True
     ib_exec = MagicMock()
-    ib_exec.isConnected.return_value = True
+    ib_exec.isConnected.return_value = exec_up
     bot = AsyncMock()
     app = SimpleNamespace(bot=bot, bot_data={})
 
@@ -242,3 +249,13 @@ async def test_a_hung_health_probe_skips_the_scan_and_never_hangs_the_loop() -> 
     assert calls.get("probe", 0) >= 1
     scan.assert_not_called()
     assert any("data-farm" in t and "cancelled" in t for t in _step_texts(bot))
+
+
+async def test_a_dropped_exec_connection_reaches_the_closing_steps_as_no_broker() -> None:
+    """With orders impossible the profit-take step alerts instead of trying a close that fails."""
+    seen: dict[str, tuple[object, ...]] = {}
+    await _run_loop(hang_capture=False, slow_profit_take=False, exec_up=False, seen=seen)
+    assert [seen[n][1] for n in ("profit_take", "loss_exit", "release")] == [None, None, None]
+    seen.clear()
+    await _run_loop(hang_capture=False, slow_profit_take=False, seen=seen)
+    assert all(seen[n][1] is not None for n in ("profit_take", "loss_exit", "release"))

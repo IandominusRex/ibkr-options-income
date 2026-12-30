@@ -96,7 +96,11 @@ async def drain_once(ib: IB | None, bot: Any, chat_id: str) -> int:
     A command awaiting confirmation (``confirm_token`` is set) is skipped and does not
     count toward the return value. An unknown kind is failed with ``unknown_kind``.
     A throwing handler marks its own command ``failed`` and the loop continues.
+    A connection that is down reaches the handlers as no broker (``ib=None``): it lists no
+    positions, which a handler must not read as an empty account.
     """
+    if ib is not None and not ib.isConnected():
+        ib = None
     with session_scope() as s:
         # 1. Expire stale commands past their TTL.
         ttl = get_config().approval.ttl_minutes

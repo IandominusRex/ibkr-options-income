@@ -79,7 +79,7 @@ from src.execution.reconciliation import (
 )
 from src.ibkr.connection import (
     AutoReconnect,
-    connect_with_retry,
+    connect_or_watch,
     debounce_account_summary_on_reconnect,
     suppress_account_summary_on_reconnect,
 )
@@ -638,6 +638,8 @@ async def handle_close_short(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     ib_exec: IB | None = context.bot_data.get("ib_exec")
     ib_scan: IB | None = context.bot_data.get("ib_scan")
+    # A dropped connection lists no positions, which must not read as "no longer open".
+    ib_exec, ib_scan = _up(ib_exec), _up(ib_scan)
     if ib_exec is None or ib_scan is None:
         _tapped("failed")
         await query.edit_message_text("Broker not connected — nothing was closed.")
@@ -2455,6 +2457,25 @@ async def _reconcile_fills(ib_exec: IB, bot: Any, chat_id: str) -> None:
     await reconcile_external_closes(ib_exec, bot, chat_id)
 
 
+def _up(ib: IB | None) -> IB | None:
+    """*ib* while its connection is up, else None: a step that would send an order then takes its
+    no-broker path (an alert, or nothing) instead of trying one that must fail."""
+    return ib if ib is not None and ib.isConnected() else None
+
+
+async def _recover_fills_when_connected(
+    ib_exec: IB, bot: Any, chat_id: str, *, poll_s: float = 5.0
+) -> None:
+    """The startup pass of ``_reconcile_fills``, run once the exec connection is up: at once
+    normally, later when the service started before the Gateway. Never raises."""
+    while not ib_exec.isConnected():
+        await asyncio.sleep(poll_s)
+    try:
+        await _reconcile_fills(ib_exec, bot, chat_id)
+    except Exception:
+        logger.exception("Startup fill reconciliation failed")
+
+
 async def _probe_into(box: list[Any], ib_scan: IB) -> None:
     """Run the pre-scan data-farm probe and leave its answer in *box* (see ``_run_step``)."""
     from src.ibkr.market_data import probe_market_data_health
@@ -2516,7 +2537,7 @@ async def _intraday_scan_loop(
                 try:
                     await _run_step(
                         "profit-take check",
-                        _check_profit_takes(ib_scan, ib_exec, bot, chat_id),
+                        _check_profit_takes(ib_scan, _up(ib_exec), bot, chat_id),
                         cancellable=False,
                         timeout_s=step_s,
                         bot=bot,
@@ -2530,7 +2551,7 @@ async def _intraday_scan_loop(
                 try:
                     await _run_step(
                         "loss-exit check",
-                        _check_loss_exits(ib_scan, ib_exec, bot, chat_id),
+                        _check_loss_exits(ib_scan, _up(ib_exec), bot, chat_id),
                         cancellable=False,
                         timeout_s=step_s,
                         bot=bot,
@@ -2569,7 +2590,7 @@ async def _intraday_scan_loop(
 
                     await _run_step(
                         "capital release",
-                        run_capital_release(ib_scan, ib_exec, bot, chat_id),
+                        run_capital_release(ib_scan, _up(ib_exec), bot, chat_id),
                         cancellable=False,
                         timeout_s=step_s,
                         bot=bot,
@@ -3040,80 +3061,51 @@ async def _run_service(token: str, chat_id: str) -> None:
     # above R0 with no signed evidence or no apply_live flag drops to R0 before any loop runs.
     await _enforce_live_rungs_at_startup()
 
+    # Both connections are kept whatever the Gateway answers now: when it is down at startup,
+    # `connect_or_watch` goes on waiting for it, and every loop below checks `isConnected()`.
     # Exec connection: holds the order placement TWS session.
-    ib: IB | None = None
     exec_id = cfg.ibkr.client_ids["exec"]
-    try:
-        ib_inst = IB()
-        await connect_with_retry(
-            ib_inst,
+    ib = IB()
+    # Exec never calls accountSummaryAsync; suppress ib_async's auto-subscribe
+    # on Error 1102 so it doesn't compete with ib_scan for the one allowed
+    # account-summary subscription per account (would cause Error 322 on both).
+    suppress_account_summary_on_reconnect(ib)
+    reconnectors.append(
+        await connect_or_watch(
+            ib,
             cfg.ibkr.host,
             cfg.ibkr_port,
             exec_id,
             timeout=cfg.ibkr.connect_timeout_seconds,
             label="exec",
+            market_data_type=cfg.ibkr.market_data_type,
         )
-        ib = ib_inst
-        # Exec never calls accountSummaryAsync; suppress ib_async's auto-subscribe
-        # on Error 1102 so it doesn't compete with ib_scan for the one allowed
-        # account-summary subscription per account (would cause Error 322 on both).
-        suppress_account_summary_on_reconnect(ib_inst)
-        reconnectors.append(
-            AutoReconnect(
-                ib,
-                cfg.ibkr.host,
-                cfg.ibkr_port,
-                exec_id,
-                market_data_type=cfg.ibkr.market_data_type,
-                label="exec",
-            )
-        )
-        mode = "LIVE" if cfg.is_live else "PAPER"
-        logger.warning(
-            "=" * 60 + "\n  IBKR MODE: %s  |  port=%s  |  clientId=%s\n" + "=" * 60,
-            mode,
-            cfg.ibkr_port,
-            exec_id,
-        )
-    except Exception:
-        logger.warning(
-            "Could not connect to IBKR exec (port=%s) — order execution disabled; "
-            "Telegram polling still active",
-            cfg.ibkr_port,
-        )
+    )
+    logger.warning(
+        "=" * 60 + "\n  IBKR MODE: %s  |  port=%s  |  clientId=%s\n" + "=" * 60,
+        "LIVE" if cfg.is_live else "PAPER",
+        cfg.ibkr_port,
+        exec_id,
+    )
 
     # Scan connection: used for /scan, /positions, /account, /status commands.
-    ib_scan: IB | None = None
     scan_id = cfg.ibkr.client_ids.get("scan", 15)
-    try:
-        ib_scan_inst = IB()
-        await connect_with_retry(
-            ib_scan_inst,
+    ib_scan = IB()
+    # Guard against concurrent reqAccountSummary on rapid 1100/1102 flaps.
+    debounce_account_summary_on_reconnect(ib_scan)
+    reconnectors.append(
+        await connect_or_watch(
+            ib_scan,
             cfg.ibkr.host,
             cfg.ibkr_port,
             scan_id,
             timeout=cfg.ibkr.connect_timeout_seconds,
             label="scan",
+            market_data_type=cfg.ibkr.market_data_type,
         )
-        ib_scan = ib_scan_inst
-        # Guard against concurrent reqAccountSummary on rapid 1100/1102 flaps.
-        debounce_account_summary_on_reconnect(ib_scan_inst)
-        reconnectors.append(
-            AutoReconnect(
-                ib_scan,
-                cfg.ibkr.host,
-                cfg.ibkr_port,
-                scan_id,
-                market_data_type=cfg.ibkr.market_data_type,
-                label="scan",
-            )
-        )
+    )
+    if ib_scan.isConnected():
         logger.info("IBKR scan connection ready (clientId=%s)", scan_id)
-    except Exception:
-        logger.warning(
-            "Could not connect IBKR scan connection — "
-            "/scan, /positions, /account, /status will be unavailable"
-        )
 
     # RobustBot: sends retry on a timeout and long replies are split (src/notify/robust_bot.py).
     app = Application.builder().bot(RobustBot(token=token)).build()
@@ -3205,14 +3197,14 @@ async def _run_service(token: str, chat_id: str) -> None:
 
             mode = "LIVE" if cfg.is_live else "PAPER"
             current_autonomy = f"{get_autonomy_level().value.upper()} 🪜"
+            waits = " — OFFLINE, connects by itself once the Gateway is back"
             services = [
                 "Telegram bot (polling)",
-                f"IBKR exec (clientId {exec_id})" + (" — connected" if ib else " — OFFLINE"),
-                f"IBKR scan (clientId {scan_id})" + (" — connected" if ib_scan else " — OFFLINE"),
-                "Order execution loop"
-                + (" — active" if ib else " — disabled (no exec connection)"),
-                "Intraday loop (15 min, RTH)"
-                + (" — active" if ib_scan else " — disabled (no scan connection)"),
+                f"IBKR exec (clientId {exec_id})" + (" — connected" if ib.isConnected() else waits),
+                f"IBKR scan (clientId {scan_id})"
+                + (" — connected" if ib_scan.isConnected() else waits),
+                "Order execution loop — active",
+                "Intraday loop (15 min, RTH) — active",
                 "Command drain loop — active",
                 f"Autonomy rung: {current_autonomy}",
             ]
@@ -3221,8 +3213,8 @@ async def _run_service(token: str, chat_id: str) -> None:
                 chat_id=chat_id,
                 message_thread_id=thread_id_val,
                 text=format_startup(
-                    ib_exec_ok=ib is not None,
-                    ib_scan_ok=ib_scan is not None,
+                    ib_exec_ok=ib.isConnected(),
+                    ib_scan_ok=ib_scan.isConnected(),
                     db_ok=db_ok,
                     mode=mode,
                     services=services,
@@ -3255,42 +3247,34 @@ async def _run_service(token: str, chat_id: str) -> None:
         # Startup reconciliation calls the broker (reqExecutions); on a half-dead TWS socket
         # those calls could stall, and they must never be able to gate the 15-min intraday scan
         # loop from ever being created (which silently stopped scans for ~75 min on 2026-06-22).
-        intraday_task: asyncio.Task | None = None
-        if ib_scan is not None:
-            intraday_task = asyncio.create_task(_intraday_scan_loop(app, ib_scan, ib, chat_id))
-            logger.info(
-                "Intraday loop started (every %d min during RTH)",
-                cfg.scheduler.intraday_loop_minutes,
-            )
+        intraday_task = asyncio.create_task(_intraday_scan_loop(app, ib_scan, ib, chat_id))
+        logger.info(
+            "Intraday loop started (every %d min during RTH)",
+            cfg.scheduler.intraday_loop_minutes,
+        )
 
-        premarket_task: asyncio.Task | None = None
-        if ib_scan is not None:
-            premarket_task = asyncio.create_task(_premarket_snapshot_loop(ib_scan, chat_id))
-            logger.info("Premarket snapshot loop started (09:00 ET daily)")
+        premarket_task = asyncio.create_task(_premarket_snapshot_loop(ib_scan, chat_id))
+        logger.info("Premarket snapshot loop started (09:00 ET daily)")
 
         # Recover any fills that landed while a previous run was disconnected, before the
         # poll loop starts processing new orders. Bounded internally (reqExecutions has a hard
-        # timeout) so a dead exec socket can no longer hang startup.
-        if ib is not None:
-            try:
-                await reconcile_orphan_fills(ib, app.bot, chat_id)
-                await reconcile_external_closes(ib, app.bot, chat_id)
-            except Exception:
-                logger.exception("Startup fill reconciliation failed")
+        # timeout) so a dead exec socket can no longer hang startup. With the Gateway down the same
+        # pass waits for the connection in its own task.
+        recovery_task = asyncio.create_task(_recover_fills_when_connected(ib, app.bot, chat_id))
+        if ib.isConnected():
+            await recovery_task
 
-        poll_task: asyncio.Task | None = None
-        if ib is not None:
-            poll_task = asyncio.create_task(
-                _order_poll_loop(
-                    ib,
-                    app.bot,
-                    chat_id,
-                    cfg.execution.poll_interval_seconds,
-                )
+        poll_task = asyncio.create_task(
+            _order_poll_loop(
+                ib,
+                app.bot,
+                chat_id,
+                cfg.execution.poll_interval_seconds,
             )
-            logger.info(
-                "Order execution loop started (poll every %ss)", cfg.execution.poll_interval_seconds
-            )
+        )
+        logger.info(
+            "Order execution loop started (poll every %ss)", cfg.execution.poll_interval_seconds
+        )
 
         holiday_task = asyncio.create_task(_market_holiday_loop(app, chat_id))
         logger.info("Market holiday notification loop started")
@@ -3313,8 +3297,7 @@ async def _run_service(token: str, chat_id: str) -> None:
         # order handling, and skips everything until a CSV/Flex import has locked the account.
         from src.ledger.live import attach_live_hook, live_sweep_loop
 
-        if ib is not None:
-            attach_live_hook(ib)
+        attach_live_hook(ib)
         ledger_sweep_task = asyncio.create_task(live_sweep_loop(ib))
         # The envelope's manual-buy line (risk-envelope Task 14), on the ledger sweep's cadence.
         manual_buy_task = asyncio.create_task(envelope_manual_buy_loop(ib))
@@ -3328,18 +3311,18 @@ async def _run_service(token: str, chat_id: str) -> None:
         finally:
             for rc in reconnectors:
                 rc.stop()
-            if poll_task is not None:
-                poll_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await poll_task
-            if intraday_task is not None:
-                intraday_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await intraday_task
-            if premarket_task is not None:
-                premarket_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await premarket_task
+            recovery_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await recovery_task
+            poll_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await poll_task
+            intraday_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await intraday_task
+            premarket_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await premarket_task
             holiday_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await holiday_task
@@ -3358,13 +3341,10 @@ async def _run_service(token: str, chat_id: str) -> None:
             await app.updater.stop()
             await app.stop()
 
-    if ib is not None:
-        ib.disconnect()
-        logger.info("IBKR exec connection closed")
-
-    if ib_scan is not None:
-        ib_scan.disconnect()
-        logger.info("IBKR scan connection closed")
+    ib.disconnect()
+    logger.info("IBKR exec connection closed")
+    ib_scan.disconnect()
+    logger.info("IBKR scan connection closed")
 
 
 def main() -> None:
