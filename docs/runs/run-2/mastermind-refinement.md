@@ -76,3 +76,8 @@ context version with MM-1 and the reviewer's hash with Task 23. The baseline bef
 
 | Date | Source | Evidence | Proposed fix | Status |
 |---|---|---|---|---|
+| 2026-12-30 | the open-items review | `track_record._load_actions` leaves out only Claude's own kinds, so rows that withheld nothing (`envelope_record`, `tech_cap_record`, `stacking_record`, `vrp_lane_record`, `open_iv_flag`, `les_record`) can count in the sizing fact | Leave out every record-only kind | queued |
+| 2026-12-30 | the open-items review | `src/common/value_text.py::_fair_value_line` tells the reviewer "effective, Claude's clamped"; since ruleset v5 nothing is clamped | Say "Claude's scenario" and its letter | queued |
+| 2026-12-30 | the B1 review's M3 | The grounding check accepts any number anywhere in the prompt, looser than R-D3's "fact blocks and candidate lines" | The operator rules first: narrow it, or accept it | queued |
+| 2026-12-30 | B2 Part 1, items 4 and 8 | The `=== PLAN ===` header and both roles say the plan's cap is not applied | Change them in the release that promotes `plan_cap`, never before | queued |
+| 2026-12-30 | B2 Part 1, item 4 | A lot whose pause ends without an amendment still meets the plan's old cap; spec §9.1 says the deterministic size | Decide before `plan_cap` is promoted | queued |

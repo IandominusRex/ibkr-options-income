@@ -14,10 +14,62 @@ making structural changes.
 > **2026-08 remediation (Phases 1–3) is complete in code.** The capital model now sizes and gates in
 > risk units, the income gate is a variance-risk-premium floor, loss-side exits and mark-to-market
 > kill switches exist, and the MANUAL/AUTOMATED toggle is a four-rung autonomy ladder — defects
-> D1–D6 in `docs/superpowers/specs/2026-08-10-remediation-and-ios-app-design.md` §1. **D7 is still
-> open:** nothing in the execution path has been exercised against a real broker, and
-> `docs/live-validation-2026-08.md` is scaffolded but empty. It needs a human on a live paper
-> session, not another code change.
+> D1–D6 in `docs/superpowers/specs/2026-08-10-remediation-and-ios-app-design.md` §1. **D7 was
+> answered on 2026-12-30** from three months of paper trading: all five questions, in
+> `docs/archive/live-validation-2026-08.md`. Nothing has run on a live account.
+
+---
+
+## Open items (the register, 2026-12-30)
+
+**This is the one list of what is open.** Every open, owed or deferred item in this file was checked on 2026-12-30 against the
+code, the live records and the logs (`docs/superpowers/plans/2026-12-30-status-open-items.md` has each one and what became of it).
+The sections further down are history: they keep their own accepted limits, and an item closed since carries a dated note beside
+it. When an item opens or closes, change this list.
+
+**Yours to do**
+
+| # | Item | Why it matters |
+|---|---|---|
+| 1 | Renew the IBKR Flex token, then `python -m scripts.ledger_flex_pull` | Expired: every pull since 2026-12-18 is refused (error 1012), so the ledger has only the live feed |
+| 2 | Name an off-disk backup destination, or rule that there is none (R-13) | Every backup sits on the same disk as the databases |
+| 3 | Set `watchdog.deadman_url` once `econ_actuals` reads ok | Nothing tells you when this Mac is off or asleep |
+| 4 | Read the SPXW and XSP exchange fees from IBKR's fee page and fill them in `config/spreads.yaml` | They are `null`, and E3's cost report needs them. IBKR's site refuses automated reads |
+| 5 | Run the spreads backtest on ThetaData | It decides `spreads_paper`, and it has never met a real Theta Terminal, so expect fixes |
+| 6 | Run the weekly claim audit (`python -m scripts.claim_audit`) | No week has been sampled. `plan_cap` needs four passing weeks in a row |
+| 7 | Look at the web pages in a browser: `/trades/manual`, the Weekly candidates page and the walks W1 to W4; then rule on `web/DESIGN.md`'s Open Decisions | Tested in code only |
+| 8 | Reddit's app approval, if you want forum posts in the community scan (registration is reported due by 2027-01-12) | The scan runs without it |
+
+**Yours to decide**
+
+| # | Decision | What the records say |
+|---|---|---|
+| 9 | The slow breaker's threshold: 15 now, set by hand | Its replay picks 8. All four thresholds trip in the autumn fall (peak 22.6%); the false-alarm half of the test is weak |
+| 10 | The risk-unit caps (P3 d): rule them right or re-derive, then `python -m scripts.activation mark calibration_ruled` | At $596,000 with no positions they bind on none of 20 names: the per-name ceiling or the 10-lot maximum always binds first |
+| 11 | HP, Claude's paper put budget: on or off | The re-review is done and the menu has been buyable since 2026-12-16. `hedge.hp.enabled: true` without `scripts.hp start` only records |
+| 12 | `claude_cut.apply_live`, before going live | 24 cuts on paper avoided about $4,900 of losses: helpful, small sample |
+| 13 | Telegram `/buy` sends on one tap, the web asks for two | Decide before going live |
+| 14 | The robust-RV lane's `mode` (now `record`) | No lane lot has opened. Its bars need 40 resolved lots |
+| 15 | When to un-pause the spreads book (`enabled: false` since 2026-12-22) | Run the backtest first (item 5) |
+| 16 | The Leveraged Entry Signal (`leveraged_entry`, now `record`) | Its replay meets the test but does not reproduce the spec's figures (Section H's table). If you accept that, `python -m scripts.envelope switch leveraged_entry on` lets it trade in paper |
+| 17 | The stacking rule: keep it on? | You set it `on` by hand. On data to 2026-12-29 it catches 10 of 22 cut puts (14 needed) and blocks none of 14 profitable ones: it does little harm, and less good than hoped |
+
+**A replay that passes changes nothing here by itself.** Eleven of the envelope's switches were set by hand on 2026-11-18 and 19, and
+a report never overwrites a hand-set one (P11). Only `python -m scripts.envelope switch NAME VALUE` moves them: `envelope_enforce`,
+`slow_breaker`, `stacking_rule`, `cc_basis_floor`, `leveraged_entry`, `leveraged_sleeve`, `leveraged_cc_auto`, `index_1x`,
+`spreads_paper`, `hedge_instrument` and `hedge_monetisation`.
+
+**Waiting for time, the market or a sample:** the P5 (c) live escalation (its own plan); E3, the move to SPXW (its cost report and a
+flat book); the covered-call-floor replay (it needs shares to sell calls on); `plan_cap`'s 60 sessions; B1's
+bars; a CSV and a Flex pull over the same dates; the Nasdaq-100 list and macro calendar refresh (March 2027); the first live use of
+each path under "Still only tested with mocks".
+
+**Held for the next Mastermind release** (each changes a prompt or the measurement window, so they go together; queue in
+`docs/runs/run-2/mastermind-refinement.md`): `track_record` counts record-only actions; the value note still says "Claude's clamped";
+the grounding check accepts any number in the prompt (M3); the plan's header and roles must change before `plan_cap` is promoted; and
+a held lot whose pause ends without an amendment still meets the old cap.
+
+**Not built, by decision:** the table under "Not built (deliberately deferred)".
 
 ---
 
@@ -321,8 +373,8 @@ MCP so the headless `claude -p` subprocess can do ad-hoc lookups (`ib_portfolio`
 | Item | Status & reason |
 |---|---|
 | **Phase 1 extended Greeks + American pricer** | **Built.** Greeks are resolved in three tiers: (1) `_ticker_to_quote` reads the first available IBKR per-contract computation (`modelGreeks` → `lastGreeks` → `askGreeks` → `bidGreeks` via `_pick_greeks`) so a lagging model tick still yields genuine IBKR greeks (`greeks_source="ibkr"`); (2) `_enrich_greeks_from_ibkr_iv` BS-fills delta locally from an IBKR IV with no network call — Phase 1 extended this to fill **gamma/theta/vega** alongside delta (skipping only when all four greeks are already present); (3) only quotes IBKR could value neither greeks nor IV for fall through to the yfinance Black-Scholes download (`_enrich_greeks_yf`), now **instrumented** (logs how many quotes forced a Yahoo fetch + the elapsed time per symbol) and also filling gamma/theta/vega. Tiers 2/3 set `greeks_source="black_scholes"` so the F6 live gate still treats them as untrusted. The scan batch requests generic ticks `101,106` to capture the IBKR IV. **Phase 1 also added** `src/analytics/american_option.py` (Cox-Ross-Rubinstein binomial-tree American pricer + `early_exercise_premium`) and `bs_gamma`/`bs_theta`/`bs_vega`/`bs_rho` to `black_scholes.py` — the foundation for economic (non-heuristic) assignment triggers. |
-| **Multi-leg / roll execution** | **Rebuilt 2026-10-11 (roll redesign — see the Built entry of that date; the generator, triggers and pipeline described below were replaced, the BAG combo itself kept).** **Built (Phase 4).** A `Strategy.ROLL` candidate is executed as one atomic BAG combo — BUY-to-close the old short + SELL-to-open the new short, no legging risk — via `src/execution/roll_executor.py::execute_roll` (`executor.execute_candidate` delegates instead of refusing). `order_builder.build_combo_roll_order` builds the BAG + net LimitOrder (credit → negative net-debit limit). Re-gates the new leg (`validate_live_quote` delta/live-greeks) + a net-credit floor, LIVE-mode [CONFIRM LIVE] tap, cancel-on-timeout, and writes two FillRows (BUY under the original short's id → ledger `closed_early`; SELL under the new id → monitor tracks it). **Combo limit-price sign convention is mock-tested only — verify on live paper first** (see below). **Wired end-to-end (N20):** when `monitor.roll_execution_enabled` is set, a roll trigger generates a candidate (`execution.roll_pipeline.queue_roll_for_approval`) and sends it with Approve/Reject buttons → QUEUED ROLL order → `execute_roll`. Code default OFF; **turned ON in `config/settings.yaml` on 2026-10-01** for the paper account, so the next approved roll is the D7 BAG-sign verification (Q3 of `docs/live-validation-2026-08.md`) — every roll still needs an Approve tap. **Defensive rolls are now judged on risk, not yield (D4, Task 12):** `roll_pipeline.queue_roll_for_approval` passes `defensive=True`, which skips the ROC/annualized-yield tests and instead requires a `monitor.roll_defensive.min_delta_reduction` cut in \|delta\| within a bounded `max_debit`. |
-| **Live limit-order repricing** | **Built (Phase 4 + C5); code default OFF, enabled in `config/settings.yaml` on paper 2026-10-02.** `order_builder.reprice_limit` + chase loops in all three execution paths: (1) entry SELL in `executor.execute_candidate` steps toward the bid (floor: `min_live_premium_ratio × approved premium`; since 2026-12-22 the entry follows its own `execution.entry_chase` block and a concession floor, see "Built (2026-12-22 — week review fixes, Section B: lot quality)"); (2) buy-to-close BUY in `position_manager.close_short_position` steps toward the ask; (3) roll BAG combo in `roll_executor.execute_roll` re-fetches per-leg bid/ask, recomputes the live net credit, and steps the BAG net-limit toward market (ceiling: `min_live_premium_ratio × approved credit`). All three gated by `execution.reprice_enabled` (code default false; the shipped paper config sets it true as of 2026-10-02 so the D7 amend question gets observed) — the `placeOrder` amend is unverified on a live account (D7 — Q2 of `docs/live-validation-2026-08.md`, not yet run); see the live-verification list below. |
+| **Multi-leg / roll execution** | **Rebuilt 2026-10-11 (roll redesign — see the Built entry of that date; the generator, triggers and pipeline described below were replaced, the BAG combo itself kept).** **Built (Phase 4).** A `Strategy.ROLL` candidate is executed as one atomic BAG combo — BUY-to-close the old short + SELL-to-open the new short, no legging risk — via `src/execution/roll_executor.py::execute_roll` (`executor.execute_candidate` delegates instead of refusing). `order_builder.build_combo_roll_order` builds the BAG + net LimitOrder (credit → negative net-debit limit). Re-gates the new leg (`validate_live_quote` delta/live-greeks) + a net-credit floor, LIVE-mode [CONFIRM LIVE] tap, cancel-on-timeout, and writes two FillRows (BUY under the original short's id → ledger `closed_early`; SELL under the new id → monitor tracks it). **The combo limit-price sign is verified on paper: 12 rolls filled at the expected credit (2026-12-30).** **Wired end-to-end (N20):** when `monitor.roll_execution_enabled` is set, a roll trigger generates a candidate (`execution.roll_pipeline.queue_roll_for_approval`) and sends it with Approve/Reject buttons → QUEUED ROLL order → `execute_roll`. Code default OFF; **turned ON in `config/settings.yaml` on 2026-10-01** for the paper account, so the next approved roll is the D7 BAG-sign verification (Q3 of `docs/archive/live-validation-2026-08.md`) — every roll still needs an Approve tap. **Defensive rolls are now judged on risk, not yield (D4, Task 12):** `roll_pipeline.queue_roll_for_approval` passes `defensive=True`, which skips the ROC/annualized-yield tests and instead requires a `monitor.roll_defensive.min_delta_reduction` cut in \|delta\| within a bounded `max_debit`. |
+| **Live limit-order repricing** | **Built (Phase 4 + C5); code default OFF, enabled in `config/settings.yaml` on paper 2026-10-02.** `order_builder.reprice_limit` + chase loops in all three execution paths: (1) entry SELL in `executor.execute_candidate` steps toward the bid (floor: `min_live_premium_ratio × approved premium`; since 2026-12-22 the entry follows its own `execution.entry_chase` block and a concession floor, see "Built (2026-12-22 — week review fixes, Section B: lot quality)"); (2) buy-to-close BUY in `position_manager.close_short_position` steps toward the ask; (3) roll BAG combo in `roll_executor.execute_roll` re-fetches per-leg bid/ask, recomputes the live net credit, and steps the BAG net-limit toward market (ceiling: `min_live_premium_ratio × approved credit`). All three gated by `execution.reprice_enabled` (code default false; the shipped paper config sets it true as of 2026-10-02 so the D7 amend question gets observed) — the `placeOrder` amend is unverified on a live account (D7 — Q2 of `docs/archive/live-validation-2026-08.md`, not yet run); see the live-verification list below. |
 | **Unreachable quiet-cycle heartbeat (removed)** | `format_quiet_cycle` / `_send_quiet_heartbeat` could never fire in production: `send_candidates` and `send_buy_list` both return `True` on their *empty* path, so `if not cand_sent and not buy_sent` was never true. Only the mocked tests (which stubbed the return to `False`) ever exercised it. Rather than resurrect it — which would mean two messages per quiet cycle, exactly the flood S6 removed — the heartbeat, `ScanResult.quiet_cycle`, and the likewise orphaned `format_screen_empty` were deleted, and the materiality detail it carried (originally "N/M names moved <0.5%"; reworded 2026-08-27 to "N/M names moved too little" once three different thresholds applied — see the S1 row) now rides on the empty-screen diagnostic that is actually appended. |
 | **`BuyCandidate.rationale`** | A deterministic one-liner built from the screen's own signals (IV richness, VRP, regime, quality, earnings proximity) in `buy_candidates.py` — Claude does **not** review buy-to-own names (only option candidates), by design. The buy-to-own screen applies a score floor + count cap (`scoring_weights.yaml → buy_to_own`, currently 10 names max). The Telegram message (`format_buy_list`) groups candidates by sector (indexes, tech, semis, financials, healthcare, …); all candidate cards are shown inline — the Telegram spoiler wrapping that previously hid each sector behind a "tap to reveal" toggle has been removed. Sectors are sourced from `universe.yaml → sectors` via the `BuyCandidate.sector` field. |
 | **yfinance caching** | **Built, then upgraded to an incremental store.** Daily OHLCV (the 1y history for RSI/MACD/SMAs/ATR/support-resistance/regime **and** HV30) is persisted in the `price_history` table and loaded by `analytics/price_data.get_ohlcv`, which fetches **only the missing tail** from yfinance (or a full year when the store is empty) and is itself `@daily_cached` per calendar day in-process. So scans no longer pull full per-symbol histories every run — steady state makes zero yfinance history calls (the store is current); the 15-min loop reuses the day cache; and a cold process reads settled bars from SQLite instead of re-downloading a year. Seeded by `scripts/backfill_prices.py`, kept fresh by the EOD daily-bar append (mirrors the `iv_history` N4 pattern). `get_fundamental_stats` remains `@daily_cached`. Composite sentiment sources (`sentiment._fetch_stocktwits`, `_fetch_news`, `fetch_sentiment`) are each `@daily_cached` too (S4): each API is hit at most once per calendar day per symbol instead of ~26×/session. VIX is still fetched once per scan (cheap, moves intraday). `TechnicalStats.price` is NOT cached — `technicals._fetch_last_price` makes a separate, uncached `fast_info["lastPrice"]` lookup overlaid as today's bar so the scan-time spot price (N17) stays current; on error it falls back to the last settled close. |
@@ -345,17 +397,17 @@ MCP so the headless `claude -p` subprocess can do ad-hoc lookups (`ib_portfolio`
 | **Research sessions E10 and H5** | **Not built as scripts, on purpose.** The wheel-faithful index-class replay (switch `index_1x`) and the hedge monetisation replay (switch `hedge_monetisation`) are Claude Code research sessions that write an `EnvelopeReportResult` to `data/envelope_reports/`; until they do those switches stay `off` / `none`. |
 | **Live trading for the bridge hedge** | **Deliberately not built.** `validate_hedge` refuses every `hedge:` order in live and the manager idles; going live needs its own plan and ruling. The `hedge:claude:` budget is HP, Claude's paper put budget (the third written exception, built in B2 Part 2): paper only, behind the P7 gate, disabled until the operator sets `hedge.hp.enabled`; live stays refused (`hedge_claude_live`). |
 | **Stock orders without a tap** | **Deliberately not built (P10).** Repair proposals, trims and de-levers are tap-only at every autonomy level; the one automatic stock path is the Leveraged Entry Signal's TQQQ/SOXL buys and sells (`src/execution/les.py`), paper only, behind `leveraged_entry`. The operator's own `/buy` and `/sell` (the `manual:` source, Run 2 foundations) are tap-only too, and over the 5-point discretionary budget need a second tap and a typed reason. |
-| **P5 (c), the live escalation; Plan B (the Mastermind knowledge layer)** | **P5 (c) deferred; Plan B split in two (2026-11-25).** The 15% escalation is paper only and reads `off` in live; P5 (c) is a live precondition with its own plan. **B1 is built** (the fact layer in both reviews, the structured roll review and X1, the measurement substrate, rungs and the blinded audit: see the Built entry of 2026-11-25), on `feat/mastermind-b1`, unmerged until the operator rules. **B2 Part 1 is built** (the brief, the check, amendments, the plan cap at R0, the call governor and the probability guardrail: see the Built entry of 2026-12-02, on `feat/mastermind-b2`, unmerged, shipping off); **B2 Part 2 is built** (HP, Claude's paper put budget, paper only and behind the P7 gate, shipping disabled, and C1, record only: see the Built entry of 2026-12-02 above, on `feat/mastermind-b2-hedge`, unmerged; the instrument gate was waived and a re-review is owed before `hedge.hp.enabled` is set); B3 (C2-C4, Track D, the L1 promotion) stays deferred. The permanent hard lines (D10) are in `CLAUDE.md`; hard line 12's mechanism, the switch refusal and the rung blockers, is built. |
+| **P5 (c), the live escalation; Plan B (the Mastermind knowledge layer)** | **P5 (c) deferred; Plan B split in two (2026-11-25).** The 15% escalation is paper only and reads `off` in live; P5 (c) is a live precondition with its own plan. **B1 is built** (the fact layer in both reviews, the structured roll review and X1, the measurement substrate, rungs and the blinded audit: see the Built entry of 2026-11-25), merged. **B2 Part 1 is built** (the brief, the check, amendments, the plan cap at R0, the call governor and the probability guardrail: see the Built entry of 2026-12-02, merged; on in this deployment); **B2 Part 2 is built** (HP, Claude's paper put budget, paper only and behind the P7 gate, shipping disabled, and C1, record only: see the Built entry of 2026-12-02 above, merged; the instrument gate was waived and the re-review it owed was done 2026-12-30); B3 (C2-C4, Track D, the L1 promotion) stays deferred. The permanent hard lines (D10) are in `CLAUDE.md`; hard line 12's mechanism, the switch refusal and the rung blockers, is built. |
 | **Trade ledger web dashboard** (`/ledger`, `/ledger/trades`, `/ledger/ticker/[symbol]`, `/ledger/import`) | **Built (Tasks 13-16 of docs/superpowers/plans/2026-10-05-trade-ledger.md, on `feat/trade-ledger`).** Overview (tiles, cumulative-P&L curve, monthly bars, ticker table), the filterable trades table with CSV export and a trade panel that edits annotations (`ledger_annotate`), the per-ticker drill-down (wheel cost-basis walk, lots, dividends, every trade) and the import page (CSV upload via `ledger_import`, feed status, corporate actions with a mark-reviewed button, import history). All reads go through `GET /ledger/*`; all writes through the command queue. See `web/CLAUDE.md`/`ARCHITECTURE.md` `web/`. |
 | **Trade ledger fence test** (`tests/test_web_fence.py::test_the_trading_path_never_imports_the_ledger`, `::test_the_ledger_never_imports_the_enrichment_layer`, `::test_only_the_ledger_package_writes_the_ledger_tables`) | **Built (Task 17 Step 1).** Asserts `engine/`/`execution/`/`strategies/` never import `src.ledger` or `trade_ledger`, `src/ledger/` imports nothing from `src.claude`, and only `src/ledger/` (plus the ORM definitions in `models.py`) constructs the six ledger-table rows. `test_reporting_never_writes_anything` separately covers `trade_ledger.py`'s no-writes rule. |
-Operator to-dos: re-copy `config/examples/value.yaml`'s `telegram:` and `prompt_note:` blocks and `config/examples/settings.yaml`'s `watchdog.value_grace_hours` into the private copies (the defaults load without them), then `./ibkr restart` (trading service before the API). |
+(Its operator to-dos, the private-config copies and the restart, are done.) |
 
 ---
 
 ## Built (2026-12-15 — full-system audit fixes, Section A: broker-confirmed order state)
 
 Plan `docs/superpowers/plans/2026-12-15-full-system-audit-fixes.md` Tasks 1-6 (audit findings S-1: A3-F01, A4-F01, A3-F03,
-A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit-A`; not merged, not restarted.
+A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit-A`; merged to `main` and restarted 2026-12-16.
 
 - **Task 1 — `src/ibkr/order_state.py::settle_terminal`.** The one routine that confirms an order is gone with the
   broker's own open-order list before any executor records it cancelled or rejected (ruling R-1: an order the broker cannot
@@ -383,8 +435,7 @@ A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit
   order (a reused id after a Gateway restart is another order's) and only for rows from the last 7 days. A roll whose
   other leg is not yet seen is `partial` until it is. Also: `reconciliation._STOCK_PREFIXES` now lists `manual:` as
   `stock_orders.STOCK_REF_PREFIXES` does, so a manual stock order that died before `placeOrder` is rejected, not
-  reset to `queued` for the option poll to read as a candidate. *Not done:* a `partial` **close** is not topped up
-  here (Section B).
+  reset to `queued` for the option poll to read as a candidate. *Not done:* a `partial` **close** is not topped up here (Section B). **Resolved 2026-12-30:** a close's later fill is booked too.
 - **Task 6 — stale `submitted` rows (`reconciliation.resolve_stale_submitted`, run at the end of `reconcile_orphan_fills`,
   so after the recovery).** An entry or roll still `submitted` from an earlier ET day is moved to `cancelled` (detail
   `not at broker (stale)`) only when it has no fill, none of the broker's executions carries its id and underlying
@@ -425,8 +476,7 @@ A4-F04, A9-F02; and A3-F02, A3-F06, A3-F11, O1-F02, O4-F09), built on `fix/audit
 
 ## Built (2026-12-15 — full-system audit fixes, Section B: the breaker sees closes; a partial close can finish)
 
-Plan Tasks 7-8 (A4-F02, O2-F04; A4-F03, A3-F08, A11-F03, O1-F03), built on `fix/audit-B`, stacked on `fix/audit-A`; not
-merged, not restarted.
+Plan Tasks 7-8 (A4-F02, O2-F04; A4-F03, A3-F08, A11-F03, O1-F03), built on `fix/audit-B`, stacked on `fix/audit-A`; merged to `main` and restarted 2026-12-16.
 
 - **Task 7 — the daily leg counts realised closes (`circuit_breakers._closing_fills_today`, `_mark_delta`).** A close's
   BUY fill is filed under the open short's candidate id (the synthetic `close:` id stays on the `OrderRow`), so the
@@ -461,7 +511,7 @@ merged, not restarted.
 ## Built (2026-12-15 — full-system audit fixes, Section C: the order loop and the controls)
 
 Plan Tasks 9-13 (A4-F06, A3-F13; O1-F01; A3-F04; A3-F07, A3-F09, A3-F10; A7-F01, A3-F05, A7-F10), built on `fix/audit-C`,
-stacked on `fix/audit-B`; not merged, not restarted.
+stacked on `fix/audit-B`; merged to `main` and restarted 2026-12-16.
 
 - **Task 9 — the loss breakers run every cycle (`approval.run_breaker_check`).** `evaluate_breakers` used to run only
   after the order pass found something QUEUED, so a daily-loss or drawdown breach on a quiet day set no halt and sent no
@@ -513,9 +563,7 @@ stacked on `fix/audit-B`; not merged, not restarted.
 
 ## Built (2026-12-15 — full-system audit fixes, Section D: bounded IBKR awaits and a stuck intraday step)
 
-Plan Tasks 14-15 (O4-F05, A4-F05, O4-F10; ruling R-5), built on `fix/audit-D`, stacked on `fix/audit-C`; not merged, not
-restarted. **Restart needed: `./ibkr restart` of ALL services** (trading, value and spreads too: they all use the bounded
-requests).
+Plan Tasks 14-15 (O4-F05, A4-F05, O4-F10; ruling R-5), built on `fix/audit-D`, stacked on `fix/audit-C`; merged to `main` and restarted 2026-12-16. 
 
 - **Task 14 — no bare IBKR await.** ib_async's `RequestTimeout` does not cover the `*Async` calls, so a Gateway that stayed
   connected and stopped answering parked one intraday cycle for 2.5 trading hours (2026-12-11/14) and killed two EOD runs
@@ -558,7 +606,7 @@ price or cut rule moved (R-8).
 ## Built (2026-12-16 — full-system audit fixes, Section F: the cut breaker counts names)
 
 Plan Task 19 (A2-F01, A6-F01; ruling R-6, confirmed by the operator), built on `fix/audit-F` stacked on `fix/audit-C`;
-not merged, not restarted. **Section F needs `./ibkr restart`.**
+merged to `main` and restarted 2026-12-16. 
 
 - **The daily breaker's unit is the name, not the strike (`src/notify/sender.py`).** Claude's cut breaker used to count
   candidate ids, so one name re-proposed at four strikes and cut to zero each time tripped it, and the veto then went
@@ -575,8 +623,7 @@ not merged, not restarted. **Section F needs `./ibkr restart`.**
 ## Built (2026-12-16 — full-system audit fixes, Section G: data that drives decisions)
 
 Plan Tasks 20-22 (A1-F02, A1-F01 in part, A7-F02, A10-F01; rulings R-9, R-10), built on `fix/audit-G`, stacked on
-`fix/audit-D`; not merged, not restarted. **Restart needed: `./ibkr restart`** (trading and spreads). Operator to-dos after
-the merge are listed at the end of this block.
+`fix/audit-D`; merged to `main` and restarted 2026-12-16. The operator to-dos at the end of this block are done.
 
 - **Task 20 — live IV is compared like with like (R-9).** `OptionQuote.iv_source` (`"ibkr"` default, `"yahoo"` only where
   `_enrich_greeks_yf` filled an IV that was missing); `_atm_iv_at_30d` skips Yahoo's. `get_iv_stats` uses a live ATM IV only
@@ -584,7 +631,7 @@ the merge are listed at the end of this block.
   private `risk_limits.yaml` until they add it, and an absent key means no band**) of the last stored IV; above it the
   stored IV stands and a warning is logged. **The band is one-sided** (operator ruling 2026-12-16 in the Section K review,
   changing R-9's symmetric text): a live IV far below the stored one is a real IV crush and is used, because falling back
-  to the older, higher stored IV would raise the IV rank and IV/RV ratio and could pass an entry floor the live IV fails. *Still open (A1-F01):* the Yahoo share of Greeks and deltas is unchanged (38-62% of quotes);
+  to the older, higher stored IV would raise the IV rank and IV/RV ratio and could pass an entry floor the live IV fails. *Accepted in paper (A1-F01; 2026-12-30):* the Yahoo share of quotes is unchanged (38-62%), but 220 of the 284 entry and roll orders since 2026-09-30 carried IBKR's own greeks;
   whether a longer wait for IBKR greeks would help on this account is untested, and the delta gate, `prob_otm` and the
   assignment-safety score still read Yahoo deltas in paper (live refuses them at send, `live_greeks_required`). *Also
   unchanged:* the chain never reaches 30 days, so the interpolation still falls to the longest scanned expiry
@@ -595,7 +642,7 @@ the merge are listed at the end of this block.
   (`price_history.replace_bars`, the only path that rewrites a settled bar), and a re-fetch under 30 settled bars changes
   nothing. `python -m scripts.backfill_prices --refetch SYMBOL` does it by hand. *Limits:* a split is noticed only on a day
   that fetches a tail (a current store makes no fetch until the next session); other caches in a running process (technicals,
-  beta inputs) keep the old series until the next day or a restart; the CRWD rows were not re-queried here (live database).
+  beta inputs) keep the old series until the next day or a restart; the CRWD rows were read on 2026-12-30 and show no split jump.
 - **Task 22 — shares the ledger cannot yet explain still count as risk (A10-F01, R-10).** On a name the value book also
   holds, the broker's shares that no ledger row explains (a Friday assignment before Monday's Flex pull: broker 107, W 0,
   value 7) used to leave the wheel's view and with it the envelope (S10_gross, U_ew), the ticker caps and the breakers.
@@ -607,7 +654,7 @@ the merge are listed at the end of this block.
   rule is wider than the plan's text: the wheel's own ledger shares that the view drops (the broker disagrees with W) also
   stay in risk as risk-only, so no held share disappears from a risk measure. `scripts/healthcheck.py` and the value process
   read the account truth (`include_value=True`) and see no such line.
-- **Operator to-dos after the merge:** `./ibkr restart` (the trading and spreads services); add `live_band_ratio: 1.5` under
+- **Operator to-dos after the merge, all done (checked 2026-12-30: the band is in the private config and CRWD's stored closes show no split jump):** `./ibkr restart` (the trading and spreads services); add `live_band_ratio: 1.5` under
   `iv:` in the private `config/risk_limits.yaml` (without it there is no band); then `python -m scripts.backfill_prices
   --refetch CRWD` once, and read CRWD's split rows to confirm the old closes were on the pre-split basis
   (`sqlite3 "file:data/income_system.db?mode=ro" "select obs_date, close from price_history where symbol='CRWD' and
@@ -637,8 +684,7 @@ every two minutes forever. FOMC on 28 October and 9 December first showed up 221
 ## Built (2026-12-16 — full-system audit fixes, Section I: missed sessions and the watchdog)
 
 Plan Tasks 25-27 (O2-F01, A6-F02, A4-F05, A1-F03, A7-F03, O4-F03, A6-F03, O2-F05, A13-F04, A13-F03; rulings R-11, R-12,
-R-16), built on `fix/audit-I`, stacked on `fix/audit-D`; not merged, not restarted. **Restart needed: `./ibkr restart`
-(the launcher, so every service).**
+R-16), built on `fix/audit-I`, stacked on `fix/audit-D`; merged to `main` and restarted 2026-12-16. 
 
 - **Task 25 — the EOD catches up and is retried once (R-11).** The daily IV request is `"10 D"` and stores every bar not
   already stored (a killed run's hole is back-filled). The next run lists the *trading* sessions since the last completed
@@ -667,16 +713,14 @@ R-16), built on `fix/audit-I`, stacked on `fix/audit-D`; not merged, not restart
   `eod_completed` with the newest trading session whose report is due, not with today, so a missed session no longer turns
   "ok" at midnight ET or on a weekend (the false "recovered: eod"). The two new `watchdog:` keys are in `WatchdogCfg` and
   `config/examples/settings.yaml`; the private `config/settings.yaml` is untouched (code defaults apply). *Known limits:*
-  the 08:45 check, the amendments, the research worker, the community scan and the value command drain are still not
-  watched; `api_port` is always checked, so a fork run with `--no-api` would alert; a missed past session keeps `eod` failing
+  the 08:45 check, the amendments, the research worker, the community scan and the value command drain are still not watched; (since 2026-12-30 the 08:45 check and the value command drain are: `mastermind_check`, `value_drain`) `api_port` is always checked, so a fork run with `--no-api` would alert; a missed past session keeps `eod` failing
   (hourly) over a weekend until an EOD completes; the restart count sees only restarts by the launcher (not a launchd
   restart of the launcher itself).
 
 ## Built (2026-12-16 — full-system audit fixes, Section J: logs, backups and reported numbers)
 
 Plan Tasks 28-31 (A13-F01, A13-F02, A13-F07, A11-F01, A12-F02, A11-F02; rulings R-13, R-14, R-15), built on `fix/audit-J`,
-stacked on `fix/audit-I`; not merged, not restarted. **Restart needed: `./ibkr restart`, then the API** (the API reads the logs).
-After this section the operator names an off-disk backup destination (R-13), or says there is none.
+stacked on `fix/audit-I`; merged to `main` and restarted 2026-12-16. Still open: the operator names an off-disk backup destination (R-13), or says there is none (register, item 2).
 
 - **One log file per process (Task 28).** `setup_logging(process)` writes `logs/system-<process>.log` (5 MB x 5) for the
   names the entrypoints now pass: `approval`, `monitor`, `api`, `research`, `spreads`, `news`, `value`, `eod`, `mastermind`,
@@ -704,8 +748,7 @@ After this section the operator names an off-disk backup destination (R-13), or 
 
 ## Built (2026-12-16 — full-system audit fixes, Section K: the whole-branch review's fixes)
 
-Fixes from the Opus review of the integrated branch `fix/audit-integrated` (Sections A to J merged; not merged to
-`main`, not restarted). **Restart needed: `./ibkr restart`** (it rides on the other sections' restarts).
+Fixes from the Opus review of the integrated branch `fix/audit-integrated` (Sections A to J merged); merged to `main` and restarted 2026-12-16.
 
 - **No row stays "cancel not confirmed" for good.** A `partial` row whose detail starts `cancel not confirmed` (an entry,
   a roll or a close the executors left so because the rest may still fill, R-1) was never re-read: a part close kept
@@ -716,8 +759,7 @@ Fixes from the Opus review of the integrated branch `fix/audit-integrated` (Sect
   state stays `partial`, the detail becomes `partial; the rest is not at the broker (stale)`. `reconcile_orphan_fills`
   reaches the resolver even when it has nothing to recover (a part close is never a recovery candidate). And a
   `submitted` row that reconciliation finds part-filled keeps the marker on its new `partial` detail, so the rest still
-  counts as working (O1-F01) until the resolver hears from the broker. *Known limit:* a part close's later fill of the
-  rest is still not booked (closes are not topped up); the next close is sized from the broker's position.
+  counts as working (O1-F01) until the resolver hears from the broker. *Known limit:* a part close's later fill of the rest is still not booked (closes are not topped up); the next close is sized from the broker's position. **Resolved 2026-12-30:** it is booked now, by the same top-up the entries use.
 - **The live-IV band is one-sided (changes R-9; operator ruling 2026-12-16).** R-9 as first confirmed was symmetric
   (`[stored / 1.5, stored x 1.5]`). The review found that a live IV more than a third below the stored one (an
   earnings IV crush at the open) fell back to the older, higher stored IV, which raised both the IV rank and the
@@ -962,7 +1004,7 @@ one change.
   fail and one line written by code from them (Claude is not asked about the members; the line cannot change the
   verdict). The rubric is advisory: a name in `community.rubric.operator_keeps` (for example HOOD) reads "REMOVE (kept by operator)". The same six market rows now gate "ADD" (renamed "passes the rubric,
   liquidity and IV/RV", U-5): WATCH caps it, REMOVE makes it too risky. New keys `community.universe_review` (true)
-  and `community.rubric.*`. The console does not yet render the section (the run file carries it as `universe`).
+  and `community.rubric.*`. Since 2026-12-30 the Weekly candidates page shows it under "Your current names".
 - **U-4 (Task 29): the universe review's liquidity reads the gate's own quotes.** `universe_review._quotes` reads
   `(bid, ask)` from the in-band `generator` rows' `liquidity` JSON in `risk_verdicts` (14 days kept) instead of the
   `candidates` payloads. The closing run of `python -m scripts.universe_report` is the operator's.
@@ -1010,12 +1052,11 @@ After a day of a hung Gateway (2026-12-24) and an EOD report and brief lost to a
   scan that fails outright before its first chain is not counted.
 - The pre-scan health probe (SPY) can pass on a hung Gateway, as it did on 2026-12-24; the breaker is what
   catches that.
-- A silent `/scan TICKER` existence check still says the ticker was not found.
+- ~~A silent `/scan TICKER` existence check still says the ticker was not found.~~ **Resolved 2026-12-30:** it says the Gateway did not answer.
 - A silent Gateway may not list open orders either; the database then decides, and it does not see a spreads order.
 - A retry after a sleep still needs the Mac awake: nothing here wakes it.
-- `watchdog.deadman_url` is empty. It pings only while every check passes, and `econ_actuals` fails at present
-  (the Nasdaq calendar no longer answers the program), so setting it before that is fixed would alert at once.
-- **Not built:** FRED economic figures and yfinance earnings dates to replace the Nasdaq calendar (needs a FRED key).
+- `watchdog.deadman_url` is empty. It pings only while every check passes, so set it once `econ_actuals` reads ok after the next restart (Yahoo's calendar now fills in for Nasdaq's).
+- **Resolved 2026-12-30:** Nasdaq has refused since 2026-12-16, so Yahoo's economic calendar is the second source (no key). A Yahoo figure is used only when its previous reading matches the schedule's. It fills every covered December release that was blank; the FOMC rate, JOLTS, the GDP price index, the flash PMIs and the ECI have no Yahoo match and stay blank while Nasdaq refuses. FRED is no longer needed. The earnings calendar showed no fault: the season is quiet.
 
 ## Bugs fixed (2026-12-15 — the web console no longer listens on the network)
 
@@ -1030,8 +1071,7 @@ shells (no data) are still served to whoever can reach a console that was starte
 
 ## Built (web wayfinding, Section A — 2026-12-09: quick wins)
 
-Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; later sections of the
-plan are not built yet). A position's page belongs to Portfolio; the phone tab bar counts what waits on Trades and
+Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 1-6; the whole plan is built, merged and restarted 2026-12-10). A position's page belongs to Portfolio; the phone tab bar counts what waits on Trades and
 both navigations are named "Main"; the rail's wordmark links home; a skip link; Refresh is split into the page icon
 (label on focus) and the labelled "Update from IBKR" button; search finds Manual order, Proposals, Ledger trades and the
 risk envelope; "Sizing and scores", "Names you follow" and "realised" are one name or spelling each, with scope lines on
@@ -1042,8 +1082,7 @@ alone: `WorthBlock.tsx:78` still mentions the 1.5x cap (out of this section's sc
 
 ## Built (web wayfinding, Section B — 2026-12-09: the trail and the phone top bar)
 
-Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 7-11; sections C onward
-are not built yet). Every nested page's Back now retraces the pages this tab visited (a trail in `sessionStorage`,
+Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 7-11; merged and restarted 2026-12-10). Every nested page's Back now retraces the pages this tab visited (a trail in `sessionStorage`,
 `web/lib/where.ts`, `trail.ts`, `web/components/nav/`), with a breadcrumb from 768px and a section-parent fallback for
 a cold deep link; `useUrlState` is ready for the sections that move views into the address. A phone top bar
 (wordmark, Search, the bot's state) replaces "no header on a phone"; one Bot controls sheet is opened from the rail,
@@ -1055,8 +1094,7 @@ headers (status words beside the title), recorded as skipped.
 
 ## Built (web wayfinding, Section C — 2026-12-09: links to names, contracts, proposals and days)
 
-Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 12-17; sections D onward are
-not built yet). The link pieces and the `NameLinks` bar exist; a Traded card leads to its proposal, its position and its
+Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 12-17; merged and restarted 2026-12-10). The link pieces and the `NameLinks` bar exist; a Traded card leads to its proposal, its position and its
 stock (the sent and proposal cards gain the symbol link beside "Details"); the Proposal page, the Position page (also
 when not found) and the stock page carry `NameLinks`; the stock page shows a "Your SYM" card (the name's positions and
 last five proposals) and each value list's name links to Research. No trading behaviour, API, command or config
@@ -1068,8 +1106,7 @@ listed on SPY's "Your SPY" card (spreads are not read there).
 
 ## Built (web wayfinding, Section D — 2026-12-09: Home, Portfolio and Research link to names and keep their filters)
 
-Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 18-21; sections E onward are
-not built yet). Research's list (`?list=`) and Portfolio's search (`?q=`), campaign status and symbol (`?status=`,
+Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 18-21; merged and restarted 2026-12-10). Research's list (`?list=`) and Portfolio's search (`?q=`), campaign status and symbol (`?status=`,
 `?symbol=`) live in the address, so Back returns to them; `/research?list=` links from the stock page now open the
 named list. Home's value book names and sector movers, Portfolio's name cards, campaign names, legs and calendar
 contracts, and Research's opportunity cards are links; a name card with an open campaign shows "The wheel". No trading
@@ -1079,8 +1116,7 @@ reviewer ran.
 
 ## Built (web wayfinding, Section E — 2026-12-09: News, Ledger, Activity, What Claude knows and search lead to a name's pages)
 
-Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 22-26; sections F onward are
-not built yet). News' group and symbol (`?group=`, `?symbol=`) and Fills and orders' list and window (`?list=`,
+Web only (plan `docs/superpowers/plans/2026-12-09-web-wayfinding-and-plain-english.md` Tasks 22-26; merged and restarted 2026-12-10). News' group and symbol (`?group=`, `?symbol=`) and Fills and orders' list and window (`?list=`,
 `?days=`) live in the address. The news ticker page and the ledger ticker page show the `NameLinks` pills; a ledger
 trade's sheet links the stock in the ledger and its contract (the trades row itself holds no link); orders, fills,
 a campaign's opened panel, Today's plan and the Names card name their stocks as links, and an order with a proposal
@@ -1097,11 +1133,7 @@ changed). One glossary of the console's own words (`web/features/explain/glossar
 was read from), a `Term` that opens its sentence in place, a `Caption`, Home's "Against the market", "Risk limits"
 and "Extra-risk features" in plain words, captions and Terms across Portfolio, the Bot sheet, Universe, Research,
 What Claude knows, the ledger, News, spreads, the score report and the pay stub, and the Glossary card on How it
-works. Hover-only titles were retired. **Known limitations (operator to-dos):** the calendar's "Premium booked
-(assignments book zero)" is not traced: the calendar sums each leg's net, and an assigned put books its premium
-kept, so "zero" describes the Telegram EOD figure (fill-based) and not the calendar; it has no explanation and its
-wording is for the operator to decide. The news card header says "Actual (15m)" while the window is the config's
-`reaction.window_min`. `last_fired` for a gate-reason switch is the newest day a gate reason appeared, so "Last
+works. Hover-only titles were retired. **Known limitations (operator to-dos):** ~~the calendar's "Premium booked (assignments book zero)" is not traced; the news card header says "Actual (15m)" whatever the window~~ **Resolved 2026-12-30:** the calendar says "Booked in <month>, after fees" and that an assigned option counts the premium it kept, not what its shares did, and the card names the window it measured. `last_fired` for a gate-reason switch is the newest day a gate reason appeared, so "Last
 acted" can name a refusal day for an Off switch. No browser walk or design review ran (Task 39's).
 
 ---
@@ -1262,7 +1294,7 @@ The daemons run none of it until the merge and one `./ibkr restart`.
 - **A quiet cycle read as an outage (R-8).** When the materiality gate skipped all 30 names, Telegram said "no option chain
   data returned this cycle — market may be closed" during the session. It now says every name moved too little (or, if the
   fetch budget did it, that every name was skipped), once; the outage wording stays for fetches that failed.
-- **Known limitations, left on purpose (pre-open ruling R-T6):**
+- **Known limitations, left on purpose (pre-open ruling R-T6; the second, third and fourth were fixed on 2026-12-30: the launcher ends a killed run's children, the price calls have a 60 s budget, the watchdog has `mastermind_check`):**
   - A lot the Mastermind pause holds returns only when a later scan regenerates it (up to the 120-minute full scan, not
     `pause_minutes`). *Cost:* a held lot can wait up to two hours; latent until `plan_cap` is promoted.
   - A killed Mastermind run, a killed EOD or a daemon killed mid-call leaves its `claude -p` child running (the signal goes
@@ -1279,14 +1311,26 @@ The daemons run none of it until the merge and one `./ibkr restart`.
   very large session can nearly double HV30: NVDA's +31.5% on 11-23 alone takes it from 52 to 99 (106 with 11-20's -14%); that
   return leaves the 20-return window about 12-23 and the 30-return window about 2027-01-08. No gate was changed (R-T7).
 
-## Built (2026-12-02 — Mastermind B2 Part 2: HP, Claude's paper put budget, and C1; built with the instrument gate waived). **A re-review is owed.**
+## Built (2026-12-02 — Mastermind B2 Part 2: HP, Claude's paper put budget, and C1; built with the instrument gate waived; re-reviewed 2026-12-30)
 
-Plan `docs/superpowers/plans/2026-11-28-mastermind-b2-brief-and-authority.md` (Part 2: Tasks 20-25) on `feat/mastermind-b2-hedge`, unmerged until the operator rules. The plan's entry gate (R-G3)
+Plan `docs/superpowers/plans/2026-11-28-mastermind-b2-brief-and-authority.md` (Part 2: Tasks 20-25), merged and restarted by 2026-12-08. The plan's entry gate (R-G3)
 was **not met** and the operator waived it (paper account): HP's instrument, XND, had a priced default item in 5 of the 7 sessions with a capture on 2026-12-02 (the gate
 needs 15 of the last 20), and the capture funnel did not exist until the merged code runs. **Re-review owed:** once at least 15 of the last 20 captured sessions carry a
 priced XND default item, check HP's menu against the real captures (`hedge_hp_menus`, `python -m scripts.hedge_capture_report --funnel`): that a unit of 0.1% of NLV0 buys a
 whole contract on each tenor and delta band, that quotes sit within 10% of mid, and that C1's valuation reads real marks; then re-run an Opus review of Part 2 against that
-record, **before `hedge.hp.enabled` is set**. HP ships disabled, and sends nothing in any case while the P7 gate is shut (4 of 10 canary sessions on 2026-12-02).
+record, **before `hedge.hp.enabled` is set**. HP ships disabled (the P7 gate, shut when this was written, is open since).
+
+**The re-review (2026-12-30), offline, on 22 captured XND sessions and a unit of $588.87:**
+
+| Question | Answer |
+|---|---|
+| Priced default item in at least 15 of the last 20 sessions | 20 of 20 |
+| Quotes within 10% of mid | Not before 2026-12-14 (about 20-30% of mid); about 3% since |
+| One unit buys a whole contract | Yes since 2026-12-16: all 7 sessions gave 1 to 4 items costing $346 to $554 |
+| C1 and HP valuations read real marks | Partly: 80 captured marks, 316 Black-Scholes at the last captured IV |
+| The 30-45 day tenor | Unmeasured: it is captured only while HP is on |
+
+The code review found one defect, fixed the same day: HP's breaker compared its marked open buys with a schedule whose open buys were not marked. **Turning HP on stays the operator's call** (register, item 11).
 
 - **Built.**
   1. *HP, Claude's paper put budget (the third written exception, `CLAUDE.md`).* In paper only, Claude names a letter of a menu Python built from the
@@ -1309,7 +1353,7 @@ record, **before `hedge.hp.enabled` is set**. HP ships disabled, and sends nothi
 - **Deferred on purpose.** HP's live use (a separate ruling and a change to hard line 11), B3 (C2-C4, Track D, the L1 promotion), a bridge-dependent C2-C4 and any C1 use beyond
   the record (no bridge menu exists: R-G1), raising the unit, and HP in live under `LIVE_TRADING=true`.
 - **Known limitations and open items** (from the Section G verification and the Task 20-24 rows; for the Part 2 review).
-  1. **The instrument gate was waived** (the re-review above).
+  1. **The instrument gate was waived**; the re-review above answers it.
   2. **HP's open positions are not written to `hedge_marks`** (only the bridge marks), so the daily loss leg sees an HP buy as cash on the buy day (minus its cost) and nothing after, then the full proceeds as that day's gain on a sale day: not simply the
      pessimistic side, it can hide up to about 3 units of other losses on a sale day; the envelope's net measures read HP's legs from the `hp-mark` quotes.
   3. **A QQQ HP position past expiry is left to a human**; only a cash-settled index position (XND) is booked at expiry, at the last captured spot (an estimate).
@@ -1377,8 +1421,7 @@ until `./ibkr restart` (trading processes before the API, so `init_db()` adds th
   Track D, the L1 promotion). In Part 1 `mm_hp_letters` and `mm_stances` existed in `data/mastermind.db` with nothing writing them; Part 2's brief writes both
   and `plan_view.hp_letter` is called by the HP cycle. The hard lines 1-12 are now in CLAUDE.md (Part 2, Task 25).
 - **Known limitations and open items.**
-  1. **The brief's cost and latency at its context are unmeasured until it runs** (Operator to-do 8): the prompt can hold 16,000
-     tokens of facts and a larger prompt than `prompt_max_tokens` is not sent.
+  1. ~~The brief's cost and latency are unmeasured until it runs.~~ **Measured 2026-12-30:** 15 briefs, 40 s on average and 65 s at most. The prompt can hold 16,000 tokens of facts and a larger prompt than `prompt_max_tokens` is not sent.
   2. **The pre-market price comes from yfinance** (the 08:45 check's falsifiers and gap flags); a falsifier
      falls back to the previous close and with neither is `unmeasured`; the gap check has no fallback and never flags without it.
   3. **The probability guardrail is cut at the Phase 4 ruling if no lever reads it.**
@@ -1405,24 +1448,21 @@ until `./ibkr restart` (trading processes before the API, so `init_db()` adds th
       sections come from two stores that can disagree briefly after an amendment; a falsifier state's key is joined by the brief's
       positional fact id and can be another falsifier's after an amendment whose own snapshot reuses an id.
   12. **The pause (`mastermind_triggers.recent`) holds on any trigger younger than `pause_minutes`, even when the amendment budget is
-      spent and no amendment can come**, so a lot can wait the full 20 minutes for nothing. Inert at R0.
+      spent and no amendment can come**, so a lot can wait the full 20 minutes for nothing. Inert at R0. **Resolved 2026-12-30:** a spent amendment budget ends the pause at once.
   13. **`_trim_to_plan` labels every record-only send `rung_r0`**, including a send where the `cut` rung or a switch, not the
-      `plan_cap` rung, is what kept the plan from applying.
-  14. **Not yet verified live or in a browser.** No brief, check or amendment has run on a real day; the "Today's plan" card was
+      `plan_cap` rung, is what kept the plan from applying. **Resolved 2026-12-30:** the send now names the setting that kept it (the queue's own `rung_r0` label was right).
+  14. **Running live since 2026-12-08:** 15 briefs, 19 checks and 11 amendments completed by 2026-12-29. Not yet seen in a browser: the "Today's plan" card was
       tested with vitest, tsc and eslint only (no theme or 390 px review, no da-vinci finish review).
 - **Operator to-dos** are the plan's list (also SETUP §23): restart after the merge (trading before the API), copy the `mastermind:`
   block into the private `settings.yaml` (it ships off), read the pre-registration before turning the brief on, pin
-  `mastermind.model` to a full id if a model update should start a new window, and turn it on only when `python -m
-  scripts.claim_audit report` reads 4 of 4.
+  `mastermind.model` to a full id if a model update should start a new window, and turn it on only when `python -m scripts.claim_audit report` reads 4 of 4. *(2026-12-30: all done except the last. The brief is on, and no claim-audit week has been sampled yet: register, item 6.)*
 
 ---
 
 ## Built (2026-11-25 — Mastermind B1: the knowledge layer and the measurement substrate)
 
 Plan `docs/superpowers/plans/2026-11-20-mastermind-b1-knowledge-and-measurement.md` (Tasks 1-29, spec
-`docs/superpowers/specs/2026-11-12-mastermind-design.md` revision 5 §8, §10.4, §11, §5.2) on `feat/mastermind-b1`. **Unmerged:**
-the daemons run none of it until the merge and `./ibkr restart` (trading service first, then the API); the record window opens at
-that restart. **B1 grants Claude nothing**: the reduce-only `claude_cut` keeps its state (applied in paper at rung R1, record-only
+`docs/superpowers/specs/2026-11-12-mastermind-design.md` revision 5 §8, §10.4, §11, §5.2) on `feat/mastermind-b1`. Merged and running; the record starts 2026-12-01. **B1 grants Claude nothing**: the reduce-only `claude_cut` keeps its state (applied in paper at rung R1, record-only
 in live), every other lever is R0.
 
 - **Built.**
@@ -1486,19 +1526,18 @@ in live), every other lever is R0.
      an empty one and prints the snapshot's time, not the block's.
   9. **The audit's sampling pool excludes calls that returned no review**, and its consecutive-week count is strict (a failed,
      unanswered or unsampled week breaks the run), so a quiet week delays B2's gate and never brings it forward.
-  10. **Retail-sales dates** (`config/macro_calendar.yaml`) were read twice from the Census release schedule through a summarising
-      fetch tool and agreed; a human spot-check against census.gov (and the BLS dates the header already owes) is still owed.
+  10. **Retail-sales dates** (`config/macro_calendar.yaml`) were read twice from the Census release schedule through a summarising fetch tool and agreed. **Resolved 2026-12-30:** every Census row was parsed from the raw page and matches.
   11. **The review-reuse fingerprints** (`picture_key`, `prose_key`) do not change when a picture or prose crosses its freshness
       limit, so a reused review may have read a block that would now be withheld.
   12. **Review fix pass (2026-11-25), carried.** The whole-branch review's M3 (grounding references every number in the prompt,
       looser than R-D3's "fact blocks and candidate lines": a design change for the operator), M4 (a window's model reads
       `cli-default` when none is pinned), M6 (entry and roll episodes with no entry IV never resolve and carry no missing cause)
-      and M7 (unverified: a dry-run `evaluate_roll` may write `risk_verdicts` rows) are left as they are. A Close now (Claude)
+      are left as they are; M7 is cleared (a dry-run `evaluate_roll` writes no `risk_verdicts` row: only the scan records assessments), and M6 has not occurred. A Close now (Claude)
       tap against a roll that is still pending approval is shown and then refused (reject the roll first).
-  13. **Not yet verified live.** The marks and dry runs in RTH, the X1 button and its tap, the fact blocks on a real Gateway day, the
+  13. **Verified live since 2026-12-01 except the X1 tap** (no X1 proposal has been made) **and the claim audit** (no week sampled). When written, unverified were: the marks and dry runs in RTH, the X1 button and its tap, the fact blocks on a real Gateway day, the
       token ceilings on real calls (the counted ceilings used stubbed blocks), `scripts.claim_audit` (only compiled, not run against
       the live database) and the four `/more/claude` sections (vitest, tsc and da-vinci lint only: no browser review or finish
-      reviewer). Six `react/no-unescaped-entities` eslint errors in home and trades files predate B1 and were left. `npx eslint .`
+      reviewer). The six `react/no-unescaped-entities` eslint errors that predated B1 were fixed 2026-12-30. `npx eslint .`
       needs `ESLINT_USE_FLAT_CONFIG=false`.
 - **Operator to-dos** are the plan's list (also SETUP §22): restart after the merge, mark Run 1, copy `claude.facts`,
   `claude.x1_max_per_day` and `claude.rungs` into the private `settings.yaml`, read the pre-registration before the restart, spot-check
@@ -1508,8 +1547,7 @@ in live), every other lever is R0.
 
 The index to the Run 2 foundations entries below (Sections A and G have their own), written by the Task 34 doc sweep.
 Plan `docs/superpowers/plans/2026-11-19-run-2-foundations.md` (Plan A) Tasks 1-33 on `feat/run-2-foundations`.
-Section A is already on `main` (e3934ec) and restarted; Sections B-G are **unmerged**: the daemons run none of them until a
-merge and `./ibkr restart` (trading service first, then the API). Spec: Mastermind `docs/superpowers/specs/2026-11-12-mastermind-design.md`
+All sections are merged to `main` (59e87c4) and restarted 2026-11-20. Spec: Mastermind `docs/superpowers/specs/2026-11-12-mastermind-design.md`
 revision 5 (§6A P1-P9, §15 Phase 0, §10.9); it amends the risk-envelope spec §3.4.1 (E4) and §3.4.4 (E15) (dated notes there).
 
 - **Built.** A: run boundaries, the glide anchor and reset, the slow re-window, close-flat, the assignment backstop, run-scoped
@@ -1533,8 +1571,7 @@ revision 5 (§6A P1-P9, §15 Phase 0, §10.9); it amends the risk-envelope spec 
   entries list it.
 - **Known limitations and open items.**
   1. **The canaries test validators and today's config, not the wiring**, and the group-cap and underwater canaries size their synthetic line
-     from the same config value they test, so a loosened `tech_cap_pct` would not fail its canary (R-16b); only S10, U_ew and S20 read the
-     live limit.
+     from the same config value they test, so a loosened `tech_cap_pct` would not fail its canary (R-16b; accepted: they test the gate, and the setting is the operator's); only S10, U_ew and S20 read the live limit.
   2. **The put-write diagnostic omits rolls** (it says so on its label). R-C1's MARA classification differs from the Run 1 record: the Jun 24 put
      is a system fill, so its shares are wheel here and were kept manual there.
   3. **`GET /scoreboard` reads the trading DB through the storage engine's read-write `session_scope`**, a second documented exception beside the
@@ -1548,24 +1585,20 @@ revision 5 (§6A P1-P9, §15 Phase 0, §10.9); it amends the risk-envelope spec 
      `spreads_view.day_plans` reads a corrupt plan row as a failed plan.
   6. **Fixed in the review pass:** the strategist rubric's "Most gate-passing trades are sell" sentence is gone (`PROMPT_VERSION` 2026-11-20.1).
   7. **P1's 50% threshold resets only GOOGL and META in the trading universe.** MSFT (TTM-to-median 0.58-0.60) stays outside the [0.3, 3] band;
-     a 0.6 threshold would catch it, an operator rule change (R-29e).
-  8. **The API and the web still word Claude's value as "clamped drivers and a cap"** though `menu_v1` rows carry no clamp (R-32f): a wording
-     lag only.
+     a 0.6 threshold would catch it. **Closed:** the operator set 0.5 (`rules.valuation.ttm_margin_min_share`, ruled 2026-11-19).
+  8. **The API and the web still word Claude's value as "clamped drivers and a cap"** though `menu_v1` rows carry no clamp (R-32f): a wording lag only. **Resolved 2026-12-30:** both say a scenario letter; the prompt note's wording waits for the next Mastermind release (it opens a measurement window).
   9. **The P3 d calibration note stays** in `config/examples/risk_limits.yaml` (the `max_risk_units_per_*` comment, "Re-derive ... before
      trusting them") until the operator rules (Operator to-do 6, `python -m scripts.activation mark calibration_ruled`); it is an open defect.
   10. **P1's reset fires on any positive-FCF margin collapse, not only a capex ramp** (review M3): an operating collapse with small positive
-     FCF also takes the 5-year-median-margin base (a higher value). The operator should confirm whether to require a capex condition.
+     FCF also takes the 5-year-median-margin base (a higher value). **Closed:** the capex condition was ruled and built 2026-11-20 (`capex_ramp_min_ratio` 1.5).
   11. **Live: Telegram `/buy` Send places on one tap, while the web confirm needs a second** (review M4). Decide before going live.
   12. **The discretionary budget reads manual shares from the ledger**, so a `/buy` that filled but is not yet ingested is under-counted by the
      next `/buy` (review M5). A soft limit only: the envelope stays hard.
-  13. **The sleeve canary tests `sleeve_contracts`' arithmetic, not the gate's `sleeve_cap` wiring** (review M6).
-  14. **`spreads_view.open_legs` keys every leg on `spreads.underlying`** (review M7): a book trading SPX or XSP while the config says SPY would
-     raise the position alarm daily.
+  13. ~~The sleeve canary tests `sleeve_contracts`' arithmetic, not the gate's `sleeve_cap` wiring (review M6).~~ **Resolved 2026-12-30:** it runs the gate's own rule.
+  14. **`spreads_view.open_legs` keys every leg on `spreads.underlying`** (review M7): a book trading SPX or XSP while the config says SPY would raise the position alarm daily. (By design: the config names the class the book trades, and the alarm is right if they differ.)
   15. **Nothing band-checks the effective fair value since v5 removed the cap** except the extreme-letter breaker; the sanity quarantine covers
      only the VALUE NOTE.
-  16. **Not yet verified live.** Section D's activation ledger reads `unknown` per daemon until that daemon restarts after the merge (no start
-     record); the P7 gate stays shut until the run boundary is marked and 10 clean canary sessions exist; the escalation, the position alarm,
-     `/buy` and `/sell` and the second glide have run on mocks only.
+  16. **Live since 2026-11-20:** the start records, 20 clean canary sessions and an open P7 gate, and the glide. **Not yet seen live:** the 15% escalation and the position alarm (nothing has tripped them) and `/buy` and `/sell` (nobody has used them).
 - **Operator to-dos** are the plan's list: mark the Run 2 boundary (SETUP §21), copy the new keys into the private configs, rule on the
   universe edit (R12) after the first `universe_report`, and keep `leveraged_entry` at `record` until `python -m scripts.envelope gate` reads open.
 
@@ -1590,7 +1623,7 @@ exception: Claude's value verdict chooses a letter and never types a number.
   the usual gates; the breaker's cap-binding leg is replaced by an extreme-letter leg
   (`claude.breaker.extreme_share_max` 0.35). `value_claude_verdicts` carries `method` (`menu_v1`; `drivers_v1` on every earlier row, which is no opinion),
   `letter` and `menu_json`. Ruleset **v5** is pinned (`90b7327aaba2`; re-pinned from `4a6f404ef2f8` for `capex_ramp_min_ratio` before any deployment).
-- **Known limits:** the API and the web still describe Claude's value as clamped drivers and a cap (a `menu_v1` row shows no clamp); the first v5
+- **Known limits:** (the API and the web described Claude's value as clamped drivers and a cap until 2026-12-30); the first v5
   night starts Claude's effect afresh (v4 opinions lapse until a name is read again); the menu's C scenario is not Python's own value (growth sits at the
   midpoint of its bound), so a chosen C can lower the effective value; an X verdict that Python's price or timing gates would stop still stops (it cannot lift a name over them).
 
@@ -1604,13 +1637,12 @@ authority and changes no gate.
 - **The glide** starts at the boundary's ET date; `scripts.envelope reset-glide` (refuses above target without a flag) and `rewindow-slow-breaker` re-anchor it and the slow window.
 - **Campaigns**: `close-flat` (also nightly in the EOD) closes campaigns with nothing held; the assignment **backstop** reads the broker ledger, because the position-diff detector cannot see a rolled leg or one the external-close reconcile already booked flat (the GOOGL Oct 26 assignments, diagnosed in the plan's Progress log).
 - **Retention** is run-scoped: nothing at or after the previous run's start is pruned from `portfolio_snapshots` or non-generator `risk_verdicts`; generator rows keep 14 days; a permanent `risk_verdict_daily` rollup keeps every count.
-- **Known limits**: the backstop applies an assignment only to the open campaign of its underlying and never to one opened after it; a second assignment inside one open campaign accumulates until `close-flat` closes the campaign; none of this has run against the live daemons yet (restart owed after merge).
+- **Known limits**: the backstop applies an assignment only to the open campaign of its underlying and never to one opened after it; a second assignment inside one open campaign accumulates until `close-flat` closes the campaign; it has run in the live daemons since 2026-11-19.
 
 ## Built (2026-11-18 — the risk envelope as a whole: what is built, what is deferred, what is not yet verified)
 
 The index to the risk-envelope entries below (Sections B-J, newest first), written by the Section K doc sweep.
-Plan `docs/superpowers/plans/2026-11-14-risk-envelope.md` Tasks 1-37 on `feat/risk-envelope`, **unmerged**: the
-daemons run none of it until a merge and `./ibkr restart` (trading service first, then the API). Spec
+Plan `docs/superpowers/plans/2026-11-14-risk-envelope.md` Tasks 1-37, merged to `main` and running since 2026-11-18. Spec
 `docs/superpowers/specs/2026-11-13-risk-envelope-design.md`. The branch passes the full suite (6,290 tests),
 ruff and mypy.
 
@@ -1636,16 +1668,11 @@ ruff and mypy.
   out without a human tap at any autonomy level; this is a ruling, not a gap, and the only automatic stock path is
   LES, paper only, behind `leveraged_entry`. (5) Claude's hedge roles and the `hedge:claude:` budget (the Mastermind;
   reserved and refused here when this was written; HP, built in B2 Part 2, is the `hedge:claude:` budget now, paper only and gated). (6) Continuing the bridge past its review record needs a fresh ruling (E4).
-- **Known gaps and what needs verifying.** (1) **No replay has been run on real data**: the harness, the rule
-  backtests, the slow-breaker, sleeve, covered-call floor and LES replays were built and tested on synthetic inputs;
-  until they run there are no result files and no switch is turned on by a report. (2) **`config/breadth_constituents.yaml`
+- **Known gaps and what needs verifying.** (1) **The replays were run on real data on 2026-12-30**, as dry runs on a copy of the database (no result file was written, so no switch moved); the results are in Section H below. The spreads backtest still needs the operator (ThetaData). (2) **`config/breadth_constituents.yaml`
   exists** (written 2026-11-18 from Nasdaq's weighting export and Invesco's QQQ holdings: 101 tickers as of 2026-11-17);
-  the operator refreshes it after the December Nasdaq-100 reconstitution. (3) **The BLS dates**
-  (39 CPI, PPI and Employment Situation rows of `config/macro_calendar.yaml`) were read through a summarising
-  fetch, twice, never from raw HTML: spot-check them against bls.gov. (4) **The SPXW and XSP exchange fees ship
+  refreshed 2026-12-30 after the December reconstitution (as of 2026-12-29; next: March 2027). (3) **The BLS dates** (39 CPI, PPI and Employment Situation rows of `config/macro_calendar.yaml`) were read a third time on 2026-12-30 and all agree (bls.gov refuses a plain download, so never from raw HTML). (4) **The SPXW and XSP exchange fees ship
   `null`** in the spreads example; fill them before E3 (a class with a `null` fee reads BLOCKED in the cost report).
-  (5) **XND's IBKR contract fields and paper quotes are unverified**: run
-  `python -m scripts.hedge_capture_report --probe` on the paper Gateway first. (6) **Needs live-paper verification,
+  (5) **XND's contract fields and paper quotes work**: 2,271 captured quotes by 2026-12-29 (QQQ 1,858). (6) **Needs live-paper verification,
   mocked tests only so far:** the first tapped trim and de-lever (qualify, quote, fill, the ledger row's
   `orderRef`), the first LES buy once `leveraged_entry` is `on` (its `les:` ref reaching the ledger as
   `book="les"`), and the first bridge hedge order (the BAG sign of a vertical, XND's tick sizes, IBKR's behaviour
@@ -1655,8 +1682,7 @@ ruff and mypy.
 ## Built (2026-11-15 — risk envelope Section I: book repair, the stock order path and LES shares)
 
 Plan `docs/superpowers/plans/2026-11-14-risk-envelope.md` Tasks 30-32 and 32a, spec
-`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.7, §3.5.1, §2.7. On `feat/risk-envelope`,
-unmerged; the daemons run none of it until a merge and `./ibkr restart`.
+`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.7, §3.5.1, §2.7. Merged and running since 2026-11-18.
 
 - **Tap-only repair proposals** (Task 30, `src/engine/repair.py`, `src/orchestrator/repair_cards.py`,
   `repair_proposals`): each EOD, covered-call overlays (the day's covered calls on still-uncovered shares) and,
@@ -1684,7 +1710,7 @@ unmerged; the daemons run none of it until a merge and `./ibkr restart`.
   only, behind `leveraged_entry` (ships `record`: `les_record` rows, nothing sent; refused in live always). LES
   shares are their own book (`les:<id>` -> ledger `book="les"`), outside the wheel's count W, its covered calls and
   its trims; `books.les_exposure()` now reads them from the ledger and the envelope counts them at leverage.
-  **Known limits:** the web trade ledger shows an `les` execution as "manual" (`LedgerBookName` has no `les`);
+  **Known limits:** ~~the web trade ledger shows an `les` execution as "manual"~~ (**Resolved 2026-12-30:** `les` is a book of its own there);
   `capital.seed_budgets` and the tech-linked tally read the wheel's view and so leave LES shares out (the sleeve
   cap and the envelope count them). **Needs paper verification** once `on`: the first LES buy's `orderRef` reaching
   the ledger as `book="les"`.
@@ -1692,12 +1718,19 @@ unmerged; the daemons run none of it until a merge and `./ibkr restart`.
 ## Built (2026-11-15 — risk envelope Section H: replays and the harness)
 
 Plan `docs/superpowers/plans/2026-11-14-risk-envelope.md` Tasks 26-29 and 29a, spec
-`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.4.4, §3.4.6, §3.5, §3.7.1, §2.4, §2.7. On
-`feat/risk-envelope`, unmerged. Every replay reads the trading database read-only and writes only its result file
+`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.4.4, §3.4.6, §3.5, §3.7.1, §2.4, §2.7. Merged. Every replay reads the trading database read-only and writes only its result file
 and a text report under `data/envelope_reports/`; the EOD run turns a PASS on in paper (a FAIL or "no result" never
-turns anything off, P11). **None of them has been run on the operator's real data**: that needs the operator's
-databases (and, for the LES replay, a network fetch of daily closes), and the section was built and tested on small
-synthetic inputs only. Each one's output is a result file that does not exist until you run it.
+turns anything off, P11). **First run on real data 2026-12-30**, as dry runs on a copy of the database (data to 2026-12-29), so no result file exists and no switch moved:
+
+| Replay | Result | What it means |
+|---|---|---|
+| Slow breaker (E14) | PASS at 8% | The real drawdown peaked at 22.6%, so all four thresholds trip in it; 8 is the lowest. The "at most 2 trips in the first year" half is weak evidence: it replays today's small book, whose worst fall was 0.9%. The switch is set to 15 by hand |
+| Leveraged sleeve (E7) | FAIL | 8 lots, -$628 in all; one TQQQ put lost $1,144. The switch stays `off` |
+| Tech cap and stacking (E15) | No result on its set window; FAIL on a longer one | To 2026-11-12: 9 `claude_cut` rows of the 10 required; each rule catches 8 of them. To 2026-12-29 (not the test the ruling set): of 22 cut rows the tech cap catches 8 and stacking 10, where 14 are needed; of 14 profitable opens they block 2 and 0 |
+| Covered-call floor (E12) | No result | No shares are held, so there is no call to sell |
+| Survivability harness | FAIL | Not a verdict on the envelope. The test asks that the most aggressive path (25.4% worst 20-session fall) be no worse than today's book left alone (5.7%), and today's book is nearly empty. No lot was admitted over a limit. It also wants 10 sessions in `record`, and there was 1 before the envelope was turned on |
+| LES (L8) | No verdict: a human must look | It meets the test (Sharpe at least the 200-day filter's in 3 of 4 cells, a smaller worst fall than buy-and-hold in 4 of 4), but 12 of its figures differ from the spec's by more than 0.5 points. Filled on the same close only 2 differ, so the spec's figures were probably same-close fills, which cannot be traded. Prices from the 2026-11-19 cache |
+
 
 - **The survivability harness** (Task 26, `src/reporting/survivability.py`, `scripts/envelope_harness.py`): the
   analytic worst case, and today's book replayed on the panel two ways (status quo against always-most-aggressive
@@ -1726,8 +1759,7 @@ synthetic inputs only. Each one's output is a result file that does not exist un
   real ETF, QQQ->TQQQ and SOXX->SOXL) for buy and hold, the 200-day filter and LES, on daily closes from 1999
   through the price provider; PASS when LES's Sharpe is at least the filter's in 3 cells and its drawdown is no
   worse than buy-and-hold's in all 4. It prints the spec §2.7 figures' reproduction gaps and writes no verdict on
-  a gap over 0.5 points. **Not run**: it needs the network (yfinance, thetrading.tools), which the build session
-  did not use; `LES.json` does not exist until the operator runs it. The fill convention (a signal on a close is
+  a gap over 0.5 points. Run 2026-12-30 as a dry run from cached prices (the table above); `LES.json` does not exist until the operator accepts it. The fill convention (a signal on a close is
   filled on the next close, the first return earned the session after) is this build's reading of "entry at the
   next close" and is compared against fill lag 0 in the output. `yfinance_backend._period_for_lookback` gained a
   `"max"` bucket for lookbacks over 3,660 days (it ended at `"10y"`).
@@ -1735,8 +1767,7 @@ synthetic inputs only. Each one's output is a result file that does not exist un
 ## Built (2026-11-15 — risk envelope Section G: limits behind switches)
 
 Plan `docs/superpowers/plans/2026-11-14-risk-envelope.md` Tasks 22-25, spec
-`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.4.3-3.4.5, §3.5, §3.8. On `feat/risk-envelope`,
-unmerged. Every limit is a deterministic reason in the Rules Engine or the sizer behind a data-gated switch
+`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.4.3-3.4.5, §3.5, §3.8. Merged. Every limit is a deterministic reason in the Rules Engine or the sizer behind a data-gated switch
 (`src/storage/envelope_switches.py`); in live every switch reads its default, so nothing here applies in live.
 
 - **The slow drawdown breaker spanning books (Task 22, E14).** A 20-session net-liquidation drawdown leg
@@ -1744,23 +1775,20 @@ unmerged. Every limit is a deterministic reason in the Rules Engine or the sizer
   percent; ships off). A trip writes `slow_breaker_tripped`: the spreads service opens nothing (Task 3's reader)
   and the wheel's total CSP allocation is multiplied by `csp_budget_fraction` (0.5) in the generator, the gate
   and the send-time re-fit. It is not a halt, and only a human resets it (`scripts.envelope reset-slow-breaker`,
-  which restarts the window). Evaluated on every scan and every order poll. Not built: demoting Claude's
-  risk-changing rungs to record-only (the Mastermind rungs do not exist yet).
+  which restarts the window). Evaluated on every scan and every order poll. (Demoting Claude's risk-changing rungs came later, with the rungs: Mastermind B1.)
 - **The leveraged sleeve (Task 23, E7, L1-L4).** Behind the `leveraged_sleeve` switch (ships off, off in live) a
   leveraged ETF may open a cash-secured put only inside the sleeve: above its governing index's 200-day the LES
   pullback is the signal (3% tier, 6% with the washout); below it only the bottoming signal + a sigma-60 drawdown +
   IV rank >= 50 at the 1.5% half tier. DTE 7-14, |delta| 0.15-0.20 (replacing the put's bands), one lot per name per
   3 sessions, two open; the size is the tier's room, leverage-weighted with every leveraged put and LES share, in whole
   lots rounded down. Reasons `sleeve_window`, `sleeve_pace`, `sleeve_cap` at the generator and the gate. A missing
-  or stale (> 5 days) signal fails closed. **Not built:** the LES share path (Task 32a: `books.les_exposure()` is
-  empty until then); the below-trend path at send time trusts the card's frozen tag (no bars there); an LES signal's
+  or stale (> 5 days) signal fails closed. (The LES share path is built: Task 32a.) **Accepted:** the below-trend path at send time trusts the card's frozen tag (no bars there); an LES signal's
   bottoming condition uses the name's ladder signal or its bucket's market flag (the governing index has no signal
   of its own).
 - **The index class's multipliers and the T20 limit (Task 24, E10, H8).** `regime.csp.budget_multiplier_by_class.index_1x`
   ({normal 1.0, cautious 1.0, stressed 0.8, crisis 0.5}) replaces the {1.0, 0.7, 0.4, 0.1} budget multipliers for
   `portfolio.broad_index_etfs` (QQQ) while the `index_1x` switch is on (ships off, so recorded as `index_1x_record`
-  while off; off in live). It eases both the name's budget and the total CSP allocation. The research report that
-  turns it on (Task 29's replay) is not built yet. The T20 limit was already wired in Task 13; Task 24 adds its
+  while off; off in live). It eases both the name's budget and the total CSP allocation. The report that turns it on is a research session, not a script (E10, "Not built" above). The T20 limit was already wired in Task 13; Task 24 adds its
   end-to-end tests (`t20_limit` off: T20 is displayed only; on: `t20_budget` at the generator and the gate).
 - **The tech-linked cap and the stacking rule (Task 25, E15).** `tech_cap` (ships off, off in live): leverage-weighted
   tech-linked exposure (stock + short-put strike x 100, TQQQ and SOXL at 3x, value-book stock added) may not exceed
@@ -1768,16 +1796,13 @@ unmerged. Every limit is a deterministic reason in the Rules Engine or the sizer
   refuses). `stacking_rule` (ships off, off in live): halve a new put (rounded down; one lot is refused) when the name
   has an open short put within 7 days of the new expiry (`stacking_halve`); block it (`stacking_block`) on an ITM
   short put or 2 same-day sends. Off, each records what it would have done (`tech_cap_record`, `stacking_record`).
-  The replay that turns each on (Task 27, E15: it must block or halve at least 6 of the 10 `claude_cut` rows and block
-  at most 25% of profitable uncut opens) is not built yet. The halving counts short puts only (a covered call is not
+  The replay that turns each on (Task 27, E15: it must block or halve at least 6 of the 10 `claude_cut` rows and block at most 25% of profitable uncut opens) is built (`scripts/envelope_rules_backtest.py`; results in Section H: no pass yet). The operator set `stacking_rule` to `on` by hand on 2026-11-18. The halving counts short puts only (a covered call is not
   stacking) and the gate's halved size is half the card's capital-fitted base, so a card the generator halved always passes.
 
 ## Built (2026-11-15 — risk envelope Section F: the envelope gate)
 
 Plan `docs/superpowers/plans/2026-11-14-risk-envelope.md` Tasks 18-21, spec
-`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.4.1-3.4.2, §3.5, §3.6, §3.10.7. On
-`feat/risk-envelope`, unmerged. The envelope ships at `envelope_enforce = record` (P1): every test below
-runs and its would-block reasons are written to `sizing_actions` (kind `envelope_record`); nothing is refused
+`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.4.1-3.4.2, §3.5, §3.6, §3.10.7. Merged; **the operator set `envelope_enforce` to `on` on 2026-11-19 (paper).** The envelope ships at `record` (P1): every test below runs and its would-block reasons are written to `sizing_actions` (kind `envelope_record`); nothing is refused
 until the switch is `on` (paper only; live always reads `record`).
 
 - **No reason erased (Task 18, P4, code fact C1).** `risk_engine.validate_candidates` collects the value
@@ -1810,8 +1835,7 @@ until the switch is `on` (paper only; live always reads `record`).
 ## Built (2026-11-14 — risk envelope Section B: the spreads book's fixes)
 
 Plan `docs/superpowers/plans/2026-11-14-risk-envelope.md` Tasks 3-7, spec
-`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.2. On `feat/risk-envelope`, unmerged;
-the daemons run none of it until a merge and `./ibkr restart`.
+`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.2. Merged and running since 2026-11-18.
 
 - **The calendar and the account's stops reach the spreads gate (Task 3).** FOMC decision days in the
   committed `config/macro_calendar.yaml` stop new spreads entries all day (`risk.calendar_block`,
@@ -1843,10 +1867,7 @@ the daemons run none of it until a merge and `./ibkr restart`.
   the day, realised + open, when it is a loss, read through the new read-only
   `src/common/spreads_view.py`; the trip card names the loss by book. The late-fill path of `9da9e8a`
   and the broker/DB-mismatch entry block now each have a regression test that replays Nov 10.
-  **Open:** root `CLAUDE.md`'s spreads fence still says the wheel learns about the spreads book "only
-  through `src/common/books.py`"; `src/common/spreads_view.py` is now a second, read-only window
-  (fenced in `tests/test_web_fence.py`). CLAUDE.md was not edited in this section (left to the
-  operator / Task 38's doc sweep).
+  `src/common/spreads_view.py` is the second, read-only window beside `src/common/books.py` (in root `CLAUDE.md`'s spreads fence since; fenced in `tests/test_web_fence.py`).
 - **Shadow until the paper bar; the backtest on the new standard (Task 7).** `mode: paper` trades paper
   only while the data-gated switch `spreads_paper` is `on`; otherwise the service trades the shadow
   book (day card: *shadow until the backtest passes*) and winds down any paper spread still open. The
@@ -1860,8 +1881,7 @@ the daemons run none of it until a merge and `./ibkr restart`.
 ## Built (2026-11-14 — risk envelope Section E: quote capture)
 
 Plan `docs/superpowers/plans/2026-11-14-risk-envelope.md` Tasks 16-17, spec
-`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.3, §3.10.4, §3.10.8. On `feat/risk-envelope`,
-unmerged; the daemons capture nothing until a merge and `./ibkr restart`. Capture only: no order path.
+`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.3, §3.10.4, §3.10.8. Merged and capturing since 2026-11-18. Capture only: no order path.
 
 - **Hedge-menu quote capture** (`src/hedge/`, Task 16): XND and QQQ put legs (outright and verticals at least
   10% wide, 60-120 DTE, long |delta| 0.15-0.30) quoted twice a session (10:30 and 14:30 ET) into
@@ -1916,11 +1936,9 @@ unmerged; the daemons capture nothing until a merge and `./ibkr restart`. Captur
   `manual`; the stress block needs at least 126 stored ^VXN closes, else no new size; the hedge and LES cycles run
   inline in the intraday loop and can delay that cycle's scan start by up to the fill timeout.
 - **Needs live verification (the bridge):** `ib.exerciseOptions` lapse behaviour in paper (action 2, override 1);
-  the XND settlement is booked at the last captured spot (an estimate; the broker ledger holds the truth). `needed_contracts` is
-  recorded as 0 until Task 36's size rule exists (the report reads it as "at least one contract").
+  the XND settlement is booked at the last captured spot (an estimate; the broker ledger holds the truth). (`needed_contracts` has come from Task 36's size rule since it was built.)
 - **Known limitations (wings):** the wing's distance is the SPY short strike over the GEX `scale`, snapped to a listed strike at or beyond it (within one strike step of the same expected-move distance); XSP's trading class (`XSP`) is a guess that falls back to any class of the symbol that lists the expiry; the cost model charges the full mid-to-natural crossing in and out for every instrument alike (the measured crossing, not the shadow haircut), so it is conservative for all and compares like with like.
-- **Known limitations:** XND's contract fields (`IND` on `NASDAQ`, class `XND`) come from the plan and have not
-  been checked against IBKR: run `python -m scripts.hedge_capture_report --probe` on the paper Gateway first. The
+- **Known limitations:** (XND's contract fields, `IND` on `NASDAQ`, class `XND`, are confirmed: IBKR has priced them every session since 2026-11-20.) The
   default item is ranked by intrinsic payoff at the scenarios' index moves (a proxy; Task 36 replaces it). The
   H4 cost per protected point has no exchange fees (not yet taken from IBKR's schedule). A capture that fails is
   not retried until the next slot.
@@ -1928,8 +1946,7 @@ unmerged; the daemons capture nothing until a merge and `./ibkr restart`. Captur
 ## Built (2026-11-14 — risk envelope Section D: measurement and displays)
 
 Plan `docs/superpowers/plans/2026-11-14-risk-envelope.md` Tasks 11-14, spec
-`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.4.1-3.4.3, §3.4.7, §3.7.4, §3.10.8. On
-`feat/risk-envelope`, unmerged; the daemons run none of it until a merge and `./ibkr restart`.
+`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.4.1-3.4.3, §3.4.7, §3.7.4, §3.10.8. Merged and running since 2026-11-18.
 
 - **The shock engine** (`src/analytics/shock.py`, pure): S10, S20, G10, P20, T20, S-SMH and S10 at +10 vol
   points by full Black-Scholes revaluation, gross (no long option from any source: H1, H10) and net, plus
@@ -1959,8 +1976,7 @@ Plan `docs/superpowers/plans/2026-11-14-risk-envelope.md` Tasks 11-14, spec
 ## Built (2026-11-14 — risk envelope Section C: leveraged policy, universe, IV data, breadth and LES)
 
 Plan `docs/superpowers/plans/2026-11-14-risk-envelope.md` Tasks 8-10 and 10a, spec
-`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.5, §3.6, §3.10.8 and §2.7. On
-`feat/risk-envelope`, unmerged; the daemons run none of it until a merge and `./ibkr restart`.
+`docs/superpowers/specs/2026-11-13-risk-envelope-design.md` §3.5, §3.6, §3.10.8 and §2.7. Merged and running since 2026-11-18.
 
 - **No leveraged CSP outside the drawdown sleeve (Task 8).** `leveraged_sizing.csp_mode` ships
   `drawdown_only`: `regime_limits.per_trade_cap` returns 0 for a leveraged ETF unless
@@ -1986,11 +2002,9 @@ Plan `docs/superpowers/plans/2026-11-14-risk-envelope.md` Tasks 8-10 and 10a, sp
   flagged row is kept and **excluded everywhere** (IV rank, the strike band, the API, the backtest, the
   staleness checks); on 2026-11-05 QQQ's IV read 14.6 against a VXN of 38.3 and every reader took it at face
   value. **Known limitations:** the EOD run appends the VIX-family closes just before the IV capture, but the
-  check falls back to the last close within five days when yfinance has no bar yet; the first sessions after
-  the merge have no ^VXN/^VIX history until `python -m scripts.backfill_prices` has run (so index ETFs are not
-  flagged until then); `scripts/backfill_iv.py` writes without flagging; the API reads `iv_history.flagged`,
+  check falls back to the last close within five days when yfinance has no bar yet; (the ^VIX and ^VXN history is loaded: 282 and 279 closes by 2026-12-29); `scripts/backfill_iv.py` writes without flagging; the API reads `iv_history.flagged`,
   so the trading service must restart (it adds the column) before the API.
-- **The Nasdaq-100 breadth oscillator and the Leveraged Entry Signal, recorded not acting (Task 10a).** `src/analytics/breadth.py` and `leveraged_entry.py` (pure, deterministic tier), `src/data/breadth_backend.py` (thetrading.tools history behind `factory.get_breadth_provider()`), `src/storage/les_state.py` (`breadth_counts`, `les_signals`), `scripts/breadth.py`. The EOD run stores the nightly counts, the oscillator and the signal for QQQ (-> TQQQ) and SOXX (-> SOXL); nothing reads it for sizing yet (Task 23 and Task 32a, behind the `leveraged_entry` switch, which ships `record`). **Known limitations:** (1) **The constituent list is kept by hand.** `config/breadth_constituents.yaml` was not in the build (the Wikipedia Nasdaq-100 article no longer carries a components table, so the plan's refresh could not run); it was written by hand on 2026-11-18 (101 tickers as of 2026-11-17). `python -m scripts.breadth refresh-constituents` still refuses on a page without the table, so the operator refreshes it from the index provider's list after the December Nasdaq-100 reconstitution. A day the thetrading.tools history lacks and the own count misses leaves the washout reading stale, so the signal never rises above the 3% pullback tier. (2) The thetrading.tools series comes from that provider's own stock universe and is licensed for personal use; its counts were not diffed against ours in this build. (3) The 10-point source gap is measured in RANA points per day, not on the smoothed oscillator. (4) **Survivorship bias in the history:** the feed's own caveat (read 2026-11-14) is that today's members are carried back through the whole series, so names removed from the index are absent, later additions count before they joined, and older readings are biased upward; it counts 98 of the index's 101 listed names with data. The 2016-2026 evidence behind the washout tier (spec §2.7) used this series, so the forward `record` period is the clean test. The feed's JSON shape (`{"data": [{"date", "ndx_advancing", "ndx_declining", ...}], ...}`, 2,523 rows from 2016-11-01) was checked once by hand on 2026-11-14 and is what `breadth_backend.py` parses.
+- **The Nasdaq-100 breadth oscillator and the Leveraged Entry Signal, recorded not acting (Task 10a).** `src/analytics/breadth.py` and `leveraged_entry.py` (pure, deterministic tier), `src/data/breadth_backend.py` (thetrading.tools history behind `factory.get_breadth_provider()`), `src/storage/les_state.py` (`breadth_counts`, `les_signals`), `scripts/breadth.py`. The EOD run stores the nightly counts, the oscillator and the signal for QQQ (-> TQQQ) and SOXX (-> SOXL); nothing reads it for sizing yet (Task 23 and Task 32a, behind the `leveraged_entry` switch, which ships `record`). **Known limitations:** (1) **The constituent list is kept by hand.** `config/breadth_constituents.yaml` was not in the build (the Wikipedia Nasdaq-100 article no longer carries a components table, so the plan's refresh could not run); it was written by hand on 2026-11-18 and refreshed 2026-12-30 (101 tickers as of 2026-12-29). `python -m scripts.breadth refresh-constituents` still refuses on a page without the table, so it is refreshed by hand from the index provider's list each quarter (next: March 2027). A day the thetrading.tools history lacks and the own count misses leaves the washout reading stale, so the signal never rises above the 3% pullback tier. (2) The thetrading.tools series comes from that provider's own stock universe and is licensed for personal use; its counts were not diffed against ours in this build. (3) The 10-point source gap is measured in RANA points per day, not on the smoothed oscillator. (4) **Survivorship bias in the history:** the feed's own caveat (read 2026-11-14) is that today's members are carried back through the whole series, so names removed from the index are absent, later additions count before they joined, and older readings are biased upward; it counts 98 of the index's 101 listed names with data. The 2016-2026 evidence behind the washout tier (spec §2.7) used this series, so the forward `record` period is the clean test. The feed's JSON shape (`{"data": [{"date", "ndx_advancing", "ndx_declining", ...}], ...}`, 2,523 rows from 2016-11-01) was checked once by hand on 2026-11-14 and is what `breadth_backend.py` parses.
 
 ## Bugs fixed (2026-11-12 — spreads late fill, regime flapping, roll noise)
 
@@ -2275,7 +2289,7 @@ radius or elevation. The protected decide, confirm, receipt, halt, autonomy and 
 
 **Tests:** pytest 5665 to 5669 (+1 skipped), vitest 1485 in 152 files to 1520 in 149 files.
 
-**Operator checks owed:** `./ibkr restart` after the merge. The **value process** writes the new drain heartbeat
+**Done (the services were restarted several times since; the drain heartbeat and flags are served):** `./ibkr restart` after the merge. The **value process** writes the new drain heartbeat
 only once it runs the new code, so until it is restarted `GET /value/book` reads "never run" and a value tap shows
 "Not checking" even though the process is draining; the **API** serves `drain_healthy` / `drain_last_seen`,
 `truncated` and the absence of `GET /nav` only after its restart (there is no API-only restart). Look once at
@@ -2289,11 +2303,9 @@ Open Decisions before Part 7.
   pins, and `SpreadFills`' raw `mode` stay deferred (cosmetic, or they cost more than they return). Spreads "Next
   onto today" was checked in Task 12: it already cleared the day rather than pinning a date, and a test now
   pins it. The ledger overview's "By book" labels stay the API's lowercase keys (option trades only).
-- **No test pins that a pending `DecideControls` or `RollProposal` command is saved to storage** (found porting
-  Tasks 5 and 6): the reload cases seed storage themselves, so removing the save effect leaves every case green;
+- ~~No test pins that a pending `DecideControls` or `RollProposal` command is saved to storage~~ (both pinned since Part 6; found porting Tasks 5 and 6): the reload cases seed storage themselves, so removing the save effect leaves every case green;
   only restoring and clearing on a terminal state are pinned. A save-side case is a follow-up.
-- Home's `PositionsCard` still says "No portfolio snapshot has been captured yet." under the Value chip with an
-  empty book (Portfolio's view skips it).
+- ~~Home's `PositionsCard` still says "No portfolio snapshot has been captured yet." under the Value chip with an empty book.~~ It no longer does (checked 2026-12-30).
 - **Accepted costs found in the whole-branch review (2026-11-05), documented and not fixed:**
   (a) a book switched off after it sold, whose value.db later cannot be read, answers `enabled: false,
   available: false` and so hides the "Value book unavailable" flag beside P&L (ruling 7: a book that is off
@@ -2343,9 +2355,7 @@ book is still off until `value.book.enabled`.
   the mid of a fresh quote); Home's `trim_offered` follows the same staleness rule as the tap; the value drain skips
   commands past the approval TTL and `mark_applied`/`mark_failed` only touch pending rows; an approve on a proposal
   the cycle already moved on is an idempotent success; one lime Review per card. **Still deferred:** `dedupe_key_seen`
-  scans the command table (fine at today's volumes; add an index on `dedupe_key` if it grows); a value sale whose
-  realised P&L is unknown is left out of the month sum with no "incomplete" flag on `MonthPay` (only commissions have
-  one); a naive-clock assumption in `trim_offer_stale` (all stored times are naive UTC).
+  scans the command table (35 rows in total on 2026-12-30: no index needed); ~~a value sale whose realised P&L is unknown is left out of the month sum with no flag~~ (**Resolved 2026-12-30:** `value_n_unknown` counts it and the card says so); `trim_offer_stale` reads stored times as naive UTC, which they all are (by design).
 - **Not built:** live trading for the value book (a separate live plan after spec §12's review); a web "trim"
   button (the trim button is Telegram only; the Home card shows the trim state); editing a proposal's size from a tap.
 - **Known limitations.** A tap acts at the value process's next RTH cycle (a proposal is approved at once, sent at
@@ -2358,11 +2368,7 @@ book is still off until `value.book.enabled`.
   Part 5's still-open list is carried (the fault drills, the first real release close, clientId 31 beside the
   other daemons, `orderRef` through the live hook and a Flex pull; see the Part 5 entry).
 - **Deferred (backend review and fix pass).** `/value/positions` matches re-entry windows for display only
-  (orders carry no position id); `vi.load_regime()` opens a read-write session in the API process for a read;
-  `prose_key` ignores the VALUE NOTE (it lives in protected `src/orchestrator/scan.py`, so a reused review can
-  predate a verdict change inside `claude.review_reuse_minutes`); the VALUE NOTE chip is missing from
-  `src/api/claude_calls.py` (the web fixtures pin the block list); the ticker roll-up's `_unrealized` includes
-  value shares; `send_cards` retries are noisy with no Telegram token or a permanent send error; Telegram burst rate limits on trim-created
+  (orders carry no position id); ~~`vi.load_regime()` opens a read-write session in the API process for a read~~ (**Resolved 2026-12-30:** it takes the API's read-only session); `prose_key` ignores the VALUE NOTE (it lives in protected `src/orchestrator/scan.py`, so a reused review can predate a verdict change inside `claude.review_reuse_minutes`: accepted, since the note is context and at most lowers a size); (the VALUE NOTE chip is in `src/api/claude_calls.py`); the ticker roll-up's `_unrealized` includes value shares (by design: a ticker's page covers every book); ~~`send_cards` retries are noisy, and one refused card blocks the rest~~ (**Resolved 2026-12-30:** a permanent refusal is given up on and the next card goes out); Telegram burst rate limits on trim-created
   cards. (Fixed in the final fix pass, no longer deferred: `book.totals` now carries a running average cost shared
   with the API through `src/common/value_cost.py`, and a trim offer that went stale is no longer the end of the
   episode.)
@@ -2381,10 +2387,9 @@ book is still off until `value.book.enabled`.
   row holds the result).
   - A capital-release close read "the reason was not recorded" on Done today, History and the position page
     until web overhaul Part 4 Section A (fixed).
-- **Needs live verification** (paper): a real Telegram tap on a value card in paper reaches the value process and
-  the next RTH cycle sends; the trim card's button; the digest's first night; the watchdog's value line; and a
+- **Needs live verification** (paper; partly seen: the book's first buy, 7 META on 2026-11-20, was proposed, sent, filled and reached the ledger as `book="value"` with its `orderRef`): a real Telegram tap on a value card reaches the value process and the next RTH cycle sends; the trim card's button; the digest's first night; the watchdog's value line; and a
   stale card's tap answering "out of date".
-- **Operator to-dos after the merge:** re-copy the value example's `telegram:` and `prompt_note:` blocks into the
+- **Operator to-dos after the merge (done):** re-copy the value example's `telegram:` and `prompt_note:` blocks into the
   private `config/value.yaml` and `watchdog.value_grace_hours` into `config/settings.yaml` (defaults load without
   them); `./ibkr restart`, the trading service before the API; then the checks in `SETUP.md` §19.
 
@@ -2420,7 +2425,7 @@ Plan: `docs/superpowers/plans/2026-10-29-value-book-5-money-paper.md`. Paper onl
   Operator rulings (2026-11-04): a value-suggested put struck above the value ceiling is refused at
   `promote` (`above_value_ceiling`); a release inherits its buy's approval; the combined name cap is
   15%.
-- **Needs live verification before `value.book.enabled`** (paper): the seven scripted fault drills
+- **Needs live verification** (the operator turned `value.book.enabled` on in paper; on 2026-12-30 these are seen working: clientId 31 connecting beside the other services, and the live `orderRef` tagging the first buy `book="value"`; still unseen are a release close, the drills on a real broker and the Flex side): the seven scripted fault drills
   (the unit-test versions in `tests/test_value_fault_drills.py` fake the broker); the first real
   release close (a `LimitOrder` at mid on a paper CSP, both gates on a fresh quote) and the buy it
   funds; that clientId 31 connects beside the other daemons and `orderRef` reaches the ledger
@@ -2633,8 +2638,7 @@ response shapes extended, no schema change, nothing written, and nothing in the 
   `lib/commands.ts` and `lib/receipt.ts` are byte-identical to `main`.
 - Tests: pytest 4962 to 4993 (+31), vitest 1027 to 1267.
 
-**Operator checks owed:** `./ibkr restart`. The **API** serves the new routes and shapes only after a
-restart (`GET /pnl/sizing`, `GET /ledger/executions`, `GET /spreads/orders`, the order `sizing` and the fill
+**Done (restarted since):** `./ibkr restart`. The **API** serves the new routes and shapes only after a restart (`GET /pnl/sizing`, `GET /ledger/executions`, `GET /spreads/orders`, the order `sizing` and the fill
 contract fields). `./ibkr restart` restarts the whole supervised stack (there is no API-only restart); only
 the API's code changed, so the trading service, the scan loop and the monitor come back on the same
 behaviour. Until then the console degrades gracefully: an order with no `sizing` shows no sizing words, and a
@@ -2706,7 +2710,7 @@ From a review of the week's logs (Oct 20-27):
   `FILLED`/`PARTIAL` as "active" on purpose (an idempotency guard per candidate id), so a half-filled
   roll cannot be re-queued under the same candidate id. HIMS 2026-10-23 rolled 3 of 10 after a
   `Duplicate order id` error from IBKR and its Oct 30 $28 put shows as +10 in the account snapshot:
-  the operator should look at it by hand. **Qualified 2026-12-15 (audit fixes, Section A):** `partial` is final only
+  the operator should look at it by hand (closed by time: that contract expired 2026-10-30 and HIMS left the universe 2026-12-22). **Qualified 2026-12-15 (audit fixes, Section A):** `partial` is final only
   when the broker confirmed the rest gone. A part-filled order whose cancel the broker could not confirm stays
   `partial` with a detail starting `cancel not confirmed`; it may still be working, the web's in-flight count
   (`queued`/`submitted` only) does not show it, and the operator got one Telegram line.
@@ -2855,8 +2859,7 @@ any Claude power over covered calls, rolls, closes, strikes, prices or exits, an
   day unless an escalation threshold is breached.
 - **Held-stock risk is out of scope.** The shares already owned (the week of 10-13 took them from +$3.8k to
   -$59k unrealised) are not managed by anything here.
-- **The `close:delta_missing` forced close is a separate bug and still open** (spec section 14): two exits on
-  Oct 15 were the roll policy's `close:delta_missing`, a data gap forcing a close.
+- ~~The `close:delta_missing` forced close is a separate bug and still open~~ (spec section 14): two exits on Oct 15 were a data gap forcing a close. **Resolved 2026-12-30:** a roll target with no delta is now a candidate that waits for data, never a reason to close or to let the short be assigned.
 - **A cut to zero can block a floor lot** (spec section 9 does not exempt the guaranteed floor); the daily
   breaker limits a bad day (OI-D1, review below).
 - **Send-time re-checks are decision-time-light.** At send time no bars are fetched: the ladder re-check uses
@@ -2877,11 +2880,20 @@ any Claude power over covered calls, rolls, closes, strikes, prices or exits, an
 - **Claude's cut needs the Claude CLI.** With `claude.backend: ollama` (or after a `cli_then_ollama` fallback)
   the review is stamped `ollama` and never cuts. This deployment runs `cli`.
 
-### Post-restart review (owed; owner: the operator with the next Claude Code session)
+### Post-restart review (answered 2026-12-30)
 
-None of the behaviour above has run against real data. **Raise this list when the operator says they have
-restarted** `./ibkr`; the first block is for the first RTH session, the second for about **4 weeks** after the
-restart (paper data from `scripts/sizing_report` and `claude_usage`).
+Read from the live records and logs of 2026-10-22 to 2026-12-29. The table under this one is the original list.
+
+| Question | Answer |
+|---|---|
+| Does the ladder block more winners than losers? | **No: leave it as it is.** 86 `scale_in_zone` rows, 83 valued, 287 lots held back. 44 would have won and 39 lost; together they would have lost $126,572 held to expiry, or $94,189 under the system's own exits. The largest losses avoided: HIMS $42,656, ASTS $36,951, NVDA $20,712 |
+| Did Claude's cuts help? | **Slightly, on a small sample.** 24 cuts, 32 lots, which would have lost $4,837 to expiry ($4,874 with exits). The 16 reduced cards avoided $5,619; the 7 zeroed ones gave up $631. `claude_cut.apply_live` is still the operator's decision |
+| The other limits (what the held-back lots would have made) | Regime budget +$13.4k to expiry, +$8.7k with exits; regime ceiling +$6.3k; daily limit +$3.7k; floor lots +$0.6k; loss-exit cooldown -$5.9k to expiry, +$0.4k with exits |
+| How often did the premium-floor waiver fire? | Never: no bottoming signal lot has been offered |
+| First-day checks | The regime is written every day; no "no market data yet", "on hold at start", "bottoming signal ended" or "ladder not re-checked" line in the logs or the orders |
+| Dossiers | 4,930 versions over 30 names |
+
+**Not measured:** how often dossier stories survive grounding, name by name (OI-E10, OI-E13).
 
 | When | What to check | Items |
 |---|---|---|
@@ -2898,7 +2910,7 @@ restart (paper data from `scripts/sizing_report` and `claude_usage`).
 | After about 4 weeks | **How often the variance-premium waiver fired** (count `bottoming_lot` rows whose reason says "waived") **and what those lots did.** | OI-B3, OI-P3 |
 | After about 4 weeks | **Dossier stories and reported figures surviving grounding** (per name, per day), and how often the one-hour whole-batch wait fired. | OI-E10, OI-E13, OI-P8, OI-P5 |
 
-**At the restart (operator):** copy the new blocks into the private config (a private `risk_limits.yaml` with no
+**At the restart (operator; done):** copy the new blocks into the private config (a private `risk_limits.yaml` with no
 `regime:` block gets the shipped defaults and the regime is **enabled**), add `llm.max_calls_per_day: 44` (if it says 40) and the
 `dossier:` block (its code defaults match the example) to the private `news.yaml`, keep `claude_cut.apply_live: false`, confirm TSLL's leverage factor,
 and restart in order (trading service, news, API). `SETUP.md` section 18 has the steps.
@@ -3079,7 +3091,7 @@ with what happened, not with an empty queue.
 - Every order intent still goes through `DecideControls` → `ConfirmAction`; the protected files are
   byte-identical to `main`. No new colour, font, radius, elevation or token.
 
-**Operator checks owed:** `./ibkr restart` twice over. The API process serves `GET /spreads/picks`
+**Done (restarted since; the column exists and new approvals carry it):** `./ibkr restart` twice over. The API process serves `GET /spreads/picks`
 and the new fields only after a restart, and the trading service (`approval_service`, the scan
 loop, the monitor) writes `decided_by` only after one; until then new approvals read only
 "Approved". The column is added by `init_db`'s `_ensure_added_columns`, and the API process never
@@ -3247,9 +3259,7 @@ gate and ruling).
 
 **Known limitations (Home follow-ups):**
 
-- **Restart owed.** The API process (new routes) and `approval_service` (the new `set_income_target`
-  command kind) run stale code until `./ibkr restart`; until then the target card's Save sits
-  pending ("the trading service is not draining commands" says so), and the new pages 404.
+- (The restart this entry owed was done; an income target has been saved through the web since.)
 - The calendar and Done today read the system's own fills and the spreads book. Share sales, manual
   trades and anything the system did not place are not in them (they live in the trade ledger);
   the calendar says so. A day nothing closed is blank, not flat. Realised P&L follows the wheel's
@@ -3346,7 +3356,7 @@ From the 2026-10-13 session's logs. Operator rulings in quotes.
   lines on 13 Oct) are dropped by the logging noise filter; the contract cache's `qualify:` line
   already counts them.
 
-**Still open:** spreads have never traded since go-live — on 13 Oct every armed check failed the
+**Closed 2026-12-30 (overtaken):** the floor was lowered to 0.03 on 2026-10-21, 3 paper and 37 baseline spreads have traded since, and the operator has paused the book (`enabled: false`) since 2026-12-22; when it runs again it trades shadow only until the backtest passes. As written then: spreads have never traded since go-live — on 13 Oct every armed check failed the
 $0.25 credit floor (`min_credit_pct_of_width: 0.05`) against the 0.15 delta cap and 1× EM
 distance on a ±1.2–1.9 point expected-move day. Needs a backtest-backed floor change, not made
 here. The info-only roll alerts (delta drift) still carry a Claude "roll" recommendation that
@@ -3397,8 +3407,7 @@ More restyled. (Built in Parts 2-4: `GET /nav` was removed in Part 4; folding th
 
 - The protected safety controls keep their legacy look inside the new sheets: `DecideControls` /
   `ConfirmAction` (bordered `rounded-sm` Approve / Reject, the LIVE dialog) and `HaltControl` /
-  `AutonomyControl` (bordered Halt, a native rung select). Restyling them is a separate, reviewed
-  change to safety files (recorded as a `web/DESIGN.md` exception).
+  `AutonomyControl` (bordered Halt, a native rung select). Kept on purpose (operator ruling 2026-11-07, recorded as a `web/DESIGN.md` exception).
 - On a phone Home shows a proposals banner that links to Trades; the review sheet opens from Home
   only on desktop (the "Needs you" column is from 1024px).
 - The sheet closes instantly (no 180ms exit; an open decision in `web/DESIGN.md`).
@@ -3407,15 +3416,10 @@ More restyled. (Built in Parts 2-4: `GET /nav` was removed in Part 4; folding th
   which the operator darkened to `#61685d` on 2026-10-14 (5.20:1 on paper, 4.72:1 on pressed sage,
   AA) so it no longer waits on that restyle. Desktop system health (monitor, research worker,
   providers) now lives on More, not in the rail.
-- Deferred review minors worth knowing: `?month=0000-01` on `/pnl/month` answers 500, not 422; a
-  corrupt timestamp or NULL credit row in `data/spreads.db` answers 500; partly closed spreads reach
-  the pay stub only at their final close, and `/pnl/month` reads at most 5,000 spread rows; the
-  hero's range-error state replaces the range chips (reload to recover), an empty 1D range says "No
-  account history yet." under a known value, and a sub-cent change reads "+$0.00 (0.00%)" in green;
-  a pending approval past its expiry shows a negative day count; a roll is recognised by its source
+- Deferred review minors. **Resolved 2026-12-30:** fixed are the year-0000 month (now 422), an unreadable row in `data/spreads.db` (now "unavailable", not a 500), the hero's range error and empty 1D range, the sub-cent change, the negative day count, `Meter`'s `NaN%` and the halt receipt's wording. Accepted as they are: partly closed spreads reach
+  the pay stub only at their final close, and `/pnl/month` reads at most 5,000 spread rows; a roll is recognised by its source
   only; the pay card's meter sits inside its toggle button (not announced as a progress bar) and
-  the card keeps the previous strategy's figures while the next loads; `Meter` renders `NaN%` for a
-  NaN value; the halt receipt reads "applied, order queued for execution"; a vitest mock of
+  the card keeps the previous strategy's figures while the next loads; a vitest mock of
   `@/lib/api` without `ApiError` has flaked once (rerun once; report if it recurs).
 
 ---
@@ -3494,7 +3498,7 @@ Spec: `docs/superpowers/specs/2026-10-12-spreads-claude-picker-design.md`; plan:
 - The comparison needs ~50 decisions (2–3 months at 1–2 a day) before it means much.
 - An episode whose whole menu fails the main gate has no pick row; its baseline trade counts only in the book totals.
 - A pick in flight when the process restarts is lost without a row; the restarted service asks again on that episode.
-- `stale_pick` assumes `schedule.manage_interval_seconds` stays well under ~75 s; nothing validates that at load.
+- `stale_pick` assumes `schedule.manage_interval_seconds` stays under `ai.pick_timeout_seconds` + 30 s. **Resolved 2026-12-30:** the config refuses to load otherwise.
 - With `entry.trigger: always` and both sides offered, a fallback trades the first side's baseline item, which can differ from the baseline book's spread.
 - A transiently blocked main book at resolve time consumes the episode and a cap slot.
 
@@ -3557,8 +3561,7 @@ one), there was no roll limit, and alerts fired overnight.
   `queue_roll_for_approval`, `monitor.roll_defensive`, the mid-chasing roll repricer.
 
 **Not built / caveats.** Every threshold is consensus or judgement on thin, SPY-only evidence (see
-the research note); the backtest is BS-priced and models only the same-strike roll. No live roll
-has run: the **first approved roll on paper is still the BAG-sign check** (below) — watch it by hand.
+the research note); the backtest is BS-priced and models only the same-strike roll. (Answered since: 12 paper rolls have filled at the expected credit; `docs/archive/live-validation-2026-08.md`, Q3.)
 
 ## Built (2026-10-11 — close-reason labels and a DTE-keyed profit-take schedule)
 
@@ -3661,8 +3664,7 @@ Found by reading the first RTH session after the news merge; each fix has a regr
   the whole chunk and `wait_for` cancelled it as a unit. **Fixed 2026-10-10:** each contract in a
   chunk is now its own request (`contracts._qualify_each`), so the timeout drops only the requests
   still out; what came back is returned and cached, and every slow cycle warms the cache a little
-  (log: `chunk i-j — N of M answered within 20s`). Measure the first warm session (Monday) before
-  marking the whole item fixed. Original finding:
+  (log: `chunk i-j — N of M answered within 20s`). It has run through every session since. Original finding:
   Since the evening of 2026-10-09 (on 10.47 and 10.51 alike) `reqContractDetails` latency swings
   from ~0.1 s to ~0.5 s per contract, and occasionally a batch doesn't return within 60 s. The
   scan's 20 s qualify chunks time out, and the 2026-10-10 01:00 scan reached only 3 of 20 symbols
@@ -3682,7 +3684,7 @@ Found by reading the first RTH session after the news merge; each fix has a regr
 - ~~`src/news/aliases.py::load_aliases` can race at startup~~ **Fixed 2026-10-11:** the write is
   an upsert (`INSERT … ON CONFLICT DO UPDATE`), so two loops fetching the same symbol no longer
   fail a poll with `UNIQUE constraint failed: ticker_aliases.symbol`.
-- `logs/approval.log` has no rotation (159 MB), mostly `Unknown contract` strike-grid noise.
+- ~~`logs/approval.log` has no rotation (159 MB).~~ Rotated and compressed since 2026-12-16 (audit Section J).
 
 ## Changed (2026-10-09 — config templates moved to `config/examples/`)
 
@@ -3727,7 +3729,7 @@ Setup: `SETUP.md` §17. Layout: `ARCHITECTURE.md` "The news thread" and `src/new
 **Fence:** nothing in `src/news/` reaches ranking, the Rules Engine or sizing (CLAUDE.md "The
 news fence"; `tests/test_news_fence.py`, `tests/test_eval_skills.py`, `tests/test_web_fence.py`).
 
-**Needs live verification:**
+**Verified live by 2026-12-30** (posts so far: 107 market moves, 83 ticker moves, 113 digests, 20 earnings, 11 macro prints, 23 VIX spikes), **except** the link-preview images, a `/news NVDA` round trip (no request has ever been made) and FinBERT, which is off. Nasdaq's actuals took 41 to 131 minutes when they came. The original list:
 - `python -m scripts.news_probe` on the operator machine before go-live: every feed answers, and the
   inferred Nasdaq offset matches `news.sources.nasdaq_econ_date_offset_days`.
 - The first CPI / NFP end to end: the fact card within ~2 min of the release, the 📈 + 🧠 edit
@@ -3742,7 +3744,7 @@ news fence"; `tests/test_news_fence.py`, `tests/test_eval_skills.py`, `tests/tes
 **Known limitations:**
 - ForexFactory's feed has no actuals; Nasdaq supplies them under a D+1 date key (probed 2026-10-09).
   Both endpoints are unofficial and can change or vanish; breakers, the probe script, the hourly refusal
-  warning and the watchdog's `econ_actuals` check are the mitigation. The calendar is asked with `curl`
+  warning and the watchdog's `econ_actuals` check are the mitigation, and since 2026-12-30 Yahoo's economic calendar is asked when Nasdaq gives nothing. The calendar is asked with `curl`
   because its edge refuses Python's clients (2026-12-03). Nasdaq's economic calendar is not wired as a
   fallback schedule.
 - Earnings-release alerts need `FINNHUB_API_KEY`: Finnhub is the only source of EPS actuals.
@@ -3798,13 +3800,13 @@ Plan: `docs/superpowers/plans/2026-10-07-daily-credit-spreads.md` (branch `feat/
 - `ibkr.client_ids.spreads: 30` is in `config/examples/settings.yaml` and the operator's private `config/settings.yaml`. The spreads Telegram topic is `TELEGRAM_THREAD_SPREADS=4308` in `.env.example`; the operator's private `.env` needs the same line before the service sends its first message.
 
 **Needs live verification before `mode: paper`:**
-- ~~The BAG credit sign convention~~ **Verified on paper 2026-10-08** (Task 11 Step 9) with `scripts.spreads_combo_check --short 770 --long 765 --fill`: the opening BUY of the bag at a negative limit filled with `avgFillPrice -0.06` (a credit) and the close with `+0.08` (a debit), as the executor expects. The display-only check was skipped: this setup runs IB Gateway, which has no order window, and the fill check proves the same convention. The same run showed IBKR reporting the combo as a `secType=BAG` execution with commission 0 beside the two leg executions that carry the commission (about $0.87 per leg to open, $0.68 to close); the executor now ignores the BAG execution when it waits for commissions (review M5, fixed). The wheel's roll combo (`monitor.roll_execution_enabled`) uses its own order and is still unverified.
+- ~~The BAG credit sign convention~~ **Verified on paper 2026-10-08** (Task 11 Step 9) with `scripts.spreads_combo_check --short 770 --long 765 --fill`: the opening BUY of the bag at a negative limit filled with `avgFillPrice -0.06` (a credit) and the close with `+0.08` (a debit), as the executor expects. The display-only check was skipped: this setup runs IB Gateway, which has no order window, and the fill check proves the same convention. The same run showed IBKR reporting the combo as a `secType=BAG` execution with commission 0 beside the two leg executions that carry the commission (about $0.87 per leg to open, $0.68 to close); the executor now ignores the BAG execution when it waits for commissions (review M5, fixed). (The wheel's roll combo uses its own order; verified since on 12 filled paper rolls.)
 - The SPX index price arriving on the paper login (the Cboe index entitlement), and the SPY session stats (open, high, low, prior close) the entry trigger reads. Without them the trigger reports `stale_tape` / `no_move` and never arms.
 - SPXW open interest (generic tick 101) populated at 09:31 ET.
 - ~~`ExcessLiquidity` currency on this account~~ **Checked live 2026-10-09:** the account is SGD-base and its stream sends the rate only as `$LEDGER-ExchangeRate` (USD 1.281252), never a bare `ExchangeRate` — so `excess_liquidity()` was always `None` and every entry was rejected `account_unknown`. Fixed: both tags are read.
 - **Fixed 2026-10-09: model greeks arrive after bid/ask.** Live SPY 0DTE: bid/ask/OI by ~2 s, greeks at 3-4 s. `quote` returned at the bids, so the first live candidate (09:54 ET) carried `no_delta` and the 10:36 ET GEX map had net GEX 0 / regime unknown. `quote` now waits up to `greeks_grace_seconds` (3 s) more for them.
 - The ThetaData option symbol for SPX dailies (`SPXW` vs `SPX`), and the v3 parameter and CSV column names `ThetaDataClient` uses: it has only run against a mock transport, never a real Theta Terminal.
-- The service itself has never run against a Gateway (the tests drive it with a fake broker), and the Telegram send path has never reached a real chat.
+- ~~The service itself has never run against a Gateway.~~ It ran every session from 2026-10-09 until the operator paused it on 2026-12-22: 3 paper and 37 baseline spreads, GEX maps and day cards posted.
 - **Resolved without a live check (2026-10-08 review): the wheel's fill recovery can't claim a spreads fill.** `src/execution/reconciliation.py` matched a recovered fill to a stuck wheel `OrderRow` by `orderId` alone, and order ids are unique per clientId only; it now requires the underlying to match too, so whether the wheel's `reqExecutions` sees clientId 30's executions no longer matters. (The original plan step could not have observed it anyway: the display-only combo check never fills.)
 
 **Known limitations:**
@@ -4022,8 +4024,14 @@ pre-system history too.
   timestamp in the ledger is already normalised to UTC/ET at parse time, so this is a convenience
   field, not a correctness gap).
 
-**Needs live verification ( none of this has been exercised against the real
-Flex Web Service or a live TWS session yet):**
+**Checked 2026-12-30 against 340 live executions, 40 Flex pulls and 2 CSV imports.** Items 1, 2 and 4 are settled; 3 and 5 are settled as far as the data goes. **Flex has been refused since 2026-12-18 (error 1012, token expired): the operator renews it (register, item 1).**
+1. Assignments and exercises do arrive as Trades rows with their codes (`A;C`, `A;O`, `Ex;C`, `Ex;O`). A worthless expiry (`Ep`) has not been seen, because no option has expired open.
+2. Flex times are New York time: all 16 trades present in both a CSV and a Flex pull agree, and assignments read 16:20 ET.
+3. Every Flex row carries the broker's permanent order id and no execution is counted twice.
+4. Manual trades show the same day (52 of them, 2026-10-07 to 2026-11-18).
+5. No cash event is double-counted, but no CSV and Flex pull have covered the same dates yet.
+
+**The original list:**
 1. The Flex Trades section actually carries expiries, assignments, and exercises as execution-
    level rows with `openCloseIndicator`/`notes` codes (`O`/`C`/`A`/`Ep`) rather than needing the
    separate (unread-in-v1) Option Exercises/Assignments/Expirations section — verify with
@@ -4180,9 +4188,7 @@ filled, then the same alert every 30 minutes until expiry. Three causes:
   `_ticker_to_quote`).
 
 **`monitor.roll_execution_enabled` is now `true`** in `config/settings.yaml` (code default still
-`false`), so each alert that has a qualifying defensive roll carries Approve/Reject buttons. This
-is the paper run D7 asked for: the BAG combo sign convention is still unverified until the first
-approved roll fills correctly. Rolls are never auto-approved at any autonomy rung, and a Claude
+`false`), so each alert that has a qualifying defensive roll carries Approve/Reject buttons. This was the paper run D7 asked for; the BAG sign convention is verified (12 filled rolls by 2026-12-30). Rolls are never auto-approved at any autonomy rung, and a Claude
 "ROLL" verdict does not place an order.
 
 Tests: `tests/test_monitor.py` — `test_strike_breach_*`,
@@ -4347,8 +4353,7 @@ autonomy path changed.
   prompt, the read-only news tool and the sell/wait/skip + evidence output. The CLI/no-tool-access
   wording is gone. "The autonomy ladder" gained a callout for the paper-only
   `paper_skip_promotion_gate` and the live-startup demotion.
-- **Not built:** a web view of the watchdog's health checks. `./ibkr status` and Telegram alerts
-  remain the only health surfaces.
+- **Partly built since:** More's System card shows each service's state and log on the web. The watchdog's own check list still shows only in `./ibkr status` and Telegram.
 
 ## Built (2026-09-30 — scan-loop remediation Task 12: paper-only promotion bypass → run on FULL autonomy)
 
@@ -4461,9 +4466,7 @@ before flipping `LIVE_TRADING=true` — the startup guard is the backstop, not t
 Tasks 1, 3, 5 and 6 deployed; `./ibkr status` healthy; the watchdog silent through one full RTH
 session; and `automation.max_auto_trades_per_day`/`daily_loss_halt_pct`/`drawdown_halt_pct`/
 `auto_close_enabled` unchanged from their current values. As of this writing IB Gateway is down
-on this machine and the watchdog has not yet run silently through a full RTH session, so **the
-override is enabled in `config/settings.yaml` but the autonomy level itself is still `observe`
-in the stored DB** — the operator runs `./ibkr autonomy full` by hand once the preconditions
+on this machine and the watchdog has not yet run silently through a full RTH session, so **the override was enabled in `config/settings.yaml` but the autonomy level itself was still `observe` in the stored DB** (it has been `full` since, checked 2026-12-30) — the operator ran `./ibkr autonomy full` by hand once the preconditions
 above actually hold; nothing in this task changes the stored rung itself. The Rules Engine,
 concentration caps, and the send-time re-validation gate every order exactly as before —
 autonomy only decides who taps Approve, never what passes the risk gate.
@@ -4831,8 +4834,7 @@ real subprocess/launchctl call in any test, matching `tests/test_start_launcher.
 pattern of testing only the pure/parser surface and leaving the subprocess plumbing itself to
 live verification).
 
-**Root-caused during live verification, needs a live fix before this is truly "done" on this
-machine:** the repo's `.venv/bin/python` — a symlink chain through python.org's macOS installer
+**Cleared (2026-12-30: the gateway, watchdog and supervisor agents are loaded and running on this machine).** As found at the time: the repo's `.venv/bin/python` — a symlink chain through python.org's macOS installer
 "framework" build — hangs inside CPython's own interpreter bootstrap (`getpath_readlines`,
 before any of this project's code runs) when spawned by the **real** system launchd, on the
 machine this task was verified on. Reproduced with a bare `python -c "print(...)"` plist (no
@@ -4968,10 +4970,7 @@ scripts/launchd.py tests/test_launchd.py`, `bash -n ibkr`, and the full `python 
   mid-login, clientId still held) stays in watch mode; `stop()` still ends it. The probe uses no
   clientId and emits none of ib_async's `API connection failed` lines (the down period used to
   log ~3 error lines a minute). No new config keys. P1-10's intent — no connect storm — is kept.
-- **Still open:** a daemon that *starts* while Gateway is already down never attaches an
-  `AutoReconnect` (see the 2026-08-27 "Known limitation" below); watch mode only covers a
-  connection that was up at least once in that process. **Not yet live-verified** — covered by
-  unit tests only; confirm by stopping and restarting Gateway and watching `logs/system.log` for
+- ~~Still open: a daemon that *starts* while Gateway is already down never attaches an `AutoReconnect`.~~ **Resolved 2026-12-30:** it watches the port and connects by itself. **Watch mode is verified live:** `IBKR reconnected` is logged by `[exec]` (11), `[monitor]` (11) and `[scan]` (12). The check asked for was stopping and restarting Gateway and watching `logs/system.log` for
   `IBKR reconnected` on all three of `[monitor]`, `[exec]` and `[scan]`.
 
 ---
@@ -5556,11 +5555,8 @@ plus one unbuilt wiring promised by the P0-P1 design.
   seven new tests in `tests/test_ingest_quotes.py` including two scheduler-registration
   regressions and two end-to-end row-write integrations.
 
-**Known gaps accepted and left as documented deferrals** (not fixed here): the watchlist
-row's `checks` placeholder still returns zeros (the wiring was never planned for P1 —
-see `watchlist.py::_checks_summary`); `ApprovalCard`'s `review` read is dead (the list
-route never carried it); a refused autonomy promotion does not render its `blockers`
-through `CommandReceipt`; `GET /research/recommendations` and `GET /research/{symbol}/options`
+**Known gaps accepted and left as documented deferrals** (not fixed here): ~~the watchlist row's `checks` placeholder still returns zeros~~ (**Resolved 2026-12-30:** it counts the name's stored results); `ApprovalCard`'s `review` read is dead (the list
+route never carried it); ~~a refused autonomy promotion does not render its `blockers` through `CommandReceipt`~~ (it does); `GET /research/recommendations` and `GET /research/{symbol}/options`
 have no frontend consumer (the latter documented; the former is M6's "replaces the Telegram
 buy card" surface that P3+ must wire); ~~`CommandKind.REFRESH` remains accepted-but-failing
 (`unknown_kind` at the drain)~~ **registered 2026-09-09** (P3/P4 M1 Task 1.4 — it now writes a
@@ -5881,9 +5877,7 @@ daytime = US pre-market/overnight for this account) to re-authenticate.
   Live-validated the same day: on the very next restart the new startup scan caught and killed a
   leftover process before the daemons launched, and exec/scan/monitor all connected cleanly. See
   the new `SETUP.md` "Clean stop, guaranteed" note and troubleshooting row.
-  - **Known limitation, not addressed by this fix:** the underlying startup-connect-failure gap
-    (no retry once `connect_with_retry` exhausts its bounded attempts) is still there in
-    principle — this fix prevents the clientId collision that triggers it in the stop/restart
+  - **Known limitation, not addressed by this fix** (**Resolved 2026-12-30:** a service that starts without the Gateway now connects by itself later): the underlying startup-connect-failure gap (no retry once `connect_with_retry` exhausts its bounded attempts) was still there in principle — this fix prevents the clientId collision that triggers it in the stop/restart
     case, but a `/status` that fails to connect for some *other* reason at startup (e.g. Gateway
     still mid-restart) would still need a manual restart to recover. Worth a follow-up: retry the
     initial connect in the background instead of giving up permanently.
@@ -6233,16 +6227,14 @@ agent could not close — see its entry below. Regression tests: `tests/test_cap
   closed: `if pos_delta_abs is None or (pos_delta_abs - delta_abs) < min_reduction: continue` —
   an unknown starting delta now rejects the candidate instead of silently passing it. Covered by
   `test_defensive_roll_rejects_when_position_delta_is_unknown`.
-- **D7 — OPEN, not fixed. Every genuinely uncertain execution behaviour still sits behind a
-  default-off flag and has never been exercised against a real broker.** `execution.reprice_enabled`
+- **D7 — ANSWERED 2026-12-30** (`docs/archive/live-validation-2026-08.md`): 77 of 132 entries sent filled (58%); a reprice keeps its order id; 12 rolls filled at the expected credit; IBKR greeks were on 220 of 284 orders, so the Question 4 hard stop is cleared; SOXL and MARA filled. *As written in August:* **every genuinely uncertain execution behaviour still sits behind a default-off flag and has never been exercised against a real broker.** `execution.reprice_enabled`
   and `monitor.roll_execution_enabled` are both `false`, and
   `live_execution.require_ibkr_greeks_when_live` is `true` on a data subscription that has never
   been observed populating `greeks_source == "ibkr"`. Closing this is **measurement, not code**: it
   needs a live TWS/IB Gateway paper session on port 4002 during regular trading hours, a human
   tapping Approve/Reject in Telegram, and ≥ 20 approved orders gathered across multiple sessions —
   none of which an agent can produce, which is why remediation Task 15 is the one task of the
-  eighteen that is scaffolded rather than done. The record file exists and is empty:
-  **`docs/live-validation-2026-08.md`**, carrying the spec's five questions (mid-limit fill rate by
+  eighteen that is scaffolded rather than done. The record file, then empty, is **`docs/archive/live-validation-2026-08.md`**, carrying the spec's five questions (mid-limit fill rate by
   liquidity tier; whether the `reprice_enabled` amend modifies rather than duplicates an order;
   whether the BAG combo sign convention is right on a real roll; whether `greeks_source == "ibkr"`
   ever populates; whether Tier 3 names produce candidates end-to-end). **Hard gate, unchanged:** if
@@ -6604,9 +6596,7 @@ approval integrity. Phase 1 — the two findings that change *what gets traded* 
   candidates. **Fixed:** `_strike_band_pct` scales the band with the symbol's stored IV
   (`max(strike_band_pct, strike_band_iv_mult · IV · √(DTE/365))`), with optional per-symbol
   `universe.yaml → strike_bands` overrides for the extreme-IV leveraged ETFs (so they work before
-  their IV history is backfilled). *Live note:* confirm these Tier-3 names actually produce
-  candidates on a real paper scan — the band math is unit-tested, but end-to-end chain coverage
-  needs a live session.
+  their IV history is backfilled). *Live note, answered 2026-12-30:* SOXL has filled 4 times and MARA twice; RGTI never did and left the universe on 2026-12-22.
 - **N10 Premium could be priced off a stale `last`:** `OptionQuote.mid` falls back to `last`, so a
   candidate's premium/ROC/yield/score could be computed from a prior-session print when the snapshot
   had no two-sided market. **Fixed:** added `OptionQuote.strict_mid` (no `last` fallback; accepts
@@ -6855,10 +6845,7 @@ approval integrity. Phase 1 — the two findings that change *what gets traded* 
   no_bid_ask / liquidity / no_cash / roc / yield).
 
 ## Remaining known issues (not fixed — require live validation or design decision)
-- **`close:delta_missing` forced close (found in the market-picture review, spec section 14; separate, still open).**
-  Two exits on 2026-10-15 were the roll policy's `close:delta_missing`: a data gap (no delta on the quote)
-  forced a close. A missing delta should wait for data or fall back, not close. Not fixed by the market
-  picture build.
+- **`close:delta_missing` forced close (found in the market-picture review, spec section 14).** Two exits on 2026-10-15 came from a data gap (no delta on the quote). **Resolved 2026-12-30:** a roll target with no delta waits for data; it no longer closes the short or lets it be assigned.
 - **Order idempotency (fixed, including the race — this bullet was stale):** `candidate_id` is a
   deterministic hash, so a re-scan — especially the 15-min automated loop — regenerates the
   identical candidate. Both order-creation paths (`sender._auto_queue_candidates`,
@@ -6928,82 +6915,36 @@ approval integrity. Phase 1 — the two findings that change *what gets traded* 
 
 ---
 
-## Validated by mocked tests only — verify on a live paper session before live cutover
+## Checked on paper, and what has still only been tested with mocks
 
-These behaviours are correct in unit tests (IBKR mocked) but their real-world timing/recovery has
-not been exercised against a live TWS/Gateway. **This list is D7 (see the remediation section
-above), and it is still open.** The remediation plan's Task 15 scaffolded the record file —
-**`docs/live-validation-2026-08.md`** — with the five questions and the method for each, but the
-measurement itself is a human operator's job: it needs paper TWS/Gateway on port 4002 during regular
-trading hours, real Telegram Approve/Reject taps, and ≥ 20 approved orders across several sessions.
-Four items below map straight onto that file's questions — **approve → fill → confirm** is Q1 (fill
-rate by liquidity tier), **limit-order repricing** is Q2, the **roll combo (BAG) sign convention** is
-Q3, and **layered IBKR-first greeks** is Q4 (the hard gate) — so record the raw observation there
-and then clear the corresponding item here. Nothing in this list has been cleared yet.
+This list was D7's. It was read against the paper account's own orders, fills and logs on 2026-12-30 (the five D7 answers
+are in `docs/archive/live-validation-2026-08.md`). None of it has been seen on a live account.
 
-- **Market picture build (2026-10-22), everything.** The regime, the ladder, the bottoming signal, the
-  breakout rule, Claude's cut, triage, the picture, the dossiers and the page are offline-tested only: no real
-  provider, model, broker or operator database was used. The dated checklist (first-day checks, the 4-week
-  review) is the "Post-restart review" list in "Built (2026-10-22 — market picture, regime sizing and the news
-  expert)" above.
+**Seen working on the paper account:**
 
-- **Roll redesign (2026-10-11), first live rolls.** The targeted roll fetch (an ITM contract and its
-  later strikes qualifying and quoting on the monitor's connection in 10-line batches), the
-  conId-matched buy-back leg, the bounded mid → natural walk, and the decision card's numbers against
-  what IBKR fills are all mocked-only. The first approved paper roll doubles as the BAG-sign check
-  (Q3) — confirm the fill nets the card's credit (or capped debit) with the right sign.
+| Behaviour | Evidence (2026-09-30 to 2026-12-29) |
+|---|---|
+| Approve, fill, confirm, with the send-time gate and the put-budget sizing | 77 of 132 entries sent filled, 6 in part; 14 more were stopped before sending |
+| Reprice amends one order | AAPL and HOOD orders stepped and filled under one broker id. One counter-case: HIMS, 2026-10-23, "Duplicate order id" |
+| Roll combo sign and two-leg fill | 12 rolls filled, each at the credit its limit asked for or better |
+| Loss exits without a tap | 13 filled, 16 cancelled tries |
+| Profit-take closes without a tap | 37 filled, 5 cancelled tries |
+| Circuit breakers engage the kill switch, `/resume` clears it | Tripped and resumed in October and November |
+| Autonomy ladder | At `full` in paper |
+| `AutoReconnect`, watch mode included | `IBKR reconnected` logged 11 to 12 times by each of the three connections |
+| IBKR greeks before Yahoo's | IBKR greeks on 220 of 284 orders. Yahoo still enriches some quotes in most scans (2,175 log lines) |
+| A slow symbol is skipped and the scan goes on | Seen, but a hung Gateway (2026-12-24) needed a restart; the automatic restart built for that has not fired yet |
+| The market picture, the ladder, Claude's cut and the roll redesign | Running since October; the post-restart review above has the figures |
 
-- **The Phase 2 unattended-action paths (D3), all of which fire without a human tap.** A **loss exit**
-  actually firing on paper at `max_loss_multiple × entry credit` and the Telegram notice being
-  observed — including the failure branches, since a close that partially fills or is rejected must
-  not report as a completed stop. A **circuit breaker** tripped deliberately (`daily_loss_halt_pct`
-  or `drawdown_halt_pct`) auto-engaging the kill switch, and `/resume` clearing it. The **autonomy
-  ladder** sitting at `manual` with `/autonomy` reporting honest progress toward `whitelist` against
-  real fill counts. All three are covered by unit tests with IBKR and Telegram mocked; none has been
-  seen against a live paper account.
-- **`AutoReconnect`** actually recovering a dropped socket and the monitor re-subscribing market data —
-  including **watch mode** (2026-09-25): stop Gateway for >16 min, restart it, and confirm all three
-  loops log `IBKR reconnected` within ~60s with no process restart.
-- The executor's **greeks-wait** capturing `entry_iv` / a live delta on real OPRA tick timing (if
-  greeks consistently lag past the window, `entry_iv` stays `None` and the IV-spike baseline is absent).
-- The **async on-loop** market-data and monitor paths under a real event loop (no cross-thread errors).
-- A full **approve → fill → confirm** cycle on paper, including the new cumulative send-time re-gate
-  and the CSP-budget sizing actually producing fills (tighten `max_csp_allocation_pct_of_deployable` to confirm a
-  rejection fires).
-- The **roll combo (BAG) pricing convention** in `order_builder.build_combo_roll_order`: a credit roll
-  is sent as a single combo BUYing the bag at a *negative* net-debit limit (`lmtPrice = -net_credit`).
-  This sign convention and atomic two-leg fill must be confirmed on a live paper session — fill one
-  small roll and verify both legs execute and the net credit lands as expected — before any real-money roll.
-- **Limit-order repricing (chase)** in `executor.execute_candidate`: amending a resting order's limit via
-  `ib.placeOrder` with the same `orderId` must be confirmed to actually modify (not duplicate) the order
-  on a live session, and that an amended order fills at the new price. Enable `execution.reprice_enabled`
-  on paper and watch one order step toward the bid and fill before trusting it with real money.
-- **`market_data.symbol_timeout_seconds` (per-symbol `/scan` watchdog):** tests cover the timeout firing
-  against a mocked hang and the scan continuing to the next symbol. **This failure mode was hit live on
-  2026-06-22:** SMH built a 768-contract qualification cartesian (128 in-band strikes × 3 expirations × 2
-  rights) of mostly-nonexistent weekly strikes; the resulting `Error 200` / `reqContractDetails` storm
-  tripped an IBKR pacing lockout, and when `symbol_timeout` cancelled the hung `qualifyContractsAsync`
-  mid-flight the ib_async session was left unable to service any subsequent symbol — every name from SMH
-  onward then timed out (no market-data activity at all) and was skipped, so the scan produced nothing.
-  **Guards added:** `max_strikes_per_symbol` (caps the cartesian at the N nearest-spot strikes),
-  chunked + paced + per-chunk-timeout qualification (`qualify_timeout_seconds`, so a stuck chunk yields
-  partial results instead of being killed mid-flight), and a `_OPEN_LINES` registry + `drain_market_data_lines`
-  called on every symbol timeout/error to reclaim leaked lines. Still to confirm on paper: that a real
-  pacing lockout now recovers — a stuck symbol is skipped cleanly and the next symbol's `reqMktData`
-  calls succeed without a process restart.
-- **Layered IBKR-first greeks (S2):** the per-contract fallback (`lastGreeks`/`askGreeks`/`bidGreeks`) and
-  the generic-tick-`106` IBKR IV → Black-Scholes path are unit-tested with mocked tickers, but it is
-  **unverified which of these a real paper/delayed account actually populates**. Run one real paper scan
-  and read the new `greeks_fallback: Yahoo enriched … in …s` logs to measure how often the Yahoo download
-  still fires; if IBKR supplies greeks or IV, the cheaper tiers should short-circuit it. Tick `106` on
-  option contracts in particular needs confirmation that it returns a usable IV (it may be ignored for
-  options) — if not, the path is a harmless no-op and Yahoo still covers it.
-- **The risk envelope's order paths (2026-11-18).** The stock order path (`stock_orders.py`: a tapped trim or
-  de-lever, an LES buy or sell) and the bridge hedge's buy-to-open orders (`hedge/executor.py`, a BAG for a
-  vertical, the QQQ `exerciseOptions` lapse instruction) are tested with a mocked broker only. Watch the first of
-  each on the paper account: the order qualifies, the quote is fresh, it fills, and its `orderRef` (`repair:` /
-  `les:` / `hedge:`) reaches the ledger with the right `book`. XND's contract fields and tick sizes are
-  unverified (`python -m scripts.hedge_capture_report --probe`). No replay has been run on real data.
+**Still only tested with mocks. Watch the first one of each:**
+
+- **The stock order path** (`stock_orders.py`): no trim, de-lever, `/buy`, `/sell` or LES order has been sent. Check that it
+  qualifies, fills on a fresh quote, and that its `repair:` / `manual:` / `les:` ref reaches the ledger.
+- **The hedge orders** (`hedge/executor.py`): no bridge or HP order has been sent. Check the sign of a vertical, XND's tick size and
+  the QQQ lapse instruction.
+- **A capital release** (the value book closing a put to fund a buy), the **X1 close button** and a **value card tapped in Telegram**.
+- **The 15% escalation and the unintended-position alarm:** nothing has tripped them.
+- **A loss exit that fills only in part:** the message must not read as a completed stop.
 
 ---
 
@@ -7014,11 +6955,9 @@ back to Telegram. The full checklist is in `SETUP.md` §11. The three-layer guar
 (`LIVE_TRADING=true` + live port + per-order `[CONFIRM LIVE]` second tap) and the loud startup banner
 must both be verified on the first live run with a single small position.
 
-**Additionally, as of the 2026-08 remediation, D7 gates this.** `docs/live-validation-2026-08.md`
-must be filled in from a real paper session before live cutover, and its Question 4 is a hard stop:
-if `greeks_source == "ibkr"` never populates on this data subscription, `require_ibkr_greeks_when_live:
-true` will silently block 100% of live income trades. Resolve it, or set that flag `false`
-deliberately with the justification written into that file — do not discover it in production.
+**D7 gated this and is answered** (`docs/archive/live-validation-2026-08.md`, 2026-12-30). Its Question 4 hard stop is cleared: IBKR greeks arrive on this
+subscription (220 of 284 orders). `require_ibkr_greeks_when_live: true` would still have refused the other 64, so read the first live
+scan's share.
 **Autonomy at cutover — reconciling "should be at `manual`" with Task 12's paper-on-`full` run:**
 the ladder's promotion gate normally refuses to move past `manual` until the fill evidence
 exists — **unless** `automation.paper_skip_promotion_gate` (Task 12) is bypassing it, which this
@@ -7031,8 +6970,7 @@ What must still be true **at the moment of cutover** is narrower and mandatory:
 1. **Run `./ibkr autonomy manual` before setting `LIVE_TRADING=true`.** This is the primary step
    — demote deliberately, don't rely on a backstop to do it for you.
 2. **Set `automation.paper_skip_promotion_gate: false`** in `config/settings.yaml` (see below).
-3. **Re-confirm `monitor.roll_execution_enabled`.** Turned on for paper on 2026-10-01; leave it on
-   for live only once at least one approved paper roll has filled with the right net credit/debit.
+3. **Re-confirm `monitor.roll_execution_enabled`.** Turned on for paper on 2026-10-01; leave it on for live only once at least one approved paper roll has filled with the right net credit/debit (met: 12 have).
 4. **Review `scripts/sizing_report.py` output before going live** — including the leveraged-ETF
    ceiling, floor lots and Claude's overrides — and decide `claude_cut.apply_live`. Claude's size cut
    (reduce-only, spec section 9) is applied in paper and **record-only in live** (`apply_live: false`

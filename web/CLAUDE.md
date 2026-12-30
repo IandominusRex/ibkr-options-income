@@ -505,8 +505,8 @@ components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `fea
                     precision), AlternativesTable (other contracts assessed on the
                     same run), DecideControls (the shared decide flow for Home's review sheet
                     and the detail page; its own suite is DecideControls.test.tsx, ported in Part 4
-                    from the deleted ApprovalCard.test.tsx, with one known gap: no case pins that a
-                    pending command is saved to storage, only restored and cleared: Approve/Reject open ConfirmAction before
+                    from the deleted ApprovalCard.test.tsx; the save side of the
+                    storage has been pinned since Part 6: Approve/Reject open ConfirmAction before
                     any request, one POST /commands, the returned id drives a
                     CommandReceipt; controls disabled while in flight; a decided
                     approval renders its decision, not controls; 403 renders a
@@ -552,7 +552,8 @@ components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `fea
                     aria-modal + labelled + visible focus ring, reduced motion
                     disables the entry transition), CommandReceipt (P2's signature component: state
                     from receiptState — pending never renders as applied, submitted
-                    only when an order is working, filled only when a fill exists,
+                    only when an order is working, "order queued" only for an approve (any other applied
+                    command reads "done"), a rejected or cancelled order said as such, filled only when a fill exists,
                     stalled stated in words with no spinner, intent id always
                     visible, failed renders the humanised reason plus detail codes)
                     Web overhaul Part 2 (2026-10-19): RollProposal.tsx holds the roll-proposal
@@ -560,7 +561,7 @@ components/          Where new code goes (web overhaul Part 4, HANDOFF D4): `fea
                     `roll_request` command, the live second confirmation, the receipt and the
                     `short:{position_symbol}` persistence; `RollReceipt`; `RollDialogs`), used by
                     features/position/RollCard.tsx; the roll flow's cases are on RollCard.test.tsx
-                    (Part 4 ported them there; they too leave the save side unpinned).
+                    (Part 4 ported them there; Part 6 added the save side).
                     AssessedBrowser (a
                     `strategy` prop), AssessedRow (markup only), StageBadge (a StatusWord;
                     `STAGE_LABEL` exported), ReviewPanel, IdealZoneBar, AlternativesTable,
