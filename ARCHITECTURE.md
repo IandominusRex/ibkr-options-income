@@ -14,10 +14,15 @@ Think of this system as a trading desk with several specialists who each do one 
 4. **Risk Manager** — checks every candidate against hard rules before anything can proceed.
 5. **Claude** — reviews the top candidates and writes a plain-English explanation of the tradeoffs.
 6. **Telegram** — sends the candidates to your phone and collects your Approve/Reject response.
-7. **Executor** — once you approve, re-checks the rules one more time with a live quote, then places the order.
+7. **Executor** — once a trade is approved (by you, or automatically if you allow it), re-checks the rules one more time with a live quote, then places the order.
 8. **Intraday Watch** — monitors open positions during the day and alerts you when a roll is needed.
 
-**You are the final decision-maker.** No order is ever placed without your explicit approval.
+**You decide how much it may do alone.** The autonomy setting says which trades the system may open without
+asking: none at `OBSERVE` or `MANUAL`, the symbols you list at `WHITELIST`, and anything that passes the rules
+at `FULL` (see [Telegram + the autonomy ladder](#telegram-and-the-autonomy-ladder)). Buying back an option it has
+sold, at the profit target or the loss line, is automatic at every setting while
+`automation.auto_close_enabled` is on (the default). The side books (credit spreads, value, index hedge,
+leveraged entries) have their own switches and rules, described in their own sections.
 
 ---
 
@@ -41,7 +46,7 @@ Rules Engine ← HARD STOP: enforces all risk limits, no AI involved
 Claude review (plain-English explanation, optional enrichment; reads the market picture,
     the book and the per-name notes, and may only suggest a SMALLER size for an auto-opened put)
     ↓
-Telegram → YOU approve or reject
+Telegram → YOU approve or reject (or it is approved automatically, if your autonomy setting allows it)
     ↓
 Rules Engine (re-checks with a fresh live quote, and the regime, ladder and
     breakout limits again) ← SECOND HARD STOP
@@ -360,8 +365,8 @@ on its own regardless of which setting you're on.
 **How it works.** Once approved (by you, or automatically at WHITELIST/FULL), the executor builds a
 **limit order at the mid-price** — never a market order — rounded to the correct tick size, qualifies
 the contract with IBKR, and re-checks it against the rulebook one final time with a live quote before
-sending. In live mode, a second explicit `[CONFIRM LIVE]` tap is required per order. If the order
-doesn't fill, an optional (off by default) "repricing" chase can nudge the limit price toward the
+sending. In live mode, a second explicit `[CONFIRM LIVE]` tap is required for each opening order and roll
+(not for a buy-back). If the order doesn't fill, an optional (off by default) "repricing" chase can nudge the limit price toward the
 market a few times before giving up. Rolls are placed as a single atomic two-leg combo order (close
 the old option, open the new one together) so there's no gap where you're holding neither or both.
 
@@ -2574,7 +2579,10 @@ Telegram renderer and the web page draw from.
 
 ## Key invariants (things that must never change)
 
-1. **The Rules Engine is the only path to execution.** Nothing bypasses it.
+1. **The Rules Engine is the only path to execution, with one exemption.** Every wheel order that opens or rolls
+   a position passes it twice (the spreads and value books have their own gates). Buying back a wheel short (at the profit target, at the loss line, or when you tap
+   a close button) does not: it only reduces risk, so `position_manager.close_short_position` sends it directly,
+   as a limit order at mid with a full order and fill record.
 2. **Claude never places or prices orders, never gates one, and never raises a size.** It enriches; it
    does not control. The single exception is the reduce-only cut of an auto-opened cash-secured put's
    contract count (`regime_limits.claude_cut`: a Claude CLI review, a plain integer, never above the

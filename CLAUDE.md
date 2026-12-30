@@ -107,11 +107,21 @@ opencode loads config once at startup and does not hot-reload it; restart the se
 
 ## Core invariant — never violate
 
-**The Rules Engine (`src/engine/risk_engine.py`) is the only path to order execution, and it is
-deterministic Python with NO LLM involvement.** Claude reviews and prioritizes; it must never
-place, size, or gate an order. A hallucinated or malformed Claude response must be unable to reach
+**The Rules Engine (`src/engine/risk_engine.py`) is the only path to order execution (one exemption: the
+wheel's option buy-backs, below), and it is deterministic Python with NO LLM involvement.** Claude reviews
+and prioritizes; it must never place, size, or gate an order. A hallucinated or malformed Claude response must be unable to reach
 the broker. The risk gate runs twice: once at decision time, once again at order-send time against
 a fresh quote.
+
+**What does not pass through it: buying back a wheel short.** A buy-to-close at the profit target, at the loss
+line (leveraged ETFs only, after a roll was tried first) or on a tap of a card's close button goes straight to
+`src/execution/position_manager.py::close_short_position`, with no Rules Engine check. This is by design: the gate
+limits new exposure and a close only reduces it. The two automatic closes run at every autonomy level, during a
+`/halt` and in live with no confirm tap, under one switch (`automation.auto_close_enabled`). They are still
+deterministic Python: a `LimitOrder` at mid on a qualified contract and a fresh quote, for the open quantity, one
+working close per contract, recorded as order and fill rows. No LLM output sends, sizes or prices one (Claude's X1
+close proposal waits for a tap). The exemption covers nothing else: a roll is gated, and a capital release, which
+uses the same function, passes `validate_release` twice first.
 
 **One narrow exception (operator decisions, 2026-10-20/21 — `docs/superpowers/specs/2026-10-20-market-picture-design.md` §9, decisions 3, 15 and 33):**
 Claude may **lower, never raise,** the contract count of an **auto-opened opening CSP**, through
@@ -252,7 +262,8 @@ are on the deterministic list.
 at any rung; changing one is a change to the core invariant and needs its own ruling. The written exceptions above
 are bounded by them (lines 1, 2, 10 and 11 in particular).
 
-1. **The Rules Engine is the only path to an order**, at decision time and again at send time on a fresh quote;
+1. **The Rules Engine is the only path to an order**, at decision time and again at send time on a fresh quote
+   (one exemption: the wheel's option buy-backs, described under the core invariant above);
    orders are `LimitOrder` at mid on qualified contracts quoted through `req_fresh_mkt_data`
    (`tests/test_eval_skills.py::test_skills_never_reach_the_engine`, `tests/test_hedge_fence.py`).
 2. **The channel: Claude never types a number that reaches an order.** It chooses one item of a menu Python built,
