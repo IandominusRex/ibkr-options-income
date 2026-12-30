@@ -396,7 +396,8 @@ def read_claude(session: Session, symbol: str) -> dict | None:
     verdicts = _rows(
         session,
         "SELECT v.list_name, v.verdict, v.why, v.drivers_json, v.clamps_json, v.fair_value, "
-        "v.uncapped, v.python_fair_value, v.clamp_bound, v.unreliable, v.backend, v.created_at "
+        "v.uncapped, v.python_fair_value, v.clamp_bound, v.unreliable, v.backend, v.created_at, "
+        "v.method, v.letter "
         "FROM value_claude_verdicts v WHERE v.symbol = :s AND v.superseded = 0 "
         "ORDER BY v.list_name",
         {"s": sym},
@@ -539,7 +540,7 @@ def read_value_pay_inputs() -> list[ValuePayInput] | None:
             commissions_usd=None,
         )
         for f in fills
-        if f["side"] == "sell" and f["realised_usd"] is not None
+        if f["side"] == "sell"
     ]
 
 

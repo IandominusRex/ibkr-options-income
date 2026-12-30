@@ -18,8 +18,27 @@ import type { MonthPay, MonthPayResponse } from "./types";
 
 const MONTH = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
 
+const VALUE_GAP = "A sale whose purchase is not on record has no known result and is left out.";
+
+/** The value book's realised line: "incomplete" and why when a sale's result is not known. */
+function valueRealisedLine(pay: MonthPay, value: number | null, explain: string): StubLineData {
+  const gap = (pay.value_n_unknown ?? 0) > 0;
+  return {
+    label: gap ? "Value book, realised (incomplete)" : "Value book, realised",
+    value,
+    format: "signed-money",
+    explain: gap ? `${explain} ${VALUE_GAP}` : explain,
+  };
+}
+
+/** Every sale this month has an unknown result, so the book's figures are unknown, not $0. */
+function valueAllUnknown(pay: MonthPay): boolean {
+  return pay.value_realised == null && (pay.value_n_unknown ?? 0) > 0;
+}
+
 /** The value book's own stub: what it sold, the commissions we know of (none are recorded) and the net. */
-function valueStubLines(pay: MonthPay, unknown: boolean): StubLineData[] {
+function valueStubLines(pay: MonthPay, unread: boolean): StubLineData[] {
+  const unknown = unread || valueAllUnknown(pay);
   const vc = pay.value_commissions ?? null;
   const fees: StubLineData =
     pay.value_commissions_complete === false
@@ -33,12 +52,11 @@ function valueStubLines(pay: MonthPay, unknown: boolean): StubLineData[] {
         : { label: "Commissions (incomplete)", value: unknown ? null : -vc, format: "signed-money" }
       : { label: "Commissions", value: unknown ? null : -(vc ?? 0), format: "signed-money" };
   return [
-    {
-      label: "Value book, realised",
-      value: unknown ? null : (pay.value_realised ?? 0),
-      format: "signed-money",
-      explain: "Shares sold from the value book this month: the proceeds less the average cost of what was sold.",
-    },
+    valueRealisedLine(
+      pay,
+      unknown ? null : (pay.value_realised ?? 0),
+      "Shares sold from the value book this month: the proceeds less the average cost of what was sold.",
+    ),
     fees,
     {
       label: "Net so far",
@@ -94,15 +112,14 @@ export function payStubLines(pay: MonthPay, unknown = false): StubLineData[] {
  * never read as one more line of the sum above it. Null when the book sold nothing this month.
  */
 export function valueBesideLines(pay: MonthPay, unknown = false): StubLineData[] | null {
-  if (unknown || pay.strategy === "value" || pay.value_realised == null) return null;
+  if (unknown || pay.strategy === "value") return null;
+  if (pay.value_realised == null && !valueAllUnknown(pay)) return null;
   return [
-    {
-      label: "Value book, realised",
-      value: pay.value_realised,
-      format: "signed-money",
-      explain:
-        "Shares sold from the value book this month. A share sale is a capital gain, so it sits beside the net and is not added to it or to the target.",
-    },
+    valueRealisedLine(
+      pay,
+      pay.value_realised ?? null,
+      "Shares sold from the value book this month. A share sale is a capital gain, so it sits beside the net and is not added to it or to the target.",
+    ),
   ];
 }
 
@@ -138,7 +155,8 @@ export function PayCard({ strategy }: { strategy: StrategyFilter }) {
   // The same rule for the value book: an unread book is not a month of $0, and under All it is
   // flagged without hiding the options income.
   const valueOut = valueUnread && (pay.strategy === "all" || isValue);
-  const wholeUnknown = (spreadsOut && pay.strategy === "spread") || (valueOut && isValue);
+  const wholeUnknown =
+    (spreadsOut && pay.strategy === "spread") || (isValue && (valueOut || valueAllUnknown(pay)));
   const beside = valueBesideLines(pay, wholeUnknown);
   const net = wholeUnknown ? null : pay.net;
   // An unread spread-only month keeps its target (it comes from the account value, not the

@@ -131,3 +131,23 @@ def test_timestamps_are_served_as_utc(client, spreads_file) -> None:
         "2026-10-13T19:30:00+00:00"
     )
     assert p["realized_pnl_usd"] == 30.7
+
+
+@pytest.mark.parametrize(
+    "column,value", [("opened_at", "not a date"), ("entry_credit", "abc"), ("side", "sideways")]
+)
+def test_a_row_that_cannot_be_read_is_unavailable_never_a_500(
+    client, spreads_file, column, value
+) -> None:
+    from sqlalchemy import text
+
+    _make_db(spreads_file, [_row(), _row(spread_id="s2")])
+    eng = create_engine(f"sqlite:///{spreads_file}")
+    with eng.begin() as c:
+        c.execute(
+            text(f"UPDATE spread_positions SET {column} = :v WHERE spread_id = 's2'"), {"v": value}
+        )
+    eng.dispose()
+    r = client.get("/spreads/positions?status=open", headers=OWNER)
+    assert r.status_code == 200
+    assert r.json()["available"] is False and r.json()["positions"] == []

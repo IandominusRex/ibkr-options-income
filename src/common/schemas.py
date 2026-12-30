@@ -1745,6 +1745,9 @@ class MonthPay(BaseModel):
     value_commissions: float | None = None
     value_commissions_complete: bool = True
     value_n_closed: int = 0
+    # Of those, the sales whose result is not known (no buy of the shares is on record):
+    # `value_realised` leaves them out, so it is incomplete while this is above 0.
+    value_n_unknown: int = 0
 
 
 DayTradeAction = Literal["opened", "closed", "rolled"]
@@ -1855,6 +1858,7 @@ class MonthCalendar(BaseModel):
     total: float
     n_closed: int
     complete: bool = True
+    n_unknown: int = 0  # share sales whose result is not known: in no day and not in the total
 
 
 # --------------------------------------------------------------------------- #

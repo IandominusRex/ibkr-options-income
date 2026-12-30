@@ -236,3 +236,16 @@ def test_incomplete_commissions_are_flagged() -> None:
 
 def test_a_past_month_has_no_days_left() -> None:
     assert pay(month=date(2026, 9, 1)).days_left == 0
+
+
+def test_a_value_sale_with_no_known_result_is_counted_as_unknown() -> None:
+    from src.reporting.pay import ValuePayInput
+
+    at = datetime(2026, 10, 7, 15, 0)
+    known = ValuePayInput(at, "META", 120.0, None)
+    unknown = ValuePayInput(at, "CROX", None, None)
+    p = pay(values=[known, unknown])
+    assert p.value_realised == 120.0
+    assert p.value_n_closed == 2 and p.value_n_unknown == 1
+    alone = pay(values=[unknown])
+    assert alone.value_realised is None and alone.value_n_unknown == 1

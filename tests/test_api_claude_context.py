@@ -688,13 +688,16 @@ def test_the_tiles_are_the_seven_calls_with_the_plans_blocks() -> None:
     assert got["trade_review"] == [
         "Market picture",
         "Facts",
+        "Plan",
         "Name notes",
+        "Value note",
         "News",
         "Candidates",
     ]
     assert got["roll_review"] == [
         "Market picture",
         "Name notes",
+        "Value note",
         "Facts",
         "Position",
         "Live quote",
@@ -709,7 +712,14 @@ def test_the_tiles_are_the_seven_calls_with_the_plans_blocks() -> None:
     ]
     assert got["news_expert"] == ["Facts", "Clusters", "Market picture"]
     assert got["eod_journal"] == ["Market picture", "Today's trades"]
-    assert got["scan"] == ["Market picture", "Name notes", "Sector", "News", "Candidates"]
+    assert got["scan"] == [
+        "Market picture",
+        "Name notes",
+        "Value note",
+        "Sector",
+        "News",
+        "Candidates",
+    ]
     assert got["dossier_builder"] == ["Facts", "Clusters", "Market picture"]
     assert len({c.kind for c in CALLS}) == len(CALLS)
     assert len({c.label for c in CALLS}) == len(CALLS)

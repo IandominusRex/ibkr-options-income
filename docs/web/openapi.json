@@ -2115,7 +2115,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                  "pattern": "^[1-9]\\d{3}-(0[1-9]|1[0-2])$"
                 },
                 {
                   "type": "null"
@@ -2295,7 +2295,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                  "pattern": "^[1-9]\\d{3}-(0[1-9]|1[0-2])$"
                 },
                 {
                   "type": "null"
@@ -7654,6 +7654,13 @@
             },
             "type": "array",
             "title": "Tickers"
+          },
+          "universe": {
+            "items": {
+              "$ref": "#/components/schemas/CommunityUniverseRowOut"
+            },
+            "type": "array",
+            "title": "Universe"
           }
         },
         "type": "object",
@@ -7668,7 +7675,8 @@
           "sources",
           "screen",
           "below_bar",
-          "tickers"
+          "tickers",
+          "universe"
         ],
         "title": "CommunityRunOut"
       },
@@ -7919,6 +7927,48 @@
           "known_to_research"
         ],
         "title": "CommunityTickerOut"
+      },
+      "CommunityUniverseRowOut": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "KEEP",
+              "WATCH",
+              "REMOVE"
+            ],
+            "title": "Verdict"
+          },
+          "line": {
+            "type": "string",
+            "title": "Line",
+            "default": ""
+          },
+          "kept_by_operator": {
+            "type": "boolean",
+            "title": "Kept By Operator",
+            "default": false
+          },
+          "unmeasured": {
+            "type": "integer",
+            "title": "Unmeasured",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "verdict",
+          "line",
+          "kept_by_operator",
+          "unmeasured"
+        ],
+        "title": "CommunityUniverseRowOut",
+        "description": "The weekly rubric's verdict on a name already on a list. Advisory: nothing acts on it."
       },
       "CommunityVerdictOut": {
         "properties": {
@@ -12471,6 +12521,11 @@
             "type": "boolean",
             "title": "Complete",
             "default": true
+          },
+          "n_unknown": {
+            "type": "integer",
+            "title": "N Unknown",
+            "default": 0
           }
         },
         "type": "object",
@@ -12640,6 +12695,11 @@
           "value_n_closed": {
             "type": "integer",
             "title": "Value N Closed",
+            "default": 0
+          },
+          "value_n_unknown": {
+            "type": "integer",
+            "title": "Value N Unknown",
             "default": 0
           }
         },
@@ -18559,6 +18619,22 @@
             "type": "string",
             "title": "Why",
             "default": ""
+          },
+          "method": {
+            "type": "string",
+            "title": "Method",
+            "default": "drivers_v1"
+          },
+          "letter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Letter"
           },
           "fair_value": {
             "anyOf": [

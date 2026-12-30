@@ -52,7 +52,7 @@ from src.api.models.portfolio import (
     StockLeg,
 )
 from src.api.portfolio_source import read_portfolio
-from src.api.spread_inputs import spread_day_inputs, spread_position_out, spread_rows
+from src.api.spread_inputs import spread_day_inputs, spread_positions_out, spread_rows
 from src.common.assignment_risk import assignment_risk_thresholds, is_assignment_risk
 from src.common.config import get_config
 from src.common.schemas import AccountValueRange, OptionRight, PositionSnapshot
@@ -772,7 +772,10 @@ def portfolio_position(
         row = next((r for r in (spread_rows(book) or []) if str(r["spread_id"]) == sid), None)
         if found is None or row is None:
             raise not_found
-        out = spread_position_out(row, as_of)
+        shown = spread_positions_out([row], as_of)
+        if shown is None:
+            raise HTTPException(status_code=503, detail="The spreads book could not be read.")
+        out = shown[0]
         spread_opened, spread_closed = build_spread_story(found)
         return respond(
             kind="spread",

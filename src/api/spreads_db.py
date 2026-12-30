@@ -85,8 +85,8 @@ def spreads_read_session() -> Iterator[Session | None]:
 def try_read_spread_rows(
     session: Session, *, mode: str, status: str, limit: int
 ) -> list[dict[str, Any]] | None:
-    """spread_positions rows as dicts, newest first, or None when the read failed (a missing
-    table on an old file). `status` is open|closed|all; "open" includes "expiring" (still
+    """spread_positions rows as dicts, newest first, or None when the read failed: a missing
+    table on an old file, or a row holding something that is not a date. `status` is open|closed|all; "open" includes "expiring" (still
     held, settling today)."""
     where = "mode = :mode"
     if status == "open":
@@ -98,19 +98,10 @@ def try_read_spread_rows(
         f"SELECT {_COLUMNS} FROM spread_positions WHERE {where} ORDER BY opened_at DESC LIMIT :limit"
     ).columns(expiry=Date, opened_at=DateTime, closed_at=DateTime)
     try:
-        result = session.execute(sql, {"mode": mode, "limit": limit})
+        return [dict(r._mapping) for r in session.execute(sql, {"mode": mode, "limit": limit})]
     except Exception as exc:  # noqa: BLE001 - the caller decides what unreadable means
         log.debug("api spreads_db: read failed: %s", exc)
         return None
-    return [dict(r._mapping) for r in result]
-
-
-def read_spread_rows(
-    session: Session, *, mode: str, status: str, limit: int
-) -> list[dict[str, Any]]:
-    """`try_read_spread_rows`, with a failed read (a missing table on an old file) as empty."""
-    rows = try_read_spread_rows(session, mode=mode, status=status, limit=limit)
-    return rows if rows is not None else []
 
 
 _PICK_COLUMNS = (
@@ -156,7 +147,7 @@ def try_read_pick_rows(session: Session, *, day: date) -> list[dict[str, Any]] |
         "ORDER BY created_at DESC, id DESC"
     ).columns(day=Date, created_at=DateTime)
     try:
-        result = session.execute(sql, {"day": day.isoformat()})
+        result = session.execute(sql, {"day": day.isoformat()}).all()
     except Exception as exc:  # noqa: BLE001 - the caller decides what unreadable means
         log.debug("api spreads_db: pick read failed: %s", exc)
         session.rollback()  # the next read on this session starts clean
@@ -184,7 +175,7 @@ def try_read_spread_rows_opened(
         "WHERE opened_at >= :start AND opened_at < :end ORDER BY opened_at"
     ).columns(expiry=Date, opened_at=DateTime, closed_at=DateTime)
     try:
-        result = session.execute(sql, {"start": _stamp(start), "end": _stamp(end)})
+        result = session.execute(sql, {"start": _stamp(start), "end": _stamp(end)}).all()
     except Exception as exc:  # noqa: BLE001 - the caller decides what unreadable means
         log.debug("api spreads_db: opened read failed: %s", exc)
         session.rollback()
@@ -245,7 +236,7 @@ def try_read_spread_order_rows(
         "ORDER BY o.created_at DESC, o.id DESC LIMIT :limit"
     ).columns(created_at=DateTime, expiry=Date)
     try:
-        result = session.execute(sql, {"start": _stamp(start), "limit": limit})
+        result = session.execute(sql, {"start": _stamp(start), "limit": limit}).all()
     except Exception as exc:  # noqa: BLE001 - the caller decides what unreadable means
         log.debug("api spreads_db: order read failed: %s", exc)
         session.rollback()

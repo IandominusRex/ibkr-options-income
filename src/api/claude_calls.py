@@ -35,6 +35,7 @@ _ROLL = "src/claude/prompts/roll.py"
 _SPREADS = "src/spreads_ai/prompts.py"
 _NEWS = "src/news/prompts.py"
 _FACTS = "src/claude/fact_context.py"
+_VALUE = "src/common/value_text.py"
 
 CALLS: tuple[Call, ...] = (
     Call(
@@ -43,7 +44,9 @@ CALLS: tuple[Call, ...] = (
         (
             Block("Market picture", "MARKET PICTURE", _PICTURE),
             Block("Facts", "=== BOOK", _FACTS),
+            Block("Plan", "=== PLAN", "src/claude/plan_context.py"),
             Block("Name notes", "NAME NOTES", _NOTES),
+            Block("Value note", "=== VALUE NOTE", _VALUE),
             Block("News", "=== NEWS", "src/claude/news_context.py"),
             Block("Candidates", "TRADE CANDIDATES", _STRATEGIST),
         ),
@@ -54,6 +57,7 @@ CALLS: tuple[Call, ...] = (
         (
             Block("Market picture", "MARKET PICTURE", _PICTURE),
             Block("Name notes", "NAME NOTES", _NOTES),
+            Block("Value note", "=== VALUE NOTE", _VALUE),
             Block("Facts", "=== BOOK", _FACTS),
             Block("Position", "POSITION", _ROLL),
             Block("Live quote", "LIVE QUOTE", _ROLL),
@@ -94,6 +98,7 @@ CALLS: tuple[Call, ...] = (
         (
             Block("Market picture", "MARKET PICTURE", _PICTURE),
             Block("Name notes", "NAME NOTES", _NOTES),
+            Block("Value note", "=== VALUE NOTE", _VALUE),
             Block("Sector", "SECTOR & MARKET BACKDROP", "src/analytics/sector_context.py"),
             Block("News", "=== NEWS", "src/claude/news_context.py"),
             Block("Candidates", "TRADE CANDIDATES", _STRATEGIST),

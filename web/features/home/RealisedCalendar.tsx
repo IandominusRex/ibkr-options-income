@@ -244,6 +244,12 @@ function CalendarBody({ now, onLeave }: { now?: Date; onLeave: () => void }) {
                 <span>Some closes have no commission recorded yet, so those days are a little too high.</span>
               </p>
             )}
+            {(cal.n_unknown ?? 0) > 0 && (
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <StatusWord tone="flag">{`${cal.n_unknown} share sale${cal.n_unknown === 1 ? "" : "s"} not counted`}</StatusWord>
+                <span>What those shares cost is not on record, so their result is not known.</span>
+              </p>
+            )}
             {valueOut && (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <StatusWord tone="flag">Value book unavailable</StatusWord>

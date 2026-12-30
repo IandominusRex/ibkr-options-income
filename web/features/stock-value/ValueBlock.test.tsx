@@ -52,7 +52,7 @@ function ticker(over: Partial<ValueTicker> = {}): ValueTicker {
       lists: [
         {
           list_name: "deep_value", verdict: "READY", why: "Cheap against cash flow", fair_value: 215, python_fair_value: 200,
-          cap_applied: true, unreliable: null, backend: "cli", clamps: ["growth 0.2000 -> 0.1000"],
+          method: "drivers_v1", letter: null, cap_applied: true, unreliable: null, backend: "cli", clamps: ["growth 0.2000 -> 0.1000"],
           drivers: [{ name: "growth", chosen: 0.2, used: 0.1, clamped: true, bound: "hi" }],
         },
       ],
@@ -150,6 +150,31 @@ describe("ValueBlock", () => {
     expect(within(worth).getByText(/6\.2%/)).toBeInTheDocument();
     expect(within(worth).getByText(/Python's baseline: Wait/)).toBeInTheDocument();
     expect(within(worth).getByText(/Claude's verdict: Ready/)).toBeInTheDocument();
+  });
+
+  it("says which of Python's scenarios Claude chose, and never mentions a cap that no longer exists", async () => {
+    const t = ticker();
+    Object.assign(t.claude!.lists![0]!, {
+      method: "menu_v1", letter: "D", cap_applied: false,
+      clamps: ["raised between filings: the earlier scenario stands"],
+      drivers: [{ name: "growth", chosen: 0.1, used: 0.1, clamped: false, bound: null }],
+    });
+    show(t);
+    const worth = await screen.findByRole("region", { name: "What is it worth?" });
+    expect(within(worth).getByText(/Claude chose scenario D of A \(bear\) to E \(bull\)/)).toBeInTheDocument();
+    expect(within(worth).getByText("Growth: 0.1")).toBeInTheDocument();
+    expect(within(worth).getByText("Raised between filings: the earlier scenario stands.")).toBeInTheDocument();
+    expect(within(worth).queryByText(/cap|Claude's drivers/)).toBeNull();
+  });
+
+  it("says the value is Python's own when Claude named no scenario", async () => {
+    const t = ticker();
+    Object.assign(t.claude!.lists![0]!, {
+      method: "menu_v1", letter: "X", cap_applied: false, clamps: [], drivers: [], fair_value: 200,
+    });
+    show(t);
+    const worth = await screen.findByRole("region", { name: "What is it worth?" });
+    expect(within(worth).getByText(/Claude chose no scenario, so this is Python's own value/)).toBeInTheDocument();
   });
 
   it("does not set the verdicts side by side when they agree", async () => {

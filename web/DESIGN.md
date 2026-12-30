@@ -1240,8 +1240,8 @@ overhaul Part 6) on the Stock page's frame.
   unknown), what it read and the bar it was held to, then the kill triggers under the label "Kill triggers
   Claude set, checked by Python" with Far, Near (flag) or Fired (flag) and the room left in words. "What is it
   worth?" has, per list, Python's methods with the value at the right and a "Median" word on the one the fair
-  value is the median of, then, in a sunk box, "Claude's fair value" with the drivers it chose, what Python
-  held at a bound and the 1.5x cap in a sentence, and Python's baseline and Claude's verdict as two lines when
+  value is the median of, then, in a sunk box, "Claude's fair value" with the scenario it chose (or
+  that it chose none), that scenario's drivers and Python's own value, and Python's baseline and Claude's verdict as two lines when
   they differ; the reverse-DCF sentence closes it. "How much, and when?" has the holding for a held name, and per
   list the timing word, the margin of safety the regime asks against the name's own, the entry ceiling and the
   baseline's reason in words. A held name's re-evaluations follow as a short dated list (date, list, a Major flag

@@ -1637,9 +1637,11 @@ timing `gates[]`, and since web overhaul Part 5 `size_pct` and `tranches`), `met
 the size tier the effective margin of safety reaches (`value.book.tiers`, in percent of the book's ceiling, capped
 at `name_cap_pct`): `0.0` below the first tier, `null` when the margin is unknown; `tranches` is
 `value.book.tranches`. **`claude` is `null` when Claude has read nothing for the name**,
-else `{ source: "claude", read_at, lists[] (a verdict per list with `why`, `fair_value`, `python_fair_value`,
+else `{ source: "claude", read_at, lists[] (a verdict per list with `why`, `method`, `letter`, `fair_value`, `python_fair_value`,
 `cap_applied`, `drivers[]` `{ name, chosen, used, clamped, bound }`, `clamps[]`, `backend`), notes[], kill_triggers[]
-(`{ name, threshold, actual, state, distance_pct }`), facts[] (grounded only, `{ text, quote, filing }`) }`: it is
+(`{ name, threshold, actual, state, distance_pct }`; `method` is `menu_v1` from ruleset v5, where `letter` names the
+scenario Python built, A (bear) to E (bull), or `X` for none; `cap_applied` and clamped drivers exist only on the
+older `drivers_v1` rows), facts[] (grounded only, `{ text, quote, filing }`) }`: it is
 Claude's text and numbers as Python bounded them and is always labelled; no Python field carries it. `reevaluations`
 are a held name's; `plan` is its open position's exit plan (`null` for a name not held), with, since web overhaul
 Part 5, `tranches_done`, `tranches`, `tranche_min_sessions` and `last_tranche_on` (the tranche plan: the second

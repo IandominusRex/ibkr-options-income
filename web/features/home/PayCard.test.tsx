@@ -1,7 +1,8 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { apiFetchMock, renderWithQuery } from "@/lib/test-query";
-import { PayCard } from "./PayCard";
+import { PayCard, payStubLines, valueBesideLines } from "./PayCard";
+import type { MonthPay } from "./types";
 
 function pay(over: Record<string, unknown> = {}, spreadsAvailable = true) {
   return {
@@ -201,6 +202,17 @@ describe("PayCard", () => {
       value_available: valueAvailable,
     });
 
+    it("says a sale's result is not known instead of leaving it out in silence", () => {
+      const partly = valuePay({ value_n_unknown: 1 }).pay as unknown as MonthPay;
+      expect(payStubLines(partly)[0].label).toBe("Value book, realised (incomplete)");
+      const none = valuePay({ value_n_unknown: 1, value_realised: null, net: 0 }).pay as unknown as MonthPay;
+      const lines = payStubLines(none);
+      expect(lines[0].value).toBeNull();
+      expect(lines.at(-1)?.value).toBeNull();
+      const beside = valueBesideLines({ ...none, strategy: "all" });
+      expect(beside?.[0].value).toBeNull();
+      expect(beside?.[0].label).toBe("Value book, realised (incomplete)");
+    });
     it("shows only value lines under Value, with no target meter and a sentence saying why", async () => {
       renderWithQuery(<PayCard strategy="value" />, { "/pnl/month": valuePay() });
       const toggle = await screen.findByRole("button", { name: /October value book/ });

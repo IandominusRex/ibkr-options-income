@@ -95,6 +95,14 @@ describe("PositionsCard", () => {
     });
     expect(await screen.findByText("No positions captured yet.")).toBeInTheDocument();
   });
+  it("judges the value book by its own reading, not by the account snapshot", async () => {
+    renderWithQuery(<PositionsCard strategy="value" />, {
+      "/options/shorts": { as_of: "", shorts: [] }, "/portfolio/positions": { ...positions, source: "none", groups: [] },
+      "/spreads/positions": spreadsOn,
+      "/value/positions": { as_of: "", available: true, enabled: true, positions: [] },
+    });
+    expect(await screen.findByText("The value book holds no shares.")).toBeInTheDocument();
+  });
   it("does not say no spreads are open when the spreads book cannot be read", async () => {
     renderWithQuery(<PositionsCard strategy="spread" />, { "/options/shorts": { as_of: "", shorts: [] }, "/portfolio/positions": positions, "/spreads/positions": spreadsOff });
     expect(await screen.findByText("Credit spreads are unavailable right now.")).toBeInTheDocument();

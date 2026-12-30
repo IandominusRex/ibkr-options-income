@@ -188,8 +188,8 @@ class ValueFileOut(BaseModel):
 
 class ValueDriverOut(BaseModel):
     name: str
-    chosen: float | None = None  # what Claude picked
-    used: float | None = None  # what Python used after clamping
+    chosen: float | None = None  # menu_v1: the scenario's; drivers_v1: what Claude picked
+    used: float | None = None  # what Python used (drivers_v1: after clamping)
     clamped: bool = False
     bound: Literal["lo", "hi"] | None = None  # the bound the pick was moved to
 
@@ -198,9 +198,13 @@ class ValueClaudeListOut(BaseModel):
     list_name: str
     verdict: str
     why: str = ""
-    fair_value: float | None = None  # Python's arithmetic on the clamped drivers, capped
+    # menu_v1 (ruleset v5 on): Claude names a scenario Python built, or X for none. drivers_v1
+    # (earlier rows): Claude chose drivers, which Python clamped and capped at 1.5x its own value.
+    method: str = "drivers_v1"
+    letter: str | None = None  # A (bear) to E (bull), or X; None on a drivers_v1 row
+    fair_value: float | None = None  # Python's arithmetic for the scenario (X: Python's own)
     python_fair_value: float | None = None
-    cap_applied: bool = False  # the 1.5x cap bound
+    cap_applied: bool = False  # drivers_v1 only: the 1.5x cap bound
     unreliable: str | None = None
     drivers: list[ValueDriverOut] = Field(default_factory=list)
     clamps: list[str] = Field(default_factory=list)

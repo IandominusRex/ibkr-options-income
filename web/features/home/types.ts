@@ -52,6 +52,8 @@ export type MonthPay = {
   value_commissions?: number | null;
   value_commissions_complete?: boolean;
   value_n_closed?: number;
+  /** Of those, the sales whose result is not known: `value_realised` leaves them out. */
+  value_n_unknown?: number;
 };
 
 export type MonthPayResponse = {
@@ -164,6 +166,8 @@ export type MonthCalendar = {
   total: number;
   n_closed: number;
   complete: boolean;
+  /** Share sales whose result is not known: in no day and not in the total. */
+  n_unknown?: number;
 };
 
 export type RealisedCalendarResponse = {

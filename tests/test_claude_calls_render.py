@@ -66,6 +66,20 @@ def _facts() -> str:
     return "\n\n".join(render_block(b, NOW) for b in blocks)
 
 
+def _value() -> str:
+    from src.common.value_text import ListNote, ValueNoteView, render_value_notes
+
+    note = ValueNoteView("TQQQ", lists=(ListNote("deep_value", "WAIT", "python"),))
+    return render_value_notes(["TQQQ"], {"TQQQ": note})
+
+
+def _plan() -> str:
+    """The plan block's own banner (its renderer reads the Mastermind's store)."""
+    from src.claude import plan_context
+
+    return plan_context._render(NOW.date(), NOW, [])
+
+
 def _news(monkeypatch: pytest.MonkeyPatch) -> str:
     items = [
         NewsItem(id="", title="TQQQ slides with the index", source="A", published=None, url=None)
@@ -128,7 +142,9 @@ RENDER: dict[str, Renderer] = {
         news_block=_news(mp),
         picture_block=_picture_text(),
         fact_block=_facts(),
+        plan_block=_plan(),
         dossier_block=_notes(compact=True),
+        value_block=_value(),
     ),
     "roll_review": lambda mp: build_roll_prompt(
         _alert(),
@@ -137,6 +153,7 @@ RENDER: dict[str, Renderer] = {
         proposal="ROLL 78P -> 72P for +$0.06",
         picture_block=_picture_text(),
         dossier_block=_notes(compact=False),
+        value_block=_value(),
         fact_block=_facts(),
     ),
     "spreads_picker": lambda mp: build_pick_prompt(
@@ -154,6 +171,7 @@ RENDER: dict[str, Renderer] = {
         news_block=_news(mp),
         picture_block=_picture_text(),
         dossier_block=_notes(compact=False),
+        value_block=_value(),
     ),
     "dossier_builder": lambda mp: dossier_prompt(
         [DossierPromptEntry("TQQQ", "leveraged_etf", facts_for("TQQQ"), [_cluster()], True)],
@@ -206,6 +224,7 @@ def test_the_check_has_teeth_a_dropped_block_is_reported() -> None:
     assert missing_blocks(by_kind["roll_review"], no_picture) == [
         "Market picture",
         "Name notes",
+        "Value note",
         "Facts",
     ]
     bare_eod = build_eod_prompt(_make_eod_summary())

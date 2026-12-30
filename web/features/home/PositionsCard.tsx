@@ -111,7 +111,7 @@ export function PositionsCard({ strategy }: { strategy: StrategyFilter }) {
     else if (filter === "spread" && spreads.isPending) message = "Loading credit spreads.";
     else if (filter === "value" && valueOut) message = "The value book could not be read, so its shares are not listed.";
     else if (filter === "value" && value.isPending) message = "Loading the value book.";
-    else if (positions.data.source === "none" && filter !== "spread") message = "No positions captured yet.";
+    else if (positions.data.source === "none" && filter !== "spread" && filter !== "value") message = "No positions captured yet.";
     else message = EMPTY[filter];
   }
   const loading = !positions.data && !positions.isError;

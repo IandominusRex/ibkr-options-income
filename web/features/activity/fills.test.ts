@@ -25,6 +25,8 @@ describe("words", () => {
     expect(bookWord("spreads")).toBe("Spreads");
     expect(bookWord("manual")).toBe("Manual");
     expect(bookWord("value")).toBe("Value book");
+    expect(bookWord("les")).toBe("Leveraged entry");
+    expect(bookWord("hedge")).toBe("Hedge");
     expect(bookWord("other")).toBe("other");
     expect(sourceWord("live")).toBe("live feed");
     expect(sourceWord("flex")).toBe("Flex query");

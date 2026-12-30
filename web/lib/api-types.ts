@@ -2817,6 +2817,8 @@ export interface components {
             below_bar: components["schemas"]["CommunityBelowBarOut"][];
             /** Tickers */
             tickers: components["schemas"]["CommunityTickerOut"][];
+            /** Universe */
+            universe: components["schemas"]["CommunityUniverseRowOut"][];
         };
         /** CommunityScheduleOut */
         CommunityScheduleOut: {
@@ -2916,6 +2918,34 @@ export interface components {
              * @default false
              */
             known_to_research: boolean;
+        };
+        /**
+         * CommunityUniverseRowOut
+         * @description The weekly rubric's verdict on a name already on a list. Advisory: nothing acts on it.
+         */
+        CommunityUniverseRowOut: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "KEEP" | "WATCH" | "REMOVE";
+            /**
+             * Line
+             * @default
+             */
+            line: string;
+            /**
+             * Kept By Operator
+             * @default false
+             */
+            kept_by_operator: boolean;
+            /**
+             * Unmeasured
+             * @default 0
+             */
+            unmeasured: number;
         };
         /** CommunityVerdictOut */
         CommunityVerdictOut: {
@@ -4652,6 +4682,11 @@ export interface components {
              * @default true
              */
             complete: boolean;
+            /**
+             * N Unknown
+             * @default 0
+             */
+            n_unknown: number;
         };
         /**
          * MonthPay
@@ -4727,6 +4762,11 @@ export interface components {
              * @default 0
              */
             value_n_closed: number;
+            /**
+             * Value N Unknown
+             * @default 0
+             */
+            value_n_unknown: number;
         };
         /** MonthPayResponse */
         MonthPayResponse: {
@@ -6990,6 +7030,13 @@ export interface components {
              * @default
              */
             why: string;
+            /**
+             * Method
+             * @default drivers_v1
+             */
+            method: string;
+            /** Letter */
+            letter?: string | null;
             /** Fair Value */
             fair_value?: number | null;
             /** Python Fair Value */

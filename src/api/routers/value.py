@@ -450,6 +450,8 @@ def claude_out(raw: dict[str, Any] | None) -> ValueClaudeOut | None:
                 list_name=str(v["list_name"]),
                 verdict=str(v["verdict"]),
                 why=str(v["why"] or ""),
+                method=str(v["method"] or "drivers_v1"),
+                letter=v["letter"],
                 fair_value=v["fair_value"],
                 python_fair_value=v["python_fair_value"],
                 cap_applied=bool(v["clamp_bound"]),

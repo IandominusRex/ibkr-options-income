@@ -150,7 +150,20 @@ export function reasonCodeWords(code: string): string {
   return REASON_WORDS[code] ?? humanize(code);
 }
 
-/** One driver Claude chose: what it picked, what Python used and, when it moved, which bound held it. */
+/** Where Claude's fair value came from. From ruleset v5 (`menu_v1`) it names one of five scenarios Python built;
+ *  a row from before that carries drivers it chose itself. */
+export function claudeValueSource(c: ValueClaudeList): string {
+  if (c.method !== "menu_v1") return "Python worked it out from Claude's drivers.";
+  if (c.letter == null || c.letter === "X") return "Claude chose no scenario, so this is Python's own value.";
+  return `Claude chose scenario ${c.letter} of A (bear) to E (bull). Python built all five from the company's filed history.`;
+}
+
+/** What Python noted on the verdict, as sentences. A clamp ("growth 0.2 -> 0.1") is told beside its driver. */
+export function valueNotes(c: ValueClaudeList): string[] {
+  return (c.clamps ?? []).filter((n) => !n.includes(" -> ")).map((n) => `${capitalised(n)}.`);
+}
+
+/** One driver: what Python used and, on a row where Claude chose it, what it picked and which bound held it. */
 export function driverWords(d: ValueDriver): string {
   const name = capitalised(humanize(d.name));
   if (d.clamped) {

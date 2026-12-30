@@ -884,12 +884,14 @@ def build_month_calendar(
 ) -> MonthCalendar:
     """Each New York day's realised P&L in the month: the net result, after every commission,
     of the legs and spreads that closed that day. A day nothing closed has no entry. An open
-    leg has a mark, not a result, and contributes nothing (its net is None, never 0)."""
+    leg has a mark, not a result, and contributes nothing (its net is None, never 0). Nor does a
+    share sale whose result is not known, which `n_unknown` counts."""
     first = month.replace(day=1)
     nxt = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
     totals: dict[date, float] = defaultdict(float)
     counts: dict[date, int] = defaultdict(int)
     incomplete: set[date] = set()
+    n_unknown = 0
 
     for leg in legs:
         if not _kind_in_scope(leg_kind(leg), strategy):
@@ -914,6 +916,9 @@ def build_month_calendar(
             d = et_date(v.closed_at)
             if d is None or not first <= d < nxt:
                 continue
+            if v.realised_usd is None:  # not a day of $0: counted apart
+                n_unknown += 1
+                continue
             totals[d] += v.realised_usd - (v.commissions_usd or 0.0)
             counts[d] += 1
             if v.commissions_usd is None:
@@ -930,6 +935,7 @@ def build_month_calendar(
         total=sum(totals.values()),
         n_closed=sum(counts.values()),
         complete=not incomplete,
+        n_unknown=n_unknown,
     )
 
 

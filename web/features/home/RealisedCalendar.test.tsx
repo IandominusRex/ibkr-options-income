@@ -136,6 +136,13 @@ describe("RealisedCalendar", () => {
     expect(within(dialog).getByText("Spreads unavailable")).toBeInTheDocument();
   });
 
+  it("says how many share sales have no known result", async () => {
+    const dialog = await openIt(
+      serve({ "/pnl/calendar?month=2026-10": { ...cal("2026-10", octDays, { n_unknown: 1 }), spreads_available: true } }),
+    );
+    expect(await within(dialog).findByText("1 share sale not counted")).toBeInTheDocument();
+  });
+
   it("states what is and is not counted, so a blank day is not read as flat", async () => {
     const dialog = await openIt();
     expect(await within(dialog).findByText(/Share sales are not included, and a day nothing closed is blank/)).toBeInTheDocument();

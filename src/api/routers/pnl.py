@@ -531,7 +531,7 @@ def pnl_target(user: OwnerUser, db: TradingDb) -> IncomeTargetResponse:  # noqa:
 def pnl_month(
     user: OwnerUser,  # noqa: ARG001
     db: TradingDb,
-    month: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    month: str | None = Query(default=None, pattern=r"^[1-9]\d{3}-(0[1-9]|1[0-2])$"),
     strategy: Literal["all", "csp", "cc", "spread", "value"] = "all",
     book: Literal["paper", "live"] | None = None,
 ) -> MonthPayResponse:
@@ -614,7 +614,7 @@ def pnl_day(
 def pnl_calendar(
     user: OwnerUser,  # noqa: ARG001
     db: TradingDb,
-    month: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    month: str | None = Query(default=None, pattern=r"^[1-9]\d{3}-(0[1-9]|1[0-2])$"),
     strategy: Literal["all", "csp", "cc", "spread", "value"] = "all",
     book: Literal["paper", "live"] | None = None,
 ) -> RealisedCalendarResponse:

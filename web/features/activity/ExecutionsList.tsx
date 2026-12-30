@@ -9,13 +9,14 @@ import { apiFetch } from "@/lib/api";
 import { bookWord, executionTitle, lastWindow, sourceWord } from "./fills";
 import type { LedgerExecutionsResponse } from "./types";
 
-type BookFilter = "all" | "system" | "spreads" | "manual" | "value";
+type BookFilter = "all" | "system" | "spreads" | "manual" | "value" | "les";
 const BOOKS: { value: BookFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "system", label: "System" },
   { value: "spreads", label: "Spreads" },
   { value: "manual", label: "Manual" },
   { value: "value", label: "Value" },
+  { value: "les", label: "Leveraged entry" },
 ];
 const LIMIT = 200;
 

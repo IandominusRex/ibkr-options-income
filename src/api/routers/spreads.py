@@ -20,13 +20,13 @@ from src.api.models.spreads import (
     SpreadPicksResponse,
     SpreadPositionsResponse,
 )
-from src.api.spread_inputs import spread_position_out
+from src.api.spread_inputs import spread_positions_out
 from src.api.spreads_db import (
     read_activity_days,
-    read_spread_rows,
     spreads_read_session,
     try_read_pick_rows,
     try_read_spread_order_rows,
+    try_read_spread_rows,
     try_read_spread_rows_opened,
 )
 from src.common.config import get_config
@@ -51,8 +51,10 @@ def spread_positions(
             return SpreadPositionsResponse(
                 as_of=now, available=False, underlying=underlying, mode=mode
             )
-        rows = read_spread_rows(s, mode=mode, status=status, limit=limit)
-    positions = [spread_position_out(r, now) for r in rows]
+        rows = try_read_spread_rows(s, mode=mode, status=status, limit=limit)
+    positions = spread_positions_out(rows, now)
+    if positions is None:
+        return SpreadPositionsResponse(as_of=now, available=False, underlying=underlying, mode=mode)
     return SpreadPositionsResponse(
         as_of=now, available=True, underlying=underlying, mode=mode, positions=positions
     )
@@ -150,6 +152,11 @@ def spread_picks(
             return unavailable
         pick_rows = try_read_pick_rows(s, day=the_day) or []
         days = read_activity_days(s)
+    positions = spread_positions_out(
+        [{k: v for k, v in r.items() if k != "pick_id"} for r in opened], now
+    )
+    if positions is None:
+        return unavailable
     by_pick = {r["pick_id"]: r["spread_id"] for r in opened if r.get("pick_id") is not None}
     return unavailable.model_copy(
         update={
@@ -157,10 +164,7 @@ def spread_picks(
             "previous_day": max((d for d in days if d < the_day), default=None),
             "next_day": min((d for d in days if d > the_day), default=None),
             "picks": [_pick_out(p, by_pick.get(p["id"])) for p in pick_rows],
-            "positions": [
-                spread_position_out({k: v for k, v in r.items() if k != "pick_id"}, now)
-                for r in opened
-            ],
+            "positions": positions,
         }
     )
 

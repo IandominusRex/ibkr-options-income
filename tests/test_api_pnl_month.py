@@ -191,3 +191,53 @@ def test_the_income_target_setting_is_bounded() -> None:
     for bad in (0, -1, 20.5):
         with pytest.raises(ValidationError):
             WebCfg(monthly_income_target_pct=bad)
+
+
+@pytest.mark.parametrize("path", ["/pnl/month", "/pnl/calendar"])
+def test_year_zero_is_422_not_a_server_error(client, path) -> None:
+    assert client.get(f"{path}?month=0000-01", headers=OWNER).status_code == 422
+
+
+@pytest.mark.parametrize("path", ["/pnl/month", "/pnl/calendar"])
+def test_a_spread_row_that_cannot_be_read_makes_the_book_unavailable(
+    client, monkeypatch, tmp_path, path
+) -> None:
+    """A row edited by hand into something that is not a date or a number: the total would be
+    wrong without it, so the book reads as unavailable rather than short (or a 500)."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
+
+    from src.spreads.store import SpreadPositionRow, SpreadsBase
+
+    path_db = tmp_path / "spreads.db"
+    eng = create_engine(f"sqlite:///{path_db}")
+    SpreadsBase.metadata.create_all(eng)
+    with Session(eng) as s:
+        s.add(
+            SpreadPositionRow(
+                spread_id="x1",
+                mode="paper",
+                side="put",
+                expiry=date(2026, 10, 13),
+                short_strike=580.0,
+                long_strike=575.0,
+                width=5.0,
+                contracts_opened=1,
+                contracts=1,
+                entry_credit=0.42,
+                entry_commission=1.3,
+                opened_at=datetime(2026, 10, 13, 14, 0),
+                status="open",
+            )
+        )
+        s.commit()
+    _point_spreads_at(monkeypatch, path_db)
+    good = client.get(f"{path}?strategy=spread", headers=OWNER)
+    assert good.json()["spreads_available"] is True
+    for column, value in (("entry_credit", "abc"), ("opened_at", "not a date")):
+        with eng.begin() as c:
+            c.execute(text(f"UPDATE spread_positions SET {column} = :v"), {"v": value})
+        r = client.get(f"{path}?strategy=spread", headers=OWNER)
+        assert r.status_code == 200, column
+        assert r.json()["spreads_available"] is False
+    eng.dispose()

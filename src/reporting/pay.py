@@ -43,7 +43,8 @@ class ValuePayInput:
 
     closed_at: datetime  # naive UTC, as value.db stores it
     symbol: str
-    realised_usd: float  # proceeds less the shares' average cost, before commissions
+    # Proceeds less the shares' average cost, before commissions. None: no buy of them is recorded.
+    realised_usd: float | None
     commissions_usd: float | None  # None: value.db holds none (unknown, never 0.0)
 
 
@@ -133,13 +134,16 @@ def build_month_pay(
     value_realised: float | None = None
     value_commissions: float | None = None
     value_complete = True
-    n_value = 0
+    n_value = n_value_unknown = 0
     if strategy in ("all", "value"):
         for v in values:
             if not in_month(v.closed_at):
                 continue
-            value_realised = (value_realised or 0.0) + v.realised_usd
             n_value += 1
+            if v.realised_usd is None:
+                n_value_unknown += 1
+            else:
+                value_realised = (value_realised or 0.0) + v.realised_usd
             if v.commissions_usd is None:
                 value_complete = False
             else:
@@ -177,4 +181,5 @@ def build_month_pay(
         value_commissions=value_commissions,
         value_commissions_complete=value_complete,
         value_n_closed=n_value,
+        value_n_unknown=n_value_unknown,
     )

@@ -1,12 +1,14 @@
 import { StatusWord } from "@/components/ui/StatusWord";
 import {
   claudeFor,
+  claudeValueSource,
   driverWords,
   fractionPct,
   listWords,
   methodName,
   methodStateWords,
   price,
+  valueNotes,
   verdictWords,
 } from "./format";
 import { ClaudeLabel, Hatched, Subhead } from "./parts";
@@ -43,7 +45,7 @@ function Methods({ l }: { l: ValueList }) {
   );
 }
 
-/** Claude's fair value for one list: the drivers it chose, what Python clamped, the cap, in Claude's label. */
+/** Claude's fair value for one list: the scenario it chose (an old row: its drivers, clamps and cap), in Claude's label. */
 function ClaudeValue({
   c,
   baseline,
@@ -55,14 +57,21 @@ function ClaudeValue({
   readNote: string | undefined;
 }) {
   const local = c.backend !== "cli";
+  // With no scenario named the value shown is already Python's own.
+  const named = c.method !== "menu_v1" || (c.letter != null && c.letter !== "X");
   return (
     <div className="mt-2 rounded-xl bg-sunk px-3 py-2.5">
       <ClaudeLabel label="Claude's fair value" note={readNote} />
       <p className="tabular mt-1 text-sm font-semibold">
         {c.fair_value == null ? <Hatched /> : price(c.fair_value)}
         <span className="ml-2 font-normal text-muted">
-          Python worked it out from Claude&apos;s drivers; Python&apos;s own is{" "}
-          {c.python_fair_value == null ? <Hatched /> : price(c.python_fair_value)}
+          {claudeValueSource(c)}
+          {named && (
+            <>
+              {" "}
+              Python&apos;s own is {c.python_fair_value == null ? <Hatched /> : price(c.python_fair_value)}
+            </>
+          )}
         </span>
       </p>
       {(c.drivers ?? []).length > 0 && (
@@ -74,6 +83,9 @@ function ClaudeValue({
           ))}
         </ul>
       )}
+      {valueNotes(c).map((n) => (
+        <p key={n} className="mt-1 text-[0.8125rem]">{n}</p>
+      ))}
       {c.cap_applied && (
         <p className="mt-1 text-[0.8125rem]">The 1.5x cap on Python&apos;s own value bound it, so it is lower than the drivers would give.</p>
       )}
@@ -93,7 +105,7 @@ function ClaudeValue({
 
 /**
  * "What is it worth?": per list, Python's methods side by side with the median marked, Claude's fair
- * value with the drivers it chose, any clamp and the cap, and the two verdicts side by side when
+ * value with the scenario it chose and that scenario's drivers, and the two verdicts side by side when
  * they differ. The reverse DCF line comes last. Python's figures are never mixed into Claude's block.
  */
 export function WorthBlock({

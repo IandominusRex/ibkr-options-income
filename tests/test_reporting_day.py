@@ -567,3 +567,11 @@ def test_a_rolled_card_says_who_approved_the_roll(db) -> None:
         s.query(ApprovalRow).filter_by(candidate_id="new").update({"decided_by": "system"})
     [t] = day_trades(db)
     assert t.decided_by == "system"
+
+
+def test_a_share_sale_with_no_known_result_is_counted_apart_never_as_zero() -> None:
+    from src.reporting.pay import ValuePayInput
+
+    sale = ValuePayInput(at(15), "CROX", None, None)
+    cal = build_month_calendar([], [], [sale], month=DAY, strategy="value")
+    assert cal.days == [] and cal.n_closed == 0 and cal.n_unknown == 1

@@ -397,12 +397,41 @@ def test_ticker_labels_claudes_block_and_keeps_python_fields_python(client, vdb_
     assert c["source"] == "claude"
     cl = c["lists"][0]
     assert cl["fair_value"] == 150.0 and cl["cap_applied"] is True
+    assert cl["method"] == "drivers_v1" and cl["letter"] is None  # a row from before ruleset v5
     growth = next(d for d in cl["drivers"] if d["name"] == "growth")
     assert growth["chosen"] == 0.2 and growth["used"] == 0.1 and growth["bound"] == "hi"
     assert {n["kind"] for n in c["notes"]} == {"thesis", "bear_case"}
     trig = c["kill_triggers"][0]
     assert trig["name"] == "dilution_above" and trig["distance_pct"] == pytest.approx(25.0)
     assert c["facts"][0]["quote"] == "repurchased $70 billion"
+
+
+def test_a_menu_verdict_carries_its_scenario_letter(client, vdb_file) -> None:
+    """From ruleset v5 Claude picks a letter of Python's menu; the page must be able to say so."""
+    _seed_file("GOOGL")
+    with value_session() as s:
+        s.add(
+            ValueClaudeVerdictRow(
+                read_id=1,
+                symbol="GOOGL",
+                list_name="deep_value",
+                verdict="READY",
+                why="steady",
+                drivers_json=json.dumps({"growth": 0.10, "rote": None}),
+                clamps_json=json.dumps(["raised between filings: the earlier scenario stands"]),
+                fair_value=150.0,
+                python_fair_value=140.0,
+                clamp_bound=False,
+                fingerprint_key="k" * 16,
+                backend="cli",
+                created_at=NOW,
+                method="menu_v1",
+                letter="D",
+            )
+        )
+    cl = client.get("/value/GOOGL", headers=OWNER).json()["claude"]["lists"][0]
+    assert cl["method"] == "menu_v1" and cl["letter"] == "D"
+    assert cl["clamps"] == ["raised between filings: the earlier scenario stands"]
 
 
 def test_ticker_without_a_read_has_a_null_claude_block(client, vdb_file) -> None:
