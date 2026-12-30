@@ -34,8 +34,8 @@ names. Each got one of six outcomes. What stays open is one list at the top of `
 | 13 Nasdaq-100 list, release dates | done | 0aaa411e | breadth, macro tests | 2026-12-30 | bls.gov refuses a plain download, so its dates rest on three agreeing reads |
 | 14 Replays on real data | done | docs only | | 2026-12-30 | Dry runs on a copy: no result file, no switch moved |
 | 15 D7 answered | done | docs only | | 2026-12-30 | From the paper record, not the staged test first planned |
-| 16 STATUS register, corrections, docs | done | 305523a9 and the docs commit | | 2026-12-30 | A dated note beside an old item; history is not deleted, except D7's list, replaced by its answers |
-| 17 Final gate | open | | | | |
+| 16 STATUS register, corrections, docs | done | 305523a9, 88834f45 and the commit after it | | 2026-12-30 | A dated note beside an old item; history is not deleted, except D7's list, replaced by its answers |
+| 17 Final gate | done | this commit | pytest 8,774 passed, 1 skipped; ruff, mypy (488 files) clean; vitest 2,164 passed; tsc, eslint clean | 2026-12-30 | Self-reviewed only. Not merged, pushed or restarted: the operator's call |
 
 ## What was fixed
 

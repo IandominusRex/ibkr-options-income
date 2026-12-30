@@ -172,7 +172,6 @@ PickerFactory = Callable[[Config], Picker]
 BASELINE_SUFFIX = "-BL"
 
 
-
 @dataclass
 class _PendingPick:
     """A pick in flight: the menu and the world as the main book's gate saw them."""
@@ -1419,7 +1418,9 @@ class SpreadsService:
     ) -> None:
         """Re-quote, re-gate and send the chosen item; the pick row records what happened."""
         ai = self.cfg.ai
-        if (now - p.started).total_seconds() > 2 * (ai.pick_timeout_seconds + SPREADS_PICK_GRACE_SECONDS):
+        if (now - p.started).total_seconds() > 2 * (
+            ai.pick_timeout_seconds + SPREADS_PICK_GRACE_SECONDS
+        ):
             # The choice was made on a market that is minutes old (the process was away, e.g. a
             # Gateway drop): record it, send nothing. The next episode asks again.
             store.mark_pick_sent(
