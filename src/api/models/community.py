@@ -137,6 +137,16 @@ class CommunityTickerOut(_Out):
     known_to_research: bool = False
 
 
+class CommunityUniverseRowOut(_Out):
+    """The weekly rubric's verdict on a name already on a list. Advisory: nothing acts on it."""
+
+    symbol: str
+    verdict: Literal["KEEP", "WATCH", "REMOVE"]
+    line: str = ""  # Python's sentence from the rows that do not hold
+    kept_by_operator: bool = False  # community.rubric.operator_keeps names it
+    unmeasured: int = 0  # rows whose figure could not be read (never a KEEP)
+
+
 class CommunityRunOut(_Out):
     day: date
     generated_at: datetime
@@ -149,6 +159,8 @@ class CommunityRunOut(_Out):
     screen: CommunityScreenOut | None = None  # None: the market screen did not run
     below_bar: list[CommunityBelowBarOut] = Field(default_factory=list)
     tickers: list[CommunityTickerOut] = Field(default_factory=list)
+    # The operator's own names, REMOVE first; empty in a run file from before the review existed.
+    universe: list[CommunityUniverseRowOut] = Field(default_factory=list)
 
 
 class CandidatesResponse(_Out):

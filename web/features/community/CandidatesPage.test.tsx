@@ -303,6 +303,39 @@ describe("the chips", () => {
   });
 });
 
+describe("the review of your current names", () => {
+  const own = (symbol: string, verdict: "KEEP" | "WATCH" | "REMOVE", over = {}) => ({
+    symbol, verdict, line: `${symbol} line.`, kept_by_operator: false, unmeasured: 0, ...over,
+  });
+
+  it("counts the verdicts, then lists each name with its reason", async () => {
+    show(response({ run: run({ universe: [own("SOXL", "REMOVE", { kept_by_operator: true }), own("AMD", "WATCH"), own("NVDA", "KEEP")] }) }));
+    const toggle = await screen.findByRole("button", { name: /Your current names: 1 to remove, 1 to watch, 1 to keep/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    const rows = within(screen.getByRole("list", { name: "Your current names" })).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent("SOXL");
+    expect(rows[0]).toHaveTextContent("Remove");
+    expect(rows[0]).toHaveTextContent("You chose to keep it");
+    expect(rows[0]).toHaveTextContent("SOXL line.");
+    expect(within(rows[1]).getByRole("link", { name: /AMD/ })).toHaveAttribute("href", "/stock/AMD");
+    expect(screen.queryByText(/could not be measured/)).toBeNull();
+  });
+
+  it("says when figures were missing, so a watch is not read as a finding", async () => {
+    show(response({ run: run({ universe: [own("AMD", "WATCH", { unmeasured: 5 }), own("NVDA", "KEEP")] }) }));
+    fireEvent.click(await screen.findByRole("button", { name: /Your current names/ }));
+    expect(screen.getByText(/1 of 2 names has a figure that could not be measured/)).toBeInTheDocument();
+  });
+
+  it("is absent from a report written before the review existed", async () => {
+    show(response({ run: run({ universe: [] }) }));
+    await screen.findByRole("button", { name: /Where it looked/ });
+    expect(screen.queryByRole("button", { name: /Your current names/ })).toBeNull();
+  });
+});
+
 describe("where it looked and how to read it", () => {
   it("holds the sources with status words, the screen's counts and the notes, closed", async () => {
     show(response({ run: run({ notes: ["a verbatim note"] }) }));

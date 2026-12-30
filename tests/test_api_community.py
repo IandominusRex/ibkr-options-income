@@ -91,7 +91,13 @@ def _run(day: date = RUN_DAY, tickers: list[dict] | None = None) -> dict:
         "account_known": True,
         "market_open": True,
         "notes": ["synthetic note"],
-        "screen": {"pool": 412, "passed": 180, "checked": 60, "dropped": {"price": 31}, "unread": 2},
+        "screen": {
+            "pool": 412,
+            "passed": 180,
+            "checked": 60,
+            "dropped": {"price": 31},
+            "unread": 2,
+        },
     }
 
 
@@ -278,7 +284,11 @@ def _addable(client, symbol: str, **over: object) -> dict:
 def test_a_name_outside_the_research_directory_cannot_be_added(client) -> None:
     row = _addable(client, "QQQQ")
     assert row["known_to_research"] is False
-    assert row["addable"] == {"watchlist": False, "would_own": False, "reason_not": "not_in_research"}
+    assert row["addable"] == {
+        "watchlist": False,
+        "would_own": False,
+        "reason_not": "not_in_research",
+    }
 
 
 def test_a_name_reserved_for_the_spreads_book_cannot_be_added(client) -> None:
@@ -340,3 +350,37 @@ def test_the_route_writes_nothing(client) -> None:
     after = sorted((p.name, p.stat().st_mtime_ns) for p in folder.rglob("*") if p.is_file())
     assert before == after
 
+
+def test_the_universe_review_is_served_remove_first(client) -> None:
+    """The weekly rubric verdicts on the operator's own names (W-14), which only the report had."""
+
+    def row(symbol: str, verdict: str, *levels: str, kept: bool = False) -> dict:
+        return {
+            "symbol": symbol,
+            "name": "",
+            "lists": ["watchlist"],
+            "verdict": verdict,
+            "rows": [{"name": "size", "level": lv, "text": "synthetic"} for lv in levels],
+            "kept_by_operator": kept,
+            "line": f"{symbol} line",
+        }
+
+    review = [
+        row("AAPL", "KEEP", "keep"),
+        row("MSFT", "WATCH", "watch", "unmeasured"),
+        row("QQQ", "REMOVE", "remove", kept=True),
+    ]
+    _write(RUN_DAY, _run() | {"universe": review})
+    got = _get(client)["run"]["universe"]
+    assert [(u["symbol"], u["verdict"]) for u in got] == [
+        ("QQQ", "REMOVE"),
+        ("MSFT", "WATCH"),
+        ("AAPL", "KEEP"),
+    ]
+    assert got[0]["kept_by_operator"] is True and got[0]["line"] == "QQQ line"
+    assert [u["unmeasured"] for u in got] == [0, 1, 0]
+
+
+def test_a_run_from_before_the_universe_review_has_none(client) -> None:
+    _write(RUN_DAY, _run())
+    assert _get(client)["run"]["universe"] == []

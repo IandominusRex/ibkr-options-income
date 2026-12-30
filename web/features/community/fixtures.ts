@@ -84,6 +84,7 @@ export function run(over: Partial<CandidateRun> = {}): CandidateRun {
     screen: { pool: 412, passed: 180, checked: 60, dropped: { price: 31 }, unread: 0 },
     below_bar: [{ symbol: "ZZZ", people: 1, mentions: 1, sources: ["bluesky"] }],
     tickers: [candidate("NVDA"), candidate("AMD", { group: "watch" })],
+    universe: [],
     ...over,
   };
 }

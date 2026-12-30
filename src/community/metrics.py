@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import math
+import queue
 import re
 import threading
 from collections.abc import Callable, Mapping
@@ -45,28 +46,48 @@ _OPTION_INCOME_NAME = re.compile(
 )
 
 
+class _Worker:
+    """One daemon thread that runs lookups in turn. yfinance keeps a small database open per thread,
+    so a thread per lookup left about two files open each and a long run passed macOS's 256."""
+
+    def __init__(self) -> None:
+        self.jobs: queue.SimpleQueue[tuple[Callable[[], Any], queue.SimpleQueue[Any]]] = (
+            queue.SimpleQueue()
+        )
+        threading.Thread(target=self._run, daemon=True, name="community-lookup").start()
+
+    def _run(self) -> None:
+        while True:
+            fn, answer = self.jobs.get()
+            try:
+                answer.put((fn(), None))
+            except BaseException as exc:  # noqa: BLE001 - handed back to the caller
+                answer.put((None, exc))
+
+
+_worker: _Worker | None = None
+
+
 def with_timeout[T](fn: Callable[[], T], seconds: float, *, what: str) -> T | None:
-    """Run *fn* on a daemon thread and give up after *seconds*: log ``community: <what> timed out``
+    """Run *fn* on the lookup thread and give up after *seconds*: log ``community: <what> timed out``
     and return None (the caller reads that as unmeasured). An exception *fn* raises is raised here.
     No signal is used; a lookup that never returns leaves its thread behind, which cannot keep the
-    process alive."""
-    box: dict[str, Any] = {}
-
-    def work() -> None:
-        try:
-            box["value"] = fn()
-        except BaseException as exc:  # noqa: BLE001 - handed back to the caller
-            box["error"] = exc
-
-    thread = threading.Thread(target=work, daemon=True, name=f"community-{what}")
-    thread.start()
-    thread.join(seconds)
-    if thread.is_alive():
+    process alive, and the next lookup starts a new one. The run is one thread, so lookups never
+    overlap; each has its own answer queue, so a late answer reaches nobody."""
+    global _worker
+    if _worker is None:
+        _worker = _Worker()
+    answer: queue.SimpleQueue[Any] = queue.SimpleQueue()
+    _worker.jobs.put((fn, answer))
+    try:
+        value, error = answer.get(timeout=seconds)
+    except queue.Empty:
+        _worker = None  # it may never come back: leave it to its lookup
         log.warning("community: %s timed out", what)
         return None
-    if "error" in box:
-        raise box["error"]
-    return box.get("value")
+    if error is not None:
+        raise error
+    return value
 
 
 @dataclass(frozen=True, slots=True)

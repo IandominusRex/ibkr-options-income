@@ -35,6 +35,7 @@ from src.api.models.community import (
     CommunityScreenOut,
     CommunitySourceOut,
     CommunityTickerOut,
+    CommunityUniverseRowOut,
     CommunityVerdictOut,
     CommunityWhyOut,
 )
@@ -141,6 +142,23 @@ def _ticker(raw: dict[str, Any], research: Session, universe: dict[str, Any]) ->
     )
 
 
+_REVIEW_ORDER = {"REMOVE": 0, "WATCH": 1, "KEEP": 2}
+
+
+def _universe_rows(raw: list[dict[str, Any]]) -> list[CommunityUniverseRowOut]:
+    rows = [
+        CommunityUniverseRowOut(
+            symbol=str(r["symbol"]).upper(),
+            verdict=r["verdict"],
+            line=str(r.get("line") or ""),
+            kept_by_operator=bool(r.get("kept_by_operator")),
+            unmeasured=sum(1 for x in r.get("rows") or [] if x.get("level") == "unmeasured"),
+        )
+        for r in raw
+    ]
+    return sorted(rows, key=lambda r: (_REVIEW_ORDER[r.verdict], r.symbol))
+
+
 def _run(raw: dict[str, Any], research: Session, universe: dict[str, Any]) -> CommunityRunOut:
     """The run file as the API's own models. Raises ``ValueError``, ``KeyError`` or ``TypeError``
     when the file is not a scan report (pydantic's errors are ``ValueError``)."""
@@ -157,6 +175,7 @@ def _run(raw: dict[str, Any], research: Session, universe: dict[str, Any]) -> Co
         screen=CommunityScreenOut.model_validate(screen) if screen else None,
         below_bar=[CommunityBelowBarOut.model_validate(b) for b in raw.get("below_bar") or []],
         tickers=[_ticker(t, research, universe) for t in raw.get("tickers") or []],
+        universe=_universe_rows(raw.get("universe") or []),
     )
 
 

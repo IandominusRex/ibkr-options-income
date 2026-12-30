@@ -73,6 +73,9 @@ export function CandidatesPage() {
   );
 }
 
+type OwnVerdict = CandidateRun["universe"][number]["verdict"];
+const OWN_VERDICT: Record<OwnVerdict, string> = { REMOVE: "Remove", WATCH: "Watch", KEEP: "Keep" };
+
 /** One sentence of a state, with a flag word or a hatched n/a in front when the state is a fault. */
 function Note({ lead, children }: { lead?: ReactNode; children: ReactNode }) {
   return (
@@ -140,6 +143,7 @@ function Report({ data }: { data: Candidates }) {
       </div>
       <Names run={run} />
       <div className="mt-6 grid gap-3">
+        {run.universe.length > 0 && <CurrentNames rows={run.universe} />}
         <Disclosure summary={<span className="text-sm font-semibold">Where it looked</span>}>
           <WhereItLooked run={run} />
         </Disclosure>
@@ -326,6 +330,39 @@ function NameCard({ t, run }: { t: Candidate; run: CandidateRun }) {
         )}
       </div>
     </Card>
+  );
+}
+
+/** The weekly check of the names already on a list. Advisory, like the rest of the page: closed, and no action. */
+function CurrentNames({ rows }: { rows: CandidateRun["universe"] }) {
+  const count = (v: OwnVerdict) => rows.filter((r) => r.verdict === v).length;
+  const gaps = rows.filter((r) => r.unmeasured > 0).length;
+  const title = `Your current names: ${count("REMOVE")} to remove, ${count("WATCH")} to watch, ${count("KEEP")} to keep`;
+  return (
+    <Disclosure summary={<span className="text-sm font-semibold">{title}</span>}>
+      <div className="grid gap-3 text-[0.8125rem]">
+        <p className="text-muted">
+          Each name on your watchlist and would-own list, held to the same fixed checks every week. Nothing is changed: edit your lists yourself.
+        </p>
+        {gaps > 0 && (
+          <Note lead={<Hatched>n/a</Hatched>}>
+            {`${gaps} of ${rows.length} names ${gaps === 1 ? "has" : "have"} a figure that could not be measured. A missing figure is never a pass, so such a name reads Watch or Remove.`}
+          </Note>
+        )}
+        <ul aria-label="Your current names" className="grid gap-2">
+          {rows.map((r) => (
+            <li key={r.symbol} className="grid gap-0.5">
+              <span className="flex flex-wrap items-center gap-1.5">
+                <TickerLink symbol={r.symbol} className="font-bold" />
+                <StatusWord tone={r.verdict === "REMOVE" ? "flag" : "neutral"}>{OWN_VERDICT[r.verdict]}</StatusWord>
+                {r.kept_by_operator && <StatusWord>You chose to keep it</StatusWord>}
+              </span>
+              <span className="text-muted">{r.line}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Disclosure>
   );
 }
 
