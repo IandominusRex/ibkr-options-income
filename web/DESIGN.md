@@ -956,7 +956,8 @@ Operate. Dials as the project default.
   as three figures (Up, Calm, Down markets) and, when there is one, the Run 1 line as a muted footnote. Gain and
   loss colour is not used: these are percents, not signed money, and the flag word carries the breach. "Protections"
   lists the eight protections as name, state word and "Last fired <day>", with `never` in the muted ink. The
-  hero's calendar is labelled "premium booked (assignments book zero)". Read-only, no lime. No new token, colour,
+  hero's calendar is labelled "Booked in {month}, after fees" with a line saying an assigned option counts the
+  premium it kept, not what its shares did (2026-12-30; it read "premium booked (assignments book zero)"). Read-only, no lime. No new token, colour,
   font, radius or elevation.
 ### Position
 Operate. Dials as the project default. Added 2026-10-15 at the operator's request: pressing a

@@ -307,7 +307,7 @@ export function HistoryView({
 
   let traded: ReactNode;
   if (q.isError && !q.data) {
-    traded = <p className="text-sm text-muted">This day's trades could not be loaded. They are asked for again every minute.</p>;
+    traded = <p className="text-sm text-muted">This day&apos;s trades could not be loaded. They are asked for again every minute.</p>;
   } else if (!q.data) {
     traded = <div className="h-32 rounded-[18px] bg-surface" role="status" aria-busy="true" aria-label="Loading the day's trades" />;
   } else if (trades.length === 0) {

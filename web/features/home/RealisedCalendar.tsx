@@ -42,7 +42,7 @@ function DayCloses({ date, valueDay, onLeave }: { date: string; valueDay?: Calen
         </p>
       )}
       {isError && !data ? (
-        <p className="mt-2 text-sm text-muted">That day's closes could not be loaded.</p>
+        <p className="mt-2 text-sm text-muted">That day&apos;s closes could not be loaded.</p>
       ) : !data ? (
         <div role="status" aria-busy="true" aria-label="Loading that day's closes" className="mt-2 h-12 rounded-xl bg-sunk" />
       ) : closes.length === 0 ? (
@@ -215,7 +215,7 @@ function CalendarBody({ now, onLeave }: { now?: Date; onLeave: () => void }) {
       ) : (
         <>
           <div className="mt-2">
-            <p className="text-[0.8125rem] text-muted">Premium booked (assignments book zero) in {name}</p>
+            <p className="text-[0.8125rem] text-muted">Booked in {name}, after fees</p>
             {cal.n_closed === 0 ? (
               <p className="mt-0.5 text-sm">Nothing closed in {name}.</p>
             ) : (
@@ -225,6 +225,9 @@ function CalendarBody({ now, onLeave }: { now?: Date; onLeave: () => void }) {
                 </p>
                 <p className="text-[0.8125rem] text-muted">
                   from {cal.n_closed} close{cal.n_closed === 1 ? "" : "s"}
+                </p>
+                <p className="text-[0.8125rem] text-muted">
+                  An assigned option counts the premium it kept, not what its shares did.
                 </p>
               </>
             )}
@@ -294,7 +297,7 @@ export function RealisedCalendarButton({ now }: { now?: Date }) {
         <CalendarDays size={20} aria-hidden="true" />
       </button>
       <span id={noteId} className="sr-only">
-        Daily premium booked (assignments book zero)
+        Profit or loss booked each day, after fees
       </span>
       <Sheet open={open} onClose={() => setOpen(false)} title="Realised P&L">
         <CalendarBody now={now} onLeave={() => setOpen(false)} />

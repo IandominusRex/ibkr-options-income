@@ -21,7 +21,7 @@ export function WhyDisclosure({ review }: { review: ClaudeReviewPayload | null }
       <Disclosure
         summary={
           <span className="text-[0.8125rem] font-bold">
-            Why this trade <span className="font-medium text-muted">· Claude's review</span>
+            Why this trade <span className="font-medium text-muted">· Claude&apos;s review</span>
           </span>
         }
       >

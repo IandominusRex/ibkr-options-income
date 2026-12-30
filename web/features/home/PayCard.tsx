@@ -135,7 +135,7 @@ export function PayCard({ strategy }: { strategy: StrategyFilter }) {
   if (isError && !data) {
     return (
       <Card className="mt-4">
-        <p className="text-sm text-muted">Could not load this month's pay.</p>
+        <p className="text-sm text-muted">Could not load this month&apos;s pay.</p>
         <p className="mt-1 text-[0.8125rem] text-muted">It tries again every minute.</p>
       </Card>
     );
@@ -172,7 +172,7 @@ export function PayCard({ strategy }: { strategy: StrategyFilter }) {
       // The setting is there; the account value at the month's start is not (the first month
       // after install, or a journal gap), so the target cannot be worked out.
       <>
-        Target <span className="hatch">{UNKNOWN}</span> · needs the month's opening account value · {daysLeft}
+        Target <span className="hatch">{UNKNOWN}</span> · needs the month&apos;s opening account value · {daysLeft}
       </>
     ) : progress === null ? (
       <>

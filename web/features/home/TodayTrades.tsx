@@ -41,7 +41,7 @@ export function TodayTrades({ strategy, className }: { strategy: StrategyFilter;
 
   let body: ReactNode;
   if (isError && !data) {
-    body = <p className="text-sm text-muted">Today's trades are unavailable right now.</p>;
+    body = <p className="text-sm text-muted">Today&apos;s trades are unavailable right now.</p>;
   } else if (!data) {
     body = <div className="h-24 rounded-[18px] bg-surface" role="status" aria-busy="true" aria-label="Loading today's trades" />;
   } else if (trades.length === 0 && valueOut && strategy === "value") {

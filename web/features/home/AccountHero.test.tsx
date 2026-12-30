@@ -196,7 +196,7 @@ describe("AccountHero", () => {
     // The realised figure is premium booked: an assignment books zero (Run 2 foundations Task 15).
     // No hover-only title: the note is the button's description, read by assistive tech.
     expect(button).not.toHaveAttribute("title");
-    expect(button).toHaveAccessibleDescription("Daily premium booked (assignments book zero)");
+    expect(button).toHaveAccessibleDescription("Profit or loss booked each day, after fees");
     expect(screen.queryByText(/TradingView/)).toBeNull();
     expect(screen.queryByRole("link", { name: /TradingView/ })).toBeNull();
     expect(chart.options.at(-1)?.layout?.attributionLogo).toBe(false);

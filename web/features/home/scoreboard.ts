@@ -122,8 +122,9 @@ export const PROTECTION_WORDS: Record<
     label: "Puts on 3x funds (TQQQ, SOXL)",
     slug: "leveraged-fund-puts",
     group: "extra",
-    acted: "Last acted",
-    never: "Has not acted yet",
+    // its gate reasons are refusals, on or off: while off it refuses every one of these puts
+    acted: "Last refused a put",
+    never: "Has not refused a put yet",
   },
   LES: {
     label: "Leveraged entry signal",
