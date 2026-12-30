@@ -84,7 +84,7 @@ from src.engine.regime_limits import (
     per_trade_cap,
     scale_in_reason,
     sizing_note,
-    sleeve_contracts,
+    sleeve_cap_reason,
     sleeve_pace_reason,
     sleeve_path,
     sleeve_room_usd,
@@ -896,8 +896,9 @@ def validate_candidates(
                 extra_usd=sleeve_batch_usd,
                 frozen=cand.sizing,
             )
-            if cand.contracts > sleeve_contracts(room_usd, cand.strike, lev):
-                hard_reasons.append("sleeve_cap")
+            over_cap = sleeve_cap_reason(cand.contracts, room_usd, cand.strike, lev)
+            if over_cap is not None:
+                hard_reasons.append(over_cap)
 
         took_floor = False
         if regime_active:

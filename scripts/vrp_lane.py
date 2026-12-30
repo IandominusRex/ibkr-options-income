@@ -1,11 +1,12 @@
-"""Show, stop and reset the robust-RV premium lane (week review W-16, Task 13; paper only).
+"""Show, report on, stop and reset the robust-RV premium lane (week review W-16, Task 13; paper only).
 
 The lane opens a one-contract put on a lane name whose only faults are thin premium tests, while
 ``income.vrp_lane.mode`` is ``on``, the P7 stabilisation gate is open and the kill record is clear
 (``src/engine/vrp_lane.py``). The EOD run trips the kill on a loss or a negative record; only a
-human clears it. This command holds the operator's three decisions and holds no broker connection:
+human clears it. This command holds the operator's decisions and holds no broker connection:
 
     python -m scripts.vrp_lane status          # the mode, the gate, the kill, today's use
+    python -m scripts.vrp_lane report          # the pre-registered bars (vrp-v1), read only
     python -m scripts.vrp_lane stop --yes      # trip the kill by hand (reason "manual")
     python -m scripts.vrp_lane reset --yes     # clear the kill; the loss window restarts today
 
@@ -100,6 +101,17 @@ def _status() -> int:
     return 0
 
 
+def _report(since: date | None) -> int:
+    from src.claude.eval import lane_report
+    from src.engine import vrp_lane
+
+    cfg = vrp_lane.settings()
+    start = since or (cfg.start_date if cfg is not None else None) or date.min
+    print(f"lots opened {'at any time' if start == date.min else f'from {start}'}")
+    print(lane_report.render(lane_report.gather(start)))
+    return 0
+
+
 def _write(what: str, yes: bool) -> bool:
     print(f"will {what}")
     if not yes:
@@ -140,6 +152,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="The robust-RV premium lane (paper only)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status", help="the mode, the P7 gate, the kill record and today's use")
+    rp = sub.add_parser("report", help="the resolved lots against the pre-registered bars")
+    rp.add_argument("--since", type=date.fromisoformat, help="the window's first day (YYYY-MM-DD)")
     for name, help_ in (
         ("stop", "trip the kill by hand (reason: manual)"),
         ("reset", "clear the kill and open a new loss window today"),
@@ -150,6 +164,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     init_db()
     if a.cmd == "status":
         return _status()
+    if a.cmd == "report":
+        return _report(a.since)
     if a.cmd == "stop":
         return _stop(a.yes)
     return _reset(a.yes)

@@ -412,6 +412,12 @@ def sleeve_contracts(room_usd: float, strike: float, leverage: int) -> int:
     return 0 if unit <= 0 else max(0, _floor(room_usd / unit))
 
 
+def sleeve_cap_reason(contracts: int, room_usd: float, strike: float, leverage: int) -> str | None:
+    """``sleeve_cap`` when *contracts* lots do not fit *room_usd*, else None. The Rules Engine and
+    its daily canary (``engine/canaries.py``) both ask this one function."""
+    return REASON_SLEEVE_CAP if contracts > sleeve_contracts(room_usd, strike, leverage) else None
+
+
 # --------------------------------------------------------------------------- #
 # The tech-linked cap and the stacking rule (risk-envelope Task 25; spec §3.4.4, ruling E15)
 # --------------------------------------------------------------------------- #

@@ -422,3 +422,15 @@ def test_an_unbuildable_book_stores_a_failed_day(monkeypatch) -> None:
 
 async def _noop() -> bool:
     return True
+
+
+def test_the_sleeve_canary_asks_the_rule_the_gate_asks(monkeypatch) -> None:
+    """Review M6: the canary used to redo the arithmetic itself, so a gate that had stopped
+    refusing an oversized sleeve lot would still have passed. Both now call one function."""
+    from src.engine import canaries, regime_limits, risk_engine
+
+    assert canaries.sleeve_cap_reason is regime_limits.sleeve_cap_reason
+    assert risk_engine.sleeve_cap_reason is regime_limits.sleeve_cap_reason
+    assert regime_limits.sleeve_cap_reason(2, 10_000.0, 30.0, 3) == "sleeve_cap"  # one lot fits
+    assert regime_limits.sleeve_cap_reason(1, 10_000.0, 30.0, 3) is None
+    assert regime_limits.sleeve_cap_reason(1, 0.0, 30.0, 3) == "sleeve_cap"

@@ -67,6 +67,7 @@ from src.engine.regime_limits import (
     REASON_TECH_CAP,
     REASON_UNDERWATER_BLOCK,
     per_trade_cap,
+    sleeve_cap_reason,
     sleeve_contracts,
     sleeve_path,
     sleeve_room_usd,
@@ -378,10 +379,8 @@ def _sleeve_canary(
     if room_usd == float("inf"):
         return _unmeasured("sleeve", expected, "LES book unreadable")
     strike = round(SYNTH_SPOT * SYNTH_STRIKE_FRAC, 2)
-    unit = strike * 100.0 * max(1, lev)
-    fits = sleeve_contracts(room_usd, strike, lev)
-    over = (fits + 1) * unit > room_usd + 1e-9
-    return _judge("sleeve", expected, ["sleeve_cap"] if over else [])
+    got = sleeve_cap_reason(sleeve_contracts(room_usd, strike, lev) + 1, room_usd, strike, lev)
+    return _judge("sleeve", expected, [got] if got else [])
 
 
 def _discretionary_canary() -> CanaryResult:
