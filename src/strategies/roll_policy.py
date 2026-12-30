@@ -15,6 +15,8 @@ Two questions, kept separate (docs/research/2026-10-11-rolling-short-options.md)
   it. Leveraged ETFs follow the same tree (operator ruling 2026-10-14, replacing "never roll").
   ``on_no_roll="close"`` is the loss-line variant: roll if one qualifies, otherwise close —
   "prefer rolling over closing in a loss; if there are no viable rolls, reluctantly close".
+  A target whose only fault is an unknown delta makes the answer ``defer`` (wait for the data),
+  except at the loss line and on the short's last day.
 
 ``RollDecision.reason`` is a stable code and ``rejections`` counts every construction
 rejection, so a decision that proposes nothing still says why.
@@ -103,6 +105,23 @@ def _top(rejections: dict[str, int], default: str) -> str:
     return min(rejections, key=lambda k: (-rejections[k], k))
 
 
+def _data_gap(ctx: RollContext, rejections: dict[str, int]) -> RollDecision | None:
+    """Wait when a target was turned away only because its delta is unknown.
+
+    ``delta_missing`` is counted after the price, liquidity and credit checks, so such a target
+    might have been the roll. Not on the short's last day, where waiting is itself a decision, and
+    never at the loss line (the caller does not ask): a stop does not wait on a data feed."""
+    expiry = ctx.position.expiry
+    if not rejections.get("delta_missing") or expiry is None or (expiry - ctx.today).days <= 1:
+        return None
+    return RollDecision(
+        action="defer",
+        reason="delta_missing",
+        rejections=rejections,
+        detail="A roll target has a price but no delta yet — retrying next cycle.",
+    )
+
+
 def _rej_text(rejections: dict[str, int]) -> str:
     if not rejections:
         return "no roll targets were priced"
@@ -173,6 +192,8 @@ def decide(
                     detail=f"Not on the would-own list — rolling for a ${cand.premium:.2f}/sh "
                     "net credit rather than closing.",
                 )
+            if (wait := _data_gap(ctx, rej)) is not None:
+                return wait
             return RollDecision(
                 action="close",
                 reason="not_would_own",
@@ -195,6 +216,8 @@ def decide(
                 rejections=rej,
                 detail=f"Roll for a ${cand.premium:.2f}/sh net credit.",
             )
+        if (wait := _data_gap(ctx, rej)) is not None:
+            return wait
         return RollDecision(
             action="assign",
             reason=_top(rej, "no_qualifying_roll"),
@@ -225,6 +248,8 @@ def decide(
             rejections=rej,
             detail=f"Roll up and out for a ${abs(cand.premium):.2f}/sh net {kind}.",
         )
+    if (wait := _data_gap(ctx, rej)) is not None:
+        return wait
     if above_basis:
         return RollDecision(
             action="let_called_away",

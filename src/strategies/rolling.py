@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from src.analytics.black_scholes import bs_delta, implied_vol
 from src.analytics.fair_value import compute_ideal_zone, zone_for_contract
 from src.analytics.liquidity import liquidity_failures, score_liquidity
 from src.common.config import RollCfg, get_config
@@ -82,6 +83,10 @@ def construct_roll(
     if old_mid is None or old_mid <= 0:
         return None, {"current_unpriced": 1}
     old_delta = abs(ctx.current.delta) if ctx.current.delta is not None else None
+    # A derived delta is compared with the old leg's delta derived the same way: near the money at a
+    # few days the model and IBKR's tick differ by more than the roll changes it.
+    derived = _with_delta(ctx.current.model_copy(update={"delta": None}), ctx).delta
+    old_derived = abs(derived) if derived is not None else old_delta
     floor = -cfg.cc.max_debit if ctx.allow_debit else cfg.new_leg.min_net_credit
     is_put = pos.right == OptionRight.PUT
     latest = ctx.chain.original_expiry + timedelta(days=cfg.limits.max_extension_days)
@@ -102,13 +107,37 @@ def construct_roll(
         if ctx.next_earnings is not None and ctx.next_earnings <= expiry:
             rej["earnings_before_expiry"] += len(group)
             continue
-        for quote in sorted(group, key=lambda x: x.strike, reverse=not is_put):
-            reason = _reject_reason(quote, ctx, old_mid, old_delta, floor, cfg)
+        for raw in sorted(group, key=lambda x: x.strike, reverse=not is_put):
+            quote = _with_delta(raw, ctx)
+            against = old_delta if quote is raw else old_derived
+            reason = _reject_reason(quote, ctx, old_mid, against, floor, cfg)
             if reason is not None:
                 rej[reason] += 1
                 continue
             return _roll_candidate(quote, ctx, old_mid, iv_stats, tech_stats), dict(rej)
     return None, dict(rej)
+
+
+def _with_delta(quote: OptionQuote, ctx: RollContext) -> OptionQuote:
+    """*quote* with a delta derived from its own mid when IBKR sent none.
+
+    A target that is priced but arrived without its Greeks tick used to be rejected
+    ``delta_missing``, and with no other target the short was closed or assigned on a data gap
+    (two shorts on 2026-10-15). The volatility the mid implies gives the delta the missing tick
+    would have carried. It is labelled ``black_scholes``, so nothing downstream reads it as a live
+    IBKR Greek, and the executor re-checks the delta on a fresh quote. A mid outside the model's
+    range (at or under intrinsic) stays without one."""
+    mid = quote.strict_mid
+    spot = quote.underlying_price or ctx.spot
+    if quote.delta is not None or mid is None or spot is None:
+        return quote
+    dte = (quote.expiry - ctx.today).days
+    right = "P" if quote.right == OptionRight.PUT else "C"
+    iv = implied_vol(mid, spot, quote.strike, dte, right)
+    delta = bs_delta(spot, quote.strike, dte, iv, right) if iv is not None else None
+    if delta is None:
+        return quote
+    return quote.model_copy(update={"delta": round(delta, 4), "greeks_source": "black_scholes"})
 
 
 def _reject_reason(

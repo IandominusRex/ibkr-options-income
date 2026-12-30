@@ -103,7 +103,9 @@ def test_a_keep_shares_call_may_pay_up_to_the_cap() -> None:
 
 
 def test_delta_must_not_increase_and_must_be_known() -> None:
-    _, rej = _build(_ctx(), [q(335.0, _W1, 6.40, -0.70), q(330.0, _W1, 6.40, None)])
+    # A mid outside the model's range (no volatility gives it) is the only way a delta stays unknown.
+    unvaluable = q(330.0, _W1, 6.40, None).model_copy(update={"underlying_price": 320.0})
+    _, rej = _build(_ctx(), [q(335.0, _W1, 6.40, -0.70), unvaluable])
     assert rej == {"delta_increases": 1, "delta_missing": 1}
 
 

@@ -204,6 +204,46 @@ def test_keep_shares_off_lets_an_above_basis_call_go_without_trying() -> None:
     assert (d.action, d.reason) == ("let_called_away", "keep_shares_off")
 
 
+# --- a target with no Greeks tick (2026-10-15: two shorts were closed as ``close:delta_missing``) ----
+
+_NO_DELTA_ROLL = [
+    _q(100.0, 12, 5.90, None)
+]  # priced, liquid, pays the credit: only the tick is missing
+_UNVALUABLE = [
+    _q(100.0, 12, 5.60, None, spot=94.0)
+]  # the mid sits under intrinsic: no delta to derive
+
+
+@pytest.mark.parametrize("own, on_no_roll", [(True, "policy"), (False, "policy"), (True, "close")])
+def test_a_missing_delta_tick_is_derived_from_the_quotes_own_mid(own, on_no_roll) -> None:
+    d = _decide(_ctx(), _NO_DELTA_ROLL, own=own, on_no_roll=on_no_roll)
+    assert d.action == "roll" and d.candidate is not None
+    # Judged against the short's own derived delta (-0.81), not its tick (-0.70): like with like.
+    assert d.candidate.delta == pytest.approx(-0.739, abs=0.005)
+    assert d.candidate.greeks_source == "black_scholes"  # never passed off as a live IBKR Greek
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_a_delta_that_cannot_be_derived_waits_instead_of_settling_the_short(own) -> None:
+    ctx = RollContext(**{**_ctx(cur_mid=5.10).__dict__, "spot": 94.0})
+    d = _decide(ctx, _UNVALUABLE, own=own)
+    assert (d.action, d.reason) == ("defer", "delta_missing")
+
+
+def test_on_the_shorts_last_day_a_data_gap_no_longer_defers() -> None:
+    ctx = _ctx(cur_mid=5.10)
+    last = ctx.position.model_copy(update={"expiry": _TODAY + timedelta(days=1)})
+    ctx = RollContext(**{**ctx.__dict__, "spot": 94.0, "position": last})
+    assert _decide(ctx, _UNVALUABLE, own=False).action == "close"
+
+
+def test_the_loss_line_still_closes_when_the_delta_cannot_be_derived() -> None:
+    # A stop never waits on a data feed.
+    ctx = RollContext(**{**_ctx(cur_mid=5.10).__dict__, "spot": 94.0})
+    d = _decide(ctx, _UNVALUABLE, on_no_roll="close")
+    assert (d.action, d.reason) == ("close", "delta_missing")
+
+
 def test_an_unpriced_current_leg_defers() -> None:
     ctx = _ctx()
     ctx = RollContext(
