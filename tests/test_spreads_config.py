@@ -252,3 +252,12 @@ def test_a_relative_ai_workdir_stays_gitignored() -> None:
         ["git", "check-ignore", "-q", "data/spreads_ai/scratch.txt"], cwd=ROOT, check=False
     )
     assert ignored.returncode == 0
+
+
+def test_the_manage_interval_must_be_shorter_than_a_pick_may_wait() -> None:
+    """Past that, the loop would find every finished pick already stale and drop it."""
+    ai = SpreadsAiCfg(enabled=True, pick_timeout_seconds=45)
+    ok = SpreadsScheduleCfg(manage_interval_seconds=60)
+    assert SpreadsCfg(enabled=True, ai=ai, schedule=ok).schedule.manage_interval_seconds == 60
+    with pytest.raises(ValidationError, match="manage_interval_seconds"):
+        SpreadsCfg(enabled=True, ai=ai, schedule=SpreadsScheduleCfg(manage_interval_seconds=75))

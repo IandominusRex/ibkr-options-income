@@ -59,6 +59,11 @@ describe("proposalStub", () => {
     const lines = proposalStub({ ...csp, expiry: "2026-10-14" }, TODAY);
     expect(lines[2].label).toBe("Return in 1 day");
   });
+  it("never counts days below zero once the expiry has passed", () => {
+    const lines = proposalStub({ ...csp, expiry: "2026-10-10" }, TODAY);
+    expect(lines[2].label).toBe("Return");
+    expect(lines[3].value).toBeNull();
+  });
   it("has no annual figure on expiry day", () => {
     const lines = proposalStub({ ...csp, expiry: "2026-10-13" }, TODAY);
     expect(lines[3].value).toBeNull();

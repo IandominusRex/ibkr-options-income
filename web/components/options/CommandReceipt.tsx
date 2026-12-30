@@ -54,7 +54,7 @@ export function CommandReceipt({
   // receiptState is a pure function (lib/receipt.ts) and the only source of state.
   const state = receiptState(command, order, drainHealthy);
   const label = receiptLabel(state);
-  const copy = receiptCopy(state);
+  const copy = receiptCopy(state, command.kind, order?.state);
   const reason = failedReason(command);
   const rawReason = failedReasonCode(command);
   const isPlain = state === "failed" && rawReason !== undefined && plainReasons.includes(rawReason);

@@ -111,6 +111,12 @@ describe("Meter", () => {
     rerender(<Meter value={-50} max={2000} label="t" />);
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
   });
+  it("draws a value that is not a number as unknown, never NaN%", () => {
+    render(<Meter value={Number.NaN} max={2000} label="t" />);
+    const bar = screen.getByRole("progressbar");
+    expect(bar).toHaveAttribute("aria-valuetext", "n/a");
+    expect(bar.className).toContain("hatch");
+  });
   it("is hatched and says n/a when there is no target", () => {
     render(<Meter value={300} max={null} label="t" />);
     const m = screen.getByRole("progressbar");

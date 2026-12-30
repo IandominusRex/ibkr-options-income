@@ -71,8 +71,18 @@ const LABEL: Record<ReceiptState, string> = {
   stalled: "Queued",
 };
 
-export function receiptCopy(state: ReceiptState): string {
-  return COPY[state];
+/** Order states that will never fill: an applied approve whose order is here has nothing queued. */
+const DEAD_ORDER = ["cancelled", "rejected"];
+
+/**
+ * The state in words. Only `approve` queues an order, so an applied halt, refresh or setting reads
+ * "done"; an approve whose order has since died says how it ended rather than "queued".
+ */
+export function receiptCopy(state: ReceiptState, kind: string, orderState?: string | null): string {
+  if (state !== "applied") return COPY[state];
+  if (kind !== "approve") return "done";
+  if (orderState && DEAD_ORDER.includes(orderState)) return `applied, but the order was ${orderState}`;
+  return COPY.applied;
 }
 
 export function receiptLabel(state: ReceiptState): string {

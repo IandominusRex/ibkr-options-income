@@ -2,7 +2,7 @@ import clsx from "clsx";
 import { UNKNOWN } from "@/lib/format";
 
 export function Meter({ value, max, label }: { value: number | null; max: number | null; label: string }) {
-  const known = value !== null && max !== null && max > 0;
+  const known = value !== null && Number.isFinite(value) && max !== null && max > 0;
   const pct = known ? Math.max(0, Math.min(100, (value / max) * 100)) : null;
   return (
     <div

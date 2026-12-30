@@ -47,6 +47,15 @@ describe("CommandReceipt", () => {
     expect(screen.getByText(/intent 41/)).toBeDefined();
   });
 
+  it("a halt's receipt says it is done and never that an order was queued", () => {
+    render(
+      <CommandReceipt command={command({ kind: "halt", status: "applied" })} order={null} drainHealthy={true} />,
+    );
+    const receipt = screen.getByTestId("command-receipt");
+    expect(receipt.textContent).toContain("done");
+    expect(receipt.textContent).not.toContain("order queued");
+  });
+
   it("renders queued distinctly from applied — label and data-state differ", () => {
     const { rerender } = render(
       <CommandReceipt command={command()} order={null} drainHealthy={true} />,

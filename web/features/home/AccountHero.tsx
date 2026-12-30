@@ -25,8 +25,11 @@ const RANGES: { value: RangeKey; label: string }[] = [
 
 const MINUS = "−";
 
+/** Under half a cent prints as $0.00, so it is no change: neither a sign nor a colour. */
+const isFlat = (v: number) => Math.abs(v) < 0.005;
+
 function signedMoney(v: number): string {
-  if (v === 0) return "$0";
+  if (isFlat(v)) return "$0";
   return `${v > 0 ? "+" : MINUS}${formatMoneyCell(Math.abs(v))}`;
 }
 
@@ -62,7 +65,7 @@ export function AccountHero({ now }: { now?: Date } = {}) {
 
   const series = data.series;
   const f = heroFigures(series, hover, now ?? new Date());
-  const flat = f.delta === null || f.delta === 0;
+  const flat = f.delta === null || isFlat(f.delta);
   // The range's change is null only when there is no earlier known value: keep the value, say
   // so, and name the day the value is from.
   const lastValueFrom =

@@ -102,6 +102,13 @@ describe("AccountHero", () => {
     const line = await screen.findByText("$0 (0.00%) past month");
     expect(line.className).not.toMatch(/text-gain|text-loss/);
   });
+  it("reads a change under half a cent as no change, not as a gain of $0.00", async () => {
+    const tiny = body("1m");
+    tiny.series = { ...tiny.series, change: 0.003, change_pct: 0 };
+    renderWithQuery(<AccountHero />, { "/portfolio/value": tiny });
+    const line = await screen.findByText("$0 (0.00%) past month");
+    expect(line.className).not.toMatch(/text-gain|text-loss/);
+  });
   it("keeps the value and says when it is from when today's change is unknown", async () => {
     const weekend = body("1m");
     weekend.series = { ...weekend.series, change: null, change_pct: null };

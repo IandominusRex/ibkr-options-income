@@ -60,7 +60,7 @@ export function ProposalCard({
         <span className="text-xs font-bold uppercase tracking-[0.04em] text-muted">{eyebrow}</span>
         <span className="text-[0.8125rem] text-muted">
           {approval.expiry ? DAY.format(new Date(`${approval.expiry}T00:00:00Z`)) : "expiry n/a"}
-          {dte !== null && ` · ${dte}d`}
+          {dte !== null && (dte < 0 ? " · expired" : ` · ${dte}d`)}
         </span>
       </div>
       <h3 id={titleId} className="mt-1 text-[1.0625rem] font-extrabold tracking-[-0.01em]">

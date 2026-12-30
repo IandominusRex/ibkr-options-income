@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { receiptState } from "./receipt";
+import { receiptCopy, receiptState } from "./receipt";
 import type { CommandStatus } from "./commands";
 import type { OrderSummary } from "@/components/options/types";
 
@@ -111,5 +111,22 @@ describe("receiptState — the three rules", () => {
 
   it("rule 3: an expired command is terminal, never queued or stalled", () => {
     expect(receiptState(command({ status: "expired" }), null, false)).toBe("failed");
+  });
+});
+
+describe("receiptCopy", () => {
+  it("says an order is queued only for the command that queues one", () => {
+    expect(receiptCopy("applied", "approve")).toBe("applied, order queued for execution");
+    for (const kind of ["halt", "resume", "set_autonomy", "refresh", "universe_add", "promote", "roll_request"]) {
+      expect(receiptCopy("applied", kind)).toBe("done");
+    }
+  });
+  it("names how the order ended instead of calling a dead order queued", () => {
+    expect(receiptCopy("applied", "approve", "rejected")).toBe("applied, but the order was rejected");
+    expect(receiptCopy("applied", "approve", "cancelled")).toBe("applied, but the order was cancelled");
+    expect(receiptCopy("applied", "approve", "queued")).toBe("applied, order queued for execution");
+  });
+  it("words every other state the same whatever the command", () => {
+    expect(receiptCopy("queued", "halt")).toBe(receiptCopy("queued", "approve"));
   });
 });

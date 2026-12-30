@@ -980,6 +980,11 @@ def _hhmm(v: str) -> str:
     return v
 
 
+#: How long past ``ai.pick_timeout_seconds`` the spreads service waits before giving up on a pick
+#: itself: the picker's own CLI timeout normally answers first, so this is the backstop.
+SPREADS_PICK_GRACE_SECONDS = 30.0
+
+
 class SpreadsScheduleCfg(BaseModel):
     map_time: str = "09:31"
     map_refresh_minutes: int = 60
@@ -1306,6 +1311,13 @@ class SpreadsCfg(BaseModel):
         if self.ai.pick_timeout_seconds >= self.schedule.entry_check_minutes * 60:
             raise ValueError(
                 "spreads ai.pick_timeout_seconds must be shorter than schedule.entry_check_minutes"
+            )
+        # The loop reads a finished pick only once per interval, and drops one older than twice this.
+        longest_wait = self.ai.pick_timeout_seconds + SPREADS_PICK_GRACE_SECONDS
+        if self.schedule.manage_interval_seconds >= longest_wait:
+            raise ValueError(
+                "spreads schedule.manage_interval_seconds must be shorter than "
+                f"ai.pick_timeout_seconds + {SPREADS_PICK_GRACE_SECONDS:g} ({longest_wait:g} s)"
             )
         return self
 

@@ -68,7 +68,7 @@ export function proposalStub(a: ProposalFields, today: Date): StubLineData[] {
           explain: "What IBKR sets aside: the strike × 100 shares, so you can buy them if assigned.",
         },
     {
-      label: dte === null ? "Return" : `Return in ${dte} day${dte === 1 ? "" : "s"}`,
+      label: dte === null || dte < 0 ? "Return" : `Return in ${dte} day${dte === 1 ? "" : "s"}`,
       value: ret,
       format: "percent",
       explain: isCall ? "Premium ÷ the strike value." : "Premium ÷ cash held aside.",

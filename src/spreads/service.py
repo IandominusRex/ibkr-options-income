@@ -35,7 +35,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from src.common.config import Config, SpreadsCfg, get_config
+from src.common.config import SPREADS_PICK_GRACE_SECONDS, Config, SpreadsCfg, get_config
 from src.common.macro_calendar import events_on
 from src.common.market_hours import is_trading_day, next_session
 from src.common.schemas import (
@@ -171,9 +171,6 @@ PickerFactory = Callable[[Config], Picker]
 # unique in spread_positions, and both books may hold the baseline strike at once.
 BASELINE_SUFFIX = "-BL"
 
-# How long past ai.pick_timeout_seconds the service waits before giving up on a pick itself —
-# the picker's own CLI timeout normally answers first; this is the backstop.
-_PICK_GRACE_SECONDS = 30.0
 
 
 @dataclass
@@ -1336,7 +1333,7 @@ class SpreadsService:
         fallback: str | None = None
         waited = (now - p.started).total_seconds()
         if not p.task.done():
-            if waited <= self.cfg.ai.pick_timeout_seconds + _PICK_GRACE_SECONDS:
+            if waited <= self.cfg.ai.pick_timeout_seconds + SPREADS_PICK_GRACE_SECONDS:
                 return
             p.task.cancel()
             fallback = "timeout"
@@ -1422,7 +1419,7 @@ class SpreadsService:
     ) -> None:
         """Re-quote, re-gate and send the chosen item; the pick row records what happened."""
         ai = self.cfg.ai
-        if (now - p.started).total_seconds() > 2 * (ai.pick_timeout_seconds + _PICK_GRACE_SECONDS):
+        if (now - p.started).total_seconds() > 2 * (ai.pick_timeout_seconds + SPREADS_PICK_GRACE_SECONDS):
             # The choice was made on a market that is minutes old (the process was away, e.g. a
             # Gateway drop): record it, send nothing. The next episode asks again.
             store.mark_pick_sent(
