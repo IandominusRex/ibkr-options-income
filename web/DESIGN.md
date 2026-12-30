@@ -1274,6 +1274,9 @@ found worth a look, and which of them the operator might add, with nothing here 
   tone only for Too risky), Claude's view labelled and hatched n/a when it gave none, mono figure lines, a closed "Every check",
   and two secondary pills, "Stock page" and "Add on Universe". The Universe link is never lime and never reads as an approval;
   a sector warning sits directly above it, and a name that cannot be added shows a sentence in its place.
+- **Your current names** (2026-12-30): a closed disclosure whose summary counts the verdicts ("3 to remove, 5 to watch, 20 to
+  keep"), one row a name inside: the ticker, Keep / Watch / Remove as a status word (the flag tone only for Remove), "You chose
+  to keep it" where it applies, and Python's reason in one line. A figure that could not be measured is said, never a pass.
 - **STATES, in words:** never run, off, out of date and did not finish (flag words), nothing readable, nothing passed this week.
 - **Reached from:** a summary card on Research, a row in More, the search palette, the stock page's not-found state, and a line
   under Universe's title. No browser inspection has run (Task 39's).

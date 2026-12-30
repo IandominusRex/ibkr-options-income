@@ -498,7 +498,7 @@ second user's items are not returned.
 | `as_of` | datetime |
 | `items` | `WatchlistItem[]` |
 
-`WatchlistItem`: `{ symbol, name, price: Sourced<float> \| null, change_pct (float\|null), iv_rank (float\|null), checks: {passed, evaluable, unknown}, next_earnings (date\|null) }`. `price` is the warm-tier quote as a `Sourced` envelope (stale after 30 min). `checks` is the aggregate count — the full per-check payload lives on the ticker page.
+`WatchlistItem`: `{ symbol, name, price: Sourced<float> \| null, change_pct (float\|null), iv_rank (float\|null), checks: {passed, evaluable, unknown}, next_earnings (date\|null) }`. `price` is the warm-tier quote as a `Sourced` envelope (stale after 30 min). `checks` is the aggregate count of the name's last stored results (since 2026-12-30; all zeros until the name's checks have run once) — the full per-check payload lives on the ticker page.
 
 ---
 
@@ -1307,7 +1307,7 @@ reads, plus the book's own spread positions from `data/spreads.db` (read through
 
 | Param | Type | Notes |
 |---|---|---|
-| `month` | `YYYY-MM` | default: the current New York month |
+| `month` | `YYYY-MM` | default: the current New York month; anything else, a year 0000 included, is a `422` |
 | `strategy` | `all` \| `csp` \| `cc` \| `spread` \| `value` | default `all`; a roll counts under the side it rolls (put roll = `csp`); `value` is the value book's sales only (Part 6) |
 | `book` | `paper` \| `live` | default: the running mode (a pay figure across paper and live means nothing, as with `/pnl/summary`) |
 
@@ -1338,7 +1338,7 @@ The attribution rule, every date read in New York time:
   lower bound).
 - **`spreads_available`** is `false` only when a spreads book is in scope (`strategy` `all` or
   `spread`) and `data/spreads.db` could not be read (absent, not a database, locked, or no
-  `spread_positions` table): the response's spread figures are then missing, not zero, and the
+  `spread_positions` table, or, since 2026-12-30, a row that cannot be read): the response's spread figures are then missing, not zero, and the
   card says so instead of showing `$0` or the wheel's total as the whole month. A wheel-only
   strategy never reads the file and is always `true`.
 
@@ -1348,7 +1348,9 @@ the shares' average cost) that `src/api/value_db.py` reads from `data/value.db` 
 premium, `net` or the target (ruling 26: the target is the wheel's options-income wage and a share sale is a
 capital gain). `MonthPay` gains `value_realised` (`null` while nothing was sold in the month, never `0`),
 `value_commissions` (the known part; value.db holds no commissions), `value_commissions_complete` (`false`
-whenever a sale had none recorded, which is every sale today) and `value_n_closed`. With `strategy=value` the
+whenever a sale had none recorded, which is every sale today), `value_n_closed` and, since 2026-12-30,
+`value_n_unknown` (sales whose result is not known because no buy of the shares is on record: `value_realised` leaves
+them out, so it is incomplete while this is above 0). With `strategy=value` the
 options figures are `0`, `net` is the value book's realised result less its known commissions and
 `progress_pct` is `null`. **`value_available`** is `false` only when the value book is in scope (`strategy`
 `all` or `value`) and `data/value.db` could not be read; it is independent of `spreads_available`.
@@ -1437,7 +1439,8 @@ the ledger). Owner-only.
 | `book` | `paper` \| `live` | default: the running mode |
 
 **Response - `RealisedCalendarResponse`:** `{ as_of, book, calendar: MonthCalendar, spreads_available, value_available }`. With `strategy` `all` or `value` a value sale's realised dollars land on its close day (`complete` is `false` on a day with one: value.db holds no commissions).
-`MonthCalendar`: `{ month, strategy, days: { date, realized, n_closed, complete }[], total, n_closed, complete }`;
+`MonthCalendar`: `{ month, strategy, days: { date, realized, n_closed, complete }[], total, n_closed, complete, n_unknown }`;
+`n_unknown` (2026-12-30) counts share sales whose result is not known: they are in no day and not in the total;
 `complete` is `false` when a closed leg that day has no commission recorded (the figure is a
 lower bound on the cost, an upper bound on the result).
 
@@ -1888,7 +1891,9 @@ readable report is older than a week plus `community.max_wait_days`); `run_misse
 file of any kind and wrote none, past `run_timeout_minutes`; a slot whose file exists but does not open is `unreadable`,
 never also missed); `age_days`; `unreadable_newer` (the dates of newer run files that did not read); `run`
 (`null` unless `ok`: `day`, `generated_at`, `since`, `market_open`, `account_known`, `claude_status`, `notes`,
-`sources` with a read status each, `screen` (`null` when it did not run), `below_bar`, and `tickers`).
+`sources` with a read status each, `screen` (`null` when it did not run), `below_bar`, `tickers` and, since 2026-12-30,
+`universe`: the weekly review of the names already on the lists, each with `symbol`, `verdict` (`KEEP`, `WATCH`,
+`REMOVE`), `line`, `kept_by_operator` and `unmeasured`; empty for a run file written before it).
 
 **Each ticker:** `symbol`, `name`, `is_etf`, `group` (`consider`, `differ`, `watch`, `skip`, `too_risky`, `mine` or `null`
 for a file written before the field), `why` (`from_screen`, `put_people`, `call_people`, `wheel_people`, `selling_people`,
