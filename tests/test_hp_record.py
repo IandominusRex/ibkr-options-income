@@ -607,6 +607,28 @@ def test_shadow_decisions_are_mine_for_the_trailing_comparison(hedge_db, monkeyp
     assert "trail_4_units" not in hp_record.breaker_reasons(EXIT_DAY)
 
 
+def test_an_open_loss_the_schedule_shares_is_not_trailing(hedge_db, monkeypatch) -> None:
+    """The breaker marks HP's open buys, so it must mark the schedule's too: HP that bought exactly
+    the schedule's items is never behind it, whatever its open buys are down."""
+    monkeypatch.setattr(hp_record, "_account_breaker", lambda: False)
+    hp_state.start(D0)
+    closed = item("A", con_id=1, debit=1.0, half=0.0)
+    still_open = item("A", con_id=2, debit=7.0, half=0.0) | {
+        "expiry": (EXPIRY + timedelta(days=60)).isoformat()
+    }
+    first, second = D0 + timedelta(days=1), D0 + timedelta(days=30)
+    decision(menu_row(first, [closed], unit=100.0), "A", debit=1.0, status="shadow")
+    decision(menu_row(second, [still_open], unit=100.0), "A", debit=7.0, status="shadow")
+    today = max(EXIT_DAY, second) + timedelta(days=1)
+    store.record_capture(
+        [
+            cap(1, today, 1.0, half=0.0),
+            cap(2, today, 1.0, half=0.0, expiry=EXPIRY + timedelta(days=60)),  # 6 units down
+        ]
+    )
+    assert "trail_4_units" not in hp_record.breaker_reasons(today)
+
+
 def test_controls_are_measured_on_a_menu_whose_contracts_were_never_captured(
     hedge_db, monkeypatch
 ) -> None:

@@ -248,6 +248,11 @@ class Valued:
     marked: float | None
 
 
+def _rule_or_mark(v: Valued) -> float | None:
+    """The realised figure, else the newest mark of a position still open."""
+    return v.rule if v.rule is not None else v.marked
+
+
 def _structure(
     item: Mapping[str, Any], day: date, table: Mapping[tuple[int, date], Mark]
 ) -> tuple[float, float] | None:
@@ -438,6 +443,27 @@ def _accrual_days(started_on: date, last: date, accrual_days: int) -> list[date]
     return out
 
 
+def _schedule_buys(
+    sessions: Sequence[SessionRecord], started_on: date | None, hcfg: HedgeHpCfg
+) -> list[tuple[SessionRecord, Mapping[str, Any]]]:
+    """What the schedule control buys: the default item of the first session with a menu on or
+    after each accrual day (an empty menu buys nothing)."""
+    out: list[tuple[SessionRecord, Mapping[str, Any]]] = []
+    if started_on is None or not sessions:
+        return out
+    by_day = {s.day: s for s in sessions}
+    ordered = sorted(by_day)
+    for acc in _accrual_days(started_on, ordered[-1], hcfg.accrual_days):
+        day = next((d for d in ordered if d >= acc), None)
+        if day is None:
+            continue
+        letter = default_letter(by_day[day].menu.items)
+        item = _item(by_day[day].menu, letter) if letter else None
+        if item:
+            out.append((by_day[day], item))
+    return out
+
+
 def _percentile(draws: Sequence[float], mine: float) -> float | None:
     """The share of *draws* at or under *mine*, in percent."""
     if not draws:
@@ -502,17 +528,10 @@ def controls(
 
     # the schedule: the default item on the first session with a menu on or after each accrual day
     sched: list[float] = []
-    if started_on is not None and sessions:
-        ordered = sorted(by_day)
-        for acc in _accrual_days(started_on, ordered[-1], hcfg.accrual_days):
-            day = next((d for d in ordered if d >= acc), None)
-            if day is None:
-                continue
-            letter = default_letter(by_day[day].menu.items)
-            item = _item(by_day[day].menu, letter) if letter else None
-            v = _item_value(item, day, unit, marks_table, exit_dte) if item else None
-            if v is not None:
-                sched.append(v)
+    for sess, bought in _schedule_buys(sessions, started_on, hcfg):
+        v = _item_value(bought, sess.day, unit, marks_table, exit_dte)
+        if v is not None:
+            sched.append(v)
     out["schedule"] = {"buys": len(sched), "total": sum(sched)}
 
     # random timing, within each VIX state: the same number of buys as Claude made in that state, on
@@ -654,8 +673,8 @@ def breaker_reasons(today: date) -> list[str]:
     of the buys sent since the window opened, in units, at ``breaker_loss_units``), ``trail_4_units``
     (HP's own series, the ``sent`` and ``shadow`` decisions as ``controls`` defines it, net per unit
     at least ``breaker_trail_units`` behind the schedule control over the last
-    ``breaker_trail_months`` months) and ``account_breaker`` (a breaker halt or the slow breaker).
-    The window opens at the start and at each ``reset`` (``HpState.window_start``): decisions and
+    ``breaker_trail_months`` months, both sides' open buys at their newest mark) and
+    ``account_breaker`` (a breaker halt or the slow breaker). The window opens at the start and at each ``reset`` (``HpState.window_start``): decisions and
     sessions before it count for neither measure, so a reset restores HP and a fresh loss trips it
     again. Empty while HP was never started, and for any figure that cannot be measured."""
     from src.storage import hp_state
@@ -695,7 +714,7 @@ def breaker_reasons(today: date) -> list[str]:
                 exit_dte=hcfg.exit_dte,
                 as_of=today,
             )
-            return (v.rule if v.rule is not None else v.marked) or 0.0
+            return _rule_or_mark(v) or 0.0
 
         sent_value = sum(net(d) for d in all_decisions if d.status == "sent")
         if -sent_value >= hcfg.breaker_loss_units - 1e-9:
@@ -704,18 +723,28 @@ def breaker_reasons(today: date) -> list[str]:
         buys = hedge_view.hp_buys() or []
         sessions = _sessions(list(menu_rows.values()), buys, state.started_on, hcfg, _vix_closes())
         mine = sum(net(d) for d in all_decisions if today - d.session_date <= window)
-        ctl = controls(
-            [],
-            [s for s in sessions if today - s.day <= window],
-            table,
-            started_on=window_from,
-            hcfg=hcfg,
-            draws=1,
-        )
-        if (
-            ctl["schedule"]["buys"]
-            and mine - ctl["schedule"]["total"] <= -hcfg.breaker_trail_units + 1e-9
-        ):
+        # like for like: the schedule's open buys are marked as HP's own are
+        schedule = [
+            got
+            for s, item in _schedule_buys(
+                [s for s in sessions if today - s.day <= window], window_from, hcfg
+            )
+            if (
+                got := _rule_or_mark(
+                    value_item(
+                        item,
+                        unit_usd=s.menu.unit_usd,
+                        marks_table=table,
+                        entry_day=s.day,
+                        expiry=date.fromisoformat(str(item["expiry"])),
+                        exit_dte=hcfg.exit_dte,
+                        as_of=today,
+                    )
+                )
+            )
+            is not None
+        ]
+        if schedule and mine - sum(schedule) <= -hcfg.breaker_trail_units + 1e-9:
             reasons.append("trail_4_units")
     except Exception:
         log.warning("hp: the breaker's record could not be measured", exc_info=True)
