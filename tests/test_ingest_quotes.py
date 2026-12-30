@@ -271,7 +271,7 @@ def test_refresh_warm_tier_runs_both_parts_and_never_raises(db, monkeypatch) -> 
     monkeypatch.setattr("src.research.ingest.quotes.ingest_daily_bars", lambda sym: 5)
     monkeypatch.setattr("src.research.ingest.quotes.ingest_news", lambda sym, **_: 2)
     out = refresh_warm_tier()
-    assert out == {"symbols": 1, "bars": 5, "news": 2}
+    assert out == {"symbols": 1, "bars": 5, "news": 2, "checks": 0}
 
 
 def test_the_nightly_bars_also_cover_the_wheels_names(db, monkeypatch) -> None:
@@ -286,7 +286,7 @@ def test_the_nightly_bars_also_cover_the_wheels_names(db, monkeypatch) -> None:
     monkeypatch.setattr("src.research.ingest.quotes.ingest_news", lambda sym, **_: 2)
     out = refresh_warm_tier()
     assert sorted(fetched) == ["AAPL", "GOOGL"]
-    assert out == {"symbols": 1, "bars": 10, "news": 2}
+    assert out == {"symbols": 1, "bars": 10, "news": 2, "checks": 0}
 
 
 def test_book_symbols_are_the_traded_universe_lists() -> None:
@@ -309,7 +309,7 @@ def test_refresh_warm_tier_survives_a_total_part_failure(db, monkeypatch) -> Non
     monkeypatch.setattr("src.research.ingest.quotes.ingest_daily_bars", boom)
     monkeypatch.setattr("src.research.ingest.quotes.ingest_news", boom)
     out = refresh_warm_tier()
-    assert out == {"symbols": 1, "bars": 0, "news": 0}
+    assert out == {"symbols": 1, "bars": 0, "news": 0, "checks": 0}
 
 
 def test_refresh_warm_bars_writes_real_rows(db, monkeypatch) -> None:

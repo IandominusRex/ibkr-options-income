@@ -20,6 +20,7 @@ from sqlalchemy import select
 from src.api.deps import CurrentUser, ResearchDb, TradingDb
 from src.api.models.common import Source, Sourced
 from src.api.models.research import WatchlistItem, WatchlistResponse
+from src.research.checks.store import checks_summary
 from src.research.store.models import (
     QuoteRow,
     SymbolRow,
@@ -82,17 +83,6 @@ def _next_earnings_for(trading: TradingDb, symbol: str) -> date | None:
     return row.next_earnings_date if row is not None else None
 
 
-def _checks_summary(symbol: str) -> dict[str, int]:
-    """Placeholder check counts for the watchlist row.
-
-    The full checks payload lives on the ticker page (M5). On the watchlist we surface
-    only the aggregate {passed, evaluable, unknown} so the row stays scannable; the
-    detail is one click away. Computed lazily by the analysis route — here we return
-    zeros so the shape is stable before that wiring lands.
-    """
-    return {"passed": 0, "evaluable": 0, "unknown": 0}
-
-
 @router.get("", response_model=WatchlistResponse)
 def list_watchlist(
     user: CurrentUser,
@@ -141,7 +131,7 @@ def list_watchlist(
                 price=price_sourced,
                 change_pct=change_pct,
                 iv_rank=iv_rank,
-                checks=_checks_summary(sym),
+                checks=checks_summary(db, sym),
                 next_earnings=_next_earnings_for(trading, sym),
             )
         )

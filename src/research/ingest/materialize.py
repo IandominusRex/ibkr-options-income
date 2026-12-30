@@ -32,6 +32,7 @@ from pydantic import BaseModel
 
 from src.common.config import get_config
 from src.research.checks.payload import ChecksPayload, build_checks_payload
+from src.research.checks.store import save_checks
 from src.research.ingest.filing_sections import ingest_filing_sections
 from src.research.ingest.fundamentals import ingest_fundamentals, load_cached_financials
 from src.research.ingest.going_concern import ingest_going_concern
@@ -261,8 +262,30 @@ def _enrich(symbol: str, result: MaterializeResult, *, is_etf: bool = False) -> 
     result.checks = checks_data if isinstance(checks_data, ChecksPayload) else None
     result.checks_state = checks_state
     result.checks_reason = checks_reason
+    if result.checks is not None:
+        try:
+            save_checks(symbol, result.checks)
+        except Exception as exc:  # the watchlist's counts; never the page's
+            log.warning("Checks not stored for %s: %s", symbol, exc)
 
     return result
+
+
+def refresh_checks(symbol: str) -> bool:
+    """Recompute and store *symbol*'s checks from what is already cached: its stored financials and
+    its last quote, so nothing is fetched from the SEC. False for a symbol with no directory row."""
+    upper = symbol.upper()
+    with research_session() as session:
+        row = session.get(SymbolRow, upper)
+        if row is None:
+            return False
+        cik, is_etf = row.cik, bool(row.is_etf)
+        quote = session.get(QuoteRow, upper)
+        price = float(quote.price) if quote is not None and quote.price is not None else None
+    financials = load_cached_financials(upper) if cik else None
+    metrics = _checks_metrics(upper, financials, price, is_etf=is_etf)
+    save_checks(upper, _checks(upper, metrics, is_etf))
+    return True
 
 
 def materialize(symbol: str, *, budget_seconds: float | None = None) -> MaterializeResult:

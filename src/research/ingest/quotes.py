@@ -219,22 +219,38 @@ def refresh_warm_news(symbols: list[str] | None = None) -> int:
     return written
 
 
+def refresh_warm_checks(symbols: list[str] | None = None) -> int:
+    """Recompute the warm tier's stored checks from cached data (the watchlist row's counts).
+    Returns the symbols stored; per-symbol isolation as above."""
+    from src.research.ingest.materialize import refresh_checks
+
+    done = 0
+    for symbol in symbols if symbols is not None else warm_symbols():
+        try:
+            done += refresh_checks(symbol)
+        except Exception as exc:
+            log.warning("Checks refresh failed for %s: %s", symbol, exc)
+    return done
+
+
 def refresh_warm_tier() -> dict[str, int]:
-    """Nightly warm-tier refresh: bars + news for every warm symbol.
+    """Nightly warm-tier refresh: bars + news + stored checks for every warm symbol.
 
     One job so the worker's heartbeat reflects the whole pass. Returns per-part
     counts for the log line; never raises (per-symbol failures are logged and
-    skipped inside the two part functions).
+    skipped inside the part functions).
     """
     symbols = warm_symbols()
     bar_symbols = sorted(set(symbols) | set(book_symbols()))
     bars = refresh_warm_bars(bar_symbols)
     news = refresh_warm_news(symbols)
+    checks = refresh_warm_checks(symbols)
     log.info(
-        "Warm-tier refresh: %d symbols (%d with bars), %d bars, %d news rows",
+        "Warm-tier refresh: %d symbols (%d with bars), %d bars, %d news rows, %d checked",
         len(symbols),
         len(bar_symbols),
         bars,
         news,
+        checks,
     )
-    return {"symbols": len(symbols), "bars": bars, "news": news}
+    return {"symbols": len(symbols), "bars": bars, "news": news, "checks": checks}

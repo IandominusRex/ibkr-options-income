@@ -145,3 +145,17 @@ def test_next_earnings_is_sourced_from_the_fundamentals_cache(client) -> None:
     items = client.get("/watchlist", headers=AUTH_OWNER).json()["items"]
     nvda = next(i for i in items if i["symbol"] == "NVDA")
     assert nvda["next_earnings"] == "2026-12-15"
+
+
+def test_the_row_carries_the_stored_check_counts(client) -> None:
+    from datetime import UTC, datetime
+
+    from src.research.store.models import CheckResultRow
+
+    client.post("/watchlist/NVDA", headers=AUTH_OWNER)
+    at = datetime(2026, 12, 29, 6, tzinfo=UTC).replace(tzinfo=None)
+    with research_session() as s:
+        for check_id, state in (("a", "PASS"), ("b", "PASS"), ("c", "FAIL"), ("d", "UNKNOWN")):
+            s.add(CheckResultRow(symbol="NVDA", check_id=check_id, state=state, computed_at=at))
+    (item,) = client.get("/watchlist", headers=AUTH_OWNER).json()["items"]
+    assert item["checks"] == {"passed": 2, "evaluable": 3, "unknown": 1}
